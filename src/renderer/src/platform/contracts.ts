@@ -40,9 +40,16 @@ import type {
   AutomationSettingsPatch,
   AutomationTakeoverState,
 } from '../../../shared/automation.ts'
+import type { DesktopUpdateState } from '../../../shared/updates.ts'
 
 export type BackgroundLayer = 'canvas' | 'sidebar' | 'content'
 export type { DesktopEditorLineHeight, DesktopFontFamily } from '../../../shared/appearance.ts'
+export type {
+  DesktopUpdateDownloadProgress,
+  DesktopUpdateInfo,
+  DesktopUpdateState,
+  DesktopUpdateStatus,
+} from '../../../shared/updates.ts'
 export type {
   DesktopDroppedImage,
   DesktopImageAttachment,
@@ -249,6 +256,17 @@ export interface DesktopAutomationApi {
   onSettingsChanged(listener: (settings: AutomationSettings) => void): () => void
 }
 
+export interface DesktopUpdatesApi {
+  read(): Promise<DesktopUpdateState>
+  check(): Promise<DesktopUpdateState>
+  download(): Promise<DesktopUpdateState>
+  cancelDownload(): Promise<DesktopUpdateState>
+  install(): Promise<DesktopUpdateState>
+  openExternal(): Promise<void>
+  dismiss(): Promise<DesktopUpdateState>
+  onChanged(listener: (state: DesktopUpdateState) => void): () => void
+}
+
 /** 入口地址由主进程根据已验证的安装清单生成，前端不接受用户输入的脚本 URL。 */
 export interface FrontendPluginDescriptor {
   id: string
@@ -295,6 +313,7 @@ export interface DesktopBridge {
   projectTasks?: DesktopProjectTasksApi
   fileWorkspace?: DesktopFileWorkspaceApi
   automation?: DesktopAutomationApi
+  updates?: DesktopUpdatesApi
 }
 
 declare global {

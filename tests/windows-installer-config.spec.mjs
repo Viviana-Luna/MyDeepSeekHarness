@@ -70,7 +70,15 @@ describe('Windows NSIS 安装包配置与覆盖更新', () => {
     expect(verifyScript).toContain('level="asInvoker"')
     expect(verifyScript).toContain('level="requireAdministrator"')
 
-    const appMenu = readFileSync(join(root, 'src/main/app-menu.ts'), 'utf8')
-    expect(appMenu).toContain('运行安装程序即可直接覆盖安装更新')
+    const updateController = readFileSync(
+      join(root, 'src/main/updates/update-controller.ts'),
+      'utf8',
+    )
+    const updateBanner = readFileSync(
+      join(root, 'src/renderer/src/features/updates/UpdateBanner.tsx'),
+      'utf8',
+    )
+    expect(updateController).toContain("state.platform === 'win32'")
+    expect(updateBanner).toContain('启动安装向导（保留已有数据与配置）')
   })
 })

@@ -1,0 +1,178 @@
+/* 应用更新浮条与通用设置更新区块样式，兼容明暗主题与无障碍降级。 */
+
+.update-banner {
+  position: fixed;
+  z-index: 120;
+  right: 16px;
+  bottom: 16px;
+  display: grid;
+  width: min(356px, calc(100vw - 32px));
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-dialog);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 var(--island-rim),
+    0 6px 20px rgb(0 0 0 / 0.16);
+  -webkit-app-region: no-drag;
+}
+
+.update-banner__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.update-banner__heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-banner__icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.update-banner__title {
+  margin: 0;
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+}
+
+.update-banner__close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.update-banner__close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.update-banner__detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.update-banner__detail--error {
+  color: var(--negative);
+}
+
+.update-banner__progress {
+  display: grid;
+  gap: 5px;
+}
+
+.update-progress-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 80%, transparent);
+  overflow: hidden;
+}
+
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 120ms ease-out;
+}
+
+.update-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 通用设置页：应用更新状态、进度与版本说明。 */
+
+.update-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.update-settings-progress {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+}
+
+.update-settings-notes {
+  max-height: 150px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.update-settings-error {
+  margin: 0;
+  color: var(--negative);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-progress-fill {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .update-banner {
+    border-color: var(--line-strong);
+    box-shadow: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .update-banner {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+  .update-progress-track {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .update-progress-fill {
+    background: Highlight;
+  }
+}

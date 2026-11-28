@@ -48,6 +48,7 @@ import {
 import { ConnectionsProvider } from '../../features/connections/ConnectionsProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
 import { WindowStateSync } from '../../features/window/WindowControls.tsx'
+import { UpdateBanner } from '../../features/updates/UpdateBanner.tsx'
 
 /** 文件和项目操作共用页面级提示；其他领域通过提示插槽提供自己的错误内容。 */
 function ProjectWorkspaceAlert() {
@@ -259,6 +260,7 @@ export default function WorkspacePage() {
                 <DesktopWorkspace />
                 <PluginLoader />
                 <SettingsDialog />
+                <UpdateBanner />
                 <UnsavedChangesDialog />
               </ConnectionsProvider>
             </WorkspaceTabsProvider>

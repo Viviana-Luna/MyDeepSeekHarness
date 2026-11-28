@@ -204,7 +204,7 @@ function areCoreAndSessionChecksOk(state: LocalVerifyState): boolean {
     state.hostSettingsEventsReady &&
     state.commandPaletteAudit.ready &&
     state.commandPaletteAudit.closedAfterClear === true &&
-    state.commandPaletteAudit.bridgeVersion === 23 &&
+    state.commandPaletteAudit.bridgeVersion === 24 &&
     state.fileReferenceAudit.ready &&
     state.fileReferenceAudit.closedAfterClear === true &&
     state.attachmentDropAudit.ready &&

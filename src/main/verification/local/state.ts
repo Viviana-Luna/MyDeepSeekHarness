@@ -135,7 +135,7 @@ const SUITE_CHECKERS: Record<LocalSuiteName, (state: LocalVerifyState) => Record
     composer: state => ({
       commandPaletteReady: Boolean(state.commandPaletteAudit?.ready),
       commandPaletteClosedAfterClear: state.commandPaletteAudit?.closedAfterClear === true,
-      bridgeVersion23: state.commandPaletteAudit?.bridgeVersion === 23,
+      bridgeVersion24: state.commandPaletteAudit?.bridgeVersion === 24,
       fileReferenceReady: Boolean(state.fileReferenceAudit?.ready),
       fileReferenceClosedAfterClear: state.fileReferenceAudit?.closedAfterClear === true,
       attachmentDropReady: Boolean(state.attachmentDropAudit?.ready),

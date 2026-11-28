@@ -62,6 +62,14 @@ const CHANNELS = Object.freeze({
   automationTestExternalBrowser: 'dsh-desktop:automation:test-external-browser',
   automationStateChanged: 'dsh-desktop:automation:state-changed',
   automationSettingsChanged: 'dsh-desktop:automation:settings-changed',
+  updatesRead: 'dsh-desktop:updates:read',
+  updatesCheck: 'dsh-desktop:updates:check',
+  updatesDownload: 'dsh-desktop:updates:download',
+  updatesCancelDownload: 'dsh-desktop:updates:cancel-download',
+  updatesInstall: 'dsh-desktop:updates:install',
+  updatesOpenExternal: 'dsh-desktop:updates:open-external',
+  updatesDismiss: 'dsh-desktop:updates:dismiss',
+  updatesChanged: 'dsh-desktop:updates:changed',
 })
 
 function listen(channel, listener, label) {
@@ -80,7 +88,7 @@ let remoteSequence = 0
 contextBridge.exposeInMainWorld(
   'dshDesktop',
   Object.freeze({
-    version: 23,
+    version: 24,
     onTabAction: listener => listen('mydsh:workspace:tab-action', listener, '工作标签操作'),
     browser: Object.freeze({
       version: 1,
@@ -214,6 +222,16 @@ contextBridge.exposeInMainWorld(
       onStateChanged: listener => listen(CHANNELS.automationStateChanged, listener, '自动化状态'),
       onSettingsChanged: listener =>
         listen(CHANNELS.automationSettingsChanged, listener, '自动化配置'),
+    }),
+    updates: Object.freeze({
+      read: () => ipcRenderer.invoke(CHANNELS.updatesRead),
+      check: () => ipcRenderer.invoke(CHANNELS.updatesCheck),
+      download: () => ipcRenderer.invoke(CHANNELS.updatesDownload),
+      cancelDownload: () => ipcRenderer.invoke(CHANNELS.updatesCancelDownload),
+      install: () => ipcRenderer.invoke(CHANNELS.updatesInstall),
+      openExternal: () => ipcRenderer.invoke(CHANNELS.updatesOpenExternal),
+      dismiss: () => ipcRenderer.invoke(CHANNELS.updatesDismiss),
+      onChanged: listener => listen(CHANNELS.updatesChanged, listener, '应用更新'),
     }),
   }),
 )

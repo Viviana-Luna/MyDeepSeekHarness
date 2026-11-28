@@ -44,6 +44,10 @@ import { installDesktopSettingsController } from '../settings/controller.ts'
 import type { DesktopSettingsStore } from '../settings/desktop-settings.ts'
 import { installProjectTaskController } from '../tasks/project-task-controller.ts'
 import { installTerminalController } from '../terminal/terminal-controller.ts'
+import {
+  installUpdateController,
+  type DesktopUpdateController,
+} from '../updates/update-controller.ts'
 import type { VerifyReport, VerifyStage } from '../verification/desktop-verifier.ts'
 import type { HostVerificationBridge } from '../verification/host-verify-context.ts'
 import type { VerifyEnvironment } from '../verification/verify-environment.ts'
@@ -228,6 +232,7 @@ function createShutdownController(options: {
   readonly state: MainSessionState
   readonly supervisor: MydshRuntimeSupervisor
   readonly menu: ReturnType<typeof installApplicationMenu>
+  readonly updateController: DesktopUpdateController
   readonly navigationGuards: ReturnType<typeof installWindowNavigationGuards>
   readonly devDesktopGuard: ReturnType<typeof startWindowsDevDesktopGuard>
   readonly workspaceControllers: ReturnType<typeof installWorkspaceControllers>
@@ -241,6 +246,7 @@ function createShutdownController(options: {
     if (state.shutdownPreparation !== undefined) return state.shutdownPreparation
     state.quitting = true
     options.menu.dispose()
+    options.updateController.dispose()
     state.unsubscribeHostState?.()
     state.unsubscribeHostState = undefined
     if (state.verifyDeadlineTimer !== undefined) clearTimeout(state.verifyDeadlineTimer)
@@ -326,6 +332,35 @@ function installSessionGuardsAndHostIpc(options: {
   return { closeGuard, hostIpc, devDesktopGuard, navigationGuards }
 }
 
+function installMenuAndUpdates(options: {
+  readonly primary: PrimarySessionOptions
+  readonly assertSender: (event: IpcMainInvokeEvent) => void
+  readonly settingsController: ReturnType<typeof installWorkspaceControllers>['settingsController']
+  readonly refs: {
+    closeGuard?: ReturnType<typeof installWindowCloseGuard>
+    shutdown?: (code: number) => Promise<void>
+  }
+}) {
+  const { primary, assertSender, settingsController, refs } = options
+  const updateController = installUpdateController({
+    window: primary.win,
+    runtimeHome: primary.runtimeHome,
+    isVerifyMode: primary.verifyEnv.isVerifyMode,
+    isQuitting: () => primary.state.quitting,
+    isDocumentEdited: () => refs.closeGuard?.isDocumentEdited() ?? false,
+    requestShutdown: () => refs.shutdown?.(0) ?? Promise.resolve(),
+    assertSender,
+    isTrustedRendererPage: primary.sameRendererPage,
+  })
+  const menu = installApplicationMenu({
+    window: primary.win,
+    onCheckForUpdates: updateController.checkFromMenu,
+    subscribeUpdateChecking: updateController.subscribeChecking,
+    onOpenSettings: settingsController.requestOpen,
+  })
+  return { updateController, menu }
+}
+
 /** 装配主窗口全部 IPC 控制器、事件流协调器与退出释放函数。 */
 export function assemblePrimarySession(options: PrimarySessionOptions) {
   const { win, targetUrl, verifyEnv, supervisor, runtimeStream, runtimeCall, state } = options
@@ -336,11 +371,16 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     projectController.resolveProjectDirectory,
     assertSender,
   )
-  const menu = installApplicationMenu({
-    window: win,
-    isQuitting: () => state.quitting,
-    isVerifyMode: verifyEnv.isVerifyMode,
-    onOpenSettings: workspaceControllers.settingsController.requestOpen,
+  const refs: {
+    hostIpc?: HostIpcController
+    closeGuard?: ReturnType<typeof installWindowCloseGuard>
+    shutdown?: (code: number) => Promise<void>
+  } = {}
+  const { updateController, menu } = installMenuAndUpdates({
+    primary: options,
+    assertSender,
+    settingsController: workspaceControllers.settingsController,
+    refs,
   })
   const interactionBroker = createInteractionBroker({
     targetUrl,
@@ -357,7 +397,6 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     observeInteractionFrame: interactionBroker.observeFrame,
     clearPendingInteractions: interactionBroker.clear,
   })
-  const refs: { hostIpc?: HostIpcController; shutdown?: (code: number) => Promise<void> } = {}
   const { closeGuard, hostIpc, devDesktopGuard, navigationGuards } = installSessionGuardsAndHostIpc(
     {
       primary: options,
@@ -368,11 +407,13 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
       refs,
     },
   )
+  refs.closeGuard = closeGuard
   const shutdown = createShutdownController({
     isVerifyMode: verifyEnv.isVerifyMode,
     state,
     supervisor,
     menu,
+    updateController,
     navigationGuards,
     devDesktopGuard,
     workspaceControllers,
@@ -386,6 +427,7 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     projectController,
     workspaceControllers,
     menu,
+    updateController,
     interactionBroker,
     liveStreams,
     closeGuard,
@@ -492,7 +534,10 @@ export function bindDidFinishLoadHandler(options: {
       focusPrimaryWindow(win)
       if (!verifyEnv.isVerifyMode) console.info('MyDSH 桌面工作台已就绪。')
     }
-    if (firstWorkspaceOpen) session.navigationGuards.startDevReloadWatcherIfEnabled()
+    if (firstWorkspaceOpen) {
+      session.navigationGuards.startDevReloadWatcherIfEnabled()
+      session.updateController.scheduleStartupCheck()
+    }
     if (verifyEnv.isVerifyInteractive) {
       console.log('desktop-shell-interactive-ready')
     } else if (verifyEnv.isVerifyMode) {

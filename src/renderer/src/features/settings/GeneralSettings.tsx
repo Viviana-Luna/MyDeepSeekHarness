@@ -25,6 +25,7 @@ import {
   SettingsSection,
   SettingsSelect,
 } from './SettingsPrimitives.tsx'
+import { AppUpdatesSettingsSection } from '../updates/AppUpdatesSettingsSection.tsx'
 import './general-presets.css'
 
 interface GeneralSettingsProps {
@@ -399,6 +400,8 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
           )
         }}
       />
+
+      <AppUpdatesSettingsSection />
 
       <FullAccessConfirmModal
         open={pendingDanger}

@@ -50,10 +50,11 @@ describe('sandbox preload 能力白名单', () => {
         projectTasks: Record<string, (...args: unknown[]) => unknown>
         fileWorkspace: Record<string, (...args: unknown[]) => unknown>
         automation: Record<string, (...args: unknown[]) => unknown>
+        updates: Record<string, (...args: unknown[]) => unknown>
       },
     ]
     expect(name).toBe('dshDesktop')
-    expect(bridge.version).toBe(23)
+    expect(bridge.version).toBe(24)
     expect(Object.keys(bridge).toSorted()).toEqual([
       'attachments',
       'automation',
@@ -73,6 +74,7 @@ describe('sandbox preload 能力白名单', () => {
       'setPluginBusyReasons',
       'settings',
       'terminal',
+      'updates',
       'version',
       'window',
     ])
@@ -155,6 +157,17 @@ describe('sandbox preload 能力白名单', () => {
     expect(Object.isFrozen(bridge.projectTasks)).toBe(true)
     expect(Object.keys(bridge.fileWorkspace).toSorted()).toEqual(['read', 'save'])
     expect(Object.isFrozen(bridge.fileWorkspace)).toBe(true)
+    expect(Object.keys(bridge.updates).toSorted()).toEqual([
+      'cancelDownload',
+      'check',
+      'dismiss',
+      'download',
+      'install',
+      'onChanged',
+      'openExternal',
+      'read',
+    ])
+    expect(Object.isFrozen(bridge.updates)).toBe(true)
     expect(Object.isFrozen(bridge)).toBe(true)
 
     const patch = { islandGap: 10 }
@@ -222,6 +235,13 @@ describe('sandbox preload 能力白名单', () => {
     await bridge.fileWorkspace.save?.(fileWorkspace)
     await bridge.remote.call?.('workspaceFiles/list', {}, '1')
     await bridge.remote.cancelCall?.('1')
+    await bridge.updates.read?.()
+    await bridge.updates.check?.()
+    await bridge.updates.download?.()
+    await bridge.updates.cancelDownload?.()
+    await bridge.updates.install?.()
+    await bridge.updates.openExternal?.()
+    await bridge.updates.dismiss?.()
     expect(invoke.mock.calls).toEqual([
       ['dsh-desktop:settings:read'],
       ['dsh-desktop:settings:update', patch],
@@ -268,6 +288,13 @@ describe('sandbox preload 能力白名单', () => {
       ['dsh-desktop:file-state:save', fileWorkspace],
       ['mydsh:remote:call', 'workspaceFiles/list', {}, '1'],
       ['mydsh:remote:cancel-call', '1'],
+      ['dsh-desktop:updates:read'],
+      ['dsh-desktop:updates:check'],
+      ['dsh-desktop:updates:download'],
+      ['dsh-desktop:updates:cancel-download'],
+      ['dsh-desktop:updates:install'],
+      ['dsh-desktop:updates:open-external'],
+      ['dsh-desktop:updates:dismiss'],
     ])
 
     const changed = vi.fn()
@@ -364,5 +391,15 @@ describe('sandbox preload 能力白名单', () => {
       listeners.get('mydsh:workspace:tab-action'),
     )
     expect(() => bridge.onTabAction('不是函数')).toThrow('工作标签操作监听器必须是函数')
+    const updateChanged = vi.fn()
+    const stopUpdates = bridge.updates.onChanged?.(updateChanged) as () => void
+    listeners.get('dsh-desktop:updates:changed')?.({}, { status: 'available' })
+    expect(updateChanged).toHaveBeenCalledWith({ status: 'available' })
+    stopUpdates()
+    expect(removeListener).toHaveBeenLastCalledWith(
+      'dsh-desktop:updates:changed',
+      listeners.get('dsh-desktop:updates:changed'),
+    )
+    expect(() => bridge.updates.onChanged?.('不是函数')).toThrow('应用更新监听器必须是函数')
   })
 })
