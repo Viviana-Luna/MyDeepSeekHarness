@@ -2,21 +2,65 @@
  * 模型菜单、会话预设胶囊、待办清单、HUD 读数与待响应交互卡片的渲染进程探测脚本。
  */
 
+/** 等待可见输入区的模型目录与访问模式胶囊完成重连后的异步回填且坐标连续稳定。 */
+export const WAIT_MODEL_TRIGGER_READY_PROBE = `(async () => {
+  const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
+  let stableCount = 0
+  let previousBounds = ''
+  let lastSnapshot = null
+  for (let attempt = 0; attempt < 160; attempt += 1) {
+    const workspace = document.getElementById('session-workspace')
+    const composer = [...document.querySelectorAll('.composer-card')]
+      .find(node => node instanceof HTMLElement && node.checkVisibility())
+    const trigger = composer?.querySelector('button[title^="模型："]')
+    const permission = composer?.querySelector('button[aria-label^="访问模式"], button[aria-label="权限不可用"]')
+    const title = trigger?.getAttribute('title') ?? null
+    const busy = trigger?.getAttribute('aria-busy') === 'true'
+    const disabled = !(trigger instanceof HTMLButtonElement) || trigger.disabled
+    const layoutMoving = workspace?.dataset.layoutMoving !== undefined
+    const hasPermission = permission instanceof HTMLButtonElement
+    const hasLoadedModel = title !== null && title !== '模型：选择模型' && title !== '模型：读取模型…'
+    lastSnapshot = { title, busy, disabled, hasPermission, layoutMoving }
+    if (!layoutMoving && !disabled && !busy && hasLoadedModel && hasPermission) {
+      const rect = trigger.getBoundingClientRect()
+      const bounds = [rect.left, rect.top, rect.width, rect.height].map(value => Math.round(value)).join(':')
+      if (rect.width > 0 && rect.height > 0 && bounds === previousBounds) {
+        stableCount += 1
+        if (stableCount >= 2) return { ready: true, ...lastSnapshot }
+      } else {
+        previousBounds = bounds
+        stableCount = 0
+      }
+    } else {
+      previousBounds = ''
+      stableCount = 0
+    }
+    await sleep(25)
+  }
+  return { ready: false, ...lastSnapshot }
+})()`
+
 /** 打开模型二级子菜单并测量 Portal 挂载位置与视口边界收敛。 */
 export const MODEL_SUBMENU_GEOMETRY_PROBE = `(async () => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   const selector = '[role="menu"][aria-label="选择模型"]'
   const fits = rect => rect.left >= 8 && rect.top >= 8
     && rect.right <= innerWidth - 8 && rect.bottom <= innerHeight - 8
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
     const menu = document.querySelector(selector)
     const model = menu?.querySelector('[role="menuitemradio"][aria-haspopup="menu"]')
-    if (menu instanceof HTMLElement && model instanceof HTMLButtonElement) {
+    if (menu instanceof HTMLElement
+      && menu.dataset.menuMotion === 'open'
+      && menu.dataset.menuMorph !== 'active'
+      && model instanceof HTMLButtonElement
+      && !model.disabled) {
       model.click()
-      for (let check = 0; check < 60; check += 1) {
+      for (let check = 0; check < 80; check += 1) {
         const id = model.getAttribute('aria-controls')
         const submenu = id && document.getElementById(id)
-        if (submenu && getComputedStyle(submenu).visibility === 'visible') {
+        if (submenu instanceof HTMLElement
+          && submenu.dataset.menuMotion === 'open'
+          && getComputedStyle(submenu).visibility === 'visible') {
           const rect = menu.getBoundingClientRect(), side = submenu.getBoundingClientRect()
           return {
             open: true,
@@ -34,14 +78,30 @@ export const MODEL_SUBMENU_GEOMETRY_PROBE = `(async () => {
     }
     await sleep(25)
   }
-  return { open: false, selectedCount: 0, portal: false, fixed: false, fits: false,
-    width: 0, adjacent: false, choices: 0 }
+  const fallbackMenu = document.querySelector(selector)
+  const fallbackTrigger = [...document.querySelectorAll('.composer-card button[title^="模型："]')]
+    .find(node => node instanceof HTMLButtonElement && node.checkVisibility())
+  return {
+    open: false,
+    selectedCount: 0,
+    portal: false,
+    fixed: false,
+    fits: false,
+    width: 0,
+    adjacent: false,
+    choices: 0,
+    menuPresent: fallbackMenu instanceof HTMLElement,
+    morphState: fallbackMenu instanceof HTMLElement ? fallbackMenu.dataset.menuMorph ?? null : null,
+    triggerExpanded: fallbackTrigger?.getAttribute('aria-expanded') ?? null,
+    activeTag: document.activeElement?.tagName ?? null,
+  }
 })()`
 
-/** 验证模型菜单关闭后焦点归还触发按钮。 */
+/** 验证模型菜单关闭后焦点归还当前可见输入区的触发按钮。 */
 export const MODEL_MENU_CLOSED_PROBE = `(async () => {
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const trigger = document.querySelector('button[title^="模型："]')
+    const trigger = [...document.querySelectorAll('.composer-card button[title^="模型："]')]
+      .find(node => node instanceof HTMLButtonElement && node.checkVisibility())
     if (trigger instanceof HTMLButtonElement
       && trigger.getAttribute('aria-expanded') === 'false'
       && document.activeElement === trigger

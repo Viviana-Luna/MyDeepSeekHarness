@@ -38,6 +38,20 @@ async function waitUntilFrames(predicate: () => boolean, remaining = 60): Promis
   await waitUntilFrames(predicate, remaining - 1)
 }
 
+function mockRect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  }
+}
+
 function MorphCommandPaletteHarness({ items }: { items: readonly CommandPaletteItem[] }) {
   const [open, setOpen] = useState(false)
   const [exited, setExited] = useState(false)
@@ -209,30 +223,7 @@ describe('液态弹出菜单动效与组件交互', () => {
     const rectSpy = vi
       .spyOn(window.HTMLElement.prototype, 'getBoundingClientRect')
       .mockImplementation(function (this: HTMLElement) {
-        if (this.tagName === 'BUTTON') {
-          return {
-            left: 20,
-            top: 12,
-            right: 200,
-            bottom: 40,
-            width: 180,
-            height: 28,
-            x: 20,
-            y: 12,
-            toJSON: () => ({}),
-          }
-        }
-        return {
-          left: 20,
-          top: 47,
-          right: 240,
-          bottom: 187,
-          width: 220,
-          height: 140,
-          x: 20,
-          y: 47,
-          toJSON: () => ({}),
-        }
+        return this.tagName === 'BUTTON' ? mockRect(20, 12, 180, 28) : mockRect(20, 47, 220, 140)
       })
 
     render(<MorphMenuHarness zIndex="120" />)
@@ -387,43 +378,9 @@ describe('液态弹出菜单动效与组件交互', () => {
     const rectSpy = vi
       .spyOn(window.HTMLElement.prototype, 'getBoundingClientRect')
       .mockImplementation(function (this: HTMLElement) {
-        if (this.tagName === 'BUTTON') {
-          return {
-            left: 110,
-            top: 660,
-            right: 136,
-            bottom: 686,
-            width: 26,
-            height: 26,
-            x: 110,
-            y: 660,
-            toJSON: () => ({}),
-          }
-        }
-        if (this.dataset.composerPalette === 'true') {
-          return {
-            left: 40,
-            top: 320,
-            right: 460,
-            bottom: 620,
-            width: 420,
-            height: 300,
-            x: 40,
-            y: 320,
-            toJSON: () => ({}),
-          }
-        }
-        return {
-          left: 40,
-          top: 628,
-          right: 460,
-          bottom: 700,
-          width: 420,
-          height: 72,
-          x: 40,
-          y: 628,
-          toJSON: () => ({}),
-        }
+        if (this.tagName === 'BUTTON') return mockRect(110, 660, 26, 26)
+        if (this.dataset.composerPalette === 'true') return mockRect(40, 320, 420, 300)
+        return mockRect(40, 628, 420, 72)
       })
 
     render(
@@ -455,30 +412,7 @@ describe('液态弹出菜单动效与组件交互', () => {
     const rectSpy = vi
       .spyOn(window.HTMLElement.prototype, 'getBoundingClientRect')
       .mockImplementation(function (this: HTMLElement) {
-        if (this.tagName === 'BUTTON') {
-          return {
-            left: 300,
-            top: 720,
-            right: 360,
-            bottom: 744,
-            width: 60,
-            height: 24,
-            x: 300,
-            y: 720,
-            toJSON: () => ({}),
-          }
-        }
-        return {
-          left: 160,
-          top: 560,
-          right: 360,
-          bottom: 713,
-          width: 200,
-          height: 153,
-          x: 160,
-          y: 560,
-          toJSON: () => ({}),
-        }
+        return this.tagName === 'BUTTON' ? mockRect(300, 720, 60, 24) : mockRect(160, 560, 200, 153)
       })
 
     render(<MorphAnchoredPanelHarness />)
@@ -514,30 +448,9 @@ describe('液态弹出菜单动效与组件交互', () => {
     const rectSpy = vi
       .spyOn(window.HTMLElement.prototype, 'getBoundingClientRect')
       .mockImplementation(function (this: HTMLElement) {
-        if (this.tagName === 'BUTTON') {
-          return {
-            left: anchorLeft,
-            top: 12,
-            right: anchorLeft + 120,
-            bottom: 40,
-            width: 120,
-            height: 28,
-            x: anchorLeft,
-            y: 12,
-            toJSON: () => ({}),
-          }
-        }
-        return {
-          left: anchorLeft,
-          top: 47,
-          right: anchorLeft + 200,
-          bottom: 187,
-          width: 200,
-          height: 140,
-          x: anchorLeft,
-          y: 47,
-          toJSON: () => ({}),
-        }
+        return this.tagName === 'BUTTON'
+          ? mockRect(anchorLeft, 12, 120, 28)
+          : mockRect(anchorLeft, 47, 200, 140)
       })
 
     render(<MorphMenuHarness zIndex="120" />)
@@ -609,6 +522,42 @@ describe('液态弹出菜单动效与组件交互', () => {
     expect(palette.dataset.menuMorph).toBeUndefined()
     paletteAnchor.remove()
     buttonAnchor.remove()
+    rectSpy.mockRestore()
+  })
+
+  it('展开动画进行中菜单异步撑高并上移时，下一帧同步刷新 SVG 表面与遮罩坐标', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    let menuTop = 580
+    let menuHeight = 48
+    const rectSpy = vi
+      .spyOn(window.HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.tagName === 'BUTTON'
+          ? mockRect(200, 635, 120, 28)
+          : mockRect(100, menuTop, 220, menuHeight)
+      })
+
+    render(<MorphMenuHarness zIndex="120" />)
+    fireEvent.click(screen.getByRole('button', { name: '专注项目' }))
+    const menu = screen.getByRole('menu', { name: '专注项目' })
+    const svgSurface = document.querySelector<SVGSVGElement>('.anchored-menu-morph-svg')!
+    const maskCutout = svgSurface.querySelector<SVGRectElement>(
+      'rect[data-morph-mask-cutout="true"]',
+    )!
+    expect(menu.dataset.menuMorph).toBe('active')
+    expect(svgSurface.style.top).toBe('580px')
+    expect(svgSurface.style.height).toBe('48px')
+    expect(maskCutout.getAttribute('y')).toBe('55')
+
+    menuTop = 388
+    menuHeight = 240
+    await nextFrame()
+    expect(svgSurface.style.top).toBe('388px')
+    expect(svgSurface.style.height).toBe('240px')
+    expect(maskCutout.getAttribute('y')).toBe('247')
+
+    await waitUntilFrames(() => menu.dataset.menuMorph === 'settled', 45)
+    expect(menu.dataset.menuMorph).toBe('settled')
     rectSpy.mockRestore()
   })
 })

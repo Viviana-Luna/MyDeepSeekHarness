@@ -397,22 +397,36 @@ export function buildTerminalMultiTabLifecycleProbe(terminalId: string): string 
   })()`
 }
 
-/** 切回对话模式并等待工作台对话视图恢复。 */
+/** 切回对话模式并等待工作台对话视图及面板过渡恢复稳定。 */
 export const RESTORE_CONVERSATION_VIEW_PROBE = `(async () => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   const conversation = document.querySelector('[data-view="conversation"]')
   if (!(conversation instanceof HTMLButtonElement)) return false
   conversation.click()
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
     const currentConversation = document.querySelector('[data-view="conversation"]')
     const shell = document.querySelector('.app-shell')
+    const workspace = document.getElementById('session-workspace')
+    const composer = [...document.querySelectorAll('.composer-card')]
+      .find(node => node instanceof HTMLElement && node.checkVisibility())
     if (currentConversation instanceof HTMLButtonElement
       && currentConversation.classList.contains('is-active')
       && shell instanceof HTMLElement
       && shell.dataset.informationCollapsed !== 'true'
-      && document.querySelector('.workspace-view') instanceof HTMLElement) return true
-    if (currentConversation instanceof HTMLButtonElement) currentConversation.click()
+      && (workspace === null || workspace.dataset.layoutMoving === undefined)
+      && composer instanceof HTMLElement
+      && composer.getBoundingClientRect().height > 0) {
+      await Promise.race([
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        sleep(100),
+      ])
+      return true
+    }
     await sleep(25)
+    if (currentConversation instanceof HTMLButtonElement
+      && !currentConversation.classList.contains('is-active')) {
+      currentConversation.click()
+    }
   }
   return false
 })()`

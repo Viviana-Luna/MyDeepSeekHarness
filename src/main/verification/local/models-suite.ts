@@ -2,12 +2,15 @@
  * 模型菜单、会话预设、压缩读数、计划评审与待响应交互验收套件。
  */
 import { writeFileSync } from 'node:fs'
+import { app } from 'electron'
+import { focusPrimaryWindow } from '../../lifecycle/app-lifecycle.ts'
 import { verifyCompactionReadings } from '../compaction-verifier.ts'
 import { captureVerifiedPage, clickTrustedElement } from '../desktop-verifier.ts'
 import {
   openRightVerificationPanel,
   settleElementAnimations,
   waitForColorScheme,
+  waitForCondition,
   waitForWindowSize,
 } from '../host-verify-context.ts'
 import { verifyPlanReview } from '../plan-review-verifier.ts'
@@ -21,6 +24,7 @@ import {
   TODO_CARD_CENTERED_COLLAPSED_PROBE,
   TODO_CARD_EXPANDED_LAYOUT_PROBE,
   TODO_CARD_INITIAL_COLLAPSED_PROBE,
+  WAIT_MODEL_TRIGGER_READY_PROBE,
   buildClickAgentPresetCapsuleProbe,
   buildComposerReadingsHudLayoutProbe,
   buildPendingApprovalCardProbe,
@@ -35,8 +39,35 @@ function resolveSampleTodoStatus(index: number): 'completed' | 'in_progress' | '
   return index < 3 ? 'in_progress' : 'pending'
 }
 
+async function prepareConversationModelTrigger(state: LocalVerifyState): Promise<void> {
+  // files-scm 关闭守护与内置终端聚焦可能让 webContents 失焦，发送原生点击与 ESC 前先恢复焦点。
+  if (!state.bridge.verifyBackground) {
+    app.focus({ steal: true })
+    focusPrimaryWindow(state.bridge.win)
+    state.bridge.win.webContents.focus()
+    await waitForCondition(
+      () => state.bridge.win.isFocused() && state.bridge.win.webContents.isFocused(),
+      1_000,
+    )
+  } else {
+    state.bridge.win.webContents.focus()
+  }
+  state.interactionSessionId = (await state.bridge.win.webContents.executeJavaScript(
+    RESOLVE_INTERACTION_SESSION_ID_PROBE,
+  )) as string | null
+  if (state.interactionSessionId === null) throw new Error('无法确认待响应交互的验收会话')
+  await settleElementAnimations(state.bridge.win, '.app-shell')
+  const triggerState = (await state.bridge.win.webContents.executeJavaScript(
+    WAIT_MODEL_TRIGGER_READY_PROBE,
+  )) as { ready: boolean }
+  if (!triggerState.ready) {
+    throw new Error(`对话输入区模型选择器未在限定时间内落稳：${JSON.stringify(triggerState)}`)
+  }
+}
+
 async function verifyModelMenuNavigation(state: LocalVerifyState): Promise<void> {
-  await clickTrustedElement(state.bridge.win, 'button[title^="模型："]')
+  await prepareConversationModelTrigger(state)
+  await clickTrustedElement(state.bridge.win, '.composer-card button[title^="模型："]')
   state.modelMenuAudit = (await state.bridge.win.webContents.executeJavaScript(
     MODEL_SUBMENU_GEOMETRY_PROBE,
   )) as {
@@ -54,6 +85,7 @@ async function verifyModelMenuNavigation(state: LocalVerifyState): Promise<void>
     state.bridge.artifactPath(state.modelMenuCapture),
     (await captureVerifiedPage(state.bridge.win)).toPNG(),
   )
+  state.bridge.win.webContents.focus()
   state.bridge.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
   state.bridge.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
   state.modelMenuReturned = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
@@ -66,6 +98,7 @@ async function verifyModelMenuNavigation(state: LocalVerifyState): Promise<void>
     }
     return false
   })()`)) as boolean
+  state.bridge.win.webContents.focus()
   state.bridge.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
   state.bridge.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
   state.modelMenuClosed = (await state.bridge.win.webContents.executeJavaScript(
@@ -89,10 +122,6 @@ async function verifyModelMenuNavigation(state: LocalVerifyState): Promise<void>
     closed: state.modelMenuClosed,
     ready: state.modelMenuReady,
   })
-  state.interactionSessionId = (await state.bridge.win.webContents.executeJavaScript(
-    RESOLVE_INTERACTION_SESSION_ID_PROBE,
-  )) as string | null
-  if (state.interactionSessionId === null) throw new Error('无法确认待响应交互的验收会话')
 }
 
 async function verifyEmptySessionPresetCapsules(state: LocalVerifyState): Promise<void> {

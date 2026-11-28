@@ -78,6 +78,7 @@ interface MorphMaskRefs {
 }
 
 interface MorphNodes {
+  readonly anchor: HTMLElement | null
   readonly menu: HTMLElement
   readonly surface: SVGSVGElement
   readonly path: SVGPathElement
@@ -345,9 +346,33 @@ function startProxyAnimation(
   return menu.animate(keyframes, timing)
 }
 
+function refreshMorphGeometry(
+  anchor: HTMLElement | null,
+  menu: HTMLElement,
+  current: MorphGeometry,
+): MorphGeometry {
+  if (anchor === null || !anchor.isConnected) return current
+  const menuRect = menu.getBoundingClientRect()
+  const anchorRect = anchor.getBoundingClientRect()
+  const centerX = anchorRect.left + anchorRect.width / 2 - menuRect.left
+  const centerY = anchorRect.top + anchorRect.height / 2 - menuRect.top
+  const hasMenuChanged =
+    Math.abs(menuRect.left - current.left) >= 0.5 ||
+    Math.abs(menuRect.top - current.top) >= 0.5 ||
+    Math.abs(menuRect.width - current.card.width) >= 0.5 ||
+    Math.abs(menuRect.height - current.card.height) >= 0.5
+  const hasAnchorChanged =
+    Math.abs(centerX - (current.anchor.left + current.anchor.width / 2)) >= 0.5 ||
+    Math.abs(centerY - (current.anchor.top + current.anchor.height / 2)) >= 0.5
+  if (!hasMenuChanged && !hasAnchorChanged) return current
+  // 异步菜单项在展开中途撑高弹层时，同步更新 SVG 表面与裁切框，避免新条目被旧高度裁掉。
+  return measureMorphGeometry(anchor, menu, current) ?? current
+}
+
 function runOpenMorph(nodes: MorphNodes, runtime: MorphRuntime, geometry: MorphGeometry): void {
   stopMorphMotion(runtime)
-  runtime.geometry = geometry
+  let activeGeometry = geometry
+  runtime.geometry = activeGeometry
   runtime.phase = 'opening'
   runtime.animation = startProxyAnimation(nodes.menu, [{ opacity: 0.05 }, { opacity: 1 }], {
     duration: OPEN_OPACITY_MS,
@@ -366,11 +391,13 @@ function runOpenMorph(nodes: MorphNodes, runtime: MorphRuntime, geometry: MorphG
         : Math.min(MAX_FRAME_DELTA_S, Math.max(0, (now - previous) / 1000))
     previous = now
     elapsed += delta
+    activeGeometry = refreshMorphGeometry(nodes.anchor, nodes.menu, activeGeometry)
+    runtime.geometry = activeGeometry
     const frame = computeOpeningMorphFrame({
       timeSeconds: Math.min(elapsed, POPUP_OPEN_DURATION_S),
-      anchor: geometry.anchor,
-      card: geometry.card,
-      cardRadius: geometry.cardRadius,
+      anchor: activeGeometry.anchor,
+      card: activeGeometry.card,
+      cardRadius: activeGeometry.cardRadius,
     })
     runtime.snapshot = {
       platter: frame.platter,
@@ -378,7 +405,7 @@ function runOpenMorph(nodes: MorphNodes, runtime: MorphRuntime, geometry: MorphG
       droplet: frame.droplet,
       progress: frame.progress,
     }
-    paintMorphFrame(nodes, frame, geometry)
+    paintMorphFrame(nodes, frame, activeGeometry)
     if (elapsed < POPUP_OPEN_DURATION_S) {
       runtime.frame = window.requestAnimationFrame(stepOpen)
     } else {
@@ -389,11 +416,11 @@ function runOpenMorph(nodes: MorphNodes, runtime: MorphRuntime, geometry: MorphG
   }
   const initial = computeOpeningMorphFrame({
     timeSeconds: INITIAL_OPEN_TIME_S,
-    anchor: geometry.anchor,
-    card: geometry.card,
-    cardRadius: geometry.cardRadius,
+    anchor: activeGeometry.anchor,
+    card: activeGeometry.card,
+    cardRadius: activeGeometry.cardRadius,
   })
-  paintMorphFrame(nodes, initial, geometry)
+  paintMorphFrame(nodes, initial, activeGeometry)
   runtime.frame = window.requestAnimationFrame(stepOpen)
 }
 
@@ -507,8 +534,8 @@ function syncPopupMorphTransition(
   }
   if (menu === null || surface === null || path === null) return undefined
   const mask = resolveMaskElements(surface, options)
-  const nodes: MorphNodes = { menu, surface, path, mask }
   const anchor = options.anchorRef.current
+  const nodes: MorphNodes = { anchor, menu, surface, path, mask }
   const geometry =
     anchor !== null && anchor.isConnected
       ? measureMorphGeometry(anchor, menu, runtime.geometry)
