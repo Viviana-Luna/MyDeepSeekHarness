@@ -117,7 +117,7 @@ describe('安装包流式下载与 SHA-256 校验', () => {
     )
     await expect(
       downloadProjectUpdate({ update, destinationDirectory: dir, fetchImpl: fetchUntrusted }),
-    ).rejects.toThrow('不受信任的更新下载源')
+    ).rejects.toThrow('不受信任的更新源')
 
     const fetchDowngrade = vi.fn<typeof fetch>(
       async () =>
@@ -128,7 +128,7 @@ describe('安装包流式下载与 SHA-256 校验', () => {
     )
     await expect(
       downloadProjectUpdate({ update, destinationDirectory: dir, fetchImpl: fetchDowngrade }),
-    ).rejects.toThrow('不受信任的更新下载源')
+    ).rejects.toThrow('不受信任的更新源')
   })
 
   it('SHA-256 校验失败时抛出错误并删除临时文件', async () => {

@@ -1,5 +1,5 @@
 /**
- * 应用安装包流式下载与 SHA-256 校验器：在主进程中受控跟踪 GitHub Releases 重定向、
+ * 应用安装包流式下载与 SHA-256 校验器：在主进程中通过受控 GitHub 请求下载安装包、
  * 写入本地临时缓存并核对完整度与校验和，取消或失败时清理未完成的临时文件。
  */
 
@@ -9,22 +9,15 @@ import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PRODUCT_UPDATE_REPOSITORY } from '../../shared/product.ts'
 import type { DesktopUpdateDownloadProgress } from '../../shared/updates.ts'
+import { fetchTrustedGitHubResource, readBoundedText } from './github-fetch.ts'
 import type { AvailableProjectUpdate } from './github-updates.ts'
 
 const MAX_INSTALLER_BYTES = 1024 * 1024 * 1024
 const MAX_CHECKSUM_BYTES = 64 * 1024
-const MAX_REDIRECT_COUNT = 5
 const PROGRESS_EMIT_INTERVAL_MS = 120
 const SAFE_ASSET_NAME_PATTERN =
   /^mydsh-(?:Windows-x64|macOS-(?:arm64|x64))-[\da-z.-]+\.(?:exe|dmg)$/iu
 const INSTALLER_CACHE_FILE_PATTERN = /^mydsh-.*\.(?:exe|dmg)$/iu
-
-const TRUSTED_DOWNLOAD_HOSTS = new Set([
-  'github.com',
-  'objects.githubusercontent.com',
-  'release-assets.githubusercontent.com',
-  'github-releases.githubusercontent.com',
-])
 
 /** 安装包下载与校验过程的输入选项。 */
 export interface ProjectUpdateDownloadOptions {
@@ -63,54 +56,6 @@ function assertSafeUpdateDescriptor(update: AvailableProjectUpdate): void {
   }
 }
 
-function assertTrustedResourceUrl(rawUrl: string): URL {
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl)
-  } catch {
-    throw new Error('更新下载链接格式无效。')
-  }
-  if (parsed.protocol !== 'https:' || !TRUSTED_DOWNLOAD_HOSTS.has(parsed.hostname)) {
-    throw new Error(`拒绝访问不受信任的更新下载源：${parsed.hostname || rawUrl}`)
-  }
-  return parsed
-}
-
-async function fetchTrustedGitHubResource(
-  initialUrl: string,
-  fetchImpl: typeof fetch,
-  signal?: AbortSignal,
-): Promise<Response> {
-  let currentUrl = assertTrustedResourceUrl(initialUrl).href
-  /* oxlint-disable no-await-in-loop -- 重定向跳转必须逐跳串行跟随并校验目标域名。 */
-  for (let hop = 0; hop <= MAX_REDIRECT_COUNT; hop += 1) {
-    const response = await fetchImpl(currentUrl, {
-      headers: { 'User-Agent': 'MyDSH' },
-      redirect: 'manual',
-      ...(signal === undefined ? {} : { signal }),
-    })
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.get('location')
-      await response.body?.cancel()
-      if (location === null || location.trim() === '') {
-        throw new Error('更新下载重定向缺少目标地址。')
-      }
-      if (hop === MAX_REDIRECT_COUNT) {
-        throw new Error('更新下载重定向次数过多。')
-      }
-      currentUrl = assertTrustedResourceUrl(new URL(location, currentUrl).href).href
-      continue
-    }
-    if (!response.ok) {
-      await response.body?.cancel()
-      throw new Error(`下载更新失败（HTTP ${String(response.status)}），请稍后重试。`)
-    }
-    return response
-  }
-  /* oxlint-enable no-await-in-loop */
-  throw new Error('更新下载重定向次数过多。')
-}
-
 /**
  * 解析 `SHA256SUMS.txt` 文本并提取指定安装包文件对应的 64 位小写十六进制 SHA-256 摘要。
  * 缺失目标文件条目时返回 `undefined`。
@@ -136,38 +81,17 @@ async function fetchExpectedSha256(
 ): Promise<string> {
   const timeout = AbortSignal.timeout(30_000)
   const combinedSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-  const response = await fetchTrustedGitHubResource(checksumUrl, fetchImpl, combinedSignal)
-  const contentLength = response.headers.get('content-length')
-  if (
-    contentLength !== null &&
-    (!Number.isSafeInteger(Number(contentLength)) ||
-      Number(contentLength) < 0 ||
-      Number(contentLength) > MAX_CHECKSUM_BYTES)
-  ) {
-    await response.body?.cancel()
-    throw new Error('校验文件大小超出限制。')
+  const response = await fetchTrustedGitHubResource({
+    url: checksumUrl,
+    method: 'GET',
+    fetchImpl,
+    signal: combinedSignal,
+    actionLabel: '获取校验文件',
+  })
+  if (response === undefined) {
+    throw new Error('校验文件不存在。')
   }
-  if (response.body === null) throw new Error('校验文件内容为空。')
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    /* oxlint-disable no-await-in-loop -- 分块读取校验文件并防止超大响应。 */
-    while (true) {
-      const next = await reader.read()
-      if (next.done) break
-      total += next.value.byteLength
-      if (total > MAX_CHECKSUM_BYTES) {
-        await reader.cancel()
-        throw new Error('校验文件大小超出限制。')
-      }
-      chunks.push(next.value)
-    }
-    /* oxlint-enable no-await-in-loop */
-  } finally {
-    reader.releaseLock()
-  }
-  const text = Buffer.concat(chunks).toString('utf8')
+  const text = await readBoundedText(response, MAX_CHECKSUM_BYTES, '校验文件')
   const expected = parseSha256Sums(text, assetName)
   if (expected === undefined) {
     throw new Error(`校验文件中未找到 ${assetName} 的摘要记录。`)
@@ -264,8 +188,14 @@ async function streamToPartFile(options: {
   onProgress?: ((progress: DesktopUpdateDownloadProgress) => void) | undefined
 }): Promise<{ receivedBytes: number; sha256: string }> {
   const { partPath, update, fetchImpl, signal, onProgress } = options
-  const response = await fetchTrustedGitHubResource(update.downloadUrl, fetchImpl, signal)
-  if (response.body === null) throw new Error('安装包响应内容为空。')
+  const response = await fetchTrustedGitHubResource({
+    url: update.downloadUrl,
+    method: 'GET',
+    fetchImpl,
+    signal,
+    actionLabel: '下载更新',
+  })
+  if (response === undefined || response.body === null) throw new Error('安装包响应内容为空。')
   const headerLength = Number(response.headers.get('content-length'))
   const totalBytes =
     Number.isSafeInteger(headerLength) && headerLength > 0 ? headerLength : update.assetSize

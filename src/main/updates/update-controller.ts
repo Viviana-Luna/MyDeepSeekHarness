@@ -7,7 +7,15 @@
 import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import {
+  app,
+  dialog,
+  ipcMain,
+  net,
+  shell,
+  type BrowserWindow,
+  type IpcMainInvokeEvent,
+} from 'electron'
 import {
   DESKTOP_UPDATES_CHANNELS,
   type DesktopUpdateDownloadProgress,
@@ -86,6 +94,7 @@ interface ControllerRuntime {
   readonly arch: string
   readonly checkForUpdate: typeof checkForProjectUpdate
   readonly downloadUpdate: typeof downloadProjectUpdate
+  readonly defaultFetch: typeof fetch
   readonly openExternal: (url: string) => Promise<void>
   readonly openPath: (path: string) => Promise<string>
   readonly spawnInstaller: (installerPath: string) => Promise<void>
@@ -207,6 +216,13 @@ function applyCheckResult(
   state.available = found
 }
 
+function resolveDefaultFetch(): typeof fetch {
+  if (typeof net?.fetch === 'function') {
+    return (input, init) => net.fetch(input as string | Request, init) as Promise<Response>
+  }
+  return fetch
+}
+
 async function runCheckRequest(
   runtime: ControllerRuntime,
   controller: AbortController,
@@ -219,6 +235,7 @@ async function runCheckRequest(
       currentVersion: state.currentVersion,
       platform: state.platform,
       arch: runtime.arch,
+      fetchImpl: runtime.defaultFetch,
       signal: controller.signal,
     })
     if (runtime.disposed || options.isQuitting() || controller.signal.aborted) {
@@ -307,6 +324,7 @@ async function startDownload(runtime: ControllerRuntime): Promise<DesktopUpdateS
     const downloaded = await runtime.downloadUpdate({
       update: target,
       destinationDirectory: join(options.runtimeHome, 'cache', 'updates'),
+      fetchImpl: runtime.defaultFetch,
       signal: controller.signal,
       onPhase: phase => {
         if (runtime.disposed || controller.signal.aborted) return
@@ -533,6 +551,7 @@ export function installUpdateController(options: UpdateControllerOptions): Deskt
     arch,
     checkForUpdate: options.checkForUpdate ?? checkForProjectUpdate,
     downloadUpdate: options.downloadUpdate ?? downloadProjectUpdate,
+    defaultFetch: resolveDefaultFetch(),
     openExternal: options.openExternal ?? (url => shell.openExternal(url)),
     openPath: options.openPath ?? (filePath => shell.openPath(filePath)),
     spawnInstaller: options.spawnInstaller ?? defaultSpawnInstaller,

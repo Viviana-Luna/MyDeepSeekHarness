@@ -1,17 +1,25 @@
 /**
- * GitHub Release 更新检查器：在主进程中查询固定仓库的公开版本并匹配当前平台安装包。
- * 运行在 Electron 主进程（或单元测试中）；不直接写入文件系统，请求可通过 AbortSignal 取消。
+ * GitHub Release 更新检查器：通过公开的 `releases.atom` 与受控 `HEAD` 探测匹配当前平台安装包，
+ * 避免共享代理出口触发 GitHub REST API 限流；请求可通过 AbortSignal 取消。
  */
 
 import { PRODUCT_UPDATE_REPOSITORY } from '../../shared/product.ts'
-import { isRecord } from '../../shared/validation.ts'
+import { fetchTrustedGitHubResource, readBoundedText } from './github-fetch.ts'
 
-const MAX_RELEASE_RESPONSE_BYTES = 1024 * 1024
-const MAX_CHECKSUM_ASSET_BYTES = 64 * 1024
+const MAX_ATOM_RESPONSE_BYTES = 1024 * 1024
+const MAX_INSTALLER_BYTES = 1024 * 1024 * 1024
+const MAX_CHECKSUM_BYTES = 64 * 1024
+const MAX_ATOM_ENTRIES = 20
 
 interface Version {
   numbers: number[]
   prerelease: string[]
+}
+
+/** 从公开 Atom Feed 提取的单条 Release 基本信息。 */
+export interface ParsedAtomReleaseEntry {
+  readonly versionText: string
+  readonly releaseNotes: string
 }
 
 /** 匹配当前平台和架构的可用更新包元数据。 */
@@ -84,140 +92,186 @@ function compareVersions(left: Version, right: Version): number {
   return left.prerelease.length - right.prerelease.length
 }
 
-async function readReleaseList(response: Response): Promise<unknown[]> {
-  const contentLength = response.headers.get('content-length')
-  if (
-    contentLength !== null &&
-    (!Number.isSafeInteger(Number(contentLength)) ||
-      Number(contentLength) < 0 ||
-      Number(contentLength) > MAX_RELEASE_RESPONSE_BYTES)
-  ) {
-    await response.body?.cancel()
-    throw new Error('更新服务返回了超出限制的内容。')
+function decodeHtmlEntities(input: string): string {
+  const named: Record<string, string> = {
+    lt: '<',
+    gt: '>',
+    amp: '&',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
   }
-  if (response.body === null) throw new Error('更新服务返回了空内容。')
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let length = 0
-  try {
-    /* oxlint-disable no-await-in-loop -- 分块读取并及时取消超出大小限制的响应。 */
-    while (true) {
-      const result = await reader.read()
-      if (result.done) break
-      length += result.value.byteLength
-      if (length > MAX_RELEASE_RESPONSE_BYTES) {
-        await reader.cancel()
-        throw new Error('更新服务返回了超出限制的内容。')
-      }
-      chunks.push(result.value)
+  return input.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/giu, (full, entity: string) => {
+    const lower = entity.toLowerCase()
+    if (lower.startsWith('#x')) {
+      const code = Number.parseInt(lower.slice(2), 16)
+      return Number.isSafeInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full
     }
-    /* oxlint-enable no-await-in-loop */
-  } finally {
-    reader.releaseLock()
-  }
-  let input: unknown
-  try {
-    input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  } catch {
-    throw new Error('更新服务返回了无效 JSON。')
-  }
-  if (!Array.isArray(input) || input.length > 20) {
-    throw new Error('更新服务返回了无效的 Release 列表。')
-  }
-  return input as unknown[]
+    if (lower.startsWith('#')) {
+      const code = Number.parseInt(lower.slice(1), 10)
+      return Number.isSafeInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full
+    }
+    return named[lower] ?? full
+  })
 }
 
-function sanitizeReleaseNotes(body: unknown): string {
-  if (typeof body !== 'string') return ''
+function formatAtomReleaseNotes(rawContent: string): string {
+  const html = decodeHtmlEntities(rawContent)
+  const withBreaks = html
+    .replace(/<br\s*\/?>/giu, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|pre|blockquote)>/giu, '\n')
+    .replace(/<\/td>/giu, '  ')
+  const plainText = decodeHtmlEntities(withBreaks.replace(/<[^>]+>/gu, ''))
   return (
-    body
+    plainText
       // oxlint-disable-next-line no-control-regex -- Release 文本去除控制字符，保留换行与制表符。
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '')
-      .slice(0, 4000)
+      .replace(/\r\n/gu, '\n')
+      .replace(/[ \t]+\n/gu, '\n')
+      .replace(/\n{3,}/gu, '\n\n')
       .trim()
+      .slice(0, 4000)
   )
 }
 
-function resolveChecksumUrl(
-  assets: readonly unknown[],
-  tagName: string,
-  versionText: string,
-): string | undefined {
-  const checksumAsset = assets.find(item => isRecord(item) && item.name === 'SHA256SUMS.txt')
-  if (checksumAsset === undefined) return undefined
-  const expectedUrl = `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/${tagName}/SHA256SUMS.txt`
-  if (
-    !isRecord(checksumAsset) ||
-    checksumAsset.browser_download_url !== expectedUrl ||
-    !Number.isSafeInteger(checksumAsset.size) ||
-    Number(checksumAsset.size) <= 0 ||
-    Number(checksumAsset.size) > MAX_CHECKSUM_ASSET_BYTES
-  ) {
-    throw new Error(`版本 ${versionText} 的校验文件信息无效。`)
-  }
-  return expectedUrl
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 }
 
-function parseReleaseUpdateCandidate(options: {
-  release: unknown
-  current: Version
-  latestVersion: Version
+/**
+ * 解析固定仓库的 GitHub `releases.atom` XML，提取最多 20 条匹配仓库前缀的有效标签及版本说明。
+ */
+export function parseReleaseAtomFeed(xml: string): ParsedAtomReleaseEntry[] {
+  const repoPattern = escapeRegExp(PRODUCT_UPDATE_REPOSITORY)
+  const tagLinkPattern = new RegExp(
+    `<link\\b[^>]*\\bhref\\s*=\\s*(['"])https://github\\.com/${repoPattern}/releases/tag/(v[^'"#?\\s]+)\\1`,
+    'iu',
+  )
+  const entryPattern = /<entry\b[^>]*>([\s\S]*?)<\/entry>/giu
+  const contentPattern = /<content\b[^>]*>([\s\S]*?)<\/content>/iu
+  const entries: ParsedAtomReleaseEntry[] = []
+
+  for (const match of xml.matchAll(entryPattern)) {
+    if (entries.length >= MAX_ATOM_ENTRIES) break
+    const body = match[1]
+    if (body === undefined) continue
+    const linkMatch = tagLinkPattern.exec(body)
+    const rawTag = linkMatch?.[2]
+    if (rawTag === undefined || !rawTag.startsWith('v')) continue
+    const contentMatch = contentPattern.exec(body)
+    const releaseNotes =
+      contentMatch?.[1] === undefined ? '' : formatAtomReleaseNotes(contentMatch[1])
+    entries.push({
+      versionText: rawTag.slice(1),
+      releaseNotes,
+    })
+  }
+  return entries
+}
+
+function collectCandidateReleases(
+  entries: readonly ParsedAtomReleaseEntry[],
+  current: Version,
+): Array<{ version: Version; entry: ParsedAtomReleaseEntry }> {
+  const byVersion = new Map<string, { version: Version; entry: ParsedAtomReleaseEntry }>()
+  for (const entry of entries) {
+    const version = parseVersion(entry.versionText)
+    if (version === undefined) continue
+    // 正式版只更新到更新的正式版，避免自动推入预览版通道。
+    if (current.prerelease.length === 0 && version.prerelease.length > 0) continue
+    if (compareVersions(version, current) <= 0) continue
+    if (!byVersion.has(entry.versionText)) {
+      byVersion.set(entry.versionText, { version, entry })
+    }
+  }
+  return [...byVersion.values()].toSorted((left, right) =>
+    compareVersions(right.version, left.version),
+  )
+}
+
+async function parseHeadContentLength(
+  response: Response,
+  maxBytes: number,
+  errorMessage: string,
+): Promise<number> {
+  const rawLength = response.headers.get('content-length')
+  await response.body?.cancel()
+  const length = rawLength === null ? Number.NaN : Number(rawLength)
+  if (!Number.isSafeInteger(length) || length <= 0 || length > maxBytes) {
+    throw new Error(errorMessage)
+  }
+  return length
+}
+
+async function probeCandidateAssets(options: {
+  entry: ParsedAtomReleaseEntry
   platform: NodeJS.Platform
   arch: string
-}): { version: Version; update: AvailableProjectUpdate } | undefined {
-  const { release, current, latestVersion, platform, arch } = options
-  if (
-    !isRecord(release) ||
-    typeof release.tag_name !== 'string' ||
-    typeof release.draft !== 'boolean' ||
-    typeof release.prerelease !== 'boolean' ||
-    !Array.isArray(release.assets) ||
-    release.assets.length > 30
-  ) {
-    throw new Error('更新服务返回了结构异常的 Release。')
-  }
-  if (release.draft || !release.tag_name.startsWith('v')) return undefined
-  const versionText = release.tag_name.slice(1)
-  const version = parseVersion(versionText)
-  if (version === undefined) return undefined
-  // 正式版只更新到更新的正式版，避免自动推入预览版通道。
-  if (current.prerelease.length === 0 && (release.prerelease || version.prerelease.length > 0)) {
-    return undefined
-  }
-  if (compareVersions(version, latestVersion) <= 0) return undefined
+  fetchImpl: typeof fetch
+  signal: AbortSignal
+}): Promise<AvailableProjectUpdate | undefined> {
+  const { entry, platform, arch, fetchImpl, signal } = options
+  const versionText = entry.versionText
+  const tagName = `v${versionText}`
   const assetName =
     platform === 'win32'
       ? `mydsh-Windows-x64-${versionText}.exe`
       : `mydsh-macOS-${arch}-${versionText}.dmg`
-  const assets: unknown[] = release.assets
-  const asset = assets.find(item => isRecord(item) && item.name === assetName)
-  if (!isRecord(asset)) return undefined
-  const downloadUrl = `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/${release.tag_name}/${assetName}`
-  if (
-    asset.browser_download_url !== downloadUrl ||
-    !Number.isSafeInteger(asset.size) ||
-    Number(asset.size) <= 0
-  ) {
-    throw new Error(`版本 ${versionText} 的安装包信息无效。`)
+  const baseUrl = `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/${tagName}`
+  const downloadUrl = `${baseUrl}/${assetName}`
+
+  const installerHead = await fetchTrustedGitHubResource({
+    url: downloadUrl,
+    method: 'HEAD',
+    fetchImpl,
+    signal,
+    allowNotFound: true,
+    actionLabel: '检查安装包信息',
+  })
+  if (installerHead === undefined) return undefined
+  const assetSize = await parseHeadContentLength(
+    installerHead,
+    MAX_INSTALLER_BYTES,
+    `版本 ${versionText} 的安装包信息无效。`,
+  )
+
+  const checksumCandidateUrl = `${baseUrl}/SHA256SUMS.txt`
+  const checksumHead = await fetchTrustedGitHubResource({
+    url: checksumCandidateUrl,
+    method: 'HEAD',
+    fetchImpl,
+    signal,
+    allowNotFound: true,
+    actionLabel: '检查校验文件信息',
+  })
+  let checksumUrl: string | undefined
+  if (checksumHead !== undefined) {
+    await parseHeadContentLength(
+      checksumHead,
+      MAX_CHECKSUM_BYTES,
+      `版本 ${versionText} 的校验文件信息无效。`,
+    )
+    checksumUrl = checksumCandidateUrl
   }
-  const checksumUrl = resolveChecksumUrl(assets, release.tag_name, versionText)
+
   return {
-    version,
-    update: {
-      version: versionText,
-      releaseNotes: sanitizeReleaseNotes(release.body),
-      downloadUrl,
-      assetName,
-      assetSize: Number(asset.size),
-      ...(checksumUrl === undefined ? {} : { checksumUrl }),
-    },
+    version: versionText,
+    releaseNotes: entry.releaseNotes,
+    downloadUrl,
+    assetName,
+    assetSize,
+    ...(checksumUrl === undefined ? {} : { checksumUrl }),
   }
 }
 
 /**
- * 查询固定 GitHub 仓库的最近 20 条公开 Release，返回匹配当前平台与架构的最高可用新版本；
+ * 查询固定 GitHub 仓库的 `releases.atom` 并通过受控 `HEAD` 探测匹配当前平台与架构的最高可用新版本；
  * 若当前已是最新版本或平台不支持则返回 `undefined`。
- * @throws 当前版本无效、请求失败或 Release 资产元数据未通过安全校验时抛出中文错误。
+ * @throws 当前版本无效、限流、网络失败或安装包元信息无效时抛出中文错误。
  */
 export async function checkForProjectUpdate(
   options: ProjectUpdateCheckOptions,
@@ -227,35 +281,36 @@ export async function checkForProjectUpdate(
   if (!isSupportedUpdateTarget(platform, arch)) return undefined
   const current = parseVersion(options.currentVersion)
   if (current === undefined) throw new Error('当前应用版本无效。')
+
+  const fetchImpl = options.fetchImpl ?? fetch
   const timeout = AbortSignal.timeout(30_000)
-  const response = await (options.fetchImpl ?? fetch)(
-    `https://api.github.com/repos/${PRODUCT_UPDATE_REPOSITORY}/releases?per_page=20`,
-    {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'MyDSH',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-      redirect: 'error',
-      signal: options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]),
-    },
-  )
-  if (response.status === 404) throw new Error('更新仓库尚未公开，暂时无法检查新版本。')
-  if (!response.ok) throw new Error(`更新检查失败（HTTP ${String(response.status)}），请稍后重试。`)
-  const releases = await readReleaseList(response)
-  let latestVersion = current
-  let update: AvailableProjectUpdate | undefined
-  for (const release of releases) {
-    const candidate = parseReleaseUpdateCandidate({
-      release,
-      current,
-      latestVersion,
+  const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout])
+
+  const atomResponse = await fetchTrustedGitHubResource({
+    url: `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases.atom`,
+    method: 'GET',
+    fetchImpl,
+    signal,
+    actionLabel: '更新检查',
+  })
+  if (atomResponse === undefined) {
+    throw new Error('更新仓库尚未公开，暂时无法检查新版本。')
+  }
+  const atomXml = await readBoundedText(atomResponse, MAX_ATOM_RESPONSE_BYTES, '更新列表')
+  const candidates = collectCandidateReleases(parseReleaseAtomFeed(atomXml), current)
+  if (candidates.length === 0) return undefined
+
+  /* oxlint-disable no-await-in-loop -- 按版本降序依次探测，命中最高可用安装包后立即返回。 */
+  for (const { entry } of candidates) {
+    const matched = await probeCandidateAssets({
+      entry,
       platform,
       arch,
+      fetchImpl,
+      signal,
     })
-    if (candidate === undefined) continue
-    latestVersion = candidate.version
-    update = candidate.update
+    if (matched !== undefined) return matched
   }
-  return update
+  /* oxlint-enable no-await-in-loop */
+  return undefined
 }
