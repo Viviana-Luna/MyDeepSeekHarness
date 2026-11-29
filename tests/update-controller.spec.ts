@@ -19,7 +19,7 @@ const mocked = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { getVersion: () => '0.1.0-preview.7' },
   dialog: { showMessageBox: mocked.showMessageBox },
-  net: { fetch: vi.fn() },
+  net: { fetch: vi.fn(), request: vi.fn() },
   shell: { openExternal: mocked.openExternal, openPath: mocked.openPath },
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {

@@ -23,6 +23,7 @@ import {
   type DesktopUpdateState,
   type DesktopUpdateStatus,
 } from '../../shared/updates.ts'
+import { createElectronNetFetch } from './electron-net-fetch.ts'
 import { checkForProjectUpdate, isSupportedUpdateTarget } from './github-updates.ts'
 import { downloadProjectUpdate } from './update-downloader.ts'
 
@@ -217,6 +218,9 @@ function applyCheckResult(
 }
 
 function resolveDefaultFetch(): typeof fetch {
+  if (typeof net?.request === 'function') {
+    return createElectronNetFetch(requestOptions => net.request(requestOptions))
+  }
   if (typeof net?.fetch === 'function') {
     return (input, init) => net.fetch(input as string | Request, init) as Promise<Response>
   }
