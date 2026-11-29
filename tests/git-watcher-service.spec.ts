@@ -171,8 +171,10 @@ describe('GitWatcherService 真实仓库监听', () => {
         { id: 'proj-main', cwd: repo },
         { id: 'proj-wt', cwd: worktree },
       ])
-      // 等待异步 git rev-parse 与 FSWatcher 挂接完成。
+      // 等待异步 git rev-parse 与 FSWatcher 挂接完成，并清掉初始化阶段残留的 FSEvents 事件。
       await new Promise(resolve => setTimeout(resolve, 200))
+      await waitForQuiet(events)
+      events.length = 0
 
       // 1. 工作区外部写文件应同时发出 git-changed(working) 与携带相对路径的 files-changed 事件。
       await writeFile(join(repo, 'README.md'), 'edited-externally\n')
@@ -189,7 +191,8 @@ describe('GitWatcherService 真实仓库监听', () => {
         event =>
           event.type === 'files-changed' &&
           event.projectId === 'proj-main' &&
-          event.reason === 'watcher',
+          event.reason === 'watcher' &&
+          (event.overflow || event.paths.includes('README.md')),
       )) as DesktopProjectFilesChangedEvent
       expect(fileEvent.overflow || fileEvent.paths.includes('README.md')).toBe(true)
 
@@ -347,11 +350,17 @@ describe('GitWatcherService 真实仓库监听', () => {
         { id: 'proj-b', cwd: secondDir },
       ])
       await new Promise(resolve => setTimeout(resolve, 200))
+      // macOS FSEvents 可能延后补发 mkdir 阶段的目录事件，静默清空后再写目标文件并按目标路径匹配。
+      await waitForQuiet(events)
+      events.length = 0
 
       await writeFile(join(firstDir, 'notes.txt'), 'plain edit\n')
       const firstEvent = (await waitForEvent(
         events,
-        event => event.type === 'files-changed' && event.projectId === 'proj-a',
+        event =>
+          event.type === 'files-changed' &&
+          event.projectId === 'proj-a' &&
+          (event.overflow || event.paths.includes('notes.txt')),
       )) as DesktopProjectFilesChangedEvent
       expect(firstEvent.overflow || firstEvent.paths.includes('notes.txt')).toBe(true)
 
@@ -359,10 +368,15 @@ describe('GitWatcherService 真实仓库监听', () => {
       events.length = 0
       watcher.prioritizeProject('proj-b')
       await new Promise(resolve => setTimeout(resolve, 200))
+      await waitForQuiet(events)
+      events.length = 0
       await writeFile(join(secondDir, 'app.ts'), 'export const ok = true\n')
       const secondEvent = (await waitForEvent(
         events,
-        event => event.type === 'files-changed' && event.projectId === 'proj-b',
+        event =>
+          event.type === 'files-changed' &&
+          event.projectId === 'proj-b' &&
+          (event.overflow || event.paths.includes('app.ts')),
       )) as DesktopProjectFilesChangedEvent
       expect(secondEvent.overflow || secondEvent.paths.includes('app.ts')).toBe(true)
     } finally {
