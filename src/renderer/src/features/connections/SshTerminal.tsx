@@ -91,15 +91,29 @@ export function SshTerminal({
       },
       report,
     )
+    let resizeTimer = 0
     const resizeObserver = new ResizeObserver(() => {
-      if (element.clientWidth && element.clientHeight) fit.fit()
+      if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = 0
+        if (element.clientWidth && element.clientHeight) fit.fit()
+      }, 64)
     })
     resizeObserver.observe(element)
+    let lastThemeSignature = JSON.stringify(instance.options.theme)
     const appearance = new MutationObserver(() => {
-      instance.options.theme = theme()
+      const nextTheme = theme()
+      const signature = JSON.stringify(nextTheme)
+      if (signature === lastThemeSignature) return
+      lastThemeSignature = signature
+      instance.options.theme = nextTheme
     })
-    appearance.observe(document.documentElement, { attributes: true })
+    appearance.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'class', 'data-theme', 'data-color-scheme'],
+    })
     return () => {
+      if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
       lifetime.abort()
       stop()
       input.dispose()

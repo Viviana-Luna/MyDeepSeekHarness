@@ -205,7 +205,15 @@ function TerminalPane({
       }
     }
     const frame = requestAnimationFrame(fitTerminal)
-    const resizeObserver = new ResizeObserver(fitTerminal)
+    let resizeTimer = 0
+    // 合并侧栏过渡与窗口缩放期间的连续尺寸变更，避免逐帧触发终端全量重排与 PTY SIGWINCH 风暴。
+    const resizeObserver = new ResizeObserver(() => {
+      if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = 0
+        fitTerminal()
+      }, 64)
+    })
     resizeObserver.observe(host)
     const resizeSubscription = terminal.onResize(({ cols, rows }) => {
       if (terminalId !== null) void api.resize(terminalId, cols, rows).catch(fail)
@@ -226,10 +234,18 @@ function TerminalPane({
       terminal.write(`\r\n\u001b[90m[进程已退出：${detail}]\u001b[0m\r\n`)
       onStatus(tabKey, 'exited', undefined, event.exitCode)
     })
+    let lastThemeSignature = JSON.stringify(terminal.options.theme)
     const themeObserver = new MutationObserver(() => {
-      terminal.options.theme = terminalTheme()
+      const nextTheme = terminalTheme()
+      const signature = JSON.stringify(nextTheme)
+      if (signature === lastThemeSignature) return
+      lastThemeSignature = signature
+      terminal.options.theme = nextTheme
     })
-    themeObserver.observe(document.documentElement, { attributes: true })
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'class', 'data-theme', 'data-color-scheme'],
+    })
 
     if (initialTerminalId !== null) {
       host.dataset.terminalId = initialTerminalId
@@ -262,6 +278,7 @@ function TerminalPane({
 
     return () => {
       disposed = true
+      if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
       cancelAnimationFrame(frame)
       resizeObserver.disconnect()
       themeObserver.disconnect()

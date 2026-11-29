@@ -175,15 +175,20 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
         input.type !== 'keyDown' ||
         !(input.meta || input.control) ||
         input.alt ||
-        input.shift ||
         input.isAutoRepeat
       )
         return
       const key = input.key.toLowerCase()
-      if (key === 'w' || key === 's') {
+      if (!input.shift && key === 'w') {
         event.preventDefault()
         hostContents.send('mydsh:workspace:tab-action', {
-          action: key === 'w' ? 'close' : 'overview',
+          action: 'close',
+          browserId: tabId,
+        })
+      } else if (input.shift && key === 'o') {
+        event.preventDefault()
+        hostContents.send('mydsh:workspace:tab-action', {
+          action: 'overview',
           browserId: tabId,
         })
       }

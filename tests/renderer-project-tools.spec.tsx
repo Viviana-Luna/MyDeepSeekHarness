@@ -13,6 +13,12 @@ import { markdown } from '@codemirror/lang-markdown'
 import { RunConfigurationsPanel } from '../src/renderer/src/features/files/RunConfigurationsPanel.tsx'
 import { FileLeftPanel } from '../src/renderer/src/pages/workspace/components/leftpanel/file-leftpanel/index.tsx'
 import { FileViewer } from '../src/renderer/src/features/files/FileViewer.tsx'
+import {
+  extractMarkdownFrontmatter,
+  parseMarkdownCalloutHeader,
+  resolveMarkdownRelativePath,
+  slugifyMarkdownHeading,
+} from '../src/renderer/src/features/files/markdown-preview-utils.ts'
 import { describeFileIcon } from '../src/renderer/src/features/files/file-icon-registry.ts'
 import { outlineFromEditorState } from '../src/renderer/src/features/files/code-outline.ts'
 import {
@@ -330,15 +336,111 @@ describe('项目代码编辑器', () => {
     })
 
     render(<FileViewer />)
-    fireEvent.click(screen.getByRole('button', { name: '返回上一个文件' }))
-    fireEvent.click(screen.getByRole('button', { name: '前进到下一个文件' }))
+    expect(screen.queryByRole('button', { name: '返回上一个文件' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '前进到下一个文件' })).toBeNull()
+    const viewer = screen.getByLabelText('文件查看器')
+    fireEvent.mouseUp(viewer, { button: 3 })
+    fireEvent.mouseUp(viewer, { button: 4 })
     expect(navigateFileHistory.mock.calls).toEqual([[-1], [1]])
     expect(screen.queryByRole('tablist')).toBeNull()
     expect(screen.queryByText('代码编辑器')).toBeNull()
-    expect(screen.getByLabelText('文件查看器').getAttribute('data-file-path')).toBe('src/main.ts')
-    expect(screen.getByRole('navigation', { name: '文件路径：src/main.ts' })).toBeTruthy()
-    expect(screen.getByLabelText('文件状态与操作').textContent).toContain('行 1，列 1')
-    expect(screen.getByLabelText('文件状态与操作').textContent).toContain('typescript')
+    expect(viewer.getAttribute('data-file-path')).toBe('src/main.ts')
+    const statusbar = screen.getByLabelText('文件状态与操作')
+    const breadcrumb = screen.getByRole('navigation', { name: '文件路径：src/main.ts' })
+    expect(statusbar.contains(breadcrumb)).toBe(true)
+    expect(statusbar.textContent).toContain('行 1，列 1')
+    expect(statusbar.textContent).toContain('typescript')
+  })
+
+  it('Markdown 文档默认渲染预览且不显示浏览器打开，支持切换分屏与源码、相对链接跳转与 Frontmatter/提示块解析', async () => {
+    const openFile = vi.fn().mockResolvedValue(undefined)
+    const openBrowserFile = vi.fn().mockResolvedValue(true)
+    window.dshDesktop = { browser: { request: vi.fn(), onChanged: vi.fn(() => () => {}) } } as never
+    workspaceStoreMock.selectedProject.mockReturnValue({
+      id: 'project:demo',
+      projectAccessId: '0123456789abcdef01234567',
+    })
+    useWorkspaceTabsMock.mockReturnValue({ openBrowserFile })
+    const markdownContent = [
+      '---',
+      'title: 项目宪章',
+      'status: active',
+      '---',
+      '',
+      '# 项目标题',
+      '',
+      '正文包含 **加粗内容**、行内 `code()` 与 [规格文档](./spec.md#L12)。',
+      '',
+      '> [!NOTE]',
+      '> 这是一条 GitHub 风格说明提示。',
+      '',
+      '| 项目 | 状态 |',
+      '| --- | --- |',
+      '| 预览 | 已完成 |',
+    ].join('\n')
+    useProjectWorkspaceMock.mockReturnValue({
+      selectedFile: {
+        ...projectFile(markdownContent),
+        relativePath: 'docs/constitution.md',
+        language: 'markdown',
+      },
+      selectedLine: null,
+      fileDraft: markdownContent,
+      fileDirty: false,
+      fileSaving: false,
+      fileConflict: null,
+      markdownDefaultView: 'preview',
+      openFiles: [{ relativePath: 'docs/constitution.md', pinned: false }],
+      canNavigateBack: false,
+      canNavigateForward: false,
+      navigateFileHistory: vi.fn(),
+      selectFileTab: vi.fn(),
+      pinFile: vi.fn(),
+      closeFileTab: vi.fn(),
+      revealDirectory: vi.fn(),
+      openFile,
+      updateFileDraft: vi.fn(),
+      saveFile: vi.fn(),
+      reloadSelectedFile: vi.fn(),
+      discardFileChanges: vi.fn(),
+      dismissFileConflict: vi.fn(),
+    })
+
+    render(<FileViewer />)
+    expect(screen.queryByRole('button', { name: '在内置浏览器中打开' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: '项目标题' })).toBeTruthy()
+    expect(screen.getByText('加粗内容').tagName).toBe('STRONG')
+    expect(screen.getByText('code()').tagName).toBe('CODE')
+    expect(screen.getByLabelText('说明').textContent).toContain('这是一条 GitHub 风格说明提示。')
+    expect(screen.getByLabelText('文档元数据').textContent).toContain('项目宪章')
+    expect(screen.queryByLabelText('测试代码编辑器')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '规格文档' }))
+    expect(openFile).toHaveBeenCalledWith('docs/spec.md', 12)
+
+    fireEvent.click(screen.getByRole('button', { name: '分屏模式' }))
+    expect(await screen.findByLabelText('测试代码编辑器')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: '项目标题' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '源码模式' }))
+    expect(screen.queryByRole('heading', { level: 1, name: '项目标题' })).toBeNull()
+    expect(screen.getByLabelText('测试代码编辑器')).toBeTruthy()
+
+    expect(extractMarkdownFrontmatter(markdownContent).entries).toEqual([
+      { key: 'title', value: '项目宪章' },
+      { key: 'status', value: 'active' },
+    ])
+    expect(parseMarkdownCalloutHeader('[!WARNING]\n注意风险')).toEqual({
+      kind: 'warning',
+      label: '注意',
+      remainder: '注意风险',
+    })
+    expect(resolveMarkdownRelativePath('docs/sdd/constitution.md', '../plan.md#L8')).toEqual({
+      path: 'docs/plan.md',
+      line: 8,
+    })
+    expect(resolveMarkdownRelativePath('docs/constitution.md', '../../outside.md')).toBeNull()
+    expect(slugifyMarkdownHeading('2. 架构与技术栈红线')).toBe('2-架构与技术栈红线')
   })
 })
 

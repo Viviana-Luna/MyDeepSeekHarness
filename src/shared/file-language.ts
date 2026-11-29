@@ -14,7 +14,9 @@ export function languageFromPath(path: string): string {
     '.jsx': 'javascriptreact',
     '.kt': 'kotlin',
     '.kts': 'kotlin',
+    '.markdown': 'markdown',
     '.md': 'markdown',
+    '.mdx': 'markdown',
     '.mjs': 'javascript',
     '.py': 'python',
     '.rs': 'rust',
@@ -34,4 +36,10 @@ export function languageFromPath(path: string): string {
   return extensionStart <= 0
     ? 'text'
     : (byExtension[name.slice(extensionStart).toLowerCase()] ?? 'text')
+}
+
+/** 判断文件路径或语言标识是否为支持渲染预览的 Markdown 文档。 */
+export function isMarkdownDocument(path: string, language?: string): boolean {
+  if (language?.toLowerCase() === 'markdown') return true
+  return languageFromPath(path) === 'markdown'
 }

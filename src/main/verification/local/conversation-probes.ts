@@ -149,7 +149,12 @@ export const CONVERSATION_FILE_LINKS_PROBE = `(async () => {
     document.querySelector('[data-work-tab="session"]')?.click()
     return waitFor(() => visiblePanel()?.querySelector('#conversation-view'))
   }
-  const visibleReadme = () => visiblePanel()?.querySelector('[data-file-path="README.md"] .cm-line')?.textContent.includes('MyDSH 验收项目')
+  const visibleReadme = () => {
+    const panel = visiblePanel()
+    const preview = panel?.querySelector('[data-file-path="README.md"] .markdown-preview')
+    const editor = panel?.querySelector('[data-file-path="README.md"] .cm-line')
+    return (preview ?? editor)?.textContent?.includes('MyDSH 验收项目') === true
+  }
   if (button('index.html') || !button('README.md') || !button('查看说明')) return { ready: false, stage: 'conversation-links' }
   button('查看说明').click()
   if (!await waitFor(() => visibleReadme() && document.querySelector('[data-work-tab="session"]'))) return { ready: false, stage: 'markdown-file-main' }

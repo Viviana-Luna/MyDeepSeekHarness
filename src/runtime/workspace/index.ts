@@ -36,6 +36,11 @@ export class MydshWorkspace {
 
   constructor(ripgrepPath: string) {
     this.index = new WorkspaceIndexService(ripgrepPath)
+    this.watcher.onEvent(event => {
+      if (event.type === 'files-changed' && event.reason !== 'editor-save') {
+        this.index.markStale(event.projectId)
+      }
+    })
   }
 
   /** 订阅项目工作区事件（例如外部 Git 提交或文件变更）。 */
@@ -80,7 +85,11 @@ export class MydshWorkspace {
     payload: ProjectCallPayload,
   ): Promise<ProjectCallResult> {
     await this.synchronization
-    if (JSON.stringify(payload).length > 64 * 1024) throw new Error('项目操作参数超过大小上限')
+    const serialized = JSON.stringify(
+      operation === 'writeFile' ? { ...payload, content: undefined } : payload,
+    )
+    if (serialized.length > 64 * 1024) throw new Error('项目操作参数超过大小上限')
+    this.watcher.prioritizeProject(projectId)
     if (operation === 'gitBranches')
       return this.reviews.branches(this.registry.resolveProjectDirectory(projectId))
     if (operation === 'gitReview')

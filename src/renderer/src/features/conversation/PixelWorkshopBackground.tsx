@@ -488,15 +488,26 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
   }
   const loop = createWorkshopLoopController(ctx, state, reducedQuery)
 
-  const syncCanvasSize = () => {
+  let lastWidth = 0
+  let lastHeight = 0
+  let lastDpr = 0
+  let resizeTimer = 0
+  const syncCanvasSize = (): boolean => {
     const width = host.clientWidth
     const height = host.clientHeight
-    state.dpr = Math.min(2, window.devicePixelRatio || 1)
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    if (width <= 0 || height <= 0) return false
+    if (width === lastWidth && height === lastHeight && dpr === lastDpr) return false
+    lastWidth = width
+    lastHeight = height
+    lastDpr = dpr
+    state.dpr = dpr
     canvas.width = Math.max(1, Math.round(width * state.dpr))
     canvas.height = Math.max(1, Math.round(height * state.dpr))
     state.layout = buildPixelWorkshopGrid(width, height)
     state.glowByKey.clear()
     state.gridCache = rebuildStaticGridCache(state)
+    return true
   }
 
   const refreshTheme = () => {
@@ -549,9 +560,14 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
   const resizeObserver =
     typeof ResizeObserver === 'function'
       ? new ResizeObserver(() => {
-          syncCanvasSize()
-          if (reducedQuery?.matches === true) loop.drawStatic()
-          else loop.refreshLoop()
+          // 合并侧栏展开/收起与窗口拖拽期间的连续尺寸事件，避免每帧重建整屏画布与离屏网格缓存。
+          if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
+          resizeTimer = window.setTimeout(() => {
+            resizeTimer = 0
+            if (!syncCanvasSize()) return
+            if (reducedQuery?.matches === true) loop.drawStatic()
+            else loop.refreshLoop()
+          }, 90)
         })
       : null
   resizeObserver?.observe(host)
@@ -576,6 +592,7 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
   loop.refreshLoop()
 
   return () => {
+    if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
     loop.stopLoop()
     resizeObserver?.disconnect()
     intersectionObserver?.disconnect()

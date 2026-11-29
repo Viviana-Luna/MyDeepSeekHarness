@@ -20,6 +20,8 @@ export function WorkTabPanels({ showWindowControls = false }: { showWindowContro
   const surface = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
   const [surfaceWidth, setSurfaceWidth] = useState(1000)
+  const surfaceWidthRef = useRef(1000)
+  const splitActiveRef = useRef(false)
   const resizeStart = useRef<number | null>(null)
   const geometry = useRef(new Map<string, DOMRect>())
   const animations = useRef<Animation[]>([])
@@ -34,6 +36,7 @@ export function WorkTabPanels({ showWindowControls = false }: { showWindowContro
       group.tabs.every(id => tabs.some(tab => tab.id === id)),
   )
   const split = activeGroup?.tabs ?? null
+  splitActiveRef.current = split !== null
   const rawActiveTab = tabs.find(tab => tab.rawActive ?? tab.active)
   const rawActiveId = rawActiveTab?.id ?? null
   const navigation = `${snapshot.activeView}:${rawActiveId ?? ''}`
@@ -124,17 +127,31 @@ export function WorkTabPanels({ showWindowControls = false }: { showWindowContro
   useEffect(() => {
     const element = surface.current
     if (!element) return
+    let frame = 0
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) {
-        setNarrow(entry.contentRect.width < 720)
-        setSurfaceWidth(entry.contentRect.width)
-      }
+      if (!entry) return
+      const width = entry.contentRect.width
+      surfaceWidthRef.current = width
+      setNarrow(width < 720)
+      // 单窗格不依赖分屏最小比例，避免侧栏 420ms 动画期间每帧触发整棵工作区重渲染。
+      if (!splitActiveRef.current || frame !== 0) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        if (splitActiveRef.current) setSurfaceWidth(Math.round(surfaceWidthRef.current))
+      })
     })
     observer.observe(element)
     return () => {
+      if (frame !== 0) cancelAnimationFrame(frame)
       observer.disconnect()
     }
   }, [])
+  useEffect(() => {
+    if (split !== null) {
+      const measured = surface.current?.clientWidth || surfaceWidthRef.current
+      if (measured > 0) setSurfaceWidth(Math.round(measured))
+    }
+  }, [split !== null])
   const focused = activeId
   const shown =
     split === null

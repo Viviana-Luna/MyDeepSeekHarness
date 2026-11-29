@@ -736,19 +736,20 @@
   align-items: center;
   gap: 6px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
 }
 .right-island-tabs {
   position: relative;
-  display: flex;
+  display: inline-flex;
   min-width: 0;
-  flex: 1;
-  gap: 4px;
+  flex: 0 1 auto;
+  gap: 2px;
   overflow: clip;
-  padding: 3px;
+  padding: 2px;
   border: 1px solid var(--mode-track-border);
-  border-radius: 11px;
-  background: var(--mode-track);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--mode-track) 82%, transparent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
 }
 .right-island-tabs button {
   display: grid;
@@ -757,9 +758,15 @@
   flex: none;
   place-items: center;
   padding: 0;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   cursor: pointer;
   color: var(--muted);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
 .right-island-tabs button[data-overflow] {
   position: absolute;
@@ -774,22 +781,34 @@
   color: var(--text);
 }
 .right-island-tabs button[aria-selected='true'] {
-  border: 1px solid var(--mode-lens-border);
-  border-radius: 8px;
+  border-color: var(--mode-lens-border);
   background: var(--mode-lens);
   box-shadow: var(--mode-lens-shadow);
-  color: var(--text);
+  color: var(--accent);
 }
 .right-island-collapse,
 .right-island-more {
   display: grid;
   width: 28px;
-  height: 32px;
+  height: 30px;
   flex: none;
   place-items: center;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+.right-island-collapse {
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .right-island-tabs button,
+  .right-island-collapse,
+  .right-island-more {
+    transition: none;
+  }
 }
 .right-island-overflow-menu {
   position: fixed;

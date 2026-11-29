@@ -304,7 +304,7 @@ function TreeEntry({
 
 /**
  * 渲染当前项目的可折叠文件树及底部索引状态提示。
- * 支持单击编辑/图片预览，以及对 HTML、SVG、PDF 等可预览文件触发内置浏览器打开。
+ * 支持单击编辑/图片预览，以及对 HTML、PDF 等可预览文件触发内置浏览器打开。
  */
 export function ProjectFileTree({
   onOpenFile,

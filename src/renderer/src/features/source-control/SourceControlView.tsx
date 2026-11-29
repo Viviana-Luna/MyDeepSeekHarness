@@ -1,5 +1,9 @@
+/**
+ * Git 差异主查看器：运行在 renderer。
+ * 渲染工作区、暂存区、历史提交与分支评审的并排/行内代码差异，正文复用工作台统一的上下渐隐模糊壳层。
+ */
 import { Columns2, GitCompareArrows, Rows3 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { useSourceControl } from './SourceControlProvider.tsx'
 import type { DiffToken } from './diff-highlight.ts'
 import { pairDiffRows, parseUnifiedDiff, type DiffRow } from './diff-model.ts'
@@ -7,13 +11,37 @@ import './source-control.css'
 import type { IslandPresentationProps } from '../../plugins/registry.ts'
 import type { GitDiff } from './source-control-types.ts'
 
-function DiffCode({
+const DiffCode = memo(function DiffCode({
   row,
   tokens = [],
 }: {
   row: DiffRow
   tokens?: readonly DiffToken[] | undefined
 }) {
+  if (row.text === '') {
+    return (
+      <code>
+        {' '}
+        {row.noNewline && (
+          <span className="diff-no-newline" title="文件末尾无换行" aria-label="文件末尾无换行">
+            ↵
+          </span>
+        )}
+      </code>
+    )
+  }
+  if (tokens.length === 0 && row.changed === undefined) {
+    return (
+      <code>
+        {row.text}
+        {row.noNewline && (
+          <span className="diff-no-newline" title="文件末尾无换行" aria-label="文件末尾无换行">
+            ↵
+          </span>
+        )}
+      </code>
+    )
+  }
   const bounds = [
     ...new Set([
       0,
@@ -22,26 +50,30 @@ function DiffCode({
       ...(row.changed ?? []),
     ]),
   ].toSorted((a, b) => a - b)
+  // highlightTree 按起始偏移升序输出 token，用单调游标线性扫描避免大 Diff 行内 O(N^2) 查找。
+  let tokenIndex = 0
   return (
     <code>
-      {row.text === ''
-        ? ' '
-        : bounds.slice(0, -1).map((from, index) => {
-            const to = bounds[index + 1]!
-            const token = tokens.find(item => item.from <= from && item.to >= to)
-            const changed =
-              row.changed !== undefined && from >= row.changed[0] && to <= row.changed[1]
-            return (
-              <span
-                className={[token?.className, changed ? 'diff-text-change' : '']
-                  .filter(Boolean)
-                  .join(' ')}
-                key={from}
-              >
-                {row.text.slice(from, to)}
-              </span>
-            )
-          })}
+      {bounds.slice(0, -1).map((from, index) => {
+        const to = bounds[index + 1]!
+        while (tokenIndex < tokens.length && tokens[tokenIndex]!.to <= from) tokenIndex += 1
+        const candidate = tokens[tokenIndex]
+        const token =
+          candidate !== undefined && candidate.from <= from && candidate.to >= to
+            ? candidate
+            : undefined
+        const changed = row.changed !== undefined && from >= row.changed[0] && to <= row.changed[1]
+        return (
+          <span
+            className={[token?.className, changed ? 'diff-text-change' : '']
+              .filter(Boolean)
+              .join(' ')}
+            key={from}
+          >
+            {row.text.slice(from, to)}
+          </span>
+        )
+      })}
       {row.noNewline && (
         <span className="diff-no-newline" title="文件末尾无换行" aria-label="文件末尾无换行">
           ↵
@@ -49,7 +81,7 @@ function DiffCode({
       )}
     </code>
   )
-}
+})
 
 function DiffSign({ row }: { row: DiffRow | null }) {
   return (
@@ -62,6 +94,7 @@ function DiffSign({ row }: { row: DiffRow | null }) {
   )
 }
 
+/** 渲染 Git 工作区概览或单文件并排／行内差异视图与底部操作栏。 */
 export function SourceControlView({
   document,
 }: Partial<IslandPresentationProps> & { document?: GitDiff } = {}) {
@@ -177,73 +210,81 @@ export function SourceControlView({
           <span>{path}</span>
         </header>
       )}
-      <div className="diff-content">
-        {commit !== null && !selectedCommitFile ? (
-          <div className="viewer-state commit-file-prompt">
-            <GitCompareArrows size={24} />
-            <strong>从右侧提交列表选择一个文件</strong>
-            <span>查看这个文件在当前提交中的变更。</span>
-          </div>
-        ) : pairs.length === 0 ? (
-          <div className="viewer-state">
-            <strong>这个文件没有可显示的文本差异</strong>
-          </div>
-        ) : (
-          <>
-            <div className={layout === 'inline' ? 'diff-inline' : 'diff-split'}>
-              {pairs.map((pair, index) =>
-                pair.info !== undefined ? (
-                  <div
-                    className={`diff-row diff-row--${pair.info.kind} diff-row--wide`}
-                    key={index}
-                  >
-                    {pair.info.text}
-                  </div>
-                ) : layout === 'inline' ? (
-                  (pair.left === pair.right ? [pair.left] : [pair.left, pair.right]).map(
-                    (row, side) =>
-                      row === null ? null : (
-                        <div
-                          className={`diff-row diff-row--${row.kind}`}
-                          key={`${String(index)}-${String(side)}`}
-                        >
-                          <span>{row.oldLine ?? ''}</span>
-                          <span>{row.newLine ?? ''}</span>
-                          <DiffSign row={row} />
-                          <DiffCode row={row} tokens={tokens?.get(row)} />
-                        </div>
-                      ),
-                  )
-                ) : (
-                  <div className="diff-pair" key={index}>
-                    {[pair.left, pair.right].map((row, side) => (
-                      <div
-                        className={`diff-side ${row === null ? 'diff-side--empty' : `diff-row--${row.kind}`}`}
-                        key={side}
-                      >
-                        <span>{(side === 0 ? row?.oldLine : row?.newLine) ?? ''}</span>
-                        <DiffSign row={row} />
-                        {row === null ? <code /> : <DiffCode row={row} tokens={tokens?.get(row)} />}
-                      </div>
-                    ))}
-                  </div>
-                ),
-              )}
-              {!hasCode && (
-                <p className="diff-content-unchanged">
-                  {isNewFile
-                    ? '新文件为空。'
-                    : isDeletedFile
-                      ? '已删除空文件。'
-                      : '文件内容未变化。'}
-                </p>
-              )}
+      <div className="diff-content-shell content-edge-blur">
+        <div className="diff-content">
+          {commit !== null && !selectedCommitFile ? (
+            <div className="viewer-state commit-file-prompt">
+              <GitCompareArrows size={24} />
+              <strong>从右侧提交列表选择一个文件</strong>
+              <span>查看这个文件在当前提交中的变更。</span>
             </div>
-          </>
-        )}
-        {diff?.truncated === true && (
-          <footer className="diff-warning">Diff 超过桌面查看器上限，当前只显示前 6000 行。</footer>
-        )}
+          ) : pairs.length === 0 ? (
+            <div className="viewer-state">
+              <strong>这个文件没有可显示的文本差异</strong>
+            </div>
+          ) : (
+            <>
+              <div className={layout === 'inline' ? 'diff-inline' : 'diff-split'}>
+                {pairs.map((pair, index) =>
+                  pair.info !== undefined ? (
+                    <div
+                      className={`diff-row diff-row--${pair.info.kind} diff-row--wide`}
+                      key={index}
+                    >
+                      {pair.info.text}
+                    </div>
+                  ) : layout === 'inline' ? (
+                    (pair.left === pair.right ? [pair.left] : [pair.left, pair.right]).map(
+                      (row, side) =>
+                        row === null ? null : (
+                          <div
+                            className={`diff-row diff-row--${row.kind}`}
+                            key={`${String(index)}-${String(side)}`}
+                          >
+                            <span>{row.oldLine ?? ''}</span>
+                            <span>{row.newLine ?? ''}</span>
+                            <DiffSign row={row} />
+                            <DiffCode row={row} tokens={tokens?.get(row)} />
+                          </div>
+                        ),
+                    )
+                  ) : (
+                    <div className="diff-pair" key={index}>
+                      {[pair.left, pair.right].map((row, side) => (
+                        <div
+                          className={`diff-side ${row === null ? 'diff-side--empty' : `diff-row--${row.kind}`}`}
+                          key={side}
+                        >
+                          <span>{(side === 0 ? row?.oldLine : row?.newLine) ?? ''}</span>
+                          <DiffSign row={row} />
+                          {row === null ? (
+                            <code />
+                          ) : (
+                            <DiffCode row={row} tokens={tokens?.get(row)} />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ),
+                )}
+                {!hasCode && (
+                  <p className="diff-content-unchanged">
+                    {isNewFile
+                      ? '新文件为空。'
+                      : isDeletedFile
+                        ? '已删除空文件。'
+                        : '文件内容未变化。'}
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+          {diff?.truncated === true && (
+            <footer className="diff-warning">
+              Diff 超过桌面查看器上限，当前只显示前 6000 行。
+            </footer>
+          )}
+        </div>
       </div>
       {hasCode && (
         <footer

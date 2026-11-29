@@ -14,14 +14,25 @@ export function FileLeftPanel() {
   const workspace = useProjectWorkspace()
   const tabs = useWorkspaceTabs()
   const root = workspace.directories['']
-  const [quickOpen, setQuickOpen] = useState(false)
-  const [projectSearch, setProjectSearch] = useState(false)
+  const usesGlobalDialogs =
+    typeof workspace.openQuickOpen === 'function' &&
+    typeof workspace.openProjectSearch === 'function'
+  const [localQuickOpen, setLocalQuickOpen] = useState(false)
+  const [localProjectSearch, setLocalProjectSearch] = useState(false)
   const closeQuickOpen = useCallback(() => {
-    setQuickOpen(false)
+    setLocalQuickOpen(false)
   }, [])
   const closeProjectSearch = useCallback(() => {
-    setProjectSearch(false)
+    setLocalProjectSearch(false)
   }, [])
+  const triggerQuickOpen = useCallback(() => {
+    if (usesGlobalDialogs) workspace.openQuickOpen()
+    else setLocalQuickOpen(true)
+  }, [usesGlobalDialogs, workspace])
+  const triggerProjectSearch = useCallback(() => {
+    if (usesGlobalDialogs) workspace.openProjectSearch()
+    else setLocalProjectSearch(true)
+  }, [usesGlobalDialogs, workspace])
   const openInBrowser = useCallback(
     async (relativePath: string) => {
       const project = store.selectedProject()
@@ -40,21 +51,23 @@ export function FileLeftPanel() {
     window.dshDesktop?.browser !== undefined &&
     store.selectedProject()?.projectAccessId !== undefined
   useEffect(() => {
+    if (usesGlobalDialogs) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey)) return
-      if (event.key.toLocaleLowerCase() === 'p') {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
+      const key = event.key.toLocaleLowerCase()
+      if (!event.shiftKey && key === 'p') {
         event.preventDefault()
-        setQuickOpen(true)
-      } else if (event.shiftKey && event.key.toLocaleLowerCase() === 'f') {
+        setLocalQuickOpen(true)
+      } else if (event.shiftKey && key === 'f') {
         event.preventDefault()
-        setProjectSearch(true)
+        setLocalProjectSearch(true)
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [])
+  }, [usesGlobalDialogs])
   return (
     <section className="navigation-mode" aria-label="项目文件树">
       <header className="navigation-mode__header">
@@ -67,9 +80,7 @@ export function FileLeftPanel() {
               /Mac/u.test(navigator.platform) ? '快速打开文件（⌘P）' : '快速打开文件（Ctrl+P）'
             }
             disabled={root === undefined}
-            onClick={() => {
-              setQuickOpen(true)
-            }}
+            onClick={triggerQuickOpen}
           >
             <Search size={15} />
           </IconButton>
@@ -80,9 +91,7 @@ export function FileLeftPanel() {
                 : '搜索项目内容（Ctrl+Shift+F）'
             }
             disabled={root === undefined}
-            onClick={() => {
-              setProjectSearch(true)
-            }}
+            onClick={triggerProjectSearch}
           >
             <SearchCode size={15} />
           </IconButton>
@@ -102,8 +111,12 @@ export function FileLeftPanel() {
         onOpenPinnedFile={workspace.openPinnedFile}
         onOpenInBrowser={canOpenInBrowser ? openInBrowser : undefined}
       />
-      <QuickOpenDialog open={quickOpen} onClose={closeQuickOpen} />
-      <ProjectSearchDialog open={projectSearch} onClose={closeProjectSearch} />
+      {!usesGlobalDialogs && (
+        <>
+          <QuickOpenDialog open={localQuickOpen} onClose={closeQuickOpen} />
+          <ProjectSearchDialog open={localProjectSearch} onClose={closeProjectSearch} />
+        </>
+      )}
     </section>
   )
 }

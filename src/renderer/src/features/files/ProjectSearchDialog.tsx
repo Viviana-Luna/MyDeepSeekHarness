@@ -17,6 +17,7 @@ const EMPTY_RESULT: ContentSearchResult = Object.freeze({
 
 export function ProjectSearchDialog({ open, onClose }: ProjectSearchDialogProps) {
   const workspace = useProjectWorkspace()
+  const { searchContent, cancelContentSearch, openFile } = workspace
   const [query, setQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [result, setResult] = useState<ContentSearchResult>(EMPTY_RESULT)
@@ -24,6 +25,8 @@ export function ProjectSearchDialog({ open, onClose }: ProjectSearchDialogProps)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const requestGeneration = useRef(0)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   const groups = useMemo(() => {
     const byPath = new Map<string, ContentSearchResult['items'][number][]>()
     for (const item of result.items) {
@@ -46,23 +49,23 @@ export function ProjectSearchDialog({ open, onClose }: ProjectSearchDialogProps)
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      onClose()
+      onCloseRef.current()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => {
       cancelAnimationFrame(frame)
       document.removeEventListener('keydown', onKeyDown)
       requestGeneration.current += 1
-      workspace.cancelContentSearch()
+      cancelContentSearch()
     }
-  }, [onClose, open])
+  }, [cancelContentSearch, open])
 
   useEffect(() => {
     if (!open) return
     const normalized = query.trim()
     if (normalized === '') {
       requestGeneration.current += 1
-      workspace.cancelContentSearch()
+      cancelContentSearch()
       setResult(EMPTY_RESULT)
       setLoading(false)
       setError(null)
@@ -72,8 +75,7 @@ export function ProjectSearchDialog({ open, onClose }: ProjectSearchDialogProps)
     setLoading(true)
     setError(null)
     const timer = window.setTimeout(() => {
-      void workspace
-        .searchContent(normalized, caseSensitive)
+      void searchContent(normalized, caseSensitive)
         .then(value => {
           if (requestGeneration.current === generation) setResult(value)
         })
@@ -90,12 +92,12 @@ export function ProjectSearchDialog({ open, onClose }: ProjectSearchDialogProps)
     return () => {
       window.clearTimeout(timer)
     }
-  }, [caseSensitive, open, query, workspace])
+  }, [cancelContentSearch, caseSensitive, open, query, searchContent])
 
   if (!open) return null
 
   const choose = (relativePath: string, line: number) => {
-    void workspace.openFile(relativePath, line)
+    void openFile(relativePath, line)
     onClose()
   }
 

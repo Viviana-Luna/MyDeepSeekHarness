@@ -1038,6 +1038,63 @@ describe('项目 Git 读取', () => {
     })
   })
 
+  it('允许 MydshWorkspace.call 保存大于 64 KiB 的文本文件，并在目标被删除时返回友好中文错误', async () => {
+    const root = temporaryDirectory('large-write')
+    const largePath = join(root, 'large.ts')
+    writeFileSync(largePath, 'export const a = 1\n')
+    const workspace = new MydshWorkspace(rgPath)
+    try {
+      const projects = await workspace.sync({ items: [] }, [root])
+      const project = projects[0]!
+      const initial = (await workspace.call(project.id, 'readFile', {
+        relativePath: 'large.ts',
+      })) as ProjectFile
+      if (initial.kind !== 'text') throw new Error('大文本被误判为图片')
+
+      const largeContent = `// ${'x'.repeat(200 * 1024)}\n`
+      const saved = (await workspace.call(project.id, 'writeFile', {
+        relativePath: 'large.ts',
+        content: largeContent,
+        expectedRevision: initial.revision,
+      })) as ProjectFileWriteResult
+      expect(saved.status).toBe('saved')
+      expect(readFileSync(largePath, 'utf8')).toBe(largeContent)
+
+      rmSync(largePath)
+      await expect(
+        workspace.call(project.id, 'writeFile', {
+          relativePath: 'large.ts',
+          content: 'after-delete\n',
+          expectedRevision: saved.status === 'saved' ? saved.file.revision : initial.revision,
+        }),
+      ).rejects.toThrow('目标文件已从磁盘删除，无法直接保存')
+    } finally {
+      workspace.dispose()
+    }
+  })
+
+  it('索引在 markStale 后于下次查询自动重建并发现外部新建或删除的文件', async () => {
+    const root = temporaryDirectory('index-stale')
+    writeFileSync(join(root, 'alpha.ts'), 'export const a = 1\n')
+    const index = new WorkspaceIndexService(rgPath)
+    try {
+      await index.build('proj-1', root)
+      const before = await index.query('proj-1', root, 'beta')
+      expect(before.items).toHaveLength(0)
+
+      writeFileSync(join(root, 'beta.ts'), 'export const b = 2\n')
+      rmSync(join(root, 'alpha.ts'))
+      index.markStale('proj-1')
+
+      const afterBeta = await index.query('proj-1', root, 'beta')
+      expect(afterBeta.items.map(item => item.relativePath)).toEqual(['beta.ts'])
+      const afterAlpha = await index.query('proj-1', root, 'alpha')
+      expect(afterAlpha.items).toHaveLength(0)
+    } finally {
+      index.clear()
+    }
+  })
+
   it('对非 Git 项目返回明确的降级结果', async () => {
     const root = temporaryDirectory('not-git')
     const projectDirectory = join(root, 'workspace')

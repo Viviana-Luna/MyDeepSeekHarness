@@ -9,6 +9,11 @@
   display: flex;
 }
 
+/* macOS 随 --sidebar-inset-progress（收起且隐藏顶栏时 0 ↔ 1）连续右移，与内嵌 46px 悬浮模式胶囊保持同步避让。 */
+:global(:root:not([data-platform='win32']) .app-shell .main-island) .navigator {
+  left: calc(12px + 52px * var(--sidebar-inset-progress, 0));
+}
+
 .rail {
   position: relative;
   min-height: 0;

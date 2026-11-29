@@ -727,6 +727,12 @@ export async function verifyWorkspaceTabs(
     )
     await click(`.tree-row[title=${JSON.stringify(path)}]`)
     await wait(
+      `document.querySelector('[data-file-path='+JSON.stringify(${JSON.stringify(path)})+']')`,
+    )
+    if (path.endsWith('.md')) {
+      await click('[data-file-path="README.md"] button[data-markdown-view="source"]')
+    }
+    await wait(
       `document.querySelector('[data-file-path='+JSON.stringify(${JSON.stringify(path)})+'] .cm-content')`,
     )
     await js(
@@ -742,39 +748,45 @@ export async function verifyWorkspaceTabs(
   await wait(
     `document.querySelectorAll('.work-tab-panel:not([hidden]) [data-file-path]').length===2`,
   )
-  await js(`document.querySelector('[data-file-path="README.md"] .cm-content').focus()`)
-  await win.webContents.insertText('未保存的双窗格正文\n')
-  await wait(
-    `document.querySelector('[data-session-tab='+JSON.stringify(${JSON.stringify(fileTabs[0])})+']')?.closest('.session-tab-shell')?.dataset.dirty==='true'`,
-  )
-  const beforeClose = (await js(`document.querySelectorAll('.session-tab').length`)) as number
-  const navigationWasExpanded = await js(
-    `document.querySelector('.app-shell').dataset.navigationCollapsed !== 'true'`,
-  )
-  if (navigationWasExpanded) await click('.panel-divider--navigation .panel-divider__capsule')
-  await wait(`document.querySelector('.session-group-switcher')===null`)
-  await click('[aria-label="平铺选择标签"]')
-  await wait(`document.querySelector('.tab-overview-group__close')`)
-  await click('.tab-overview-group__close')
-  await wait(`document.querySelector('.unsaved-dialog[open]')`)
-  await click('[aria-label="取消离开文件"]')
-  await wait(`!document.querySelector('.unsaved-dialog[open]')`)
-  if (
-    !(await js(
-      `document.querySelectorAll('.session-tab').length===${beforeClose}&&document.querySelector('[data-file-path="README.md"] .cm-content')?.textContent.includes('未保存的双窗格正文')`,
-    ))
-  )
-    throw new Error('取消整组关闭后标签或文件草稿丢失')
-  images.push(await capture('verify-workbench-files.png'))
-  await click('[aria-label="平铺选择标签"]')
-  await wait(`document.querySelector('.tab-overview-group__close')`)
-  await click('.tab-overview-group__close')
-  await wait(`document.querySelector('.unsaved-dialog[open]')`)
-  await click('.unsaved-dialog__discard')
-  await wait(
-    `document.querySelectorAll('.session-tab').length===0&&!document.querySelector('[data-terminal-id]')`,
-  )
-  if (navigationWasExpanded) await click('.panel-divider--navigation .panel-divider__capsule')
+  await js(`window.dshDesktop.settings.update({ editorAutoSave: false })`)
+  await wait(`(await window.dshDesktop.settings.read()).editorAutoSave===false`)
+  try {
+    await js(`document.querySelector('[data-file-path="README.md"] .cm-content').focus()`)
+    await win.webContents.insertText('未保存的双窗格正文\n')
+    await wait(
+      `document.querySelector('[data-session-tab='+JSON.stringify(${JSON.stringify(fileTabs[0])})+']')?.closest('.session-tab-shell')?.dataset.dirty==='true'`,
+    )
+    const beforeClose = (await js(`document.querySelectorAll('.session-tab').length`)) as number
+    const navigationWasExpanded = await js(
+      `document.querySelector('.app-shell').dataset.navigationCollapsed !== 'true'`,
+    )
+    if (navigationWasExpanded) await click('.panel-divider--navigation .panel-divider__capsule')
+    await wait(`document.querySelector('.session-group-switcher')===null`)
+    await click('[aria-label="平铺选择标签"]')
+    await wait(`document.querySelector('.tab-overview-group__close')`)
+    await click('.tab-overview-group__close')
+    await wait(`document.querySelector('.unsaved-dialog[open]')`)
+    await click('[aria-label="取消离开文件"]')
+    await wait(`!document.querySelector('.unsaved-dialog[open]')`)
+    if (
+      !(await js(
+        `document.querySelectorAll('.session-tab').length===${beforeClose}&&document.querySelector('[data-file-path="README.md"] .cm-content')?.textContent.includes('未保存的双窗格正文')`,
+      ))
+    )
+      throw new Error('取消整组关闭后标签或文件草稿丢失')
+    images.push(await capture('verify-workbench-files.png'))
+    await click('[aria-label="平铺选择标签"]')
+    await wait(`document.querySelector('.tab-overview-group__close')`)
+    await click('.tab-overview-group__close')
+    await wait(`document.querySelector('.unsaved-dialog[open]')`)
+    await click('.unsaved-dialog__discard')
+    await wait(
+      `document.querySelectorAll('.session-tab').length===0&&!document.querySelector('[data-terminal-id]')`,
+    )
+    if (navigationWasExpanded) await click('.panel-divider--navigation .panel-divider__capsule')
+  } finally {
+    await js(`window.dshDesktop.settings.update({ editorAutoSave: true })`)
+  }
   await js(
     `window.dshDesktop.host.call('promptSession',{sessionId:${JSON.stringify(sessions[0])},mode:'queue',content:[{type:'text',text:'归档多选验收正文'}]})`,
   )

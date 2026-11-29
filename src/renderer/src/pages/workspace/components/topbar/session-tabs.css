@@ -1,5 +1,6 @@
 .session-chrome {
   position: relative;
+  z-index: 14;
   grid-column: 2 / -1;
   grid-row: 1;
   display: flex;

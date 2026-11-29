@@ -49,6 +49,12 @@ export const DESKTOP_EDITOR_LINE_HEIGHT_VALUES: Readonly<Record<DesktopEditorLin
     relaxed: 1.7,
   })
 
+/** Markdown 文档打开时的默认展示视图列表。 */
+export const DESKTOP_MARKDOWN_DEFAULT_VIEWS = ['preview', 'source'] as const
+
+/** Markdown 文档默认展示视图类型：预览视图或源码编辑视图。 */
+export type DesktopMarkdownDefaultView = (typeof DESKTOP_MARKDOWN_DEFAULT_VIEWS)[number]
+
 /** 浮岛间隙的有效范围与官方默认值（单位：px），界面固定按默认值投影。 */
 export const DESKTOP_ISLAND_GAP_RANGE = Object.freeze({
   minimum: 5,

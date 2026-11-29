@@ -73,6 +73,7 @@ function ChangeRow({
     file.originalPath === undefined
       ? file.relativePath
       : `${file.originalPath} → ${file.relativePath}`
+  const status = statusLabel(file, mode)
   const count = modeCounts(file, mode)
   const category = mode === 'staged' ? 'staged' : 'working'
   const action = mode === 'staged' ? '取消暂存' : file.conflict ? '标记为已解决并暂存' : '暂存'
@@ -95,8 +96,9 @@ function ChangeRow({
         </span>
         <span
           className={file.conflict ? 'change-file-status status-conflict' : 'change-file-status'}
+          data-status={file.conflict ? 'conflict' : status}
         >
-          {statusLabel(file, mode)}
+          {status}
         </span>
         <span className={`diff-count ${count.binary ? 'diff-count--binary' : ''}`}>
           {file.indexStatus === '?' ? (
@@ -105,8 +107,8 @@ function ChangeRow({
             '二进制'
           ) : (
             <>
-              <b>+{count.additions}</b>
-              <em>−{count.deletions}</em>
+              <b data-zero={count.additions === 0 || undefined}>+{count.additions}</b>
+              <em data-zero={count.deletions === 0 || undefined}>−{count.deletions}</em>
             </>
           )}
         </span>

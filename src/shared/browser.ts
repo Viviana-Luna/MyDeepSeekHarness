@@ -10,22 +10,15 @@ export const BROWSER_CHANNELS = {
 /** 本地项目预览使用的受控自定义协议名称。 */
 export const BROWSER_PREVIEW_SCHEME_NAME = 'mydsh-preview'
 
-/** 可在内置浏览器中打开预览的项目文件扩展名集合。 */
+/**
+ * 可在内置浏览器中打开预览的项目文件扩展名集合：
+ * 文本类仅限需要浏览器引擎渲染的 HTML 页面，外加代码编辑器和图片查看器无法原生打开的 PDF 与音视频等二进制格式。
+ */
 export const BROWSER_PREVIEWABLE_EXTENSIONS = new Set([
   '.html',
   '.htm',
   '.xhtml',
-  '.svg',
-  '.xml',
   '.pdf',
-  '.txt',
-  '.json',
-  '.md',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
   '.avif',
   '.bmp',
   '.ico',

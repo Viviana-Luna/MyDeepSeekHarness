@@ -24,7 +24,11 @@ import {
   type TerminalService,
 } from '../../../src/runtime/terminal/terminal-service.ts'
 import type { DesktopFileReferenceCandidate } from '../../../src/shared/file-references.ts'
-import type { DesktopProjectEvent } from '../../../src/shared/project-events.ts'
+import {
+  MAX_PROJECT_CHANGED_PATHS,
+  type DesktopProjectEvent,
+  type DesktopProjectFilesChangedEvent,
+} from '../../../src/shared/project-events.ts'
 import type {
   DesktopTerminalCreateRequest,
   DesktopTerminalDescriptor,
@@ -135,11 +139,35 @@ export class MydshWorkspaceRemote extends TypertRemoteService {
       this.workspace.dispose()
     })
   }
+  private mergeFilesEvent(
+    existing: DesktopProjectFilesChangedEvent | undefined,
+    incoming: DesktopProjectFilesChangedEvent,
+  ): DesktopProjectFilesChangedEvent {
+    if (existing === undefined) return incoming
+    let reason: DesktopProjectFilesChangedEvent['reason'] = 'editor-save'
+    if (existing.reason === 'agent-turn' || incoming.reason === 'agent-turn') reason = 'agent-turn'
+    else if (existing.reason === 'watcher' || incoming.reason === 'watcher') reason = 'watcher'
+    if (existing.overflow || incoming.overflow) {
+      return { ...incoming, paths: [], overflow: true, reason }
+    }
+    const merged = new Set([...existing.paths, ...incoming.paths])
+    if (merged.size > MAX_PROJECT_CHANGED_PATHS) {
+      return { ...incoming, paths: [], overflow: true, reason }
+    }
+    return { ...incoming, paths: [...merged], overflow: false, reason }
+  }
   private publishProjectEvent(event: DesktopProjectEvent): void {
+    const key = `${event.type}:${event.projectId}`
     for (const subscription of this.eventSubscriptions) {
-      const existing = subscription.pending.get(event.projectId)
-      const scope = existing?.scope === 'refs' || event.scope === 'refs' ? 'refs' : event.scope
-      subscription.pending.set(event.projectId, { ...event, scope })
+      const existing = subscription.pending.get(key)
+      if (event.type === 'git-changed') {
+        const previousScope = existing?.type === 'git-changed' ? existing.scope : null
+        const scope = previousScope === 'refs' || event.scope === 'refs' ? 'refs' : event.scope
+        subscription.pending.set(key, { ...event, scope })
+      } else {
+        const previous = existing?.type === 'files-changed' ? existing : undefined
+        subscription.pending.set(key, this.mergeFilesEvent(previous, event))
+      }
       subscription.wake()
     }
   }

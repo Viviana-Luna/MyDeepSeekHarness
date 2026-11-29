@@ -28,15 +28,20 @@ import {
   type OutlineItem,
 } from './project-types.ts'
 import { DESKTOP_FILE_WORKSPACE_LIMITS } from '../../../../shared/file-workspace-state.ts'
-
-interface FileDocument {
-  selectedFile: ProjectFile
-  fileDraft: string | null
-  fileSaving: boolean
-  fileConflict: Extract<ProjectFileWriteResult, { status: 'conflict' }> | null
-  outlineItems: readonly OutlineItem[]
-  selectedLine: number | null
-}
+import type { DesktopMarkdownDefaultView } from '../../../../shared/appearance.ts'
+import {
+  createFileDocument,
+  directoryAncestors,
+  isDocumentDirty,
+  isMissingFileError,
+  parentDirectory,
+  resolveSessionProjectId,
+  resolveWorkspaceProject,
+  type FileDocument,
+  type FileNavigationTarget,
+} from './workspace-project.ts'
+import { useFileAutoSave } from './useFileAutoSave.ts'
+import { useProjectFileSync } from './useProjectFileSync.ts'
 
 interface ProjectWorkspaceState {
   documents: Readonly<Record<string, FileDocument>>
@@ -48,6 +53,11 @@ interface ProjectWorkspaceState {
   fileDirty: boolean
   fileSaving: boolean
   fileConflict: Extract<ProjectFileWriteResult, { status: 'conflict' }> | null
+  externalStatus: 'ok' | 'deleted'
+  externalSyncToken: number
+  navigationTarget: FileNavigationTarget | null
+  autoSaveEnabled: boolean
+  markdownDefaultView: DesktopMarkdownDefaultView
   outlineItems: readonly OutlineItem[]
   unsavedChangesReason: string | null
   unsavedChangesPaths: readonly string[]
@@ -60,12 +70,19 @@ interface ProjectWorkspaceState {
   fileIndexStatus: FileIndexStatus
   loading: boolean
   error: string | null
+  quickOpenOpen: boolean
+  projectSearchOpen: boolean
+  openQuickOpen(): void
+  closeQuickOpen(): void
+  openProjectSearch(): void
+  closeProjectSearch(): void
   clearError(): void
   refresh(): Promise<void>
   toggleDirectory(relativePath: string): Promise<void>
   openFile(relativePath: string, line?: number): Promise<void>
   openFileFromConversation(relativePath: string, line?: number): Promise<boolean>
   openPinnedFile(relativePath: string): Promise<void>
+  ensureFileLoaded(relativePath: string): Promise<void>
   selectFileTab(relativePath: string): void
   pinFile(relativePath: string): void
   closeFileTab(relativePath: string): void
@@ -73,7 +90,11 @@ interface ProjectWorkspaceState {
   revealDirectory(relativePath: string): Promise<void>
   updateTreeScroll(left: number, top: number): void
   updateFileDraft(content: string, path?: string): void
-  saveFile(overwriteRevision?: string, path?: string): Promise<boolean>
+  saveFile(
+    overwriteRevision?: string,
+    path?: string | null,
+    options?: { readonly silent?: boolean },
+  ): Promise<boolean>
   reloadSelectedFile(path?: string): Promise<void>
   discardFileChanges(path?: string): void
   dismissFileConflict(path?: string): void
@@ -117,6 +138,7 @@ interface OpenFileOptions {
   silent?: boolean
   activateView?: boolean
   reload?: boolean
+  keepActivePath?: boolean
 }
 
 const ProjectWorkspaceContext = createContext<ProjectWorkspaceState | null>(null)
@@ -128,17 +150,6 @@ const EMPTY_FILE_INDEX_STATUS: FileIndexStatus = Object.freeze({
 
 const MAX_FILE_HISTORY = 100
 
-function parentDirectory(relativePath: string): string {
-  const separator = relativePath.lastIndexOf('/')
-  return separator < 0 ? '' : relativePath.slice(0, separator)
-}
-
-function directoryAncestors(relativePath: string): string[] {
-  if (relativePath === '') return ['']
-  const segments = relativePath.split('/').filter(Boolean)
-  return ['', ...segments.map((_segment, index) => segments.slice(0, index + 1).join('/'))]
-}
-
 function message(error: unknown): string {
   const raw = error instanceof Error ? error.message : '项目工作区操作失败'
   return raw
@@ -149,56 +160,79 @@ function message(error: unknown): string {
 export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
-  const selectedSession = snapshot.sessions.find(
-    session => session.sessionId === snapshot.selectedSessionId,
-  )
-  const projectId =
-    snapshot.selectedProjectId ??
-    snapshot.projects.find(project => project.cwd === selectedSession?.cwd)?.id ??
-    null
-  const projectAccessId =
-    snapshot.projects.find(project => project.id === projectId)?.projectAccessId ?? null
+  const workspaceProject = resolveWorkspaceProject(snapshot)
+  const projectId = workspaceProject?.id ?? null
+  const projectAccessId = workspaceProject?.projectAccessId ?? null
+  const hostReady = snapshot.hostStatus === null || snapshot.hostStatus.kind === 'ready'
+  const autoSaveEnabled = snapshot.settings?.editorAutoSave ?? true
+  const markdownDefaultView: DesktopMarkdownDefaultView =
+    snapshot.settings?.editorMarkdownDefaultView ?? 'preview'
   const fileWorkspaceApi = window.dshDesktop?.fileWorkspace
   const generation = useRef(0)
   const fileIndexRequestGeneration = useRef(0)
   const fileRequestGeneration = useRef(0)
   const contentSearchRequestGeneration = useRef(0)
+  const navigationTokenRef = useRef(0)
+  const savingPathsRef = useRef(new Map<string, Promise<boolean>>())
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
   const projectAccessIdRef = useRef(projectAccessId)
   projectAccessIdRef.current = projectAccessId
   const [directories, setDirectories] = useState<Record<string, DirectoryListing>>({})
   const [expandedDirectories, setExpandedDirectories] = useState<Set<string>>(new Set(['']))
+  const expandedDirectoriesRef = useRef(expandedDirectories)
+  expandedDirectoriesRef.current = expandedDirectories
   const [documents, setDocuments] = useState<Record<string, FileDocument>>({})
   const documentsRef = useRef(documents)
   documentsRef.current = documents
   const [activePath, setActivePath] = useState<string | null>(null)
   const activePathRef = useRef(activePath)
   activePathRef.current = activePath
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
+  const [projectSearchOpen, setProjectSearchOpen] = useState(false)
+  const openQuickOpen = useCallback(() => {
+    setProjectSearchOpen(false)
+    setQuickOpenOpen(true)
+  }, [])
+  const closeQuickOpen = useCallback(() => {
+    setQuickOpenOpen(false)
+  }, [])
+  const openProjectSearch = useCallback(() => {
+    setQuickOpenOpen(false)
+    setProjectSearchOpen(true)
+  }, [])
+  const closeProjectSearch = useCallback(() => {
+    setProjectSearchOpen(false)
+  }, [])
   const currentDocument = activePath === null ? undefined : documents[activePath]
   const selectedFile = currentDocument?.selectedFile ?? null
   const fileDraft = currentDocument?.fileDraft ?? null
   const fileSaving = currentDocument?.fileSaving ?? false
   const fileConflict = currentDocument?.fileConflict ?? null
+  const externalStatus = currentDocument?.externalStatus ?? 'ok'
+  const externalSyncToken = currentDocument?.externalSyncToken ?? 0
+  const navigationTarget = currentDocument?.navigationTarget ?? null
   const outlineItems = currentDocument?.outlineItems ?? []
-  const selectedLine = currentDocument?.selectedLine ?? null
+  const selectedLine = currentDocument?.cursorLine ?? null
+  const createNavigationTarget = useCallback((line?: number): FileNavigationTarget | null => {
+    if (!Number.isSafeInteger(line) || Number(line) <= 0) return null
+    navigationTokenRef.current += 1
+    return { line: Number(line), token: navigationTokenRef.current }
+  }, [])
   const setSelectedFile = useCallback((file: ProjectFile | null) => {
     activePathRef.current = file?.relativePath ?? null
     setActivePath(file?.relativePath ?? null)
-    if (file)
-      setDocuments(current => ({
-        ...current,
-        [file.relativePath]: current[file.relativePath]
-          ? { ...current[file.relativePath]!, selectedFile: file }
-          : {
-              selectedFile: file,
-              fileDraft: file.kind === 'text' ? file.content : null,
-              fileSaving: false,
-              fileConflict: null,
-              outlineItems: [],
-              selectedLine: null,
-            },
-      }))
+    if (file) {
+      setDocuments(current => {
+        const existing = current[file.relativePath]
+        return {
+          ...current,
+          [file.relativePath]: existing
+            ? { ...existing, selectedFile: file, externalStatus: 'ok' }
+            : createFileDocument(file, null),
+        }
+      })
+    }
   }, [])
   const updateDocument = useCallback(
     <K extends keyof FileDocument>(
@@ -237,9 +271,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     },
     [updateDocument],
   )
-  const setSelectedLine = useCallback(
-    (value: SetStateAction<number | null>) => {
-      updateDocument('selectedLine', value)
+  const setCursorLine = useCallback(
+    (value: SetStateAction<number | null>, path = activePathRef.current) => {
+      updateDocument('cursorLine', value, path)
     },
     [updateDocument],
   )
@@ -274,11 +308,92 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const clearError = useCallback(() => {
     setError(null)
   }, [])
-  const hasDirtyDocuments = Object.values(documents).some(
-    doc => doc.selectedFile.kind === 'text' && doc.fileDraft !== doc.selectedFile.content,
+  const hasDirtyDocuments = Object.values(documents).some(isDocumentDirty)
+  const fileDirty = isDocumentDirty(currentDocument)
+
+  const handleSyncedDocumentUpdated = useCallback((path: string, file: ProjectFile) => {
+    setDocuments(current => {
+      const doc = current[path]
+      if (doc === undefined) return current
+      return {
+        ...current,
+        [path]: {
+          ...doc,
+          selectedFile: file,
+          fileDraft: file.kind === 'text' ? file.content : null,
+          fileConflict: null,
+          externalStatus: 'ok',
+          externalSyncToken: doc.externalSyncToken + 1,
+          autoSavePausedDraft: null,
+        },
+      }
+    })
+  }, [])
+
+  const handleSyncedDocumentConflict = useCallback(
+    (path: string, conflict: Extract<ProjectFileWriteResult, { status: 'conflict' }>) => {
+      setDocuments(current => {
+        const doc = current[path]
+        if (doc === undefined) return current
+        if (doc.fileConflict?.currentRevision === conflict.currentRevision) return current
+        return {
+          ...current,
+          [path]: {
+            ...doc,
+            fileConflict: conflict,
+            externalStatus: 'ok',
+          },
+        }
+      })
+    },
+    [],
   )
-  const fileDirty =
-    selectedFile?.kind === 'text' && fileDraft !== null && fileDraft !== selectedFile.content
+
+  const handleSyncedDocumentDeleted = useCallback((path: string) => {
+    setDocuments(current => {
+      const doc = current[path]
+      if (doc === undefined || doc.externalStatus === 'deleted') return current
+      return {
+        ...current,
+        [path]: {
+          ...doc,
+          externalStatus: 'deleted',
+        },
+      }
+    })
+  }, [])
+
+  const handleSyncedDirectoriesUpdated = useCallback(
+    (updates: Readonly<Record<string, DirectoryListing>>, removed: readonly string[]) => {
+      setDirectories(current => {
+        const next = { ...current, ...updates }
+        for (const dir of removed) delete next[dir]
+        return next
+      })
+      if (removed.length > 0) {
+        setExpandedDirectories(current => {
+          const next = new Set(current)
+          for (const dir of removed) next.delete(dir)
+          return next
+        })
+      }
+    },
+    [],
+  )
+
+  const { syncDocument, syncAllDocuments } = useProjectFileSync({
+    projectId,
+    projectAccessId,
+    hostReady,
+    documentsRef,
+    directoriesRef,
+    expandedDirectoriesRef,
+    callProject: (operation, payload) => store.callProject(operation, payload),
+    onDocumentUpdated: handleSyncedDocumentUpdated,
+    onDocumentConflict: handleSyncedDocumentConflict,
+    onDocumentDeleted: handleSyncedDocumentDeleted,
+    onDirectoriesUpdated: handleSyncedDirectoriesUpdated,
+  })
 
   /** 刷新文件索引和目录；用户配置的项目任务由独立任务服务管理。 */
   const performRefresh = useCallback(async (): Promise<DirectoryListing | null> => {
@@ -291,7 +406,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     setFileDraft(null)
     setFileConflict(null)
     setOutlineItems([])
-    setSelectedLine(null)
+    setCursorLine(null)
     setFileIndexStatus(EMPTY_FILE_INDEX_STATUS)
     setError(null)
     if (project?.cwd === undefined || project.projectAccessId === undefined) {
@@ -340,7 +455,15 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       }
     }
     return loadedRoot
-  }, [projectId, store])
+  }, [
+    projectId,
+    setCursorLine,
+    setFileConflict,
+    setFileDraft,
+    setOutlineItems,
+    setSelectedFile,
+    store,
+  ])
 
   const toggleDirectory = useCallback(
     async (relativePath: string) => {
@@ -463,9 +586,12 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         }
         return false
       }
-      const requestGeneration = ++fileRequestGeneration.current
+      const requestGeneration =
+        options.keepActivePath === true
+          ? fileRequestGeneration.current
+          : ++fileRequestGeneration.current
       const requestProjectId = projectId
-      setLoading(true)
+      if (options.keepActivePath !== true) setLoading(true)
       if (options.silent !== true) setError(null)
       try {
         const cached = options.reload ? undefined : documentsRef.current[relativePath]
@@ -473,17 +599,45 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
           cached?.selectedFile ??
           parseProjectFile(await store.callProject('readFile', { relativePath, trackRecent: true }))
         if (
-          fileRequestGeneration.current !== requestGeneration ||
+          (options.keepActivePath !== true &&
+            fileRequestGeneration.current !== requestGeneration) ||
           projectIdRef.current !== requestProjectId
         )
           return false
-        setSelectedFile(file)
-        if (!cached) {
-          setFileDraft(file.kind === 'text' ? file.content : null)
-          setFileConflict(null)
-          setOutlineItems([])
+        const target = createNavigationTarget(line)
+        if (options.keepActivePath !== true) {
+          activePathRef.current = file.relativePath
+          setActivePath(file.relativePath)
         }
-        setSelectedLine(Number.isSafeInteger(line) && Number(line) > 0 ? Number(line) : null)
+        setDocuments(current => {
+          const previous = current[file.relativePath]
+          if (cached !== undefined && previous !== undefined) {
+            return target === null
+              ? current
+              : {
+                  ...current,
+                  [file.relativePath]: {
+                    ...previous,
+                    cursorLine: target.line,
+                    navigationTarget: target,
+                  },
+                }
+          }
+          const created = createFileDocument(file, target)
+          return {
+            ...current,
+            [file.relativePath]:
+              previous === undefined
+                ? created
+                : {
+                    ...created,
+                    externalSyncToken: previous.externalSyncToken + 1,
+                  },
+          }
+        })
+        if (cached !== undefined && !isDocumentDirty(cached) && !cached.fileSaving) {
+          void syncDocument(relativePath)
+        }
         if (options.preserveTabs !== true) {
           setOpenFiles(current => {
             const existing = current.find(tab => tab.relativePath === relativePath)
@@ -515,7 +669,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         return true
       } catch (caught) {
         if (
-          fileRequestGeneration.current === requestGeneration &&
+          (options.keepActivePath === true ||
+            fileRequestGeneration.current === requestGeneration) &&
           projectIdRef.current === requestProjectId &&
           options.silent !== true
         )
@@ -523,13 +678,14 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         return false
       } finally {
         if (
+          options.keepActivePath !== true &&
           fileRequestGeneration.current === requestGeneration &&
           projectIdRef.current === requestProjectId
         )
           setLoading(false)
       }
     },
-    [projectId, store],
+    [createNavigationTarget, projectId, store, syncDocument],
   )
 
   const performOpenFile = useCallback(
@@ -541,12 +697,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         options.pin !== true &&
         options.preserveTabs !== true &&
         !openFilesRef.current.some(tab => tab.relativePath === relativePath)
-      if (
-        replacesPreview &&
-        preview &&
-        document?.selectedFile.kind === 'text' &&
-        document.fileDraft !== document.selectedFile.content
-      ) {
+      if (replacesPreview && preview && isDocumentDirty(document)) {
         queueUnsavedAction({
           kind: 'navigation',
           paths: [preview.relativePath],
@@ -560,9 +711,26 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     [loadFile, queueUnsavedAction],
   )
 
+  const ensureFileLoaded = useCallback(
+    async (relativePath: string) => {
+      if (documentsRef.current[relativePath] !== undefined) return
+      await loadFile(relativePath, undefined, {
+        preserveTabs: true,
+        skipHistory: true,
+        silent: true,
+        activateView: false,
+        keepActivePath: true,
+      })
+    },
+    [loadFile],
+  )
+
   useEffect(() => {
     let active = true
     setWorkspaceRestored(false)
+    setQuickOpenOpen(false)
+    setProjectSearchOpen(false)
+    savingPathsRef.current.clear()
     setDocuments({})
     setOpenFiles([])
     setFileHistory([])
@@ -678,6 +846,10 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     if (!workspaceRestored || projectAccessId === null || fileWorkspaceApi === undefined) return
     const timer = window.setTimeout(() => {
       const previewFile = openFiles.find(tab => !tab.pinned)?.relativePath
+      const activeCursorLine =
+        selectedFile === null
+          ? null
+          : (documentsRef.current[selectedFile.relativePath]?.cursorLine ?? null)
       void fileWorkspaceApi
         .save({
           projectId: projectAccessId,
@@ -687,7 +859,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
             .slice(0, DESKTOP_FILE_WORKSPACE_LIMITS.maxPinnedFiles),
           ...(previewFile === undefined ? {} : { previewFile }),
           ...(selectedFile === null ? {} : { activeFile: selectedFile.relativePath }),
-          ...(selectedLine === null ? {} : { activeLine: selectedLine }),
+          ...(activeCursorLine === null ? {} : { activeLine: activeCursorLine }),
           expandedDirectories: [
             '',
             ...[...expandedDirectories]
@@ -714,50 +886,61 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     projectAccessId,
     recentFiles,
     selectedFile,
-    selectedLine,
     treeScrollLeft,
     treeScrollTop,
     workspaceRestored,
   ])
 
-  const updateFileDraft = useCallback(
-    (content: string, path = activePathRef.current) => {
-      const targetFile = path === null ? undefined : documentsRef.current[path]?.selectedFile
-      if (targetFile?.kind !== 'text') return
-      updateDocument('fileDraft', content, path)
-      updateDocument('fileConflict', null, path)
-      setOpenFiles(current => {
-        const pinnedCount = current.filter(tab => tab.pinned).length
-        if (pinnedCount >= DESKTOP_FILE_WORKSPACE_LIMITS.maxPinnedFiles) return current
-        return current.map(tab =>
-          tab.relativePath === targetFile.relativePath && !tab.pinned
-            ? { ...tab, pinned: true }
-            : tab,
-        )
-      })
-    },
-    [selectedFile],
-  )
+  const updateFileDraft = useCallback((content: string, path = activePathRef.current) => {
+    if (path === null) return
+    const targetFile = documentsRef.current[path]?.selectedFile
+    if (targetFile?.kind !== 'text') return
+    setDocuments(current => {
+      const doc = current[path]
+      if (doc === undefined) return current
+      return {
+        ...current,
+        [path]: {
+          ...doc,
+          fileDraft: content,
+          fileConflict: null,
+          autoSavePausedDraft: null,
+        },
+      }
+    })
+    setOpenFiles(current => {
+      const pinnedCount = current.filter(tab => tab.pinned).length
+      if (pinnedCount >= DESKTOP_FILE_WORKSPACE_LIMITS.maxPinnedFiles) return current
+      return current.map(tab =>
+        tab.relativePath === targetFile.relativePath && !tab.pinned
+          ? { ...tab, pinned: true }
+          : tab,
+      )
+    })
+  }, [])
 
-  const saveFile = useCallback(
-    async (overwriteRevision?: string, path = activePathRef.current): Promise<boolean> => {
-      const document = path === null ? undefined : documentsRef.current[path]
+  const executeSaveFile = useCallback(
+    async (
+      overwriteRevision: string | undefined,
+      requestPath: string,
+      options?: { readonly silent?: boolean },
+    ): Promise<boolean> => {
+      const document = documentsRef.current[requestPath]
       const targetFile = document?.selectedFile
       const draft = document?.fileDraft ?? null
-      const saving = document?.fileSaving ?? false
-      const dirty = targetFile?.kind === 'text' && draft !== targetFile.content
-      if (targetFile?.kind !== 'text' || draft === null || saving) return false
+      if (targetFile?.kind !== 'text' || draft === null) return false
+      const dirty = draft !== targetFile.content
       if (!dirty && overwriteRevision === undefined) return true
       const requestGeneration = generation.current
-      const requestProjectId = projectId
-      const requestPath = targetFile.relativePath
+      const requestProjectId = projectIdRef.current
+      const savedContent = draft
       updateDocument('fileSaving', true, requestPath)
-      setError(null)
+      if (options?.silent !== true) setError(null)
       try {
         const result = parseProjectFileWriteResult(
           await store.callProject('writeFile', {
             relativePath: requestPath,
-            content: draft,
+            content: savedContent,
             expectedRevision: targetFile.revision,
             ...(overwriteRevision === undefined ? {} : { overwriteRevision }),
           }),
@@ -765,34 +948,98 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         if (
           generation.current !== requestGeneration ||
           projectIdRef.current !== requestProjectId ||
-          targetFile.relativePath !== requestPath
+          documentsRef.current[requestPath] === undefined
         )
           return false
         if (result.status === 'conflict') {
           updateDocument('fileConflict', result, requestPath)
           return false
         }
-        updateDocument('selectedFile', result.file, requestPath)
-        updateDocument('fileDraft', result.file.content, requestPath)
-        updateDocument('fileConflict', null, requestPath)
+        setDocuments(current => {
+          const existing = current[requestPath]
+          if (existing === undefined) return current
+          // 保存期间用户继续输入时保留最新草稿，只更新磁盘 revision 供下轮保存续接。
+          const nextDraft =
+            existing.fileDraft === savedContent ? result.file.content : existing.fileDraft
+          return {
+            ...current,
+            [requestPath]: {
+              ...existing,
+              selectedFile: result.file,
+              fileDraft: nextDraft,
+              fileConflict: null,
+              externalStatus: 'ok',
+              autoSavePausedDraft: null,
+            },
+          }
+        })
         return true
       } catch (caught) {
-        if (generation.current === requestGeneration && projectIdRef.current === requestProjectId)
+        if (
+          generation.current === requestGeneration &&
+          projectIdRef.current === requestProjectId &&
+          documentsRef.current[requestPath] !== undefined
+        ) {
+          if (isMissingFileError(caught)) {
+            updateDocument('externalStatus', 'deleted', requestPath)
+          }
+          updateDocument('autoSavePausedDraft', savedContent, requestPath)
           setError(message(caught))
+        }
         return false
       } finally {
-        if (generation.current === requestGeneration && projectIdRef.current === requestProjectId)
+        if (
+          generation.current === requestGeneration &&
+          projectIdRef.current === requestProjectId &&
+          documentsRef.current[requestPath] !== undefined
+        )
           updateDocument('fileSaving', false, requestPath)
       }
     },
-    [fileDirty, fileDraft, fileSaving, projectId, selectedFile, store],
+    [store, updateDocument],
   )
+
+  const saveFile = useCallback(
+    async (
+      overwriteRevision?: string,
+      path = activePathRef.current,
+      options?: { readonly silent?: boolean },
+    ): Promise<boolean> => {
+      if (path === null) return false
+      const existingFlight = savingPathsRef.current.get(path)
+      if (existingFlight !== undefined) {
+        const previousOk = await existingFlight
+        if (!previousOk && overwriteRevision === undefined) return false
+        const latest = documentsRef.current[path]
+        if (latest === undefined || (!isDocumentDirty(latest) && overwriteRevision === undefined)) {
+          return previousOk
+        }
+      }
+      const task = executeSaveFile(overwriteRevision, path, options).finally(() => {
+        if (savingPathsRef.current.get(path) === task) savingPathsRef.current.delete(path)
+      })
+      savingPathsRef.current.set(path, task)
+      return task
+    },
+    [executeSaveFile],
+  )
+
+  useFileAutoSave({
+    enabled: autoSaveEnabled,
+    hostReady,
+    projectId,
+    activeView: snapshot.activeView,
+    activePath,
+    documents,
+    documentsRef,
+    saveFile,
+  })
 
   const reloadSelectedFile = useCallback(
     async (path = activePathRef.current) => {
       const targetFile = path === null ? undefined : documentsRef.current[path]?.selectedFile
       if (targetFile?.kind !== 'text') return
-      const requestProjectId = projectId
+      const requestProjectId = projectIdRef.current
       const requestPath = targetFile.relativePath
       const ownsDocument = () =>
         projectIdRef.current === requestProjectId &&
@@ -807,27 +1054,52 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
           }),
         )
         if (!ownsDocument()) return
-        updateDocument('selectedFile', file, requestPath)
-        updateDocument('fileDraft', file.kind === 'text' ? file.content : null, requestPath)
-        updateDocument('fileConflict', null, requestPath)
+        setDocuments(current => {
+          const doc = current[requestPath]
+          if (doc === undefined) return current
+          return {
+            ...current,
+            [requestPath]: {
+              ...doc,
+              selectedFile: file,
+              fileDraft: file.kind === 'text' ? file.content : null,
+              fileConflict: null,
+              externalStatus: 'ok',
+              externalSyncToken: doc.externalSyncToken + 1,
+              autoSavePausedDraft: null,
+            },
+          }
+        })
       } catch (caught) {
-        if (ownsDocument()) setError(message(caught))
+        if (ownsDocument()) {
+          if (isMissingFileError(caught)) updateDocument('externalStatus', 'deleted', requestPath)
+          setError(message(caught))
+        }
       } finally {
         if (ownsDocument()) updateDocument('fileSaving', false, requestPath)
       }
     },
-    [projectId, selectedFile, store],
+    [store, updateDocument],
   )
 
-  const discardFileChanges = useCallback(
-    (path = activePathRef.current) => {
-      const file = path === null ? undefined : documentsRef.current[path]?.selectedFile
-      updateDocument('fileDraft', file?.kind === 'text' ? file.content : null, path)
-      updateDocument('fileConflict', null, path)
-      setError(null)
-    },
-    [updateDocument],
-  )
+  const discardFileChanges = useCallback((path = activePathRef.current) => {
+    if (path === null) return
+    setDocuments(current => {
+      const doc = current[path]
+      if (doc === undefined) return current
+      return {
+        ...current,
+        [path]: {
+          ...doc,
+          fileDraft: doc.selectedFile.kind === 'text' ? doc.selectedFile.content : null,
+          fileConflict: null,
+          externalSyncToken: doc.externalSyncToken + 1,
+          autoSavePausedDraft: null,
+        },
+      }
+    })
+    setError(null)
+  }, [])
   const dismissFileConflict = useCallback(
     (path = activePathRef.current) => {
       updateDocument('fileConflict', null, path)
@@ -843,21 +1115,18 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const updateActiveFileLine = useCallback(
     (line: number, path = activePathRef.current) => {
       if (!Number.isSafeInteger(line) || line <= 0) return
-      updateDocument('selectedLine', line, path)
+      setCursorLine(line, path)
     },
-    [updateDocument],
+    [setCursorLine],
   )
   const revealOutlineLine = useCallback(
     (line: number) => {
-      if (!Number.isSafeInteger(line) || line <= 0) return
-      setSelectedLine(current => (current === line ? null : line))
-      if (selectedLine === line) {
-        requestAnimationFrame(() => {
-          setSelectedLine(line)
-        })
-      }
+      const target = createNavigationTarget(line)
+      if (target === null) return
+      updateDocument('cursorLine', target.line)
+      updateDocument('navigationTarget', target)
     },
-    [selectedLine],
+    [createNavigationTarget, updateDocument],
   )
 
   const resolveUnsavedChanges = useCallback(
@@ -870,11 +1139,21 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         await action.cancel?.()
         return
       }
-      // 文件保存按顺序执行，冲突时停止并保留其余文档。
+      // 文件保存按顺序执行；若遇冲突或失败立即关闭顶层模态并切换到对应文件，避免冲突条被遮挡。
       /* oxlint-disable no-await-in-loop */
       for (const path of action.paths ?? []) {
         if (choice === 'save') {
-          if (!(await saveFile(undefined, path))) return
+          if (!(await saveFile(undefined, path))) {
+            pendingUnsavedAction.current = null
+            setUnsavedChangesReason(null)
+            await action.cancel?.()
+            if (documentsRef.current[path] !== undefined) {
+              activePathRef.current = path
+              setActivePath(path)
+              store.setView('files')
+            }
+            return
+          }
         } else discardFileChanges(path)
       }
       /* oxlint-enable no-await-in-loop */
@@ -882,7 +1161,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       setUnsavedChangesReason(null)
       await action.run()
     },
-    [discardFileChanges, saveFile],
+    [discardFileChanges, saveFile, store],
   )
 
   const performWorkspaceRefresh = useCallback(async () => {
@@ -900,6 +1179,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       if (!opened)
         setOpenFiles(current => current.filter(tab => tab.relativePath !== rememberedPath))
     }
+    await syncAllDocuments()
   }, [
     expandedDirectories,
     performOpenFile,
@@ -907,10 +1187,11 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     revealDirectory,
     selectedFile?.relativePath,
     selectedLine,
+    syncAllDocuments,
   ])
 
   const refresh = useCallback(async () => {
-    if (!fileDirty) {
+    if (!hasDirtyDocuments) {
       await performWorkspaceRefresh()
       return
     }
@@ -919,26 +1200,32 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       reason: '刷新文件工作台',
       run: performWorkspaceRefresh,
     })
-  }, [fileDirty, performWorkspaceRefresh, queueUnsavedAction])
+  }, [hasDirtyDocuments, performWorkspaceRefresh, queueUnsavedAction])
 
   const openFile = useCallback(
     async (relativePath: string, line?: number) => {
       if (selectedFile?.relativePath === relativePath) {
-        setSelectedLine(
-          Number.isSafeInteger(line) && Number(line) > 0 ? Number(line) : selectedLine,
-        )
+        const target = createNavigationTarget(line)
+        if (target !== null) {
+          updateDocument('cursorLine', target.line, relativePath)
+          updateDocument('navigationTarget', target, relativePath)
+        }
+        const doc = documentsRef.current[relativePath]
+        if (doc !== undefined && !isDocumentDirty(doc) && !doc.fileSaving) {
+          void syncDocument(relativePath)
+        }
         store.setView('files')
         return
       }
       await performOpenFile(relativePath, line)
     },
     [
-      fileDirty,
+      createNavigationTarget,
       performOpenFile,
-      queueUnsavedAction,
       selectedFile?.relativePath,
-      selectedLine,
       store,
+      syncDocument,
+      updateDocument,
     ],
   )
 
@@ -946,32 +1233,29 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     async (relativePath: string, line: number | undefined): Promise<boolean> => {
       const intent = store.captureIslandCollaborationIntent()
       if (intent === null) return false
-      const run = async (): Promise<boolean> => {
-        let opened = true
-        if (selectedFile?.relativePath === relativePath) {
-          setSelectedLine(
-            Number.isSafeInteger(line) && Number(line) > 0 ? Number(line) : selectedLine,
-          )
-        } else {
-          opened = await performOpenFile(relativePath, line, { activateView: false })
+      let opened = true
+      if (selectedFile?.relativePath === relativePath) {
+        const target = createNavigationTarget(line)
+        if (target !== null) {
+          updateDocument('cursorLine', target.line, relativePath)
+          updateDocument('navigationTarget', target, relativePath)
         }
-        return opened && store.presentIslandCollaboration(intent, 'files', 'main')
+        const doc = documentsRef.current[relativePath]
+        if (doc !== undefined && !isDocumentDirty(doc) && !doc.fileSaving) {
+          void syncDocument(relativePath)
+        }
+      } else {
+        opened = await performOpenFile(relativePath, line, { activateView: false })
       }
-      if (!fileDirty || selectedFile?.relativePath === relativePath) return run()
-      queueUnsavedAction({
-        kind: 'navigation',
-        reason: `打开 ${relativePath}`,
-        run,
-      })
-      return false
+      return opened && store.presentIslandCollaboration(intent, 'files', 'main')
     },
     [
-      fileDirty,
+      createNavigationTarget,
       performOpenFile,
-      queueUnsavedAction,
       selectedFile?.relativePath,
-      selectedLine,
       store,
+      syncDocument,
+      updateDocument,
     ],
   )
 
@@ -982,14 +1266,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         store.setView('files')
         return
       }
-      const run = () => performOpenFile(relativePath, undefined, { pin: true })
-      if (fileDirty) {
-        queueUnsavedAction({ kind: 'navigation', reason: `打开并固定 ${relativePath}`, run })
-        return
-      }
-      await run()
+      await performOpenFile(relativePath, undefined, { pin: true })
     },
-    [fileDirty, performOpenFile, pinFile, queueUnsavedAction, selectedFile?.relativePath, store],
+    [performOpenFile, pinFile, selectedFile?.relativePath, store],
   )
 
   const selectFileTab = useCallback(
@@ -1017,7 +1296,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       setFileDraft(null)
       setFileConflict(null)
       setOutlineItems([])
-      setSelectedLine(null)
+      setCursorLine(null)
       const recentPath = recentFiles.find(
         path => path !== relativePath && remaining.some(tab => tab.relativePath === path),
       )
@@ -1037,13 +1316,22 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
           currentTabs.filter(tab => tab.relativePath !== replacement.relativePath),
         )
     },
-    [performOpenFile, recentFiles, selectedFile?.relativePath],
+    [
+      performOpenFile,
+      recentFiles,
+      selectedFile?.relativePath,
+      setCursorLine,
+      setFileConflict,
+      setFileDraft,
+      setOutlineItems,
+      setSelectedFile,
+    ],
   )
 
   const closeFileTab = useCallback(
     (relativePath: string) => {
       const doc = documentsRef.current[relativePath]
-      if (doc?.selectedFile.kind === 'text' && doc.fileDraft !== doc.selectedFile.content) {
+      if (isDocumentDirty(doc)) {
         queueUnsavedAction({
           kind: 'navigation',
           paths: [relativePath],
@@ -1054,7 +1342,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       }
       void performCloseFileTab(relativePath)
     },
-    [fileDirty, performCloseFileTab, queueUnsavedAction, selectedFile?.relativePath],
+    [performCloseFileTab, queueUnsavedAction],
   )
 
   const navigateFileHistory = useCallback(
@@ -1062,14 +1350,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       const targetIndex = fileHistoryIndexRef.current + direction
       const target = fileHistoryRef.current[targetIndex]
       if (target === undefined) return
-      const run = () => performOpenFile(target, undefined, { historyIndex: targetIndex })
-      if (fileDirty && selectedFile?.relativePath !== target) {
-        queueUnsavedAction({ kind: 'navigation', reason: `返回 ${target}`, run })
-        return
-      }
-      void run()
+      void performOpenFile(target, undefined, { historyIndex: targetIndex })
     },
-    [fileDirty, performOpenFile, queueUnsavedAction, selectedFile?.relativePath],
+    [performOpenFile],
   )
 
   const selectProject = useCallback(
@@ -1098,16 +1381,17 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       }
       queueUnsavedAction({ kind: 'navigation', reason: '切换到其他项目的工作标签', run })
     },
-    [hasDirtyDocuments, fileDirty, projectId, queueUnsavedAction, store],
+    [hasDirtyDocuments, projectId, queueUnsavedAction, store],
+  )
+
+  const sessionProjectId = useCallback(
+    (sessionId: string): string | null => resolveSessionProjectId(snapshot, sessionId),
+    [snapshot.projects, snapshot.sessions],
   )
 
   const selectSession = useCallback(
     (sessionId: string, showAllProjects = false) => {
-      const session = snapshot.sessions.find(item => item.sessionId === sessionId)
-      const targetProjectId =
-        session?.cwd === undefined
-          ? null
-          : (snapshot.projects.find(project => project.cwd === session.cwd)?.id ?? null)
+      const targetProjectId = sessionProjectId(sessionId)
       const action = () => {
         if (showAllProjects) store.selectProject(null)
         store.selectSession(sessionId)
@@ -1118,24 +1402,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       }
       queueUnsavedAction({ kind: 'navigation', reason: '切换到其他项目的会话', run: action })
     },
-    [
-      hasDirtyDocuments,
-      fileDirty,
-      projectId,
-      queueUnsavedAction,
-      snapshot.projects,
-      snapshot.sessions,
-      store,
-    ],
-  )
-
-  const sessionProjectId = useCallback(
-    (sessionId: string): string | null => {
-      const session = snapshot.sessions.find(item => item.sessionId === sessionId)
-      if (session?.cwd === undefined) return null
-      return snapshot.projects.find(project => project.cwd === session.cwd)?.id ?? null
-    },
-    [snapshot.projects, snapshot.sessions],
+    [hasDirtyDocuments, projectId, queueUnsavedAction, sessionProjectId, store],
   )
 
   const selectSessionTab = useCallback(
@@ -1153,15 +1420,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         run: action,
       })
     },
-    [
-      hasDirtyDocuments,
-      fileDirty,
-      projectId,
-      queueUnsavedAction,
-      sessionProjectId,
-      snapshot.selectedSessionId,
-      store,
-    ],
+    [hasDirtyDocuments, projectId, queueUnsavedAction, sessionProjectId, store],
   )
 
   const closeSessionTab = useCallback(
@@ -1170,8 +1429,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       if (index < 0) return
       if (
         snapshot.selectedSessionId !== sessionId ||
-        snapshot.activeView === 'files' ||
-        snapshot.activeView === 'terminal'
+        ['files', 'terminal', 'browser', 'changes'].includes(snapshot.activeView)
       ) {
         store.closeSessionTab(sessionId)
         return
@@ -1197,7 +1455,6 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     },
     [
       hasDirtyDocuments,
-      fileDirty,
       projectId,
       queueUnsavedAction,
       sessionProjectId,
@@ -1221,7 +1478,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         run: () => store.createSession(targetProjectId, agentPreset),
       })
     },
-    [hasDirtyDocuments, fileDirty, projectId, queueUnsavedAction, store],
+    [hasDirtyDocuments, projectId, queueUnsavedAction, store],
   )
 
   const switchDraftWorkspace = useCallback(
@@ -1269,25 +1526,31 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     const lifecycle = window.dshDesktop?.lifecycle
     if (lifecycle === undefined) return
-    const dirty = Object.values(documents).some(
-      doc => doc.selectedFile.kind === 'text' && doc.fileDraft !== doc.selectedFile.content,
-    )
-    void lifecycle.setDocumentEdited(dirty).catch((caught: unknown) => {
+    void lifecycle.setDocumentEdited(hasDirtyDocuments).catch((caught: unknown) => {
       setError(message(caught))
     })
+  }, [hasDirtyDocuments])
+
+  useEffect(() => {
+    const lifecycle = window.dshDesktop?.lifecycle
+    if (lifecycle === undefined) return
     return lifecycle.onCloseRequested(() => {
-      if (!dirty) {
+      const dirtyPaths = Object.keys(documentsRef.current).filter(path =>
+        isDocumentDirty(documentsRef.current[path]),
+      )
+      if (dirtyPaths.length === 0) {
         void lifecycle.resolveClose('proceed')
         return
       }
       queueUnsavedAction({
         kind: 'close',
+        paths: dirtyPaths,
         reason: '关闭 MyDSH',
         run: () => lifecycle.resolveClose('proceed'),
         cancel: () => lifecycle.resolveClose('cancel'),
       })
     })
-  }, [documents, fileDirty, queueUnsavedAction])
+  }, [queueUnsavedAction])
 
   const buildFileIndex = useCallback(
     async (force = false) => {
@@ -1389,6 +1652,11 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       fileDirty,
       fileSaving,
       fileConflict,
+      externalStatus,
+      externalSyncToken,
+      navigationTarget,
+      autoSaveEnabled,
+      markdownDefaultView,
       outlineItems,
       unsavedChangesReason,
       unsavedChangesPaths: pendingUnsavedAction.current?.paths ?? [],
@@ -1401,12 +1669,19 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       fileIndexStatus,
       loading,
       error,
+      quickOpenOpen,
+      projectSearchOpen,
+      openQuickOpen,
+      closeQuickOpen,
+      openProjectSearch,
+      closeProjectSearch,
       clearError,
       refresh,
       toggleDirectory,
       openFile,
       openFileFromConversation,
       openPinnedFile,
+      ensureFileLoaded,
       selectFileTab,
       pinFile,
       closeFileTab,
@@ -1445,6 +1720,11 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       fileDirty,
       fileSaving,
       fileConflict,
+      externalStatus,
+      externalSyncToken,
+      navigationTarget,
+      autoSaveEnabled,
+      markdownDefaultView,
       outlineItems,
       unsavedChangesReason,
       selectedLine,
@@ -1456,12 +1736,19 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       fileIndexStatus,
       loading,
       error,
+      quickOpenOpen,
+      projectSearchOpen,
+      openQuickOpen,
+      closeQuickOpen,
+      openProjectSearch,
+      closeProjectSearch,
       clearError,
       refresh,
       toggleDirectory,
       openFile,
       openFileFromConversation,
       openPinnedFile,
+      ensureFileLoaded,
       selectFileTab,
       pinFile,
       closeFileTab,
@@ -1507,20 +1794,38 @@ export function useOptionalProjectWorkspace(): ProjectWorkspaceState | null {
   return useContext(ProjectWorkspaceContext)
 }
 
+function FileDocumentLoader({
+  path,
+  ensureFileLoaded,
+}: {
+  readonly path: string
+  readonly ensureFileLoaded: (relativePath: string) => Promise<void>
+}) {
+  useEffect(() => {
+    void ensureFileLoaded(path)
+  }, [ensureFileLoaded, path])
+  return (
+    <section className="workspace-view viewer-state" role="status" aria-label="文件查看器">
+      <span>正在加载 {path}…</span>
+    </section>
+  )
+}
+
 /** 两个文件视图读取各自文档，动作继续由同一个文件工作区拥有。 */
 export function FileDocumentScope({ path, children }: { path: string; children: ReactNode }) {
   const workspace = useProjectWorkspace()
   const doc = workspace.documents[path]
-  if (!doc) return null
+  if (!doc) return <FileDocumentLoader path={path} ensureFileLoaded={workspace.ensureFileLoaded} />
   return (
     <ProjectWorkspaceContext.Provider
       value={{
         ...workspace,
         ...doc,
+        selectedLine: doc.cursorLine,
         updateFileDraft: content => {
           workspace.updateFileDraft(content, path)
         },
-        saveFile: revision => workspace.saveFile(revision, path),
+        saveFile: (revision, _path, options) => workspace.saveFile(revision, path, options),
         reloadSelectedFile: () => workspace.reloadSelectedFile(path),
         discardFileChanges: () => {
           workspace.discardFileChanges(path)
@@ -1534,7 +1839,7 @@ export function FileDocumentScope({ path, children }: { path: string; children: 
         updateActiveFileLine: line => {
           workspace.updateActiveFileLine(line, path)
         },
-        fileDirty: doc.selectedFile.kind === 'text' && doc.fileDraft !== doc.selectedFile.content,
+        fileDirty: isDocumentDirty(doc),
       }}
     >
       {children}

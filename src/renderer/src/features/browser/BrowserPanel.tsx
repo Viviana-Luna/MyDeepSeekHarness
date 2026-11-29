@@ -182,6 +182,11 @@ export function BrowserPanel({
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element || !api) return
+    // 非前台或错误态立即隐藏原生 WebContentsView 并卸载全局 DOM 观察器，避免后台标签随对话流式输出持续唤醒重排。
+    if (visibility !== 'foreground' || Boolean(state.error) || Boolean(error)) {
+      void api.request({ action: 'layout', visible: false }).catch(() => {})
+      return
+    }
     let frame = 0
     let last = ''
     const workbenchBlocksPage = () =>
