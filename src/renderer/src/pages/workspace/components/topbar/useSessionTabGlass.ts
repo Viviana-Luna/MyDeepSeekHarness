@@ -48,6 +48,24 @@ export function useSessionTabGlass(
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     const engine = createTabGlass({ container: root, filtered, defsHost, shadow: lens }, 150, 26)
     const regions = [...defsHost.querySelectorAll<SVGElement>('[data-lens]')]
+    let savedFilter = filtered.style.filter
+    const syncMaterialFilter = (enabled: boolean) => {
+      if (!enabled) {
+        if (filtered.style.filter !== '') {
+          savedFilter = filtered.style.filter
+          filtered.style.filter = ''
+        }
+        return
+      }
+      const filter = defsHost.querySelector('filter')
+      if (filter !== null && filter.id !== '') {
+        const nextFilter = `url("${new URL(`#${filter.id}`, document.baseURI).href}")`
+        savedFilter = nextFilter
+        if (filtered.style.filter !== nextFilter) filtered.style.filter = nextFilter
+      } else if (filtered.style.filter === '' && savedFilter !== '') {
+        filtered.style.filter = savedFilter
+      }
+    }
     let x = 0,
       target = 0,
       velocity = 0,
@@ -215,12 +233,22 @@ export function useSessionTabGlass(
       const active = root.querySelector<HTMLButtonElement>('.session-tab[aria-selected="true"]')
       lens.hidden = active === null
       if (active === null) {
+        // DOM 中找不到选中标签时同步关闭材质滤镜与透镜状态，避免轨道残留空白胶囊轮廓。
+        root.dataset.noActiveTab = 'true'
+        syncMaterialFilter(false)
+        delete lens.dataset.moving
+        delete lens.dataset.pressed
         cancelAnimationFrame(frame)
         frame = 0
         previous = 0
+        velocity = 0
+        pressure = 0
+        pressureTarget = 0
+        bulge = 0
         lastId = null
         return
       }
+      delete root.dataset.noActiveTab
       const id = active.dataset.sessionTab ?? null
       // Windows 分数缩放下 offsetWidth/offsetLeft 会取整；静止几何使用同一套浮点坐标，
       // 否则末端半像素误差会被误认为持续挤压，透镜无法完全恢复。
@@ -236,8 +264,10 @@ export function useSessionTabGlass(
       // 生成器按四象限镜像，分辨率必须为偶数。
       const quality = Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2)
       engine.setOptions({ width, quality })
+      const snapped =
+        lastId === null || (shapeResized && (id === lastId || tabs().length === 1)) || skipMotion
       // 侧栏伸缩只改变容器宽度，保留透镜正在进行的滑动。
-      if (lastId === null || (shapeResized && id === lastId) || skipMotion) {
+      if (snapped) {
         x = target
         velocity = 0
         bulge = 0
@@ -247,7 +277,17 @@ export function useSessionTabGlass(
         reveal(active.parentElement ?? active)
       }
       lastId = id
-      wake()
+      if (snapped && !reduced.matches) {
+        cancelAnimationFrame(frame)
+        frame = 0
+        previous = 0
+        delete lens.dataset.moving
+        paint()
+        if (Math.abs(pressureTarget - pressure) > 0.002) wake()
+      } else {
+        wake()
+      }
+      syncMaterialFilter(true)
       refreshScrollState()
     }
     const clearDrag = () => {
@@ -456,6 +496,7 @@ export function useSessionTabGlass(
       cancelAnimationFrame(frame)
       engine.destroy()
       clearDrag()
+      delete root.dataset.noActiveTab
       lens.style.transform = ''
       delete lens.dataset.moving
       delete lens.dataset.pressed

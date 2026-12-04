@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   unassigned: false,
   allProjectsMode: false,
   navigationCollapsed: false,
+  openedSessionIds: null as string[] | null,
+  openFiles: null as { relativePath: string; pinned: boolean }[] | null,
   drag: null as
     | null
     | ((id: string, x: number, y: number, phase: 'detach' | 'move' | 'drop' | 'cancel') => boolean),
@@ -31,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
   useWorkspaceSnapshot: () => ({
-    openedSessionIds: mocks.unassigned ? ['chat', 'other'] : ['chat'],
+    openedSessionIds: mocks.openedSessionIds ?? (mocks.unassigned ? ['chat', 'other'] : ['chat']),
     selectedSessionId: mocks.unassigned ? 'other' : 'chat',
     activeView: mocks.view,
     navigationCollapsed: mocks.navigationCollapsed,
@@ -54,7 +56,7 @@ vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
 }))
 vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider.tsx', () => ({
   useProjectWorkspace: () => ({
-    openFiles: [{ relativePath: 'src/demo.ts', pinned: false }],
+    openFiles: mocks.openFiles ?? [{ relativePath: 'src/demo.ts', pinned: false }],
     selectedFile: { relativePath: 'src/demo.ts' },
     fileDirty: true,
     selectSessionTab: mocks.selectSession,
@@ -93,8 +95,21 @@ beforeEach(() => {
   mocks.unassigned = false
   mocks.allProjectsMode = false
   mocks.navigationCollapsed = false
+  mocks.openedSessionIds = null
+  mocks.openFiles = null
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 function makeWorkTab(
   patch: Partial<WorkTab> & Pick<WorkTab, 'id' | 'kind' | 'projectId'>,
@@ -448,5 +463,85 @@ describe('统一工作标签导航', () => {
     })
     expect(workspaceTabs.splitGroups[0]?.tabs).toEqual(['session-a', 'session-c'])
     expect(workspaceTabs.focusedTabId).toBe('session-c')
+  })
+
+  it('全部项目模式下关闭无项目对话仅剩 SSH 标签时，顶栏仍正常渲染 SSH 标签且右键不提供整组关闭', () => {
+    const onlySsh = resolveWorkTabGroups(
+      [makeWorkTab({ id: 'ssh:prod', kind: 'ssh', projectId: 'unassigned', active: true })],
+      [{ id: 'project', name: '项目' }],
+      undefined,
+    )
+    expect(onlySsh.groups).toHaveLength(0)
+    expect(onlySsh.activeGroup).toBeUndefined()
+    expect(onlySsh.sshTabs).toHaveLength(1)
+    expect(onlySsh.groupTabs).toHaveLength(1)
+    expect(shouldShowSessionTabs(false, onlySsh.groupTabs)).toBe(true)
+    expect(shouldShowSessionTabs(true, onlySsh.groupTabs)).toBe(true)
+
+    mocks.allProjectsMode = true
+    mocks.unassigned = true
+    mocks.openedSessionIds = ['other']
+    mocks.openFiles = []
+    mocks.view = 'connections'
+    const closeSsh = vi.fn()
+    let workspaceTabs!: NonNullable<ReturnType<typeof useWorkspaceTabs>>
+    function SshHarness() {
+      workspaceTabs = useWorkspaceTabs()!
+      return <Topbar visible />
+    }
+    const view = render(
+      <WorkspaceTabsProvider>
+        <SshHarness />
+      </WorkspaceTabsProvider>,
+    )
+    act(() => {
+      workspaceTabs.publishSshGroup({
+        activeId: 'prod',
+        busy: false,
+        tabs: [{ id: 'prod', title: '生产主机', description: 'root@prod:22' }],
+        select: vi.fn(),
+        close: closeSsh,
+        render: () => null,
+      })
+    })
+
+    // 初始同时存在无项目对话与 SSH 标签，两者在「无项目对话」组下共同展示。
+    expect(screen.getByRole('group', { name: '无项目对话' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '无项目聊天' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '生产主机' }).getAttribute('aria-selected')).toBe('true')
+
+    // 关闭无项目对话，仅剩活跃的窗口级 SSH 标签（activeGroup === undefined）。
+    mocks.openedSessionIds = []
+    view.rerender(
+      <WorkspaceTabsProvider>
+        <SshHarness />
+      </WorkspaceTabsProvider>,
+    )
+    const sshGroup = screen.getByRole('group', { name: 'SSH' })
+    const sshTab = screen.getByRole('tab', { name: '生产主机' })
+    expect(sshGroup.contains(sshTab)).toBe(true)
+    expect(sshTab.dataset.workTab).toBe('ssh')
+    expect(sshTab.getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('.session-tabs-empty')).toBeNull()
+    expect(document.querySelector('.session-tab-glass')?.hasAttribute('data-no-selection')).toBe(
+      false,
+    )
+
+    // SSH 属于窗口级标签，无 activeGroup 时右键菜单不提供「关闭当前工作区全部标签」。
+    fireEvent.contextMenu(sshTab)
+    expect(screen.getByText('关闭标签')).toBeTruthy()
+    expect(screen.queryByText('关闭当前工作区全部标签')).toBeNull()
+
+    // 切换到无非 SSH 标签的项目时，同样保留 SSH 展示且不提供工作区整组关闭。
+    mocks.allProjectsMode = false
+    view.rerender(
+      <WorkspaceTabsProvider>
+        <SshHarness />
+      </WorkspaceTabsProvider>,
+    )
+    expect(screen.getByRole('group', { name: '项目' }).contains(sshTab)).toBe(true)
+    fireEvent.contextMenu(sshTab)
+    expect(screen.queryByText('关闭当前工作区全部标签')).toBeNull()
+    expect(closeSsh).not.toHaveBeenCalled()
   })
 })

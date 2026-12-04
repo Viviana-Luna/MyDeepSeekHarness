@@ -48,12 +48,14 @@ const owner = {
   name: `mydsh-credentials-verify-${randomBytes(16).toString('hex')}`,
   absentBefore: false,
 }
+const checkMacKeychain = process.platform === 'darwin'
 const controller = new AbortController(),
   cancel = () => controller.abort()
 process.once('SIGINT', cancel)
 process.once('SIGTERM', cancel)
 try {
-  if (testKeychainItemExists(owner.name)) throw new Error('测试应用身份已有钥匙串条目，拒绝复用')
+  if (checkMacKeychain && testKeychainItemExists(owner.name))
+    throw new Error('测试应用身份已有钥匙串条目，拒绝复用')
   owner.absentBefore = true
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -71,12 +73,12 @@ try {
     cwd: root,
     label: 'SSH 工作区',
     requireRuntime: true,
-    useSystemKeychain: true,
+    useSystemKeychain: checkMacKeychain,
     signal: controller.signal,
   })
   if (!result.stdout.includes('mydsh-ssh-verify: complete'))
     throw new Error('SSH 工作区未返回完整验收结果')
-  if (testKeychainItemExists(owner.name))
+  if (checkMacKeychain && testKeychainItemExists(owner.name))
     throw new Error('SSH 业务不应继续依赖系统钥匙串存储新凭据')
   if (peers.size) await new Promise(resolve => setTimeout(resolve, 300))
   if (peers.size) throw new Error('应用退出后 SSH 服务端仍有连接')
@@ -91,7 +93,7 @@ try {
   for (const peer of peers) peer.end()
   await new Promise(resolve => server.close(resolve))
   try {
-    if (owner.absentBefore) removeTestKeychainItem(owner)
+    if (checkMacKeychain && owner.absentBefore) removeTestKeychainItem(owner)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

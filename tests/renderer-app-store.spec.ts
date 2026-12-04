@@ -2909,6 +2909,11 @@ it('文件或终端在前台时关闭后台聊天标签不会抢走内容，返�
   store.setView('terminal')
   store.selectSessionTab(id)
   expect(store.getSnapshot().activeView).toBe('conversation')
+  store.setView('connections')
+  store.closeSessionTab(id)
+  expect(store.getSnapshot().activeView).toBe('connections')
+  expect(store.getSnapshot().selectedSessionId).toBe(id)
+  expect(store.getSnapshot().openedSessionIds).not.toContain(id)
   store.dispose()
 })
 

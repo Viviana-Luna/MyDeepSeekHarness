@@ -78,6 +78,232 @@ async function verifySshDialogLayout(
   appearance('dark')
 }
 
+async function verifySoleSshTopbar(
+  win: BrowserWindow,
+  appearance: (scheme: 'light' | 'dark') => void,
+  capture: (name: string) => Promise<string>,
+  tabName: string,
+): Promise<void> {
+  const js = (source: string) => win.webContents.executeJavaScript(source)
+  // 1. 切换到左侧「全部项目」（selectedProjectId === null）。
+  const currentProjectTitle = (await js(
+    `document.querySelector('.project-selector__title')?.textContent?.trim() ?? ''`,
+  )) as string
+  if (currentProjectTitle !== '全部项目') {
+    await clickTrustedElement(win, '.project-selector')
+    const menuReady = await pollRenderer<boolean>(win, {
+      probe: `[...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')].some(node => node.checkVisibility() && node.textContent.includes('全部项目'))`,
+      condition: 'state === true',
+      timeoutMs: 2_000,
+    })
+    if (!menuReady.ok) throw new Error('项目选择器菜单未显示「全部项目」选项')
+    await js(
+      `[...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')].find(node => node.checkVisibility() && node.textContent.includes('全部项目')).click()`,
+    )
+    const allProjectsReady = await pollRenderer<boolean>(win, {
+      probe: `document.querySelector('.project-selector__title')?.textContent?.trim() === '全部项目'`,
+      condition: 'state === true',
+      timeoutMs: 2_000,
+    })
+    if (!allProjectsReady.ok) throw new Error('未能切换到「全部项目」模式')
+  }
+  // 先切到既有项目对话并将其关闭，使 selectedSessionId 与 selectedProject() 真正归空。
+  const existingSession = (await js(
+    `Boolean(document.querySelector('.session-chrome [data-work-tab="session"]'))`,
+  )) as boolean
+  if (existingSession) {
+    await clickTrustedElement(win, '.session-chrome [data-work-tab="session"]')
+    await pollRenderer<boolean>(win, {
+      probe: `document.querySelector('.session-chrome [data-work-tab="session"]')?.getAttribute('aria-selected') === 'true'`,
+      condition: 'state === true',
+      timeoutMs: 2_000,
+    })
+    await js(`(() => {
+      for (const tab of [...document.querySelectorAll('.session-chrome .session-tab:not([data-work-tab="ssh"])')]) {
+        tab.parentElement?.querySelector('.session-tab-close')?.click()
+      }
+    })()`)
+  }
+  const onlySshBefore = await pollRenderer<Record<string, unknown>>(win, {
+    probe: `(() => {
+      const tabs = [...document.querySelectorAll('.session-chrome .session-tab')]
+      const groupLabel = document.querySelector('.session-chrome .session-tab-group')?.getAttribute('aria-label') ?? null
+      return { ok: tabs.length === 1 && groupLabel === 'SSH', count: tabs.length, groupLabel }
+    })()`,
+    condition: 'state.ok === true',
+    timeoutMs: 3_000,
+  })
+  if (!onlySshBefore.ok) {
+    throw new Error(`清空既有项目标签后未进入仅剩 SSH 标签状态：${JSON.stringify(onlySshBefore)}`)
+  }
+  // 2. 在「全部项目」下新建 1 个无项目对话标签并切回 SSH，构造「无项目对话 + SSH」双标签状态。
+  await clickTrustedElement(win, '[aria-label="新建工作标签"]')
+  const newMenuReady = await pollRenderer<boolean>(win, {
+    probe: `[...document.querySelectorAll('[role="menuitem"]')].some(node => node.checkVisibility() && node.textContent.includes('新聊天'))`,
+    condition: 'state === true',
+    timeoutMs: 2_000,
+  })
+  if (!newMenuReady.ok) throw new Error('新建工作标签菜单未显示「新聊天」入口')
+  await js(
+    `[...document.querySelectorAll('[role="menuitem"]')].find(node => node.checkVisibility() && node.textContent.includes('新聊天')).click()`,
+  )
+  const twoTabsReady = await pollRenderer<Record<string, unknown>>(win, {
+    probe: `(() => {
+      const count = document.querySelectorAll('.session-chrome .session-tab').length
+      const groupLabel = document.querySelector('.session-chrome .session-tab-group')?.getAttribute('aria-label') ?? null
+      const hasSession = Boolean(document.querySelector('.session-chrome [data-work-tab="session"]'))
+      const hasSsh = Boolean(document.querySelector(${JSON.stringify(shellTab(tabName))}))
+      return {
+        ok: count === 2 && groupLabel === '无项目对话' && hasSession && hasSsh,
+        count,
+        groupLabel,
+        hasSession,
+        hasSsh,
+      }
+    })()`,
+    condition: 'state.ok === true',
+    timeoutMs: 4_000,
+  })
+  if (!twoTabsReady.ok) {
+    throw new Error(`未能构造无项目对话与 SSH 共存的双标签状态：${JSON.stringify(twoTabsReady)}`)
+  }
+  await clickTrustedElement(win, shellTab(tabName))
+  const sshActiveAgain = await pollRenderer<boolean>(win, {
+    probe: `document.querySelector(${JSON.stringify(shellTab(tabName))})?.getAttribute('aria-selected') === 'true'`,
+    condition: 'state === true',
+    timeoutMs: 2_000,
+  })
+  if (!sshActiveAgain.ok) throw new Error('切回 SSH 标签后未能保持选中态')
+  // 3. 关闭无项目对话标签，真实复现「全部项目下仅剩 1 个活跃 SSH 标签」路径。
+  await js(`(() => {
+    for (const tab of [...document.querySelectorAll('.session-chrome .session-tab:not([data-work-tab="ssh"])')]) {
+      tab.parentElement?.querySelector('.session-tab-close')?.click()
+    }
+  })()`)
+  const settled = await pollRenderer<Record<string, unknown>>(win, {
+    probe: `(() => {
+      const tabs = [...document.querySelectorAll('.session-chrome .session-tab')]
+      const group = document.querySelector('.session-chrome .session-tab-group')
+      const tab = document.querySelector(${JSON.stringify(shellTab(tabName))})
+      return {
+        ok: tabs.length === 1 && group?.getAttribute('aria-label') === 'SSH' && tab?.getAttribute('aria-selected') === 'true',
+        count: tabs.length,
+        groupLabel: group?.getAttribute('aria-label') ?? null,
+        selected: tab?.getAttribute('aria-selected') ?? null,
+      }
+    })()`,
+    condition: 'state.ok === true',
+    timeoutMs: 3_000,
+  })
+  if (!settled.ok) {
+    throw new Error(
+      `关闭对话仅剩 SSH 标签后顶栏未保持 SSH 分组与选中态：${JSON.stringify(settled)}`,
+    )
+  }
+  await emulateVerificationMedia(win)
+  /* oxlint-disable no-await-in-loop -- 同一窗口按尺寸和主题顺序检查仅剩单个 SSH 标签时的顶栏铺满与透镜对齐。 */
+  for (const [width, scheme] of [
+    [1280, 'dark'],
+    [1280, 'light'],
+    [1800, 'dark'],
+    [1800, 'light'],
+  ] as const) {
+    win.setSize(width, width === 1280 ? 800 : 1000)
+    appearance(scheme)
+    await waitForViewportSettled(win, { scheme })
+    const polled = await pollRenderer<Record<string, unknown>>(win, {
+      probe: `(() => {
+        const chrome = document.querySelector('.session-chrome')
+        const strip = document.querySelector('.session-tabs')
+        const glass = document.querySelector('.session-tab-glass')
+        const material = document.querySelector('.session-tab-material')
+        const lens = document.querySelector('.session-tab-lens')
+        const group = document.querySelector('.session-chrome .session-tab-group')
+        const tab = document.querySelector(${JSON.stringify(shellTab(tabName))})
+        const shell = tab?.closest('.session-tab-shell')
+        if (!(chrome instanceof HTMLElement) || !(strip instanceof HTMLElement) || !(glass instanceof HTMLElement) || !(material instanceof HTMLElement) || !(lens instanceof HTMLElement) || !(group instanceof HTMLElement) || !(tab instanceof HTMLElement) || !(shell instanceof HTMLElement)) {
+          return { ok: false, missing: true }
+        }
+        const stripStyle = getComputedStyle(strip)
+        const available = strip.clientWidth - parseFloat(stripStyle.paddingLeft) - parseFloat(stripStyle.paddingRight)
+        const shellRect = shell.getBoundingClientRect()
+        const lensRect = lens.getBoundingClientRect()
+        const border = getComputedStyle(lens)
+        const materialFilter = getComputedStyle(material).filter
+        const borderContinuous = ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'].every(
+          side => parseFloat(border[side]) > 0,
+        )
+        const ok =
+          chrome.getAttribute('aria-hidden') === 'false' &&
+          !chrome.inert &&
+          group.getAttribute('aria-label') === 'SSH' &&
+          document.querySelectorAll('.session-chrome .session-tab').length === 1 &&
+          tab.checkVisibility() &&
+          tab.getAttribute('aria-selected') === 'true' &&
+          !glass.hasAttribute('data-no-selection') &&
+          !glass.hasAttribute('data-no-active-tab') &&
+          !lens.hidden &&
+          Math.abs(shellRect.width - available) <= 2 &&
+          Math.abs(lensRect.left - shellRect.left) <= 1.5 &&
+          Math.abs(lensRect.width - shellRect.width) <= 1.5 &&
+          borderContinuous &&
+          materialFilter !== 'none' &&
+          document.documentElement.scrollWidth === innerWidth
+        return {
+          ok,
+          available,
+          shellWidth: shellRect.width,
+          shellLeft: shellRect.left,
+          lensWidth: lensRect.width,
+          lensLeft: lensRect.left,
+          lensHidden: lens.hidden,
+          materialFilter,
+          borderContinuous,
+          noSelection: glass.hasAttribute('data-no-selection'),
+          noActiveTab: glass.hasAttribute('data-no-active-tab'),
+        }
+      })()`,
+      condition: 'state.ok === true',
+      timeoutMs: 3_000,
+    })
+    if (!polled.ok) {
+      throw new Error(
+        `全部项目下仅剩单个 SSH 标签时的顶栏布局或液态玻璃验收失败（${width} ${scheme}）：${JSON.stringify(polled)}`,
+      )
+    }
+    await capture(`verify-ssh-sole-tab-${width}-${scheme}.png`)
+  }
+  /* oxlint-enable no-await-in-loop */
+  await emulateVerificationMedia(win, [
+    { name: 'forced-colors', value: 'active' },
+    { name: 'prefers-reduced-motion', value: 'reduce' },
+    { name: 'prefers-reduced-transparency', value: 'reduce' },
+  ])
+  await waitForMediaFeature(win, '(forced-colors: active)')
+  const accessible = await pollRenderer<Record<string, unknown>>(win, {
+    probe: `(() => {
+      const material = document.querySelector('.session-tab-material')
+      const lens = document.querySelector('.session-tab-lens')
+      const tab = document.querySelector(${JSON.stringify(shellTab(tabName))})
+      const ok =
+        Boolean(material && lens && tab) &&
+        tab.checkVisibility() &&
+        tab.getAttribute('aria-selected') === 'true' &&
+        getComputedStyle(material).filter === 'none' &&
+        getComputedStyle(lens).display === 'none'
+      return { ok }
+    })()`,
+    condition: 'state.ok === true',
+    timeoutMs: 2_000,
+  })
+  if (!accessible.ok) {
+    throw new Error(`仅剩单个 SSH 标签的无障碍降级验收失败：${JSON.stringify(accessible)}`)
+  }
+  await capture('verify-ssh-sole-tab-accessible.png')
+  await emulateVerificationMedia(win)
+  appearance('dark')
+}
+
 /** 真实表单、首次主机确认、错误认证后修复、终端输入和隐藏恢复。 */
 export async function verifySshWorkspace(
   win: BrowserWindow,
@@ -302,7 +528,8 @@ export async function verifySshWorkspace(
   await wait(`!document.querySelector('[aria-label="关闭 SSH 终端 切换目标验收"]').disabled`)
   await click('[aria-label="关闭 SSH 终端 切换目标验收"]')
   await wait(`!document.querySelector('[data-ssh-terminal]')`)
-  await wait(`!document.querySelector('[aria-label="刷新连接列表"]').disabled`)
+  await click(sshHome)
+  await wait(`document.querySelector('[aria-label="刷新连接列表"]')?.disabled === false`)
   await hostAction('集成验收服务器', '删除连接')
   await wait(
     `[...document.querySelectorAll('.ant-modal-confirm-btns')].some(el=>el.checkVisibility())`,
@@ -343,6 +570,7 @@ export async function verifySshWorkspace(
   await wait(
     `document.querySelector('[data-ssh-terminal]:not([hidden]) .xterm-screen')?.textContent.includes('MyDSH SSH')`,
   )
+  await verifySoleSshTopbar(win, appearance, capture, '退出清理验收')
   const keyPath = join(app.getPath('userData'), 'connection-secrets', 'secret.key')
   const keyStat = lstatSync(keyPath)
   const keyText = readFileSync(keyPath, 'utf8').trim()

@@ -8,15 +8,75 @@ import { useSessionTabGlass } from '../src/renderer/src/pages/workspace/componen
 const mocks = vi.hoisted(() => ({
   stripWidth: 1006,
   frameWidth: 1006,
+  reducedMotion: true,
   resize: null as (() => void) | null,
   disconnect: vi.fn(),
   destroy: vi.fn(),
+  setOptions: vi.fn(),
+  setPosition: vi.fn(),
 }))
 vi.mock('liquid-glass-web-react', () => ({
   LiquidGlassEngine: class {
-    setOptions() {}
-    setPosition() {}
+    private readonly host: {
+      container: HTMLElement
+      filtered: HTMLElement
+      defsHost: HTMLElement
+      shadow?: HTMLElement | null
+    }
+    private options: { width: number; height: number }
+    private x = 0.5
+    constructor(
+      host: {
+        container: HTMLElement
+        filtered: HTMLElement
+        defsHost: HTMLElement
+        shadow?: HTMLElement | null
+      },
+      options: { width: number; height: number },
+    ) {
+      this.host = host
+      this.options = { ...options }
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs')
+      const filter = document.createElementNS('http://www.w3.org/2000/svg', 'filter')
+      filter.id = 'mock-glass-filter'
+      const region = document.createElementNS('http://www.w3.org/2000/svg', 'feImage')
+      region.setAttribute('data-lens', '')
+      region.setAttribute('x', '0')
+      region.setAttribute('y', '0')
+      region.setAttribute('width', '0')
+      region.setAttribute('height', '0')
+      filter.append(region)
+      defs.append(filter)
+      svg.append(defs)
+      host.defsHost.replaceChildren(svg)
+      host.filtered.style.filter = 'url(#mock-glass-filter)'
+    }
+    private syncShadow() {
+      const shadow = this.host.shadow
+      if (!shadow) return
+      const filteredRect = this.host.filtered.getBoundingClientRect()
+      const containerRect = this.host.container.getBoundingClientRect()
+      if (filteredRect.width <= 0 || filteredRect.height <= 0) return
+      const left = this.x * filteredRect.width - this.options.width / 2
+      const ox = filteredRect.left - containerRect.left
+      shadow.style.transform = `translate(${String(ox + left)}px, 0px)`
+      shadow.style.width = `${String(this.options.width)}px`
+      shadow.style.height = `${String(this.options.height)}px`
+    }
+    setOptions(partial: Partial<{ width: number; height: number }>) {
+      this.options = { ...this.options, ...partial }
+      mocks.setOptions(partial)
+      this.syncShadow()
+    }
+    setPosition(x: number, y: number) {
+      this.x = x
+      mocks.setPosition(x, y)
+      this.syncShadow()
+    }
     destroy() {
+      this.host.filtered.style.filter = ''
+      this.host.defsHost.replaceChildren()
       mocks.destroy()
     }
   },
@@ -50,6 +110,67 @@ function TabLayout({ count }: { count: number }) {
   )
 }
 
+function GlassSelectionHarness({
+  items,
+  selectedId,
+  renderTabs = true,
+}: {
+  items: readonly { id: string; label: string }[]
+  selectedId: string | null
+  renderTabs?: boolean
+}) {
+  const layout = JSON.stringify([renderTabs, items.map(item => [item.id, item.label])])
+  const glass = useSessionTabGlass(true, selectedId, layout, vi.fn())
+  return (
+    <div className="session-tabs-frame" data-overflow={glass.overflow || undefined}>
+      <div
+        className="session-tabs"
+        ref={glass.stripRef}
+        style={{ paddingLeft: 3, paddingRight: 3 }}
+      >
+        <div
+          className="session-tab-glass"
+          ref={glass.rootRef}
+          data-testid="标签宽度"
+          data-no-selection={selectedId === null || undefined}
+        >
+          <div className="session-tab-material" ref={glass.materialRef} data-testid="标签材质">
+            <div className="session-tab-track" />
+          </div>
+          <div className="session-tab-content">
+            <div className="session-tab-items">
+              {renderTabs && (
+                <div className="session-tab-group" role="group" aria-label="SSH">
+                  {items.map(item => {
+                    const selected = item.id === selectedId
+                    return (
+                      <div className="session-tab-unit" data-tab-unit={item.id} key={item.id}>
+                        <div className="session-tab-shell" data-selected={selected || undefined}>
+                          <button
+                            className="session-tab"
+                            type="button"
+                            role="tab"
+                            data-session-tab={item.id}
+                            aria-selected={selected}
+                          >
+                            <span>{item.label}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="session-glass-filter" ref={glass.defsRef} />
+          <div className="session-tab-lens tab-glass-lens" ref={glass.lensRef} data-testid="透镜" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function readTabWidth() {
   return Number.parseFloat(
     screen.getByTestId('标签宽度').style.getPropertyValue('--session-tab-width'),
@@ -60,12 +181,17 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.stripWidth = 1006
   mocks.frameWidth = 1006
+  mocks.reducedMotion = true
   mocks.resize = null
   vi.stubGlobal('matchMedia', () => ({
-    matches: true,
+    matches: mocks.reducedMotion,
     addEventListener() {},
     removeEventListener() {},
   }))
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    vi.fn(() => 1),
+  )
   vi.stubGlobal('cancelAnimationFrame', vi.fn())
   vi.stubGlobal(
     'ResizeObserver',
@@ -83,8 +209,54 @@ beforeEach(() => {
     return this.classList.contains('session-tabs') ? mocks.stripWidth : 0
   })
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const width = this.classList.contains('session-tabs-frame') ? mocks.frameWidth : 0
-    return { width, left: 0, right: width, top: 0, bottom: 26, height: 26 } as DOMRect
+    if (this.classList.contains('session-tabs-frame')) {
+      return {
+        width: mocks.frameWidth,
+        left: 0,
+        right: mocks.frameWidth,
+        top: 0,
+        bottom: 26,
+        height: 26,
+      } as DOMRect
+    }
+    const trackWidth = Math.max(0, mocks.stripWidth - 6)
+    if (this.classList.contains('session-tab-glass')) {
+      return {
+        width: trackWidth,
+        left: 3,
+        right: 3 + trackWidth,
+        top: 0,
+        bottom: 26,
+        height: 26,
+      } as DOMRect
+    }
+    if (this.classList.contains('session-tab-material')) {
+      return {
+        width: mocks.stripWidth,
+        left: 0,
+        right: mocks.stripWidth,
+        top: -10,
+        bottom: 36,
+        height: 46,
+      } as DOMRect
+    }
+    if (this.classList.contains('session-tab-shell')) {
+      const root = this.closest<HTMLElement>('.session-tab-glass')
+      const shells = root ? [...root.querySelectorAll('.session-tab-shell')] : []
+      const index = Math.max(0, shells.indexOf(this))
+      const tabWidth =
+        Number.parseFloat(root?.style.getPropertyValue('--session-tab-width') ?? '') || 96
+      const left = 3 + index * tabWidth
+      return {
+        width: tabWidth,
+        left,
+        right: left + tabWidth,
+        top: 0,
+        bottom: 26,
+        height: 26,
+      } as DOMRect
+    }
+    return { width: 0, left: 0, right: 0, top: 0, bottom: 26, height: 26 } as DOMRect
   })
 })
 afterEach(() => {
@@ -92,6 +264,18 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+function readPaintedLensBox(lens: HTMLElement) {
+  const width = Number.parseFloat(lens.style.width)
+  const translate = /translate\((-?\d+(?:\.\d+)?)px,/u.exec(lens.style.transform)
+  const scale = /scale\((-?\d+(?:\.\d+)?),/u.exec(lens.style.transform)
+  const tx = translate ? Number.parseFloat(translate[1]!) : Number.NaN
+  const sx = scale ? Number.parseFloat(scale[1]!) : 1
+  return {
+    left: tx + (width * (1 - sx)) / 2,
+    width: width * sx,
+  }
+}
 
 describe('标签轨道自适应铺满', () => {
   it('图标与标题整体居中，预览固定入口和未读状态不改变对称留白', () => {
@@ -155,5 +339,111 @@ describe('标签轨道自适应铺满', () => {
     view.unmount()
     expect(mocks.disconnect).toHaveBeenCalledOnce()
     expect(mocks.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('从双标签关闭对话仅剩单个 SSH 标签时，宽度铺满轨道且透镜位置与尺寸同步对齐', () => {
+    vi.useFakeTimers()
+    try {
+      mocks.reducedMotion = false
+      const view = render(
+        <GlassSelectionHarness
+          items={[
+            { id: 'other', label: '无项目聊天' },
+            { id: 'ssh:prod', label: '生产主机' },
+          ]}
+          selectedId="ssh:prod"
+        />,
+      )
+      const root = screen.getByTestId('标签宽度')
+      const material = screen.getByTestId('标签材质')
+      const lens = screen.getByTestId('透镜')
+      expect(readTabWidth()).toBe(500)
+      expect(root.dataset.noActiveTab).toBeUndefined()
+      expect(lens.hidden).toBe(false)
+      expect(lens.style.width).toBe('500px')
+      expect(lens.style.transform).toContain('translate(500px, 0px)')
+      expect(material.style.filter).toContain('#mock-glass-filter')
+
+      view.rerender(
+        <GlassSelectionHarness
+          items={[{ id: 'ssh:prod', label: '生产主机' }]}
+          selectedId="ssh:prod"
+        />,
+      )
+      expect(readTabWidth()).toBe(1000)
+      expect(root.dataset.noActiveTab).toBeUndefined()
+      expect(lens.hidden).toBe(false)
+      // 首帧即可视铺满整条轨道 [0, 1000]，不会停留在旧半宽位置。
+      expect(readPaintedLensBox(lens)).toEqual({ left: 0, width: 1000 })
+      expect(material.style.filter).toContain('#mock-glass-filter')
+
+      // 落地后（含节流窗口结束）保持 1000px 无缩放几何。
+      act(() => {
+        vi.advanceTimersByTime(120)
+      })
+      expect(lens.style.width).toBe('1000px')
+      expect(lens.style.transform).toContain('translate(0px, 0px) scale(1, 1)')
+      expect(material.style.filter).toContain('#mock-glass-filter')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('DOM 找不到选中标签时同步停用材质滤镜并隐藏透镜，重新出现选中标签后正常恢复', () => {
+    mocks.reducedMotion = false
+    const style = document.createElement('style')
+    style.textContent = readFileSync(
+      'src/renderer/src/pages/workspace/components/topbar/session-tabs.css',
+      'utf8',
+    )
+    document.head.append(style)
+    try {
+      const view = render(
+        <GlassSelectionHarness
+          items={[{ id: 'ssh:prod', label: '生产主机' }]}
+          selectedId="ssh:prod"
+        />,
+      )
+      const root = screen.getByTestId('标签宽度')
+      const material = screen.getByTestId('标签材质')
+      const lens = screen.getByTestId('透镜')
+      expect(root.dataset.noActiveTab).toBeUndefined()
+      expect(lens.hidden).toBe(false)
+      expect(material.style.filter).toContain('#mock-glass-filter')
+      expect(getComputedStyle(material).filter).not.toBe('none')
+
+      // selectedId 仍非空（无 data-no-selection），但 DOM 中无选中标签：必须彻底清理折射滤镜，避免残留空白胶囊。
+      view.rerender(
+        <GlassSelectionHarness
+          items={[{ id: 'ssh:prod', label: '生产主机' }]}
+          selectedId="ssh:prod"
+          renderTabs={false}
+        />,
+      )
+      expect(root.hasAttribute('data-no-selection')).toBe(false)
+      expect(root.dataset.noActiveTab).toBe('true')
+      expect(lens.hidden).toBe(true)
+      expect(getComputedStyle(lens).display).toBe('none')
+      expect(material.style.filter).toBe('')
+      expect(getComputedStyle(material).filter).toBe('none')
+
+      // 选中标签重新挂载后，透镜与折射滤镜完整恢复并同步到当前宽度与位置。
+      view.rerender(
+        <GlassSelectionHarness
+          items={[{ id: 'ssh:prod', label: '生产主机' }]}
+          selectedId="ssh:prod"
+          renderTabs
+        />,
+      )
+      expect(root.dataset.noActiveTab).toBeUndefined()
+      expect(lens.hidden).toBe(false)
+      expect(getComputedStyle(lens).display).not.toBe('none')
+      expect(material.style.filter).toContain('#mock-glass-filter')
+      expect(getComputedStyle(material).filter).not.toBe('none')
+      expect(lens.style.width).toBe('1000px')
+      expect(lens.style.transform).toContain('translate(0px, 0px)')
+    } finally {
+      style.remove()
+    }
   })
 })

@@ -729,8 +729,12 @@ export function Topbar({
               </div>
               <div className="session-tab-content">
                 <div className="session-tab-items" role="presentation">
-                  {activeGroup !== undefined && (
-                    <div className="session-tab-group" role="group" aria-label={activeGroup.name}>
+                  {tabUnits.length > 0 && (
+                    <div
+                      className="session-tab-group"
+                      role="group"
+                      aria-label={activeGroup?.name ?? 'SSH'}
+                    >
                       {tabUnits.map(unit => (
                         <div
                           className="session-tab-unit"
@@ -776,7 +780,8 @@ export function Topbar({
                                     },
                                     { key: 'merge', label: '合并分屏', disabled: !pairedGroup },
                                     { key: 'close', label: '关闭标签' },
-                                    ...(activeGroup !== undefined && activeGroup.tabs.length > 0
+                                    ...(activeGroup !== undefined &&
+                                    activeGroup.tabs.some(item => item.kind !== 'ssh')
                                       ? [{ key: 'close-group', label: '关闭当前工作区全部标签' }]
                                       : []),
                                   ],

@@ -1170,8 +1170,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       if (index < 0) return
       if (
         snapshot.selectedSessionId !== sessionId ||
-        snapshot.activeView === 'files' ||
-        snapshot.activeView === 'terminal'
+        ['files', 'terminal', 'browser', 'changes', 'connections'].includes(snapshot.activeView)
       ) {
         store.closeSessionTab(sessionId)
         return

@@ -306,11 +306,13 @@
     0 1px 3px rgb(0 0 0 / 0.1),
     inset 0 1px 0 rgb(255 255 255 / 0.2);
 }
-/* 全局插件页没有选中工作标签，折射区域也不能残留在上一个聊天上。 */
-.session-tab-glass[data-no-selection] .session-tab-material {
+/* 全局插件页或 DOM 中无选中工作标签时，折射区域与透镜都不能残留在轨道上。 */
+.session-tab-glass[data-no-selection] .session-tab-material,
+.session-tab-glass[data-no-active-tab] .session-tab-material {
   filter: none !important;
 }
-.session-tab-glass[data-no-selection] .session-tab-lens {
+.session-tab-glass[data-no-selection] .session-tab-lens,
+.session-tab-glass[data-no-active-tab] .session-tab-lens {
   display: none;
 }
 .session-tabs:has(.session-tab-lens[data-pressed]),

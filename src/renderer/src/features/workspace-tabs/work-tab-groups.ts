@@ -32,7 +32,7 @@ export function resolveWorkTabGroups(
   selectedProjectId: string | undefined,
 ): ResolvedWorkTabGroups {
   const groups: WorkTabGroup[] = projects.flatMap(owner => {
-    const owned = tabs.filter(tab => tab.projectId === owner.id)
+    const owned = tabs.filter(tab => tab.projectId === owner.id && tab.kind !== 'ssh')
     if (owned.length === 0 && owner.id !== selectedProjectId) return []
     return [{ id: owner.id, name: owner.name, tabs: owned }]
   })

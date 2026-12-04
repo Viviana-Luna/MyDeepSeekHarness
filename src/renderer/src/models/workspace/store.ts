@@ -1511,7 +1511,9 @@ export class WorkspaceStore {
     if (
       this.snapshot.selectedSessionId !== sessionId ||
       (!closeFocused &&
-        ['files', 'terminal', 'browser', 'changes'].includes(this.snapshot.activeView))
+        ['files', 'terminal', 'browser', 'changes', 'connections'].includes(
+          this.snapshot.activeView,
+        ))
     ) {
       this.set({ openedSessionIds })
       return
