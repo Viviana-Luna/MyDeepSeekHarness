@@ -1,17 +1,18 @@
 /**
  * 项目 Git 仓库与工作区文件监听器：运行在后台 Runtime 进程。
- * 借鉴 VS Code Git 扩展做法，监听 .git 元数据（HEAD/index/refs，兼容 worktree）与工作区变更，
- * 经防抖合并与 index.lock 避让后发出轻量通知；拥有全部 FSWatcher 与定时器，退出或切换基线时统一释放。
+ * 统一监听全部已授权项目（含非 Git 目录）的工作区文件变化与 Git 元数据（HEAD/index/refs，兼容 worktree），
+ * 经防抖合并、路径去重与 index.lock 避让后发出轻量通知；拥有全部 FSWatcher 与定时器，退出或切换基线时统一释放。
  */
 import { execFile } from 'node:child_process'
 import { realpath as fsRealpath, watch, type FSWatcher } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import type {
-  DesktopProjectEvent,
-  DesktopProjectGitChangeReason,
-  DesktopProjectGitChangeScope,
+import {
+  MAX_PROJECT_CHANGED_PATHS,
+  type DesktopProjectEvent,
+  type DesktopProjectGitChangeReason,
+  type DesktopProjectGitChangeScope,
 } from '../../shared/project-events.ts'
 
 const execFileAsync = promisify(execFile)
@@ -26,7 +27,9 @@ function samePath(first: string, second: string): boolean {
 const MAX_WATCHED_PROJECTS = 16
 const DEFAULT_DEBOUNCE_MS = 400
 const DEFAULT_LOCK_BACKOFF_MS = 350
+const DEFAULT_RECOVER_BACKOFF_MS = 1_000
 const MAX_LOCK_RETRIES = 4
+const MAX_RECOVER_RETRIES = 3
 
 const IGNORED_DIRECTORY_SEGMENTS = new Set([
   '.git',
@@ -36,6 +39,20 @@ const IGNORED_DIRECTORY_SEGMENTS = new Set([
   '.nuxt',
   '.umi',
   '.umi-production',
+  '.turbo',
+  '.vite',
+  '.parcel-cache',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.gradle',
+  '.idea',
+  'DerivedData',
+  '.swiftpm',
+  '__MACOSX',
   'dist',
   'build',
   'out',
@@ -65,10 +82,11 @@ export interface WatchedProjectDescriptor {
   readonly cwd: string
 }
 
-/** Git 监听器可选调优参数，便于单测缩短防抖与退避耗时。 */
+/** 工作区监听器可选调优参数，便于单测缩短防抖与退避耗时。 */
 export interface GitWatcherOptions {
   readonly debounceMs?: number
   readonly lockBackoffMs?: number
+  readonly recoverBackoffMs?: number
   readonly maxProjects?: number
 }
 
@@ -86,7 +104,14 @@ interface ProjectWatchState {
   watchers: FSWatcher[]
   pendingScope: DesktopProjectGitChangeScope | null
   pendingReason: DesktopProjectGitChangeReason
+  pendingFiles: boolean
+  pendingPaths: Set<string>
+  pendingPathsOverflow: boolean
+  pendingFilesReason: DesktopProjectGitChangeReason | null
   debounceTimer: ReturnType<typeof setTimeout> | null
+  recoverTimer: ReturnType<typeof setTimeout> | null
+  recoverRetries: number
+  gitUpgradePending: boolean
   scheduleGeneration: number
   lockRetries: number
   disposed: boolean
@@ -98,6 +123,33 @@ export function mergeGitChangeScope(
   incoming: DesktopProjectGitChangeScope,
 ): DesktopProjectGitChangeScope {
   return current === 'refs' || incoming === 'refs' ? 'refs' : 'working'
+}
+
+function mergeFilesChangeReason(
+  current: DesktopProjectGitChangeReason | null,
+  incoming: DesktopProjectGitChangeReason,
+): DesktopProjectGitChangeReason {
+  if (current === null) return incoming
+  if (current === 'agent-turn' || incoming === 'agent-turn') return 'agent-turn'
+  if (current === 'watcher' || incoming === 'watcher') return 'watcher'
+  return 'editor-save'
+}
+
+/** 规范化 FSWatcher 上报的工作区相对路径；无法安全归一为项目内相对路径时返回 null。 */
+export function normalizeWatchedRelativePath(filename: string | null): string | null {
+  if (!filename) return null
+  const normalized = filename.replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/+$/u, '')
+  if (
+    normalized === '' ||
+    normalized.length > 4_096 ||
+    normalized.includes('\0') ||
+    normalized.startsWith('/') ||
+    /^[A-Za-z]:/u.test(normalized) ||
+    normalized.split('/').includes('..')
+  ) {
+    return null
+  }
+  return normalized
 }
 
 /**
@@ -129,6 +181,12 @@ export function shouldIgnoreWorkingTreePath(filename: string | null): boolean {
   if (base.endsWith('.swp') || base.endsWith('.swo') || base.endsWith('~')) return true
   // 忽略 MyDSH 自身原子写文件产生的临时文件，但保留 package-lock.json/pnpm-lock.yaml 等真实锁文件。
   return /\.mydsh-[0-9a-f-]+\.tmp$/iu.test(base)
+}
+
+function isGitDirectoryTrigger(filename: string | null): boolean {
+  if (!filename) return false
+  const normalized = filename.replaceAll('\\', '/').replace(/^\.\//u, '')
+  return normalized === '.git' || normalized.startsWith('.git/')
 }
 
 async function resolveGitDirectories(
@@ -176,6 +234,7 @@ function safeWatch(
   target: string,
   options: { recursive?: boolean },
   onEvent: (filename: string | null) => void,
+  onError?: () => void,
 ): FSWatcher | null {
   try {
     const watcher = watch(target, options, (_eventType, rawName) => {
@@ -183,6 +242,7 @@ function safeWatch(
     })
     watcher.on('error', () => {
       watcher.close()
+      onError?.()
     })
     return watcher
   } catch {
@@ -191,19 +251,22 @@ function safeWatch(
 }
 
 /**
- * 管理已授权项目的 Git 与工作区监听生命周期，并在事件合并后向订阅方广播变更通知。
+ * 管理已授权项目的 Git 与工作区文件监听生命周期，并在事件合并后向订阅方广播变更通知。
  */
 export class GitWatcherService {
+  private readonly knownProjects = new Map<string, string>()
   private readonly entries = new Map<string, ProjectWatchState>()
   private readonly listeners = new Set<(event: DesktopProjectEvent) => void>()
   private readonly debounceMs: number
   private readonly lockBackoffMs: number
+  private readonly recoverBackoffMs: number
   private readonly maxProjects: number
   private disposed = false
 
   constructor(options: GitWatcherOptions = {}) {
     this.debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
     this.lockBackoffMs = options.lockBackoffMs ?? DEFAULT_LOCK_BACKOFF_MS
+    this.recoverBackoffMs = options.recoverBackoffMs ?? DEFAULT_RECOVER_BACKOFF_MS
     this.maxProjects = options.maxProjects ?? MAX_WATCHED_PROJECTS
   }
 
@@ -218,37 +281,57 @@ export class GitWatcherService {
   /** 按最新的项目基线增删监听器，最多保持 maxProjects 个最近活跃项目的系统监听句柄。 */
   syncProjects(projects: readonly WatchedProjectDescriptor[]): void {
     if (this.disposed) return
-    const target = projects.slice(0, this.maxProjects)
-    const nextIds = new Set(target.map(project => project.id))
+    this.knownProjects.clear()
+    for (const project of projects) this.knownProjects.set(project.id, project.cwd)
     for (const [id, entry] of this.entries) {
-      if (!nextIds.has(id)) {
+      const nextCwd = this.knownProjects.get(id)
+      if (nextCwd === undefined || !samePath(entry.cwd, nextCwd)) {
         this.disposeEntry(entry)
         this.entries.delete(id)
       }
     }
-    for (const project of target) {
-      const existing = this.entries.get(project.id)
-      if (existing !== undefined && samePath(existing.cwd, project.cwd)) continue
-      if (existing !== undefined) this.disposeEntry(existing)
-      const entry = this.createEntry(project.id, project.cwd)
-      this.entries.set(project.id, entry)
-      void this.attachWatchers(entry)
+    for (const project of projects) {
+      if (this.entries.size >= this.maxProjects) break
+      if (this.entries.has(project.id)) continue
+      this.mountEntry(project.id, project.cwd)
     }
+  }
+
+  /** 将用户当前活跃操作的项目提升进监听集合，避免超出 maxProjects 上限时失去实时同步。 */
+  prioritizeProject(projectId: string): void {
+    if (this.disposed) return
+    const existing = this.entries.get(projectId)
+    if (existing !== undefined) {
+      this.entries.delete(projectId)
+      this.entries.set(projectId, existing)
+      return
+    }
+    const cwd = this.knownProjects.get(projectId)
+    if (cwd === undefined) return
+    while (this.entries.size >= this.maxProjects) {
+      const oldest = this.entries.keys().next().value as string | undefined
+      if (oldest === undefined) break
+      const evicted = this.entries.get(oldest)
+      if (evicted !== undefined) this.disposeEntry(evicted)
+      this.entries.delete(oldest)
+    }
+    this.mountEntry(projectId, cwd)
   }
 
   /** 内置编辑器保存成功后立即调度工作区 Git 刷新，作为文件监听不可用时的兜底。 */
   notifyWorkingChange(projectId: string): void {
     const entry = this.entries.get(projectId)
-    if (entry !== undefined) this.schedule(entry, 'working', 'editor-save')
+    if (entry !== undefined) this.scheduleGit(entry, 'working', 'editor-save')
   }
 
-  /** Agent 轮次结束后按工作目录匹配项目并调度含 refs 的刷新，及时反映 Agent 执行的提交或改文件。 */
+  /** Agent 轮次结束后按工作目录匹配项目并调度含 refs 与文件复核的刷新，及时反映 Agent 的提交或改文件。 */
   notifyAgentTurn(cwd: string): void {
     if (this.disposed) return
     const scheduleByPath = (target: string): boolean => {
       for (const entry of this.entries.values()) {
         if (samePath(entry.cwd, target)) {
-          this.schedule(entry, 'refs', 'agent-turn')
+          this.scheduleGit(entry, 'refs', 'agent-turn')
+          this.scheduleFiles(entry, null, 'agent-turn')
           return true
         }
       }
@@ -267,6 +350,7 @@ export class GitWatcherService {
   reset(): void {
     for (const entry of this.entries.values()) this.disposeEntry(entry)
     this.entries.clear()
+    this.knownProjects.clear()
   }
 
   /** 释放全部系统监听句柄和定时器；调用后不再发出任何事件。 */
@@ -274,6 +358,12 @@ export class GitWatcherService {
     this.disposed = true
     this.reset()
     this.listeners.clear()
+  }
+
+  private mountEntry(projectId: string, cwd: string): void {
+    const entry = this.createEntry(projectId, cwd)
+    this.entries.set(projectId, entry)
+    void this.attachWatchers(entry)
   }
 
   private createEntry(projectId: string, cwd: string): ProjectWatchState {
@@ -286,7 +376,14 @@ export class GitWatcherService {
       watchers: [],
       pendingScope: null,
       pendingReason: 'watcher',
+      pendingFiles: false,
+      pendingPaths: new Set(),
+      pendingPathsOverflow: false,
+      pendingFilesReason: null,
       debounceTimer: null,
+      recoverTimer: null,
+      recoverRetries: 0,
+      gitUpgradePending: false,
       scheduleGeneration: 0,
       lockRetries: 0,
       disposed: false,
@@ -302,77 +399,126 @@ export class GitWatcherService {
       clearTimeout(entry.debounceTimer)
       entry.debounceTimer = null
     }
-    for (const watcher of entry.watchers) watcher.close()
-    entry.watchers = []
+    if (entry.recoverTimer !== null) {
+      clearTimeout(entry.recoverTimer)
+      entry.recoverTimer = null
+    }
+    this.closeWatchersOnly(entry)
   }
 
   private async attachWatchers(entry: ProjectWatchState): Promise<void> {
+    this.closeWatchersOnly(entry)
     const directories = await resolveGitDirectories(entry.cwd, entry.abortController.signal)
     if (entry.disposed || this.disposed) return
-    if (directories === null) {
-      this.attachUninitializedWatcher(entry)
-      return
+    if (directories !== null) {
+      entry.gitDir = directories.gitDir
+      entry.commonDir = directories.commonDir
+      this.attachGitMetadataWatchers(entry, directories)
+    } else {
+      entry.gitDir = null
+      entry.commonDir = null
     }
-    entry.gitDir = directories.gitDir
-    entry.commonDir = directories.commonDir
-    this.attachGitMetadataWatchers(entry, directories)
     this.attachWorkingTreeWatcher(entry)
   }
 
-  private attachUninitializedWatcher(entry: ProjectWatchState): void {
-    const rootWatcher = safeWatch(entry.cwd, {}, filename => {
-      if (entry.disposed || filename !== '.git') return
-      this.closeWatchersOnly(entry)
-      void this.attachWatchers(entry).then(() => {
-        if (!entry.disposed && entry.gitDir !== null) this.schedule(entry, 'refs', 'watcher')
+  private handleWatcherError(entry: ProjectWatchState, failedWatcher: FSWatcher): void {
+    entry.watchers = entry.watchers.filter(item => item !== failedWatcher)
+    if (entry.disposed || this.disposed || entry.recoverTimer !== null) return
+    if (entry.recoverRetries >= MAX_RECOVER_RETRIES) return
+    const attempt = entry.recoverRetries
+    entry.recoverRetries += 1
+    const delay = this.recoverBackoffMs * 2 ** attempt
+    entry.recoverTimer = setTimeout(() => {
+      entry.recoverTimer = null
+      void pathExists(entry.cwd).then(exists => {
+        if (!exists || entry.disposed || this.disposed) return
+        void this.attachWatchers(entry)
       })
-    })
-    if (rootWatcher !== null) entry.watchers.push(rootWatcher)
+    }, delay)
+    entry.recoverTimer.unref()
+  }
+
+  private registerWatcher(
+    entry: ProjectWatchState,
+    target: string,
+    options: { recursive?: boolean },
+    onEvent: (filename: string | null) => void,
+  ): FSWatcher | null {
+    let created: FSWatcher | null = null
+    created = safeWatch(
+      target,
+      options,
+      filename => {
+        entry.recoverRetries = 0
+        onEvent(filename)
+      },
+      () => {
+        if (created !== null) this.handleWatcherError(entry, created)
+      },
+    )
+    if (created !== null) entry.watchers.push(created)
+    return created
   }
 
   private attachGitMetadataWatchers(entry: ProjectWatchState, dirs: GitDirectories): void {
-    const gitWatcher = safeWatch(dirs.gitDir, {}, filename => {
+    this.registerWatcher(entry, dirs.gitDir, {}, filename => {
       const scope = classifyGitMetadataPath(filename)
-      if (scope !== null) this.schedule(entry, scope, 'watcher')
+      if (scope === null) return
+      this.scheduleGit(entry, scope, 'watcher')
+      if (scope === 'refs') this.scheduleFiles(entry, null, 'watcher')
     })
-    if (gitWatcher !== null) entry.watchers.push(gitWatcher)
 
     if (!samePath(dirs.commonDir, dirs.gitDir)) {
-      const commonWatcher = safeWatch(dirs.commonDir, {}, filename => {
+      this.registerWatcher(entry, dirs.commonDir, {}, filename => {
         if (filename === null || filename === 'packed-refs' || filename === 'refs') {
-          this.schedule(entry, 'refs', 'watcher')
+          this.scheduleGit(entry, 'refs', 'watcher')
+          this.scheduleFiles(entry, null, 'watcher')
         }
       })
-      if (commonWatcher !== null) entry.watchers.push(commonWatcher)
     }
 
     const refsDir = join(dirs.commonDir, 'refs')
     // macOS 与 Windows 原生支持递归目录监听，Linux 或降级环境回退到常见 refs 子目录。
     const recursive = process.platform === 'darwin' || process.platform === 'win32'
-    const refsWatcher = safeWatch(refsDir, { recursive }, filename => {
+    const refsWatcher = this.registerWatcher(entry, refsDir, { recursive }, filename => {
       if (filename !== null && filename.endsWith('.lock')) return
-      this.schedule(entry, 'refs', 'watcher')
+      this.scheduleGit(entry, 'refs', 'watcher')
+      this.scheduleFiles(entry, null, 'watcher')
     })
-    if (refsWatcher !== null) {
-      entry.watchers.push(refsWatcher)
-      return
-    }
+    if (refsWatcher !== null) return
     for (const sub of ['heads', 'remotes', 'tags']) {
-      const subWatcher = safeWatch(join(refsDir, sub), {}, filename => {
+      this.registerWatcher(entry, join(refsDir, sub), {}, filename => {
         if (filename !== null && filename.endsWith('.lock')) return
-        this.schedule(entry, 'refs', 'watcher')
+        this.scheduleGit(entry, 'refs', 'watcher')
+        this.scheduleFiles(entry, null, 'watcher')
       })
-      if (subWatcher !== null) entry.watchers.push(subWatcher)
     }
   }
 
   private attachWorkingTreeWatcher(entry: ProjectWatchState): void {
     const recursive = process.platform === 'darwin' || process.platform === 'win32'
-    const workWatcher = safeWatch(entry.cwd, { recursive }, filename => {
+    this.registerWatcher(entry, entry.cwd, { recursive }, filename => {
+      if (entry.gitDir === null && isGitDirectoryTrigger(filename)) {
+        this.upgradeGitRepository(entry)
+        return
+      }
       if (shouldIgnoreWorkingTreePath(filename)) return
-      this.schedule(entry, 'working', 'watcher')
+      const relativePath = normalizeWatchedRelativePath(filename)
+      this.scheduleFiles(entry, relativePath, 'watcher')
+      if (entry.gitDir !== null) this.scheduleGit(entry, 'working', 'watcher')
     })
-    if (workWatcher !== null) entry.watchers.push(workWatcher)
+  }
+
+  private upgradeGitRepository(entry: ProjectWatchState): void {
+    if (entry.gitUpgradePending || entry.disposed || this.disposed) return
+    entry.gitUpgradePending = true
+    void this.attachWatchers(entry)
+      .then(() => {
+        if (!entry.disposed && entry.gitDir !== null) this.scheduleGit(entry, 'refs', 'watcher')
+      })
+      .finally(() => {
+        entry.gitUpgradePending = false
+      })
   }
 
   private closeWatchersOnly(entry: ProjectWatchState): void {
@@ -380,7 +526,7 @@ export class GitWatcherService {
     entry.watchers = []
   }
 
-  private schedule(
+  private scheduleGit(
     entry: ProjectWatchState,
     scope: DesktopProjectGitChangeScope,
     reason: DesktopProjectGitChangeReason,
@@ -388,6 +534,35 @@ export class GitWatcherService {
     if (entry.disposed || this.disposed) return
     entry.pendingScope = mergeGitChangeScope(entry.pendingScope, scope)
     if (reason !== 'watcher' || entry.pendingReason === 'watcher') entry.pendingReason = reason
+    this.armDebounce(entry)
+  }
+
+  private scheduleFiles(
+    entry: ProjectWatchState,
+    relativePath: string | null,
+    reason: DesktopProjectGitChangeReason,
+  ): void {
+    if (entry.disposed || this.disposed) return
+    entry.pendingFiles = true
+    entry.pendingFilesReason = mergeFilesChangeReason(entry.pendingFilesReason, reason)
+    if (relativePath === null) {
+      entry.pendingPathsOverflow = true
+      entry.pendingPaths.clear()
+    } else if (!entry.pendingPathsOverflow) {
+      if (
+        entry.pendingPaths.size >= MAX_PROJECT_CHANGED_PATHS &&
+        !entry.pendingPaths.has(relativePath)
+      ) {
+        entry.pendingPathsOverflow = true
+        entry.pendingPaths.clear()
+      } else {
+        entry.pendingPaths.add(relativePath)
+      }
+    }
+    this.armDebounce(entry)
+  }
+
+  private armDebounce(entry: ProjectWatchState): void {
     entry.lockRetries = 0
     // 递增调度代次，让正在异步检查 index.lock 的旧 flush 退出，避免破坏新防抖窗口或覆盖定时器。
     entry.scheduleGeneration += 1
@@ -404,13 +579,17 @@ export class GitWatcherService {
     if (
       entry.disposed ||
       this.disposed ||
-      entry.pendingScope === null ||
+      (entry.pendingScope === null && !entry.pendingFiles) ||
       entry.scheduleGeneration !== generation
     ) {
       return
     }
     // 检测到外部 Git 进程正在持有 index.lock 时短暂退避，避免与外部提交或变基并发碰撞。
-    if (entry.gitDir !== null && entry.lockRetries < MAX_LOCK_RETRIES) {
+    if (
+      entry.pendingScope !== null &&
+      entry.gitDir !== null &&
+      entry.lockRetries < MAX_LOCK_RETRIES
+    ) {
       const locked = await pathExists(join(entry.gitDir, 'index.lock'))
       if (entry.disposed || this.disposed || entry.scheduleGeneration !== generation) return
       if (locked) {
@@ -426,17 +605,38 @@ export class GitWatcherService {
     }
     const scope = entry.pendingScope
     const reason = entry.pendingReason
+    const hasFiles = entry.pendingFiles
+    const changedPaths = [...entry.pendingPaths]
+    const overflow = entry.pendingPathsOverflow
+    const filesReason = entry.pendingFilesReason ?? 'watcher'
     entry.pendingScope = null
     entry.pendingReason = 'watcher'
+    entry.pendingFiles = false
+    entry.pendingPaths.clear()
+    entry.pendingPathsOverflow = false
+    entry.pendingFilesReason = null
     entry.lockRetries = 0
-    if (scope === null) return
-    const event: DesktopProjectEvent = {
-      type: 'git-changed',
-      projectId: entry.projectId,
-      scope,
-      reason,
-      timestamp: Date.now(),
+    const timestamp = Date.now()
+    if (scope !== null) {
+      const event: DesktopProjectEvent = {
+        type: 'git-changed',
+        projectId: entry.projectId,
+        scope,
+        reason,
+        timestamp,
+      }
+      for (const listener of this.listeners) listener(event)
     }
-    for (const listener of this.listeners) listener(event)
+    if (hasFiles) {
+      const event: DesktopProjectEvent = {
+        type: 'files-changed',
+        projectId: entry.projectId,
+        paths: changedPaths,
+        overflow,
+        reason: filesReason,
+        timestamp,
+      }
+      for (const listener of this.listeners) listener(event)
+    }
   }
 }

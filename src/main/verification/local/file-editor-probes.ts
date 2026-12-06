@@ -17,15 +17,22 @@ export const FILE_TREE_AND_VIEWER_PROBE = `(async () => {
   const readme = await waitFor(() => [...document.querySelectorAll('[aria-label="项目文件树"] .tree-row')]
     .find(element => element.getAttribute('title') === 'README.md'))
   const fileTreeReady = readme instanceof HTMLButtonElement
+    && readme.parentElement?.querySelector('.tree-row__action') === null
   if (readme instanceof HTMLButtonElement) readme.click()
-  let fileViewer = await waitFor(() => document.querySelector('.code-editor[data-language-ready="true"] .cm-line'))
-  if (!(fileViewer instanceof HTMLElement)) {
+  let markdownPreview = await waitFor(() => document.querySelector('.code-viewer[data-file-path="README.md"] .markdown-preview h1, .code-viewer[data-file-path="README.md"] .markdown-preview p'))
+  if (!(markdownPreview instanceof HTMLElement)) {
     const currentReadme = [...document.querySelectorAll('[aria-label="项目文件树"] .tree-row')]
       .find(element => element.getAttribute('title') === 'README.md')
     if (currentReadme instanceof HTMLButtonElement) currentReadme.click()
-    fileViewer = await waitFor(() => document.querySelector('.code-editor[data-language-ready="true"] .cm-line'))
+    markdownPreview = await waitFor(() => document.querySelector('.code-viewer[data-file-path="README.md"] .markdown-preview h1, .code-viewer[data-file-path="README.md"] .markdown-preview p'))
   }
-  const fileViewerReady = fileViewer instanceof HTMLElement
+  const markdownNoBrowserButton = document.querySelector('.code-viewer[data-file-path="README.md"] .file-preview-browser-button') === null
+  const readmeSourceButton = document.querySelector('.code-viewer[data-file-path="README.md"] button[data-markdown-view="source"]')
+  if (readmeSourceButton instanceof HTMLButtonElement) readmeSourceButton.click()
+  const fileViewer = await waitFor(() => document.querySelector('.code-editor[data-language-ready="true"] .cm-line'))
+  const fileViewerReady = markdownPreview instanceof HTMLElement
+    && markdownNoBrowserButton
+    && fileViewer instanceof HTMLElement
   const quickOpenTrigger = document.querySelector('button[aria-label^="快速打开文件"]')
   if (quickOpenTrigger instanceof HTMLButtonElement) quickOpenTrigger.click()
   const quickOpenInput = await waitFor(() => document.querySelector('.quick-open-input input'))
@@ -162,7 +169,9 @@ export const FILE_TREE_AND_VIEWER_PROBE = `(async () => {
     const breadcrumbReady = document.querySelector('.viewer-header') === null
       && document.querySelector('.file-tab-bar') === null
       && document.querySelector('.work-tab-panel:not([hidden]) .code-viewer')?.getAttribute('data-file-path') === deepFilePath
-      && document.querySelector('.work-tab-panel:not([hidden]) .file-breadcrumb')?.getAttribute('title') === deepFilePath
+      && document.querySelector('.work-tab-panel:not([hidden]) .file-statusbar .file-breadcrumb')?.getAttribute('title') === deepFilePath
+      && document.querySelector('.work-tab-panel:not([hidden]) button[aria-label="返回上一个文件"]') === null
+      && document.querySelector('.work-tab-panel:not([hidden]) button[aria-label="前进到下一个文件"]') === null
       && document.querySelector('.work-tab-panel:not([hidden]) .file-statusbar') !== null
     const pin = [...document.querySelectorAll('.session-tab-shell[data-kind="file"] [role="tab"]')]
       .find(button => button.getAttribute('title') === deepFilePath)
@@ -180,17 +189,17 @@ export const FILE_TREE_AND_VIEWER_PROBE = `(async () => {
     const previewControlsTransparent = preview instanceof HTMLElement
       && [...preview.querySelectorAll('button')]
         .every(button => getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)')
-    const back = document.querySelector('.work-tab-panel:not([hidden]) button[aria-label="返回上一个文件"]')
-    if (back instanceof HTMLButtonElement) back.click()
+    const activeViewer = document.querySelector('.work-tab-panel:not([hidden]) [data-file-path]')
+    if (activeViewer instanceof HTMLElement) {
+      activeViewer.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 3 }))
+    }
     const returned = await waitFor(() => [...document.querySelectorAll('.session-tab-shell[data-kind="file"]')]
       .find(tab => tab.querySelector('[role="tab"]')?.getAttribute('title') === deepFilePath
         && tab.getAttribute('data-selected') === 'true'))
-    const forward = document.querySelector('.work-tab-panel:not([hidden]) button[aria-label="前进到下一个文件"]')
-    const historyControlsTransparent = back instanceof HTMLButtonElement
-      && forward instanceof HTMLButtonElement
-      && [back, forward]
-        .every(button => getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)')
-    if (forward instanceof HTMLButtonElement) forward.click()
+    const returnedViewer = document.querySelector('.work-tab-panel:not([hidden]) [data-file-path]')
+    if (returnedViewer instanceof HTMLElement) {
+      returnedViewer.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 4 }))
+    }
     const forwarded = await waitFor(() => [...document.querySelectorAll('.session-tab-shell[data-kind="file"]')]
       .find(tab => tab.querySelector('[role="tab"]')?.getAttribute('title') === 'README.md'
         && tab.getAttribute('data-selected') === 'true'))
@@ -203,10 +212,7 @@ export const FILE_TREE_AND_VIEWER_PROBE = `(async () => {
       && pinned instanceof HTMLElement
       && preview instanceof HTMLElement
       && previewControlsTransparent
-      && back instanceof HTMLButtonElement
       && returned instanceof HTMLElement
-      && forward instanceof HTMLButtonElement
-      && historyControlsTransparent
       && forwarded instanceof HTMLElement
       && closePreview instanceof HTMLButtonElement
       && closedToRecent === true
@@ -270,6 +276,10 @@ export const FOCUS_README_EDITOR_PROBE = `(async () => {
     await sleep(25)
   }
   for (let attempt = 0; attempt < 80; attempt += 1) {
+    const sourceToggle = document.querySelector('.code-viewer[data-file-path="README.md"] button[data-markdown-view="source"]')
+    if (sourceToggle instanceof HTMLButtonElement && sourceToggle.getAttribute('aria-pressed') !== 'true') {
+      sourceToggle.click()
+    }
     const editor = document.querySelector('.code-viewer[data-file-path="README.md"] .code-editor[data-language-ready="true"] .cm-content')
     if (editor instanceof HTMLElement) {
       editor.focus()

@@ -280,6 +280,11 @@ describe('内置浏览器隔离与生命周期', () => {
     expect(isBrowserPreviewablePath('docs/manual.pdf')).toBe(true)
     expect(isBrowserDirectOpenPath('docs/manual.pdf')).toBe(true)
     expect(isBrowserDirectOpenPath('pages/index.html')).toBe(false)
+    expect(isBrowserPreviewablePath('docs/constitution.md')).toBe(false)
+    expect(isBrowserPreviewablePath('notes.txt')).toBe(false)
+    expect(isBrowserPreviewablePath('package.json')).toBe(false)
+    expect(isBrowserPreviewablePath('diagram.svg')).toBe(false)
+    expect(isBrowserPreviewablePath('photo.png')).toBe(false)
     expect(isBrowserPreviewablePath('secret.env')).toBe(false)
     expect(parsePreviewUrl(previewUrlForProjectFile(projectId, 'pages/index.html'))).toEqual({
       projectAccessId: projectId,

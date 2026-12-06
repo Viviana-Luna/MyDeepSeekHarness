@@ -66,7 +66,8 @@ const editorTheme = EditorView.theme({
   },
   '.cm-content': {
     minWidth: 'max-content',
-    padding: '16px 24px 40px 0',
+    padding:
+      'var(--content-edge-blur-height, 40px) 24px calc(var(--content-edge-blur-height, 40px) + 12px) 0',
     caretColor: 'var(--editor-cursor)',
   },
   '.cm-content.cm-lineWrapping': { minWidth: '0' },

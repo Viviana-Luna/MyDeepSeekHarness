@@ -1,6 +1,7 @@
 import type { GitCommit } from './source-control-types.ts'
 
 export const GIT_GRAPH_ROW_HEIGHT = 46
+export const GIT_GRAPH_ROW_HEIGHT_WITH_REFS = 64
 export const GIT_GRAPH_LANE_SPACING = 11
 const GIT_GRAPH_LANE_OFFSET = 7
 const GIT_GRAPH_COLOR_COUNT = 5

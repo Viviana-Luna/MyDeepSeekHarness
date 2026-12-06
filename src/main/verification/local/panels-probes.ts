@@ -92,11 +92,13 @@ export const PANEL_GEOMETRY_SAMPLE_PROBE = `(async () => {
 /** 采样左侧栏折叠后模式轨、设置按钮与顶部会话栏的边界几何。 */
 export const COLLAPSED_SIDEBAR_BOUNDS_PROBE = `(() => {
   const shell = document.querySelector('.app-shell')
-  const sidebar = document.querySelector('.sidebar-island').getBoundingClientRect()
+  const sidebarElement = document.querySelector('.sidebar-island')
+  const sidebar = sidebarElement.getBoundingClientRect()
   const main = document.querySelector('.main-island').getBoundingClientRect()
   const chrome = document.querySelector('.session-chrome').getBoundingClientRect()
   const railElement = document.querySelector('.mode-rail')
   const rail = railElement.getBoundingClientRect()
+  const viewTabs = document.querySelector('.view-tabs').getBoundingClientRect()
   const settings = document.querySelector('#open-settings').getBoundingClientRect()
   const shellStyle = getComputedStyle(shell)
   return {
@@ -104,7 +106,15 @@ export const COLLAPSED_SIDEBAR_BOUNDS_PROBE = `(() => {
     sessionTabsVisible: shell.getAttribute('data-session-tabs-visible') === 'true',
     sidebarTop: sidebar.top,
     sidebarBottom: sidebar.bottom,
+    sidebarLeft: sidebar.left,
+    sidebarRight: sidebar.right,
+    sidebarWidth: sidebar.width,
+    sidebarBackground: getComputedStyle(sidebarElement).backgroundImage !== 'none'
+      ? getComputedStyle(sidebarElement).backgroundImage
+      : getComputedStyle(sidebarElement).backgroundColor,
     mainTop: main.top,
+    mainBottom: main.bottom,
+    mainLeft: main.left,
     chromeTop: chrome.top,
     chromeBottom: chrome.bottom,
     searchHidden: document.querySelector('.session-search-trigger') === null,
@@ -115,6 +125,7 @@ export const COLLAPSED_SIDEBAR_BOUNDS_PROBE = `(() => {
     railRight: rail.right,
     railWidth: rail.width,
     modeRailWidth: Number.parseFloat(shellStyle.getPropertyValue('--mode-rail-width')),
+    viewTabsTop: viewTabs.top,
     railBackground: getComputedStyle(railElement).backgroundColor,
     settingsLeft: settings.left,
     settingsRight: settings.right,

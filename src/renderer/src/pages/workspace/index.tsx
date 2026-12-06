@@ -30,6 +30,7 @@ import {
 import { SettingsDialog } from '../../features/settings/SettingsDialog.tsx'
 import { SessionSearch } from '../../features/search/SessionSearch.tsx'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
+import { ProjectFileDialogs } from '../../features/files/ProjectFileDialogs.tsx'
 import { UnsavedChangesDialog } from '../../features/files/UnsavedChangesDialog.tsx'
 import { ProjectTasksProvider } from '../../features/project-tasks/ProjectTasksProvider.tsx'
 import { SourceControlProvider } from '../../features/source-control/SourceControlProvider.tsx'
@@ -261,6 +262,7 @@ export default function WorkspacePage() {
                 <PluginLoader />
                 <SettingsDialog />
                 <UpdateBanner />
+                <ProjectFileDialogs />
                 <UnsavedChangesDialog />
               </ConnectionsProvider>
             </WorkspaceTabsProvider>

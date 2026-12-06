@@ -1,55 +1,62 @@
-import { ArrowLeft, ArrowRight, FileCode2, Globe, RotateCcw, Save } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+/**
+ * 文件查看与编辑视图：运行在 renderer。
+ * 统一承载代码编辑器、Markdown 预览/分屏/源码切换与图片查看；路径栏位于底栏左端，
+ * 文件历史前后跳转响应鼠标侧键，HTML 文件在底栏提供「浏览器打开」入口。
+ */
+import { Code2, Columns2, Eye, FileCode2, Globe, RotateCcw, Save } from 'lucide-react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
 import { isBrowserPreviewablePath } from '../../../../shared/browser.ts'
+import { isMarkdownDocument } from '../../../../shared/file-language.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
+import type { ProjectFile } from '../project-workspace/project-types.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import type { IslandPresentationProps } from '../../plugins/registry.ts'
 import { FileBreadcrumb } from './FileBreadcrumb.tsx'
+import { MarkdownFilePreview } from './MarkdownFilePreview.tsx'
 import './files.css'
+
+type MarkdownViewMode = 'preview' | 'split' | 'source'
 
 const loadCodeEditor = () => import('./CodeEditor.tsx')
 const CodeEditor = lazy(loadCodeEditor)
 
-export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
-  const workspace = useProjectWorkspace()
-  const store = useWorkspaceStore()
-  const tabs = useWorkspaceTabs()
-  const [cursor, setCursor] = useState({ line: 1, column: 1 })
-  const file = workspace.selectedFile
-  const project = store.selectedProject()
-  const canPreviewInBrowser =
-    file !== null &&
-    isBrowserPreviewablePath(file.relativePath) &&
-    project?.projectAccessId !== undefined &&
-    window.dshDesktop?.browser !== undefined &&
-    tabs !== null
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadCodeEditor()
-    }, 500)
-    return () => {
-      window.clearTimeout(timer)
-    }
-  }, [])
+function preventSideButtonAuxClick(event: MouseEvent<HTMLElement>): void {
+  if (event.button === 3 || event.button === 4) event.preventDefault()
+}
 
-  if (file === null) {
-    return (
-      <section className="workspace-view viewer-state" aria-label="文件查看器">
-        <FileCode2 size={24} />
-        <strong>从左侧文件树选择文件</strong>
-        <span>UTF-8 文本可在这里编辑并保存；文件与聊天共用顶部标签。</span>
-      </section>
-    )
-  }
+function FileStatusBanners({ file }: { readonly file: ProjectFile }) {
+  const workspace = useProjectWorkspace()
   return (
-    <section
-      className={`workspace-view ${file.kind === 'image' ? 'image-viewer' : 'code-viewer'}`}
-      aria-label="文件查看器"
-      data-file-path={file.relativePath}
-    >
-      <FileBreadcrumb path={file.relativePath} />
+    <>
+      {workspace.externalStatus === 'deleted' && (
+        <div className="file-conflict-panel file-deleted-panel">
+          <AppAlert tone="warning" title="文件已从磁盘删除">
+            {workspace.fileDirty
+              ? '原文件已被外部删除；当前未保存草稿仍保留在编辑器中，可先复制内容再关闭标签。'
+              : '原文件已被外部删除，当前显示的是删除前的最后内容。'}
+          </AppAlert>
+          <div className="file-conflict-panel__actions">
+            <button
+              type="button"
+              onClick={() => {
+                workspace.closeFileTab(file.relativePath)
+              }}
+            >
+              关闭标签
+            </button>
+          </div>
+        </div>
+      )}
       {file.kind === 'text' && workspace.fileConflict !== null && (
         <div className="file-conflict-panel">
           <AppAlert
@@ -91,7 +98,273 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
           </div>
         </div>
       )}
-      {file.kind === 'image' ? (
+    </>
+  )
+}
+
+function FileStatusBar({
+  file,
+  cursor,
+  isMarkdown,
+  markdownView,
+  canPreviewInBrowser,
+  onChangeMarkdownView,
+  onOpenInBrowser,
+}: {
+  readonly file: ProjectFile
+  readonly cursor: { readonly line: number; readonly column: number }
+  readonly isMarkdown: boolean
+  readonly markdownView: MarkdownViewMode
+  readonly canPreviewInBrowser: boolean
+  onChangeMarkdownView(mode: MarkdownViewMode): void
+  onOpenInBrowser(): void
+}) {
+  const workspace = useProjectWorkspace()
+  const showEditorCursor = file.kind === 'text' && (!isMarkdown || markdownView !== 'preview')
+  const showSaveActions =
+    file.kind === 'text' && (!isMarkdown || markdownView !== 'preview' || workspace.fileDirty)
+
+  return (
+    <footer className="view-statusbar file-statusbar" aria-label="文件状态与操作">
+      <FileBreadcrumb path={file.relativePath} />
+      <div className="file-statusbar__details">
+        {file.kind === 'text' ? (
+          <>
+            {showEditorCursor && (
+              <span>
+                行 {cursor.line}，列 {cursor.column}
+              </span>
+            )}
+            <span className="file-statusbar__encoding">UTF-8</span>
+            <span>{file.language}</span>
+          </>
+        ) : (
+          <span>
+            {file.mediaType} · {file.byteLength.toLocaleString()} bytes
+          </span>
+        )}
+      </div>
+      {(isMarkdown || canPreviewInBrowser || showSaveActions) && (
+        <div className="file-statusbar__actions">
+          {isMarkdown && (
+            <div className="file-markdown-modes" role="group" aria-label="Markdown 视图模式">
+              <button
+                type="button"
+                className="view-tool-button file-markdown-mode-button"
+                data-markdown-view="preview"
+                aria-label="预览模式"
+                aria-pressed={markdownView === 'preview'}
+                title="预览（Ctrl / ⌘ + Shift + V）"
+                onClick={() => {
+                  onChangeMarkdownView('preview')
+                }}
+              >
+                <Eye size={14} aria-hidden="true" />
+                <span>预览</span>
+              </button>
+              <button
+                type="button"
+                className="view-tool-button file-markdown-mode-button"
+                data-markdown-view="split"
+                aria-label="分屏模式"
+                aria-pressed={markdownView === 'split'}
+                title="源码与预览分屏"
+                onClick={() => {
+                  onChangeMarkdownView('split')
+                }}
+              >
+                <Columns2 size={14} aria-hidden="true" />
+                <span>分屏</span>
+              </button>
+              <button
+                type="button"
+                className="view-tool-button file-markdown-mode-button"
+                data-markdown-view="source"
+                aria-label="源码模式"
+                aria-pressed={markdownView === 'source'}
+                title="源码（Ctrl / ⌘ + Shift + V）"
+                onClick={() => {
+                  onChangeMarkdownView('source')
+                }}
+              >
+                <Code2 size={14} aria-hidden="true" />
+                <span>源码</span>
+              </button>
+            </div>
+          )}
+          {canPreviewInBrowser && (
+            <button
+              type="button"
+              className="view-tool-button file-preview-browser-button"
+              aria-label="在内置浏览器中打开"
+              title="在内置浏览器中打开"
+              onClick={onOpenInBrowser}
+            >
+              <Globe size={14} aria-hidden="true" />
+              <span>浏览器打开</span>
+            </button>
+          )}
+          {showSaveActions && (
+            <>
+              {workspace.fileDirty && <span className="file-dirty-status">未保存</span>}
+              <button
+                className="view-tool-button"
+                type="button"
+                aria-label="放弃文件更改"
+                title="放弃更改"
+                disabled={!workspace.fileDirty || workspace.fileSaving}
+                onClick={() => {
+                  workspace.discardFileChanges()
+                }}
+              >
+                <RotateCcw size={14} />
+              </button>
+              <button
+                type="button"
+                className="view-tool-button file-save-button"
+                disabled={!workspace.fileDirty || workspace.fileSaving}
+                onClick={() => {
+                  void workspace.saveFile()
+                }}
+              >
+                <Save size={14} />
+                {workspace.fileSaving ? '保存中' : '保存'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </footer>
+  )
+}
+
+/** 渲染当前选中文件的主查看区（源码、Markdown 预览/分屏或图片）与底部状态栏。 */
+export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
+  const workspace = useProjectWorkspace()
+  const store = useWorkspaceStore()
+  const tabs = useWorkspaceTabs()
+  const [cursor, setCursor] = useState({ line: 1, column: 1 })
+  const [markdownModes, setMarkdownModes] = useState<Record<string, MarkdownViewMode>>({})
+  const lastNavigationTokenRef = useRef<number | null>(null)
+  const file = workspace.selectedFile
+  const project = store.selectedProject()
+  const defaultMarkdownView: MarkdownViewMode = workspace.markdownDefaultView ?? 'preview'
+  const isMarkdown =
+    file !== null && file.kind === 'text' && isMarkdownDocument(file.relativePath, file.language)
+  const markdownView: MarkdownViewMode =
+    file !== null && isMarkdown
+      ? (markdownModes[file.relativePath] ?? defaultMarkdownView)
+      : 'source'
+  const navigationToken = workspace.navigationTarget?.token ?? null
+  const canPreviewInBrowser =
+    file !== null &&
+    isBrowserPreviewablePath(file.relativePath) &&
+    project?.projectAccessId !== undefined &&
+    window.dshDesktop?.browser !== undefined &&
+    tabs !== null
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadCodeEditor()
+    }, 500)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [])
+
+  // 搜索命中、大纲或对话带行号跳转打开 Markdown 时，自动切到源码视图以定位目标行。
+  useEffect(() => {
+    if (file === null || !isMarkdown || navigationToken === null) return
+    if (lastNavigationTokenRef.current === navigationToken) return
+    lastNavigationTokenRef.current = navigationToken
+    setMarkdownModes(current => {
+      const activeMode = current[file.relativePath] ?? defaultMarkdownView
+      return activeMode === 'preview' ? { ...current, [file.relativePath]: 'source' } : current
+    })
+  }, [defaultMarkdownView, file, isMarkdown, navigationToken])
+
+  if (file === null) {
+    return (
+      <section className="workspace-view viewer-state" aria-label="文件查看器">
+        <FileCode2 size={24} />
+        <strong>从左侧文件树选择文件</strong>
+        <span>UTF-8 文本可在这里编辑并保存；文件与聊天共用顶部标签。</span>
+      </section>
+    )
+  }
+
+  const updateMarkdownView = (mode: MarkdownViewMode) => {
+    setMarkdownModes(current => ({ ...current, [file.relativePath]: mode }))
+  }
+
+  const handleMouseHistory = (event: MouseEvent<HTMLElement>) => {
+    if (event.button === 3) {
+      event.preventDefault()
+      if (workspace.canNavigateBack) workspace.navigateFileHistory(-1)
+    } else if (event.button === 4) {
+      event.preventDefault()
+      if (workspace.canNavigateForward) workspace.navigateFileHistory(1)
+    }
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      !isMarkdown ||
+      (!event.metaKey && !event.ctrlKey) ||
+      !event.shiftKey ||
+      event.altKey ||
+      event.key.toLowerCase() !== 'v'
+    ) {
+      return
+    }
+    event.preventDefault()
+    updateMarkdownView(markdownView === 'preview' ? 'source' : 'preview')
+  }
+
+  const openInBrowser = () => {
+    if (project?.projectAccessId === undefined || tabs === null) return
+    void tabs
+      .openBrowserFile({
+        projectId: project.id,
+        projectAccessId: project.projectAccessId,
+        relativePath: file.relativePath,
+      })
+      .then(opened => {
+        if (opened) store.setView('browser')
+      })
+  }
+
+  const textContent = file.kind === 'text' ? (workspace.fileDraft ?? file.content) : ''
+  const editorElement =
+    file.kind === 'text' ? (
+      <Suspense
+        fallback={
+          <div className="code-editor code-editor--loading" role="status">
+            正在加载代码编辑器…
+          </div>
+        }
+      >
+        <CodeEditor
+          file={file}
+          content={textContent}
+          selectedLine={null}
+          navigationTarget={workspace.navigationTarget ?? null}
+          externalSyncToken={workspace.externalSyncToken ?? 0}
+          saving={workspace.fileSaving}
+          onChange={workspace.updateFileDraft}
+          onSave={() => {
+            void workspace.saveFile()
+          }}
+          onOutlineChange={workspace.updateOutline}
+          onActiveLineChange={workspace.updateActiveFileLine}
+          onCursorChange={setCursor}
+        />
+      </Suspense>
+    ) : null
+
+  const renderBody = () => {
+    if (file.kind === 'image') {
+      return (
         <div className="image-viewer__canvas">
           <img
             alt={file.relativePath}
@@ -99,127 +372,55 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
             src={`data:${file.mediaType};base64,${file.base64}`}
           />
         </div>
-      ) : (
-        <Suspense
-          fallback={
-            <div className="code-editor code-editor--loading" role="status">
-              正在加载代码编辑器…
-            </div>
-          }
-        >
-          <CodeEditor
-            file={file}
-            content={workspace.fileDraft ?? file.content}
-            selectedLine={workspace.selectedLine}
-            saving={workspace.fileSaving}
-            onChange={workspace.updateFileDraft}
-            onSave={() => {
-              void workspace.saveFile()
-            }}
-            onOutlineChange={workspace.updateOutline}
-            onActiveLineChange={workspace.updateActiveFileLine}
-            onCursorChange={setCursor}
-          />
-        </Suspense>
-      )}
-      <footer className="view-statusbar file-statusbar" aria-label="文件状态与操作">
-        <div className="file-statusbar__navigation">
-          <button
-            className="view-tool-button"
-            type="button"
-            aria-label="返回上一个文件"
-            title="返回上一个文件"
-            disabled={!workspace.canNavigateBack}
-            onClick={() => {
-              workspace.navigateFileHistory(-1)
-            }}
-          >
-            <ArrowLeft size={14} />
-          </button>
-          <button
-            className="view-tool-button"
-            type="button"
-            aria-label="前进到下一个文件"
-            title="前进到下一个文件"
-            disabled={!workspace.canNavigateForward}
-            onClick={() => {
-              workspace.navigateFileHistory(1)
-            }}
-          >
-            <ArrowRight size={14} />
-          </button>
-        </div>
-        <div className="file-statusbar__details">
-          {file.kind === 'text' ? (
-            <>
-              <span>
-                行 {cursor.line}，列 {cursor.column}
-              </span>
-              <span className="file-statusbar__encoding">UTF-8</span>
-              <span>{file.language}</span>
-            </>
-          ) : (
-            <span>
-              {file.mediaType} · {file.byteLength.toLocaleString()} bytes
-            </span>
-          )}
-        </div>
-        {(file.kind === 'text' || canPreviewInBrowser) && (
-          <div className="file-statusbar__actions">
-            {canPreviewInBrowser && (
-              <button
-                type="button"
-                className="view-tool-button file-preview-browser-button"
-                aria-label="在内置浏览器中打开"
-                title="在内置浏览器中打开"
-                onClick={() => {
-                  if (project?.projectAccessId === undefined || tabs === null) return
-                  void tabs
-                    .openBrowserFile({
-                      projectId: project.id,
-                      projectAccessId: project.projectAccessId,
-                      relativePath: file.relativePath,
-                    })
-                    .then(opened => {
-                      if (opened) store.setView('browser')
-                    })
-                }}
-              >
-                <Globe size={14} aria-hidden="true" />
-                <span>浏览器打开</span>
-              </button>
-            )}
-            {file.kind === 'text' && (
-              <>
-                {workspace.fileDirty && <span className="file-dirty-status">未保存</span>}
-                <button
-                  className="view-tool-button"
-                  type="button"
-                  aria-label="放弃文件更改"
-                  title="放弃更改"
-                  disabled={!workspace.fileDirty || workspace.fileSaving}
-                  onClick={() => {
-                    workspace.discardFileChanges()
-                  }}
-                >
-                  <RotateCcw size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="view-tool-button file-save-button"
-                  disabled={!workspace.fileDirty || workspace.fileSaving}
-                  onClick={() => {
-                    void workspace.saveFile()
-                  }}
-                >
-                  <Save size={14} />
-                  {workspace.fileSaving ? '保存中' : '保存'}
-                </button>
-              </>
-            )}
+      )
+    }
+    if (isMarkdown && markdownView === 'preview') {
+      return (
+        <MarkdownFilePreview
+          filePath={file.relativePath}
+          content={textContent}
+          onOpenFile={workspace.openFile}
+        />
+      )
+    }
+    if (isMarkdown && markdownView === 'split') {
+      return (
+        <div className="markdown-split">
+          <div className="markdown-split__pane markdown-split__pane--editor">{editorElement}</div>
+          <div className="markdown-split__pane markdown-split__pane--preview">
+            <MarkdownFilePreview
+              filePath={file.relativePath}
+              content={textContent}
+              onOpenFile={workspace.openFile}
+            />
           </div>
-        )}
-      </footer>
+        </div>
+      )
+    }
+    return editorElement
+  }
+
+  return (
+    <section
+      className={`workspace-view ${file.kind === 'image' ? 'image-viewer' : 'code-viewer'}`}
+      aria-label="文件查看器"
+      data-file-path={file.relativePath}
+      data-markdown-view={isMarkdown ? markdownView : undefined}
+      onMouseUp={handleMouseHistory}
+      onAuxClick={preventSideButtonAuxClick}
+      onKeyDown={handleKeyDown}
+    >
+      <FileStatusBanners file={file} />
+      {renderBody()}
+      <FileStatusBar
+        file={file}
+        cursor={cursor}
+        isMarkdown={isMarkdown}
+        markdownView={markdownView}
+        canPreviewInBrowser={canPreviewInBrowser}
+        onChangeMarkdownView={updateMarkdownView}
+        onOpenInBrowser={openInBrowser}
+      />
     </section>
   )
 }

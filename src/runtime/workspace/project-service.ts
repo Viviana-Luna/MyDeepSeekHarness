@@ -471,19 +471,32 @@ async function listDirectory(
   if (!metadata.isDirectory()) throw new Error('请求的项目路径不是目录')
   const children = await readdir(target.absolutePath, { withFileTypes: true })
   const visible = children.filter(child => child.name !== '.git')
-  const entries = await Promise.all(
-    visible.slice(0, MAX_DIRECTORY_ENTRIES).map(async child => {
-      const relativePath =
-        target.relativePath === '' ? child.name : `${target.relativePath}/${child.name}`
-      if (child.isSymbolicLink()) {
-        return { name: child.name, relativePath, kind: 'symlink' as const }
-      }
-      if (child.isDirectory()) {
-        return { name: child.name, relativePath, kind: 'directory' as const }
-      }
-      const childMetadata = await lstat(resolve(target.absolutePath, child.name))
-      return { name: child.name, relativePath, kind: 'file' as const, size: childMetadata.size }
-    }),
+  const resolved = await Promise.all(
+    visible
+      .slice(0, MAX_DIRECTORY_ENTRIES)
+      .map(async (child): Promise<ProjectDirectoryEntry | null> => {
+        const relativePath =
+          target.relativePath === '' ? child.name : `${target.relativePath}/${child.name}`
+        if (child.isSymbolicLink()) {
+          return { name: child.name, relativePath, kind: 'symlink' as const }
+        }
+        if (child.isDirectory()) {
+          return { name: child.name, relativePath, kind: 'directory' as const }
+        }
+        try {
+          const childMetadata = await lstat(resolve(target.absolutePath, child.name))
+          if (!childMetadata.isFile()) return null
+          return { name: child.name, relativePath, kind: 'file' as const, size: childMetadata.size }
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          // 并发构建或外部编辑器清理临时文件时跳过刚消失的条目，不让整层目录读取失败。
+          if (code === 'ENOENT' || code === 'ENOTDIR') return null
+          throw error
+        }
+      }),
+  )
+  const entries: ProjectDirectoryEntry[] = resolved.filter(
+    (entry): entry is ProjectDirectoryEntry => entry !== null,
   )
   entries.sort((left, right) => {
     const leftRank = left.kind === 'directory' ? 0 : left.kind === 'file' ? 1 : 2
@@ -549,7 +562,10 @@ async function writeProjectFile(
 ): Promise<ProjectFileWriteResult> {
   const target = await resolveProjectPath(project, payload.relativePath)
   const requestedPath = resolve(project.realCwd, target.relativePath)
-  const requestedMetadata = await lstat(requestedPath)
+  const requestedMetadata = await lstat(requestedPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new Error('目标文件已从磁盘删除，无法直接保存')
+    throw error
+  })
   if (!requestedMetadata.isFile() || requestedMetadata.isSymbolicLink()) {
     throw new Error('只能保存项目内已经存在的普通文本文件')
   }

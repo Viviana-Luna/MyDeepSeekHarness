@@ -88,7 +88,7 @@ function FloatingTabActions({
           type="button"
           className="new-session-tab floating-tab-actions__button"
           aria-label="平铺选择标签"
-          title="平铺选择标签（Ctrl / ⌘ S）"
+          title="平铺选择标签（Ctrl / ⌘ + Shift + O）"
           onClick={onOpenOverview}
         >
           <LayoutGrid size={15} aria-hidden="true" />
@@ -562,36 +562,47 @@ export function Topbar({
     }
   }
   useEffect(() => {
-    const keydown = (event: globalThis.KeyboardEvent) => {
-      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing)
-        return
-      const key = event.key.toLowerCase()
-      if (!['s', 'w'].includes(key)) return
-      if (
-        !overview &&
-        [...document.querySelectorAll<HTMLElement>('[role="dialog"], dialog[open]')].some(node =>
-          node.checkVisibility?.(),
-        )
+    const hasVisibleDialog = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"], dialog[open]')].some(node =>
+        node.checkVisibility?.(),
       )
+    const saveFocusedFile = () => {
+      const focusedPath =
+        document.activeElement instanceof HTMLElement
+          ? (document.activeElement.closest<HTMLElement>('[data-file-path]')?.dataset.filePath ??
+            null)
+          : null
+      if (focusedPath !== null) {
+        void workspace.saveFile(undefined, focusedPath)
         return
+      }
+      const activeTab = resources.find(item => item.id === selectedId)
+      if (activeTab?.kind === 'file') void workspace.saveFile(undefined, activeTab.description)
+    }
+    const keydown = (event: globalThis.KeyboardEvent) => {
+      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.isComposing) return
+      const key = event.key.toLowerCase()
+      const isOverviewShortcut = event.shiftKey && key === 'o'
+      const isCloseShortcut = !event.shiftKey && key === 'w'
+      const isSaveShortcut = !event.shiftKey && key === 's'
+      if (!isOverviewShortcut && !isCloseShortcut && !isSaveShortcut) return
+      if (!overview && hasVisibleDialog()) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (key === 's') {
+      if (isOverviewShortcut) {
         setQuery('')
         setOverview(open => !open)
+      } else if (isSaveShortcut) {
+        saveFocusedFile()
       } else if (selectedId !== null) closeTab(selectedId)
     }
     const off = window.dshDesktop?.onTabAction?.(({ action, browserId }) => {
-      if (
-        !overview &&
-        [...document.querySelectorAll<HTMLElement>('[role="dialog"], dialog[open]')].some(node =>
-          node.checkVisibility?.(),
-        )
-      )
-        return
+      if (!overview && hasVisibleDialog()) return
       if (action === 'overview') {
         setQuery('')
         setOverview(open => !open)
+      } else if (action === 'save') {
+        saveFocusedFile()
       } else {
         const target = browserId ? `browser:${browserId}` : selectedId
         if (target !== null) closeTab(target)
@@ -602,7 +613,7 @@ export function Topbar({
       off?.()
       window.removeEventListener('keydown', keydown, true)
     }
-  }, [selectedId, resources, overview])
+  }, [selectedId, resources, overview, workspace.saveFile])
   const terminalOwner =
     (activeGroup?.id !== undefined && activeGroup.id !== 'unassigned'
       ? snapshot.projects.find(item => item.id === activeGroup.id)
@@ -938,7 +949,7 @@ export function Topbar({
                 type="button"
                 className="new-session-tab"
                 aria-label="平铺选择标签"
-                title="平铺选择标签（Ctrl / ⌘ S）"
+                title="平铺选择标签（Ctrl / ⌘ + Shift + O）"
                 onClick={openOverview}
               >
                 <LayoutGrid size={16} aria-hidden="true" />

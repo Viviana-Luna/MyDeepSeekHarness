@@ -5,16 +5,7 @@
  * 写入固定层文件名，只向 renderer 返回 data URL，永不暴露本机文件系统路径。
  */
 
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   DESKTOP_CANVAS_COLOR_SCHEMES,
@@ -24,18 +15,22 @@ import {
   DESKTOP_FONT_FAMILIES,
   DESKTOP_FONT_SIZE_RANGE,
   DESKTOP_ISLAND_GAP_RANGE,
+  DESKTOP_MARKDOWN_DEFAULT_VIEWS,
   type DesktopCanvasColorScheme,
   type DesktopColorScheme,
   type DesktopEditorLineHeight,
   type DesktopFontFamily,
+  type DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
 import { isRecord } from '../../shared/validation.ts'
+import { migrateLegacyDesktopSettingsFiles } from './desktop-settings-migration.ts'
 
 export type {
   DesktopCanvasColorScheme,
   DesktopColorScheme,
   DesktopEditorLineHeight,
   DesktopFontFamily,
+  DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
 
 const DESKTOP_THEME_MODES = ['classic', 'glass'] as const
@@ -71,6 +66,8 @@ export interface DesktopSettingsPatch {
   editorFontSize?: number
   editorLineHeight?: DesktopEditorLineHeight
   editorLigatures?: boolean
+  editorAutoSave?: boolean
+  editorMarkdownDefaultView?: DesktopMarkdownDefaultView
   islandGap?: number
   accentColor?: string
   canvasTransparency?: number
@@ -88,6 +85,8 @@ export interface DesktopSettingsSnapshot {
   editorFontSize: number
   editorLineHeight: DesktopEditorLineHeight
   editorLigatures: boolean
+  editorAutoSave: boolean
+  editorMarkdownDefaultView: DesktopMarkdownDefaultView
   islandGap: number
   accentColor: string
   canvasTransparency: number
@@ -137,6 +136,8 @@ interface StoredDesktopSettings {
   editorFontSize: number
   editorLineHeight: DesktopEditorLineHeight
   editorLigatures: boolean
+  editorAutoSave: boolean
+  editorMarkdownDefaultView: DesktopMarkdownDefaultView
   islandGap: number
   accentColor: string
   canvasTransparency: number
@@ -165,6 +166,8 @@ const DEFAULT_SETTINGS: StoredDesktopSettings = {
   editorFontSize: DESKTOP_EDITOR_FONT_SIZE_RANGE.default,
   editorLineHeight: 'standard',
   editorLigatures: false,
+  editorAutoSave: true,
+  editorMarkdownDefaultView: 'preview',
   islandGap: DESKTOP_ISLAND_GAP_RANGE.default,
   accentColor: '#4d6bfe',
   canvasTransparency: 0.32,
@@ -188,6 +191,8 @@ const PATCHABLE_FIELDS = [
   'editorFontSize',
   'editorLineHeight',
   'editorLigatures',
+  'editorAutoSave',
+  'editorMarkdownDefaultView',
   'islandGap',
   'accentColor',
   'canvasTransparency',
@@ -222,7 +227,10 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
   4: { required: V4_FIELDS },
   5: { required: V5_FIELDS },
   6: { required: V6_FIELDS },
-  7: { required: V7_FIELDS, optional: ['canvasColorScheme'] },
+  7: {
+    required: V7_FIELDS,
+    optional: ['canvasColorScheme', 'editorAutoSave', 'editorMarkdownDefaultView'],
+  },
 }
 
 /** 桌面设置与背景裁剪请求的输入校验错误。 */
@@ -239,14 +247,6 @@ function rejectUnexpectedObjectKeys(
   }
 }
 
-function copyAtomicallyWithMode(source: string, target: string, temporaryPaths: string[]): void {
-  const temporary = `${target}.migrate-${String(process.pid)}`
-  temporaryPaths.push(temporary)
-  copyFileSync(source, temporary)
-  chmodSync(temporary, 0o600)
-  renameSync(temporary, target)
-}
-
 /**
  * 在正式产品名首次启动时只迁移桌面外观白名单文件，不复制缓存、会话或运行核心数据。
  * 目标目录已有设置文件时保持现状；设置文件最后原子落盘，避免提前引用尚未复制完的背景图。
@@ -255,32 +255,11 @@ export function migrateLegacyDesktopSettings(
   targetRoot: string,
   legacyRoots: readonly string[],
 ): string | undefined {
-  const targetSettings = join(targetRoot, SETTINGS_FILE_NAME)
-  if (existsSync(targetSettings)) return undefined
-  for (const legacyRoot of legacyRoots) {
-    const sourceSettings = join(legacyRoot, SETTINGS_FILE_NAME)
-    if (!existsSync(sourceSettings)) continue
-    const targetBackgroundDirectory = join(targetRoot, BACKGROUND_DIRECTORY_NAME)
-    const temporaryPaths: string[] = []
-    try {
-      mkdirSync(targetRoot, { recursive: true, mode: 0o700 })
-      mkdirSync(targetBackgroundDirectory, { recursive: true, mode: 0o700 })
-      for (const layer of DESKTOP_BACKGROUND_LAYERS) {
-        const source = join(legacyRoot, BACKGROUND_DIRECTORY_NAME, `${layer}.png`)
-        if (!existsSync(source)) continue
-        copyAtomicallyWithMode(
-          source,
-          join(targetBackgroundDirectory, `${layer}.png`),
-          temporaryPaths,
-        )
-      }
-      copyAtomicallyWithMode(sourceSettings, targetSettings, temporaryPaths)
-      return legacyRoot
-    } finally {
-      for (const temporary of temporaryPaths) rmSync(temporary, { force: true })
-    }
-  }
-  return undefined
+  return migrateLegacyDesktopSettingsFiles(targetRoot, legacyRoots, {
+    settingsFileName: SETTINGS_FILE_NAME,
+    backgroundDirectoryName: BACKGROUND_DIRECTORY_NAME,
+    backgroundLayers: DESKTOP_BACKGROUND_LAYERS,
+  })
 }
 
 function normalizeAccentColor(value: unknown): string {
@@ -469,6 +448,18 @@ const STORED_FIELD_APPLIERS: {
       throw new DesktopSettingsValidationError('代码连字开关必须是布尔值')
     t.editorLigatures = raw
   },
+  editorAutoSave: (t, raw) => {
+    if (typeof raw !== 'boolean')
+      throw new DesktopSettingsValidationError('自动保存开关必须是布尔值')
+    t.editorAutoSave = raw
+  },
+  editorMarkdownDefaultView: (t, raw) => {
+    t.editorMarkdownDefaultView = normalizeEnumValue(
+      raw,
+      DESKTOP_MARKDOWN_DEFAULT_VIEWS,
+      'Markdown 默认视图必须是 preview 或 source',
+    )
+  },
   islandGap: (t, raw) => {
     t.islandGap = normalizeIntegerRange(raw, DESKTOP_ISLAND_GAP_RANGE, '浮岛间隙')
   },
@@ -593,24 +584,20 @@ export class DesktopSettingsStore {
   }
 
   read(): DesktopSettingsSnapshot {
-    const s = this.#settings
+    const {
+      backgroundLayers: _layers,
+      themeMode: _themeMode,
+      islandChromeTransparency: _chromeTransparency,
+      islandContentTransparency: _contentTransparency,
+      ...rest
+    } = this.#settings
     const backgrounds = Object.fromEntries(
       DESKTOP_BACKGROUND_LAYERS.map(layer => [layer, this.#backgroundDataUrl(layer)]),
     ) as Record<DesktopBackgroundLayer, string | null>
     const snapshot: DesktopSettingsSnapshot = {
+      ...rest,
       version: DESKTOP_SETTINGS_VERSION,
       revision: this.#revision,
-      colorScheme: s.colorScheme,
-      canvasColorScheme: s.canvasColorScheme,
-      fontFamily: s.fontFamily,
-      fontSize: s.fontSize,
-      editorFontSize: s.editorFontSize,
-      editorLineHeight: s.editorLineHeight,
-      editorLigatures: s.editorLigatures,
-      islandGap: s.islandGap,
-      accentColor: s.accentColor,
-      canvasTransparency: s.canvasTransparency,
-      contentScrimOpacity: s.contentScrimOpacity,
       backgrounds,
     }
     return this.#warning === undefined ? snapshot : { ...snapshot, warning: this.#warning }

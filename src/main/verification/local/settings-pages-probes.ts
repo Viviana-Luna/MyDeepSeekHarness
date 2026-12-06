@@ -475,7 +475,12 @@ export const HOST_SETTINGS_LIVE_MUTATION_PROBE = `(async () => {
 export const EDITOR_FIXED_TYPOGRAPHY_APPLIED_PROBE = `(async () => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   document.querySelector('[data-view="files"]')?.click()
+  let clickedFile = false
   for (let attempt = 0; attempt < 120; attempt += 1) {
+    const sourceToggle = document.querySelector('.work-tab-panel:not([hidden]) button[data-markdown-view="source"]')
+    if (sourceToggle instanceof HTMLButtonElement && sourceToggle.getAttribute('aria-pressed') !== 'true') {
+      sourceToggle.click()
+    }
     const editor = document.querySelector('.code-editor .cm-editor')
     const scroller = editor?.querySelector('.cm-scroller')
     if (editor instanceof HTMLElement && scroller instanceof HTMLElement) {
@@ -487,6 +492,14 @@ export const EDITOR_FIXED_TYPOGRAPHY_APPLIED_PROBE = `(async () => {
         && style.fontSize === '14px'
         && Math.abs(Number.parseFloat(style.lineHeight) - 22) <= 0.5
         && style.fontVariantLigatures === 'normal'
+    }
+    if (!clickedFile) {
+      const readme = [...document.querySelectorAll('[aria-label="项目文件树"] .tree-row')]
+        .find(element => element.getAttribute('title') === 'README.md')
+      if (readme instanceof HTMLButtonElement) {
+        readme.click()
+        clickedFile = true
+      }
     }
     await sleep(25)
   }

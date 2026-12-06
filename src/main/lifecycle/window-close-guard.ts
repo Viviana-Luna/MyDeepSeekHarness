@@ -60,6 +60,7 @@ export function installWindowCloseGuard(options: WindowCloseGuardOptions): Windo
   ipcMain.handle(LIFECYCLE_CHANNELS.documentEdited, async (event, edited: unknown) => {
     assertSender(event)
     if (typeof edited !== 'boolean') throw new Error('文档编辑状态无效')
+    if (rendererDocumentEdited === edited) return
     rendererDocumentEdited = edited
     await onDocumentEditedChanged()
   })

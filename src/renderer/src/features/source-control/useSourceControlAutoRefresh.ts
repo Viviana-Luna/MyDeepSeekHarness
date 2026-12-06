@@ -109,7 +109,8 @@ function useProjectGitEventSubscription(
     if (typeof listen !== 'function') return
     return listen(raw => {
       const event = parseDesktopProjectEvent(raw)
-      if (event === null || event.projectId !== projectAccessId) return
+      if (event === null || event.type !== 'git-changed' || event.projectId !== projectAccessId)
+        return
       onTrigger(event.scope === 'refs')
     })
   }, [onTrigger, projectAccessId])

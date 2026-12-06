@@ -29,7 +29,10 @@ export interface InstalledApplicationMenu {
   dispose(): void
 }
 
-function sendWorkspaceTabAction(window: BrowserWindow, action: 'close' | 'overview'): void {
+function sendWorkspaceTabAction(
+  window: BrowserWindow,
+  action: 'close' | 'overview' | 'save',
+): void {
   if (window.isDestroyed() || window.webContents.isDestroyed()) return
   window.webContents.send('mydsh:workspace:tab-action', { action })
 }
@@ -73,13 +76,18 @@ function buildMacMenuTemplate(
       label: '文件',
       submenu: [
         {
+          label: '保存文件',
+          accelerator: 'CommandOrControl+S',
+          click: () => sendWorkspaceTabAction(window, 'save'),
+        },
+        {
           label: '关闭当前标签',
           accelerator: 'CommandOrControl+W',
           click: () => sendWorkspaceTabAction(window, 'close'),
         },
         {
           label: '平铺选择标签',
-          accelerator: 'CommandOrControl+S',
+          accelerator: 'CommandOrControl+Shift+O',
           click: () => sendWorkspaceTabAction(window, 'overview'),
         },
         { role: 'close', label: '关闭窗口', accelerator: 'CommandOrControl+Shift+W' },
@@ -102,13 +110,18 @@ function buildWindowsMenuTemplate(
       label: '文件',
       submenu: [
         {
+          label: '保存文件',
+          accelerator: 'CommandOrControl+S',
+          click: () => sendWorkspaceTabAction(window, 'save'),
+        },
+        {
           label: '关闭当前标签',
           accelerator: 'CommandOrControl+W',
           click: () => sendWorkspaceTabAction(window, 'close'),
         },
         {
           label: '平铺选择标签',
-          accelerator: 'CommandOrControl+S',
+          accelerator: 'CommandOrControl+Shift+O',
           click: () => sendWorkspaceTabAction(window, 'overview'),
         },
         {

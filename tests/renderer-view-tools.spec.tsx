@@ -62,7 +62,10 @@ describe('紧凑视图工具', () => {
     expect(screen.getByLabelText('差异文件路径').textContent).toBe('demo.ts')
     const footer = screen.getByLabelText('差异视图操作')
     expect(footer.tagName).toBe('FOOTER')
-    expect(footer.previousElementSibling?.classList.contains('diff-content')).toBe(true)
+    const shell = footer.previousElementSibling
+    expect(shell?.classList.contains('diff-content-shell')).toBe(true)
+    expect(shell?.classList.contains('content-edge-blur')).toBe(true)
+    expect(shell?.querySelector('.diff-content')).not.toBeNull()
     const sources = screen.getByRole('group', { name: '比较来源' })
     expect(footer.contains(sources)).toBe(true)
     expect(sources.textContent).toBe('旧版 · 暂存区新版 · 工作区')

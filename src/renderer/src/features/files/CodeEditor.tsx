@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput } from '@codemirror/language'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, Transaction } from '@codemirror/state'
 import {
   drawSelection,
   EditorView,
@@ -11,8 +11,11 @@ import {
   lineNumbers,
 } from '@codemirror/view'
 import { useEffect, useRef, useState } from 'react'
-import type { ProjectTextFile } from '../project-workspace/project-types.ts'
-import type { OutlineItem } from '../project-workspace/project-types.ts'
+import type { OutlineItem, ProjectTextFile } from '../project-workspace/project-types.ts'
+import {
+  detectLineSeparator,
+  type FileNavigationTarget,
+} from '../project-workspace/workspace-project.ts'
 import { loadCodeLanguage } from './code-editor-language.ts'
 import { codeEditorTheme } from './code-editor-theme.ts'
 import { outlineFromEditorState } from './code-outline.ts'
@@ -20,7 +23,9 @@ import { outlineFromEditorState } from './code-outline.ts'
 interface CodeEditorProps {
   file: ProjectTextFile
   content: string
-  selectedLine: number | null
+  selectedLine?: number | null
+  navigationTarget?: FileNavigationTarget | null
+  externalSyncToken?: number
   saving: boolean
   onChange(content: string): void
   onSave(): void
@@ -29,10 +34,28 @@ interface CodeEditorProps {
   onCursorChange?(cursor: { line: number; column: number }): void
 }
 
+/** 按编辑器配置的原始行尾序列（LF/CRLF）导出完整文档文本，避免破坏 Windows 文件换行符。 */
+export function serializeEditorDocument(state: EditorState): string {
+  return state.doc.sliceString(0, state.doc.length, state.lineBreak)
+}
+
+function clampCursorOffset(
+  doc: EditorView['state']['doc'],
+  targetLineNumber: number,
+  targetColumnOffset: number,
+): number {
+  if (doc.lines === 0) return 0
+  const lineNumber = Math.min(Math.max(targetLineNumber, 1), doc.lines)
+  const line = doc.line(lineNumber)
+  return Math.min(line.from + Math.max(0, targetColumnOffset), line.to)
+}
+
 export default function CodeEditor({
   file,
   content,
-  selectedLine,
+  selectedLine = null,
+  navigationTarget = null,
+  externalSyncToken = 0,
   saving,
   onChange,
   onSave,
@@ -49,7 +72,11 @@ export default function CodeEditor({
   const onCursorChangeRef = useRef(onCursorChange)
   onCursorChangeRef.current = onCursorChange
   const syncing = useRef(false)
-  const editable = useRef(new Compartment())
+  const lineSeparatorCompartment = useRef(new Compartment())
+  const historyCompartment = useRef(new Compartment())
+  const lastSyncTokenRef = useRef(externalSyncToken)
+  const lastEmittedContentRef = useRef<string | null>(null)
+  const lastNavigationTokenRef = useRef<number | null>(null)
   const [languageState, setLanguageState] = useState<'loading' | 'ready' | 'error'>('loading')
   onChangeRef.current = onChange
   onSaveRef.current = onSave
@@ -60,7 +87,11 @@ export default function CodeEditor({
     const parent = parentRef.current
     if (parent === null) return
     const language = new Compartment()
+    const separator = detectLineSeparator(file.content)
     setLanguageState('loading')
+    lastSyncTokenRef.current = externalSyncToken
+    lastEmittedContentRef.current = null
+    lastNavigationTokenRef.current = null
     let outlineTimer: number | undefined
     const scheduleOutline = () => {
       if (outlineTimer !== undefined) window.clearTimeout(outlineTimer)
@@ -75,9 +106,9 @@ export default function CodeEditor({
       state: EditorState.create({
         doc: content,
         extensions: [
+          lineSeparatorCompartment.current.of(EditorState.lineSeparator.of(separator)),
           EditorState.readOnly.of(false),
           ['markdown', 'text'].includes(file.language.toLowerCase()) ? EditorView.lineWrapping : [],
-          editable.current.of(EditorView.editable.of(!saving)),
           EditorView.contentAttributes.of({
             'aria-label': `${file.relativePath} 的代码内容`,
             spellcheck: 'false',
@@ -91,7 +122,7 @@ export default function CodeEditor({
           foldGutter(),
           indentOnInput(),
           EditorState.tabSize.of(2),
-          history(),
+          historyCompartment.current.of(history()),
           keymap.of([
             {
               key: 'Mod-s',
@@ -108,10 +139,12 @@ export default function CodeEditor({
           ]),
           EditorView.updateListener.of(update => {
             if (update.docChanged && !syncing.current) {
-              onChangeRef.current(update.state.doc.toString())
+              const serialized = serializeEditorDocument(update.state)
+              lastEmittedContentRef.current = serialized
+              onChangeRef.current(serialized)
               scheduleOutline()
             }
-            if (update.selectionSet) {
+            if (update.selectionSet && !syncing.current) {
               const head = update.state.selection.main.head
               const line = update.state.doc.lineAt(head)
               onActiveLineChangeRef.current(line.number)
@@ -148,35 +181,88 @@ export default function CodeEditor({
 
   useEffect(() => {
     const view = viewRef.current
-    if (view === null || view.state.doc.toString() === content) return
-    syncing.current = true
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: content },
-    })
-    syncing.current = false
-  }, [content])
-
-  useEffect(() => {
-    const view = viewRef.current
     if (view === null) return
-    view.dispatch({ effects: editable.current.reconfigure(EditorView.editable.of(!saving)) })
-  }, [saving])
+    const tokenChanged = externalSyncToken !== lastSyncTokenRef.current
+    lastSyncTokenRef.current = externalSyncToken
+    // 跳过刚由本编辑器回传给父状态的同值回流，避免每次击键重复把整篇文档再序列化一遍。
+    if (!tokenChanged && lastEmittedContentRef.current === content) return
+    lastEmittedContentRef.current = null
+    const nextSeparator = detectLineSeparator(file.content)
+    const currentText = serializeEditorDocument(view.state)
+    if (!tokenChanged && currentText === content) return
+    const previousHead = view.state.selection.main.head
+    const previousLine = view.state.doc.lineAt(previousHead)
+    const previousColumnOffset = previousHead - previousLine.from
+    const scrollTop = view.scrollDOM.scrollTop
+    const scrollLeft = view.scrollDOM.scrollLeft
+    syncing.current = true
+    try {
+      const effects = [
+        lineSeparatorCompartment.current.reconfigure(EditorState.lineSeparator.of(nextSeparator)),
+        ...(tokenChanged ? [historyCompartment.current.reconfigure(history())] : []),
+      ]
+      view.dispatch({
+        effects,
+        ...(currentText === content
+          ? {}
+          : { changes: { from: 0, to: view.state.doc.length, insert: content } }),
+        annotations: Transaction.addToHistory.of(false),
+      })
+      if (currentText !== content) {
+        const nextAnchor = clampCursorOffset(
+          view.state.doc,
+          previousLine.number,
+          previousColumnOffset,
+        )
+        view.dispatch({
+          selection: { anchor: nextAnchor },
+          annotations: Transaction.addToHistory.of(false),
+        })
+        const nextLine = view.state.doc.lineAt(nextAnchor)
+        onCursorChangeRef.current?.({
+          line: nextLine.number,
+          column: nextAnchor - nextLine.from + 1,
+        })
+        requestAnimationFrame(() => {
+          if (viewRef.current !== view) return
+          view.scrollDOM.scrollTop = scrollTop
+          view.scrollDOM.scrollLeft = scrollLeft
+        })
+      }
+    } finally {
+      syncing.current = false
+    }
+  }, [content, externalSyncToken, file.content])
 
   useEffect(() => {
     const view = viewRef.current
-    if (view === null || selectedLine === null || view.state.doc.lines === 0) return
-    const targetLine = Math.min(Math.max(selectedLine, 1), view.state.doc.lines)
-    if (view.state.doc.lineAt(view.state.selection.main.head).number === targetLine) return
-    const line = view.state.doc.line(targetLine)
+    if (view === null || view.state.doc.lines === 0) return
+    let targetLineNumber: number | null = null
+    if (navigationTarget !== null) {
+      if (lastNavigationTokenRef.current === navigationTarget.token) return
+      lastNavigationTokenRef.current = navigationTarget.token
+      targetLineNumber = navigationTarget.line
+    } else if (selectedLine !== null) {
+      targetLineNumber = selectedLine
+    }
+    if (targetLineNumber === null) return
+    const clampedLine = Math.min(Math.max(targetLineNumber, 1), view.state.doc.lines)
+    if (
+      navigationTarget === null &&
+      view.state.doc.lineAt(view.state.selection.main.head).number === clampedLine
+    ) {
+      return
+    }
+    const line = view.state.doc.line(clampedLine)
     view.dispatch({
       selection: { anchor: line.from },
       effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
     })
-  }, [file.relativePath, selectedLine])
+  }, [file.relativePath, navigationTarget, selectedLine])
 
   return (
     <div
-      className="code-editor"
+      className="code-editor content-edge-blur"
       data-language={file.language}
       data-language-ready={languageState === 'ready' ? 'true' : languageState}
       data-saving={saving || undefined}

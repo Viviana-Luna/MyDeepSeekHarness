@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Folder } from 'lucide-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useWorkspaceSnapshot } from '../../../../hooks/useWorkspace.ts'
 import { useProjectWorkspace } from '../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { AnchoredMenu } from '../../../../shared/ui/AnchoredMenu.tsx'
@@ -21,8 +21,14 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
   const focusedProject = snapshot.projects.find(
     project => project.id === snapshot.selectedProjectId,
   )
+  const railTabCount = modes.filter(
+    item => !['trajectory', 'terminal', 'browser'].includes(item.id),
+  ).length
   return (
-    <div className="island sidebar-island">
+    <div
+      className="island sidebar-island"
+      style={{ '--mode-tab-count': railTabCount } as CSSProperties}
+    >
       <section className="project-focus" aria-label="项目与搜索">
         <button
           ref={focusMenuAnchor}

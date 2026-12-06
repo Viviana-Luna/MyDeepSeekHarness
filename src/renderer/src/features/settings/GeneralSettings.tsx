@@ -2,11 +2,14 @@
  * 通用设置页：配置新会话默认的 Agent 预设与权限，以及界面配色、运行时语言和繁忙时 Enter 行为。
  * 运行在 renderer；主机设置通过 `mutate` 写入后台，外观配色直接同步至桌面设置 Store，不持有外部资源。
  */
-import { Modal } from 'antd'
+import { Modal, Switch } from 'antd'
 import { AlertTriangle, Monitor, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 
-import type { DesktopColorScheme } from '../../../../shared/appearance.ts'
+import type {
+  DesktopColorScheme,
+  DesktopMarkdownDefaultView,
+} from '../../../../shared/appearance.ts'
 import { permissionPresetLabel } from '../../domain/session-controls.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import {
@@ -211,29 +214,37 @@ function SessionDefaultsSection({
 
 function InterfaceInputSection({
   colorScheme,
+  editorAutoSave,
+  editorMarkdownDefaultView,
   localeNamespace,
   locale,
   conversationNamespace,
   busyEnter,
   disabled,
   onSelectColorScheme,
+  onToggleEditorAutoSave,
+  onSelectMarkdownDefaultView,
   onSelectLocale,
   onSelectBusyEnter,
 }: {
   readonly colorScheme: DesktopColorScheme | undefined
+  readonly editorAutoSave: boolean
+  readonly editorMarkdownDefaultView: DesktopMarkdownDefaultView
   readonly localeNamespace: HostSettingsNamespace | undefined
   readonly locale: string | undefined
   readonly conversationNamespace: HostSettingsNamespace | undefined
   readonly busyEnter: 'queue' | 'steer'
   readonly disabled: boolean
   onSelectColorScheme(scheme: DesktopColorScheme): void
+  onToggleEditorAutoSave(enabled: boolean): void
+  onSelectMarkdownDefaultView(view: DesktopMarkdownDefaultView): void
   onSelectLocale(value: string): void
   onSelectBusyEnter(value: string): void
 }) {
   return (
     <SettingsSection
       title="界面与输入"
-      description="调整全局外观配色、运行核心语言与消息发送交互。"
+      description="调整全局外观配色、文件编辑与预览、运行核心语言与消息发送交互。"
     >
       <SettingRow
         title="外观配色"
@@ -241,6 +252,34 @@ function InterfaceInputSection({
         layout="vertical"
       >
         <ColorSchemeSelector current={colorScheme} onSelect={onSelectColorScheme} />
+      </SettingRow>
+
+      <SettingRow
+        title="自动保存文件"
+        description="在内置编辑器停顿输入 1 秒后自动保存，切出标签或窗口失焦时立即保存；遇磁盘冲突自动暂停保护。"
+      >
+        <Switch
+          aria-label="自动保存文件"
+          checked={editorAutoSave}
+          onChange={onToggleEditorAutoSave}
+        />
+      </SettingRow>
+
+      <SettingRow
+        title="Markdown 默认视图"
+        description="打开 Markdown 文档时的默认展示方式，仍可在文件底栏随时切换预览、分屏或源码。"
+      >
+        <SettingsSelect
+          label="Markdown 默认视图"
+          value={editorMarkdownDefaultView}
+          options={[
+            { value: 'preview', label: '预览' },
+            { value: 'source', label: '源码' },
+          ]}
+          onChange={value => {
+            onSelectMarkdownDefaultView(value === 'source' ? 'source' : 'preview')
+          }}
+        />
       </SettingRow>
 
       {localeNamespace !== undefined && (
@@ -373,6 +412,8 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
 
       <InterfaceInputSection
         colorScheme={snapshot.settings?.colorScheme}
+        editorAutoSave={snapshot.settings?.editorAutoSave ?? true}
+        editorMarkdownDefaultView={snapshot.settings?.editorMarkdownDefaultView ?? 'preview'}
         localeNamespace={localeNamespace}
         locale={locale}
         conversationNamespace={conversationNamespace}
@@ -380,6 +421,12 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
         disabled={hostDisabled}
         onSelectColorScheme={scheme => {
           void store.updateSettings({ colorScheme: scheme })
+        }}
+        onToggleEditorAutoSave={enabled => {
+          void store.updateSettings({ editorAutoSave: enabled })
+        }}
+        onSelectMarkdownDefaultView={view => {
+          void store.updateSettings({ editorMarkdownDefaultView: view })
         }}
         onSelectLocale={value => {
           if (localeNamespace === undefined) return

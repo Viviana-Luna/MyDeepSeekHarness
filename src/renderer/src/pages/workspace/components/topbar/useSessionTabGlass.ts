@@ -70,12 +70,14 @@ export function useSessionTabGlass(
       target = 0,
       velocity = 0,
       width = 150,
+      appliedMapWidth = 150,
       contentWidth = 1
     let pressure = 0,
       pressureTarget = 0,
       bulge = 0,
       frame = 0,
-      previous = 0
+      previous = 0,
+      mapRegenTimer = 0
     let lastId: string | null = null,
       pointer = -1,
       offset = 0,
@@ -165,9 +167,11 @@ export function useSessionTabGlass(
       const squeeze = reduced.matches
         ? 0
         : 0.08 * (1 - Math.exp(-overrun / Math.max(1, width * 0.04)))
-      const scaleX = reduced.matches ? 1 : 1 - pressure * 0.01 - bulge * 0.03 - squeeze
+      const deformX = reduced.matches ? 1 : 1 - pressure * 0.01 - bulge * 0.03 - squeeze
+      const widthRatio = appliedMapWidth > 0 ? width / appliedMapWidth : 1
+      const scaleX = deformX * widthRatio
       const scaleY = reduced.matches ? 1 : 1 - pressure * 0.02 + bulge * 0.06 + squeeze * 0.7
-      const halfWidth = (width * scaleX) / 2
+      const halfWidth = (width * deformX) / 2
       const paintedX = Math.max(halfWidth, Math.min(trackWidth - halfWidth, x))
       engine.setPosition((paintedX - materialOffset) / contentWidth, 0.5)
       // 按绘制区域宽度归一化强度，使不同窗口中的材质形变保持一致。
@@ -228,7 +232,21 @@ export function useSessionTabGlass(
         paint()
       } else if (frame === 0) frame = requestAnimationFrame(draw)
     }
-    const sync = () => {
+    const commitMapSize = () => {
+      if (mapRegenTimer !== 0) {
+        window.clearTimeout(mapRegenTimer)
+        mapRegenTimer = 0
+      }
+      if (width <= 0 || Math.abs(width - appliedMapWidth) < 0.5) return
+      appliedMapWidth = width
+      // 位移图横向按设备像素采样并封顶至 1024 列，避免宽屏少量标签在主线程生成超大 PNG；生成器按四象限镜像，分辨率为偶数。
+      const quality = Math.min(1024, Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2))
+      engine.setOptions({ width, quality })
+    }
+    engine.onMap = () => {
+      if (!lens.hidden) paint()
+    }
+    const sync = (deferMapRegen = false) => {
       refreshScrollState()
       const active = root.querySelector<HTMLButtonElement>('.session-tab[aria-selected="true"]')
       lens.hidden = active === null
@@ -260,10 +278,17 @@ export function useSessionTabGlass(
       width = nextWidth
       contentWidth = Math.max(1, nextContentWidth)
       target = activeBounds.left + activeBounds.width / 2 - root.getBoundingClientRect().left
-      // 位移图横向至少覆盖设备像素，避免宽标签的圆头被固定 512 列拉成台阶。
-      // 生成器按四象限镜像，分辨率必须为偶数。
-      const quality = Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2)
-      engine.setOptions({ width, quality })
+      // 侧栏过渡或窗口缩放期先按比例缩放既有位移图，待尺寸稳定后再单次重算 PNG，避免逐帧阻塞主线程。
+      if (!deferMapRegen || lastId === null) {
+        commitMapSize()
+      } else if (width > 0 && Math.abs(width - appliedMapWidth) >= 0.5) {
+        if (mapRegenTimer !== 0) window.clearTimeout(mapRegenTimer)
+        mapRegenTimer = window.setTimeout(() => {
+          mapRegenTimer = 0
+          commitMapSize()
+          paint()
+        }, 120)
+      }
       const snapped =
         lastId === null || (shapeResized && (id === lastId || tabs().length === 1)) || skipMotion
       // 侧栏伸缩只改变容器宽度，保留透镜正在进行的滑动。
@@ -445,7 +470,7 @@ export function useSessionTabGlass(
         cancel()
       }
     }
-    const resync = () => {
+    const resync = (deferMapRegen = false) => {
       if (pointer >= 0) return
       const style = getComputedStyle(strip)
       const availableWidth =
@@ -454,11 +479,11 @@ export function useSessionTabGlass(
         Number.parseFloat(style.paddingRight)
       const tabWidth = Math.max(96, availableWidth / Math.max(1, tabs().length))
       root.style.setProperty('--session-tab-width', `${String(tabWidth)}px`)
-      sync()
+      sync(deferMapRegen)
     }
-    synchronize.current = resync
-    resync()
-    const observer = new ResizeObserver(resync)
+    synchronize.current = () => resync(false)
+    resync(false)
+    const observer = new ResizeObserver(() => resync(true))
     observer.observe(filtered)
     observer.observe(strip)
     strip.addEventListener('scroll', refreshScrollState, { passive: true })
@@ -493,7 +518,9 @@ export function useSessionTabGlass(
       if (pointer >= 0 && strip.hasPointerCapture(pointer)) strip.releasePointerCapture(pointer)
       if (detached && dragged?.dataset.sessionTab)
         dragAction.current?.(dragged.dataset.sessionTab, lastPointerX, lastPointerY, 'cancel')
+      if (mapRegenTimer !== 0) window.clearTimeout(mapRegenTimer)
       cancelAnimationFrame(frame)
+      engine.onMap = null
       engine.destroy()
       clearDrag()
       delete root.dataset.noActiveTab

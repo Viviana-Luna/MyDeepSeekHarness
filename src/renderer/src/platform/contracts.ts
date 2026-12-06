@@ -3,6 +3,7 @@ import type {
   DesktopColorScheme,
   DesktopEditorLineHeight,
   DesktopFontFamily,
+  DesktopMarkdownDefaultView,
 } from '../../../shared/appearance.ts'
 import type {
   DesktopDroppedImage,
@@ -43,7 +44,11 @@ import type {
 import type { DesktopUpdateState } from '../../../shared/updates.ts'
 
 export type BackgroundLayer = 'canvas' | 'sidebar' | 'content'
-export type { DesktopEditorLineHeight, DesktopFontFamily } from '../../../shared/appearance.ts'
+export type {
+  DesktopEditorLineHeight,
+  DesktopFontFamily,
+  DesktopMarkdownDefaultView,
+} from '../../../shared/appearance.ts'
 export type {
   DesktopUpdateDownloadProgress,
   DesktopUpdateInfo,
@@ -72,6 +77,8 @@ export interface DesktopSettings {
   editorFontSize: number
   editorLineHeight: DesktopEditorLineHeight
   editorLigatures: boolean
+  editorAutoSave?: boolean
+  editorMarkdownDefaultView?: DesktopMarkdownDefaultView
   islandGap: number
   accentColor: string
   canvasTransparency: number
@@ -306,7 +313,7 @@ export interface DesktopBridge {
   projects?: DesktopProjectsApi
   terminal?: DesktopTerminalApi
   onTabAction?: (
-    listener: (event: { action: 'close' | 'overview'; browserId?: string }) => void,
+    listener: (event: { action: 'close' | 'overview' | 'save'; browserId?: string }) => void,
   ) => () => void
   lifecycle?: DesktopLifecycleApi
   window?: DesktopWindowApi

@@ -1,4 +1,58 @@
-/* renderer 视图操作的共同尺寸与状态；文件和 Git 使用底栏，对话复用按钮组成侧边工具列。 */
+/* renderer 视图操作的共同尺寸与状态；文件和 Git 共用底栏与正文上下渐隐遮罩，对话复用按钮组成侧边工具列。 */
+:root {
+  --content-edge-blur-height: 40px;
+}
+
+.content-edge-blur {
+  position: relative;
+  overflow: hidden;
+}
+
+/* 采用纯多段平滑底色渐变吸收上下滚出文字，与对话顶缘遮罩保持一致，避免每次滚动触发整宽 backdrop-filter 高斯模糊重采样。 */
+.content-edge-blur::before,
+.content-edge-blur::after {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  right: var(--scrollbar-size, 9px);
+  height: var(--content-edge-blur-height);
+  pointer-events: none;
+  content: '';
+}
+
+.content-edge-blur::before {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--editor-background) 0%,
+    color-mix(in srgb, var(--editor-background) 92%, transparent) 24%,
+    color-mix(in srgb, var(--editor-background) 64%, transparent) 52%,
+    color-mix(in srgb, var(--editor-background) 22%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+.content-edge-blur::after {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    var(--editor-background) 0%,
+    color-mix(in srgb, var(--editor-background) 92%, transparent) 24%,
+    color-mix(in srgb, var(--editor-background) 64%, transparent) 52%,
+    color-mix(in srgb, var(--editor-background) 22%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .content-edge-blur::before {
+    background: linear-gradient(to bottom, var(--editor-background) 0%, transparent 100%);
+  }
+  .content-edge-blur::after {
+    background: linear-gradient(to top, var(--editor-background) 0%, transparent 100%);
+  }
+}
+
 .view-statusbar {
   display: flex;
   min-width: 0;
@@ -49,6 +103,10 @@
   cursor: default;
 }
 @media (forced-colors: active) {
+  .content-edge-blur::before,
+  .content-edge-blur::after {
+    display: none;
+  }
   .view-tool-button:is([aria-selected='true'], [aria-pressed='true'], [aria-expanded='true']) {
     outline: 2px solid Highlight;
     outline-offset: -2px;

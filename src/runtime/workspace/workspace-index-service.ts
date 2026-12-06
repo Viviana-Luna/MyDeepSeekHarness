@@ -50,6 +50,7 @@ interface IndexState {
   recent: Map<string, number>
   recentSequence: number
   generation: number
+  stale: boolean
   child?: ChildProcess
   building?: Promise<WorkspaceIndexStatus>
 }
@@ -204,13 +205,24 @@ export class WorkspaceIndexService {
     for (const [path] of oldest) state.recent.delete(path)
   }
 
+  /** 标记指定项目索引已过期，下次快速打开查询时自动重建。 */
+  markStale(projectId: string): void {
+    const state = this.indexes.get(projectId)
+    if (state !== undefined) state.stale = true
+  }
+
   async build(projectId: string, cwd: string, force = false): Promise<WorkspaceIndexStatus> {
     const state = this.state(projectId)
-    if (!force && state.building !== undefined) return state.building
-    if (!force && (state.status.phase === 'ready' || state.status.phase === 'partial')) {
+    if (!force && !state.stale && state.building !== undefined) return state.building
+    if (
+      !force &&
+      !state.stale &&
+      (state.status.phase === 'ready' || state.status.phase === 'partial')
+    ) {
       return { ...state.status }
     }
 
+    state.stale = false
     state.generation += 1
     const generation = state.generation
     state.child?.kill('SIGTERM')
@@ -253,8 +265,8 @@ export class WorkspaceIndexService {
   async query(projectId: string, cwd: string, value: unknown): Promise<WorkspaceFileQueryResult> {
     const query = normalizedQuery(value)
     let state = this.state(projectId)
-    if (state.status.phase === 'idle' || state.status.phase === 'error') {
-      await this.build(projectId, cwd)
+    if (state.status.phase === 'idle' || state.status.phase === 'error' || state.stale) {
+      await this.build(projectId, cwd, state.stale)
       state = this.state(projectId)
     } else if (state.building !== undefined && state.paths.length === 0) {
       await state.building
@@ -319,6 +331,7 @@ export class WorkspaceIndexService {
       recent: new Map(),
       recentSequence: 0,
       generation: 0,
+      stale: false,
     }
     this.indexes.set(projectId, state)
     return state
@@ -604,14 +617,11 @@ export class WorkspaceIndexService {
         }
         if (sorted.length > 0) {
           if (diagnostic !== '') console.warn('项目文件索引只完成了一部分：', diagnostic)
-          resolve({
-            paths: sorted,
-            partial: true,
-            message:
-              diagnostic === ''
-                ? '文件索引只完成了一部分。'
-                : '部分项目目录无法读取，当前显示可用文件。',
-          })
+          const partialMessage =
+            diagnostic === ''
+              ? '文件索引只完成了一部分。'
+              : '部分项目目录无法读取，当前显示可用文件。'
+          resolve({ paths: sorted, partial: true, message: partialMessage })
           return
         }
         if (diagnostic !== '') console.warn('项目文件索引没有返回可用文件：', diagnostic)

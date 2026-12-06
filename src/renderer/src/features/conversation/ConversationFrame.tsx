@@ -49,6 +49,53 @@ function useComposerDock(frame: RefObject<HTMLDivElement | null>, overlayCompose
   }, [frame, overlayComposer])
 }
 
+function useDebouncedAvailableWidth(frame: RefObject<HTMLDivElement | null>): {
+  available: number
+  liveAvailable: () => number
+} {
+  const [available, setAvailable] = useState(0)
+  const availableRef = useRef(0)
+  useEffect(() => {
+    if (frame.current === null || typeof ResizeObserver === 'undefined') return
+    let timer = 0
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return
+      const next = Math.round(entry.contentRect.width)
+      const isInitial = availableRef.current === 0 && next > 0
+      availableRef.current = next
+      if (isInitial) {
+        setAvailable(next)
+        return
+      }
+      // 侧栏过渡期仅刷新 ref 供拖动手柄即时读取，待尺寸稳定后再同步 ARIA 属性，避免逐帧重渲染整条对话。
+      if (timer !== 0) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = 0
+        setAvailable(availableRef.current)
+      }, 140)
+    })
+    observer.observe(frame.current)
+    return () => {
+      if (timer !== 0) window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [frame])
+  return {
+    available,
+    liveAvailable: () => availableRef.current || frame.current?.clientWidth || available,
+  }
+}
+
+function computeConversationBounds(available: number, width: number | null) {
+  const maximum = Math.min(CONVERSATION_WIDTH_RANGE.maximum, Math.max(640, available - 176))
+  const effective = Math.min(
+    width ?? Math.max(680, Math.min(available * 0.64, 920)),
+    maximum,
+    Math.max(0, available - 88),
+  )
+  return { maximum, effective }
+}
+
 /** 对话与空会话主区布局容器，支持自适应/手动调宽及悬浮输入区与顶部渐进模糊。 */
 export function ConversationFrame({
   width,
@@ -63,7 +110,6 @@ export function ConversationFrame({
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<number | null>(null)
-  const [available, setAvailable] = useState(0)
   const drag = useRef<{
     pointer: number
     x: number
@@ -71,24 +117,13 @@ export function ConversationFrame({
     direction: number
     value: number
   } | null>(null)
-  useEffect(() => {
-    if (frame.current === null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setAvailable(entry.contentRect.width)
-    })
-    observer.observe(frame.current)
-    return () => {
-      observer.disconnect()
-    }
-  }, [])
+  const { available, liveAvailable } = useDebouncedAvailableWidth(frame)
   useComposerDock(frame, overlayComposer)
-  const maximum = Math.min(CONVERSATION_WIDTH_RANGE.maximum, Math.max(640, available - 176))
-  const effective = Math.min(
-    width ?? Math.max(680, Math.min(available * 0.64, 920)),
-    maximum,
-    Math.max(0, available - 88),
-  )
-  const constrained = (value: number) => Math.min(maximum, clampConversationWidth(value) ?? 800)
+  const { maximum, effective } = computeConversationBounds(available, width)
+  const constrained = (value: number) => {
+    const liveMaximum = computeConversationBounds(liveAvailable(), width).maximum
+    return Math.min(liveMaximum, clampConversationWidth(value) ?? 800)
+  }
   const preferred = draft ?? width
   return (
     <div
@@ -133,14 +168,15 @@ export function ConversationFrame({
               event.preventDefault()
               event.currentTarget.focus()
               event.currentTarget.setPointerCapture(event.pointerId)
+              const currentEffective = computeConversationBounds(liveAvailable(), width).effective
               drag.current = {
                 pointer: event.pointerId,
                 x: event.clientX,
-                width: effective,
+                width: currentEffective,
                 direction: side === 'left' ? -1 : 1,
-                value: effective,
+                value: currentEffective,
               }
-              setDraft(effective)
+              setDraft(currentEffective)
             }}
             onPointerMove={event => {
               const start = drag.current
@@ -180,7 +216,10 @@ export function ConversationFrame({
               } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
                 event.preventDefault()
                 const direction = (event.key === 'ArrowRight' ? 1 : -1) * (side === 'left' ? -1 : 1)
-                onWidthChange(constrained(effective + direction * (event.shiftKey ? 80 : 20)))
+                const currentEffective = computeConversationBounds(liveAvailable(), width).effective
+                onWidthChange(
+                  constrained(currentEffective + direction * (event.shiftKey ? 80 : 20)),
+                )
               }
             }}
           />

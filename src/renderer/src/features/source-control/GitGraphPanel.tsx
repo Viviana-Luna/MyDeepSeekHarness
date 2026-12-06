@@ -1,10 +1,11 @@
 import { GitBranch, RefreshCw } from 'lucide-react'
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import type { GitCommitDetail, GitSummary } from './source-control-types.ts'
 import { IconButton } from '../../shared/ui/IconButton.tsx'
 import {
   buildGitGraphRows,
   GIT_GRAPH_ROW_HEIGHT,
+  GIT_GRAPH_ROW_HEIGHT_WITH_REFS,
   gitGraphLaneX,
   gitGraphWidth,
   parseGitReferences,
@@ -33,20 +34,28 @@ function edgePath(fromX: number, fromY: number, toX: number, toY: number): strin
   return `M ${String(fromX)} ${String(fromY)} C ${String(fromX)} ${String(middleY)} ${String(toX)} ${String(middleY)} ${String(toX)} ${String(toY)}`
 }
 
-function GraphRail({ row, width }: { row: GitGraphRowLayout; width: number }) {
+const GraphRail = memo(function GraphRail({
+  row,
+  width,
+  height,
+  isHead,
+}: {
+  row: GitGraphRowLayout
+  width: number
+  height: number
+  isHead: boolean
+}) {
   const nodeX = gitGraphLaneX(row.nodeLane)
-  const middleY = GIT_GRAPH_ROW_HEIGHT / 2
+  const middleY = height / 2
   const currentInputLaneKeys = new Set(row.currentInputLaneKeys)
-  const references = parseGitReferences(row.commit.decorations)
-  const isHead = references.some(reference => reference.kind === 'head')
   return (
     <svg
       aria-hidden="true"
       className="git-graph-rail"
       data-lane-count={Math.max(row.inputLanes.length, row.outputLanes.length, row.nodeLane + 1)}
       data-parent-count={row.commit.parents.length}
-      height={GIT_GRAPH_ROW_HEIGHT}
-      viewBox={`0 0 ${String(width)} ${String(GIT_GRAPH_ROW_HEIGHT)}`}
+      height={height}
+      viewBox={`0 0 ${String(width)} ${String(height)}`}
       width={width}
     >
       {row.inputLanes.map((lane, inputIndex) => {
@@ -66,7 +75,7 @@ function GraphRail({ row, width }: { row: GitGraphRowLayout; width: number }) {
         return (
           <path
             className={`git-graph-edge git-graph-lane--${String(lane.colorIndex)}`}
-            d={edgePath(inputX, 0, gitGraphLaneX(outputIndex), GIT_GRAPH_ROW_HEIGHT)}
+            d={edgePath(inputX, 0, gitGraphLaneX(outputIndex), height)}
             data-edge-kind="continuation"
             key={`continuation-${lane.key}`}
           />
@@ -79,7 +88,7 @@ function GraphRail({ row, width }: { row: GitGraphRowLayout; width: number }) {
         return (
           <path
             className={`git-graph-edge git-graph-lane--${String(lane.colorIndex)}`}
-            d={edgePath(nodeX, middleY, gitGraphLaneX(outputIndex), GIT_GRAPH_ROW_HEIGHT)}
+            d={edgePath(nodeX, middleY, gitGraphLaneX(outputIndex), height)}
             data-edge-kind="parent"
             data-parent-index={parentIndex}
             key={`parent-${laneKey}`}
@@ -110,19 +119,22 @@ function GraphRail({ row, width }: { row: GitGraphRowLayout; width: number }) {
       )}
     </svg>
   )
-}
+})
+
+const COMMIT_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 
 function formatCommitTime(time: number): string {
   if (!Number.isFinite(time) || time <= 0) return '时间未知'
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(time)
+  return COMMIT_TIME_FORMATTER.format(time)
 }
 
-export function GitGraphPanel({
+/** 渲染分支概览卡片与可展开的提交轨道图。 */
+export const GitGraphPanel = memo(function GitGraphPanel({
   summary,
   commits,
   loading,
@@ -181,6 +193,11 @@ export function GitGraphPanel({
                   const references = parseGitReferences(commit.decorations)
                   const visibleReferences = references.slice(0, 3)
                   const hiddenReferenceCount = references.length - visibleReferences.length
+                  const hasReferences = visibleReferences.length > 0
+                  const isHead = references.some(reference => reference.kind === 'head')
+                  const rowHeight = hasReferences
+                    ? GIT_GRAPH_ROW_HEIGHT_WITH_REFS
+                    : GIT_GRAPH_ROW_HEIGHT
                   const selected = selectedCommit?.hash === commit.hash
                   const description = [
                     commit.subject || '未命名提交',
@@ -189,12 +206,20 @@ export function GitGraphPanel({
                     ...references.map(reference => reference.label),
                   ].join('，')
                   return (
-                    <li className={selected ? 'is-selected' : undefined} key={commit.hash}>
+                    <li
+                      className={selected ? 'is-selected' : undefined}
+                      data-has-refs={hasReferences || undefined}
+                      key={commit.hash}
+                    >
                       <button
                         aria-expanded={selected}
                         aria-label={description}
                         aria-pressed={selected}
-                        className="git-commit-row"
+                        className={
+                          hasReferences
+                            ? 'git-commit-row git-commit-row--with-refs'
+                            : 'git-commit-row'
+                        }
                         style={{ gridTemplateColumns: `${String(graphWidth)}px minmax(0, 1fr)` }}
                         type="button"
                         onClick={() => {
@@ -202,33 +227,38 @@ export function GitGraphPanel({
                           else onSelectCommit(commit.hash)
                         }}
                       >
-                        <GraphRail row={row} width={graphWidth} />
+                        <GraphRail
+                          height={rowHeight}
+                          isHead={isHead}
+                          row={row}
+                          width={graphWidth}
+                        />
                         <span className="git-commit-copy">
+                          {hasReferences && (
+                            <span className="git-reference-list">
+                              {visibleReferences.map(reference => (
+                                <span
+                                  className={`git-reference git-reference--${reference.kind}`}
+                                  key={`${reference.kind}-${reference.label}`}
+                                  title={reference.fullName}
+                                >
+                                  {reference.label}
+                                </span>
+                              ))}
+                              {hiddenReferenceCount > 0 && (
+                                <span
+                                  className="git-reference git-reference--more"
+                                  title={references
+                                    .slice(3)
+                                    .map(reference => reference.fullName)
+                                    .join('\n')}
+                                >
+                                  +{hiddenReferenceCount}
+                                </span>
+                              )}
+                            </span>
+                          )}
                           <span className="git-commit-primary">
-                            {visibleReferences.length > 0 && (
-                              <span className="git-reference-list">
-                                {visibleReferences.map(reference => (
-                                  <span
-                                    className={`git-reference git-reference--${reference.kind}`}
-                                    key={`${reference.kind}-${reference.label}`}
-                                    title={reference.fullName}
-                                  >
-                                    {reference.label}
-                                  </span>
-                                ))}
-                                {hiddenReferenceCount > 0 && (
-                                  <span
-                                    className="git-reference git-reference--more"
-                                    title={references
-                                      .slice(3)
-                                      .map(reference => reference.fullName)
-                                      .join('\n')}
-                                  >
-                                    +{hiddenReferenceCount}
-                                  </span>
-                                )}
-                              </span>
-                            )}
                             <strong>{commit.subject || '未命名提交'}</strong>
                           </span>
                           <span className="git-commit-meta">
@@ -293,7 +323,7 @@ export function GitGraphPanel({
       )}
     </div>
   )
-}
+})
 
 /** 从当前工作区读取提交及选中状态，供左右栏各自装配。 */
 export function GitHistoryGraph() {

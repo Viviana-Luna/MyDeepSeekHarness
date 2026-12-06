@@ -336,6 +336,29 @@ describe('统一工作标签导航', () => {
     expect(shouldShowSessionTabs(false, single.groupTabs)).toBe(false)
     expect(shouldShowSessionTabs(true, single.groupTabs)).toBe(false)
 
+    const singleFile = resolveWorkTabGroups(
+      [makeWorkTab({ id: 'file:p1:README.md', kind: 'file', projectId: 'p1', active: true })],
+      projects,
+      'p1',
+    )
+    expect(shouldShowSessionTabs(false, singleFile.groupTabs)).toBe(false)
+    expect(shouldShowSessionTabs(true, singleFile.groupTabs)).toBe(false)
+
+    const singleDiff = resolveWorkTabGroups(
+      [
+        makeWorkTab({
+          id: 'diff:p1:working:README.md',
+          kind: 'diff',
+          projectId: 'p1',
+          active: true,
+        }),
+      ],
+      projects,
+      'p1',
+    )
+    expect(shouldShowSessionTabs(false, singleDiff.groupTabs)).toBe(false)
+    expect(shouldShowSessionTabs(true, singleDiff.groupTabs)).toBe(false)
+
     const singleTerminal = resolveWorkTabGroups(
       [makeWorkTab({ id: 'terminal:a:1', kind: 'terminal', projectId: 'p1', active: true })],
       projects,
