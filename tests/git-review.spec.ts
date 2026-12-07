@@ -68,6 +68,19 @@ describe('Git 审阅范围', () => {
         relativePath: 'file.txt',
       }),
     ).rejects.toThrow('比较范围已更新')
+
+    // 第二轮在温热影子索引下删除文件并修改现有文件，仍能准确记录删改差异。
+    await restored.begin(cwd, '会话', 4)
+    rmSync(join(cwd, 'new.txt'))
+    writeFileSync(join(cwd, 'file.txt'), '第四轮修改\n')
+    await restored.end(cwd, '会话', 4)
+    const turn4 = await restored.review(cwd, { comparison: 'turn', sessionId: '会话' })
+    expect(turn4.kind).toBe('git-review')
+    if (turn4.kind !== 'git-review') throw new Error('未返回第四轮审阅列表')
+    expect(turn4.files.map(file => [file.relativePath, file.status])).toEqual([
+      ['file.txt', 'M'],
+      ['new.txt', 'D'],
+    ])
   }, 30_000)
   it('分支对比使用共同祖先，隔离子项目路径并拒绝伪造引用与越界文件', async () => {
     const { cwd, git, service } = fixture()

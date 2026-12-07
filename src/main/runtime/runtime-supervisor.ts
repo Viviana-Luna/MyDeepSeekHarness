@@ -8,7 +8,7 @@ import {
   resolveMydshHome,
   type InstalledRuntime,
 } from './runtime-install.ts'
-import { isRecord } from '../../shared/validation.ts'
+import { assertBoundedPayload, isRecord } from '../../shared/validation.ts'
 import { GIT_AI_REPLY_TIMEOUT_MS } from '../../shared/git-ai.ts'
 
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024
@@ -37,9 +37,7 @@ function callSignal(endpoint: string, payload: unknown, signal?: AbortSignal): A
 }
 
 function boundedJson(value: unknown, limit: number): void {
-  const text = JSON.stringify(value)
-  if (text === undefined || Buffer.byteLength(text) > limit)
-    throw new Error('运行消息超过允许的大小或不是可序列化数据')
+  assertBoundedPayload(value, limit)
 }
 /** 状态只描述应用自己拥有的运行进程；没有端口发现或外部 CLI 回退。 */
 export interface RuntimeDiagnostics {
@@ -71,6 +69,7 @@ interface Pending {
   resolve(value: unknown): void
   reject(reason: unknown): void
   item?: (value: unknown) => Promise<void>
+  chain?: Promise<void>
 }
 export interface RuntimeSupervisorOptions {
   bundleDirectory: string
@@ -371,27 +370,40 @@ export class MydshRuntimeSupervisor {
           const pending = this.pending.get(message.id)
           if (!pending) return
           if (message.type === 'item') {
-            void Promise.resolve()
-              .then(() => pending.item?.(message.value))
-              .then(
-                () => {
-                  if (
-                    this.pending.get(message.id!) === pending &&
-                    !this.safePost(child, { type: 'ack', id: message.id })
-                  )
-                    pending.reject(new Error('运行事件流已断开'))
-                },
-                error => {
-                  this.safePost(child, { type: 'cancel', id: message.id })
-                  pending.reject(error)
-                },
-              )
+            const streamId = message.id
+            const value = message.value
+            // 按 FIFO 串行消费在途流事件，确保滑动窗口下事件顺序与背压 ACK 语义保持一致。
+            pending.chain = (pending.chain ?? Promise.resolve()).then(async () => {
+              if (this.pending.get(streamId) !== pending) return
+              try {
+                await pending.item?.(value)
+                if (
+                  this.pending.get(streamId) === pending &&
+                  !this.safePost(child, { type: 'ack', id: streamId })
+                ) {
+                  this.pending.delete(streamId)
+                  pending.reject(new Error('运行事件流已断开'))
+                }
+              } catch (error) {
+                this.pending.delete(streamId)
+                this.safePost(child, { type: 'cancel', id: streamId })
+                pending.reject(error)
+              }
+            })
             return
           }
-          this.pending.delete(message.id)
-          if (message.type === 'stream-error')
-            pending.reject(new Error(message.error?.message ?? '运行事件流失败'))
-          else pending.resolve(message.type === 'result' ? message.result : undefined)
+          const settle = (): void => {
+            if (this.pending.get(message.id!) !== pending) return
+            this.pending.delete(message.id!)
+            if (message.type === 'stream-error')
+              pending.reject(new Error(message.error?.message ?? '运行事件流失败'))
+            else pending.resolve(message.type === 'result' ? message.result : undefined)
+          }
+          if (pending.chain !== undefined) {
+            void pending.chain.then(settle, settle)
+          } else {
+            settle()
+          }
         })
         child.once('exit', code => {
           if (this.directoryPick?.child === child) this.directoryPick.controller.abort()
@@ -462,7 +474,11 @@ export class MydshRuntimeSupervisor {
       throw new Error('运行请求过多，请等待已有请求完成')
     if (typeof endpoint !== 'string' || endpoint.length > 512) throw new Error('运行接口名称无效')
     // 只有主进程发出的桌面调用获得该代凭据；Agent 直接调用 Gateway 无法自报窗口身份。
-    if (endpoint.startsWith('mydshSsh/') || endpoint.startsWith('mydshDatabase/')) {
+    if (
+      endpoint.startsWith('mydshSsh/') ||
+      endpoint.startsWith('mydshDatabase/') ||
+      endpoint.startsWith('mydshAcp/')
+    ) {
       if (!isRecord(payload) || !isRecord(payload.args)) throw new Error('连接请求参数无效')
       payload = { ...payload, args: { ...payload.args, windowToken: this.connectionToken } }
     }

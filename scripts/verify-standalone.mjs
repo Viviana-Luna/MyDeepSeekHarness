@@ -43,6 +43,10 @@ selected.set('@mydsh/cli-bridge', {
   name: '@mydsh/cli-bridge',
   path: 'packages/cli/cli-bridge',
 })
+selected.set('@mydsh/acp', {
+  name: '@mydsh/acp',
+  path: 'packages/acp/client',
+})
 if (!/^[a-f0-9]{40}$/u.test(upstream.revision)) failures.push('移植来源必须固定到完整提交 SHA')
 if (!existsSync(join(root, 'docs/upstream/dsh/LICENSE'))) failures.push('缺少移植源码的上游许可证')
 for (const record of selected.values()) {

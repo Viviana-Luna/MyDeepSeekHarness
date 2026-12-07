@@ -1,23 +1,121 @@
 /**
- * 空会话 Agent 预设选择器：从运行时读取真实预设目录，并在空会话阶段通过液态玻璃胶囊切换会话预设。
+ * 空会话 Agent 预设选择器：从运行时读取真实预设目录，在空会话阶段呈现液态玻璃预设滑块，
+ * 并在右侧并列放置独立的「ACP 智能体」下拉入口；原生会话开始后自动遵循核心锁定规则。
  * 运行在 renderer；仅维护异步请求代次，避免过期响应覆写当前会话状态。
  */
 import { useEffect, useRef, useState } from 'react'
+import { normalizeAcpComparablePath } from '../../../../../features/acp/acp-types.ts'
+import { useOptionalProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
+import { resolveSessionProjectId } from '../../../../../features/project-workspace/workspace-project.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../../hooks/useWorkspace.ts'
+import type { WorkspaceSnapshot, WorkspaceStore } from '../../../../../models/workspace/store.ts'
 import {
   parseAgentPresetRoster,
   type AgentPresetRoster,
 } from '../../../../../features/settings/settings-model.ts'
+import { AcpPresetTrigger } from './AcpPresetTrigger.tsx'
 import styles from './SessionPresetPicker.module.css'
 import { SessionPresetPills } from './SessionPresetPills.tsx'
 
+function resolvePresetProjectId(
+  explicitProjectId: string | null,
+  snapshot: WorkspaceSnapshot,
+  sessionCwd: string | undefined,
+): string | null {
+  if (explicitProjectId !== null) return explicitProjectId
+  if (snapshot.newSessionProjectId) return snapshot.newSessionProjectId
+  const projects = snapshot.projects ?? []
+  if (sessionCwd) {
+    const target = normalizeAcpComparablePath(sessionCwd)
+    const matched = projects.find(
+      item => item.cwd && normalizeAcpComparablePath(item.cwd) === target,
+    )
+    if (matched) return matched.id
+  }
+  if (snapshot.selectedProjectId) return snapshot.selectedProjectId
+  return projects.find(item => item.source === 'workspace' || Boolean(item.cwd))?.id ?? null
+}
+
+function isNewSessionDraftReady(snapshot: WorkspaceSnapshot, hasSession: boolean): boolean {
+  const draftProjectId = snapshot.newSessionProjectId ?? null
+  if (hasSession || draftProjectId === null) return false
+  return (snapshot.projects ?? []).some(
+    item =>
+      item.id === draftProjectId &&
+      item.source === 'workspace' &&
+      (snapshot.selectedProjectId === null ||
+        snapshot.selectedProjectId === undefined ||
+        snapshot.selectedProjectId === item.id),
+  )
+}
+
+async function applyAcpDraftNativePreset(input: {
+  readonly store: WorkspaceStore
+  readonly snapshot: WorkspaceSnapshot
+  readonly session: WorkspaceSnapshot['sessions'][number] | undefined
+  readonly currentPreset: string | undefined
+  readonly agentPreset: string
+  readonly draftReady: boolean
+  readonly resolvedProjectId: string | null
+  readonly createSession: ((projectId?: string, agentPreset?: string) => void) | undefined
+}): Promise<void> {
+  const {
+    store,
+    snapshot,
+    session,
+    currentPreset,
+    agentPreset,
+    draftReady,
+    resolvedProjectId,
+    createSession,
+  } = input
+  const sessionProjectId = session ? resolveSessionProjectId(snapshot, session.sessionId) : null
+  const canReuseBlank =
+    session !== undefined &&
+    session.blank === true &&
+    (resolvedProjectId === null || sessionProjectId === resolvedProjectId)
+  if (canReuseBlank) {
+    store.setView?.('conversation')
+    if (agentPreset !== currentPreset) {
+      await store.callHost('selectSessionAgentPreset', {
+        sessionId: session.sessionId,
+        agentPreset,
+      })
+      await store.refreshSessions()
+    }
+    return
+  }
+  if (
+    draftReady &&
+    (resolvedProjectId === null || snapshot.newSessionProjectId === resolvedProjectId)
+  ) {
+    store.setView?.('conversation')
+    await store.ensureComposerSession(agentPreset)
+    return
+  }
+  if (resolvedProjectId && createSession) {
+    createSession(resolvedProjectId, agentPreset)
+    return
+  }
+  store.setView?.('conversation')
+}
+
 /**
- * 渲染当前空会话的 Agent 预设分段胶囊；会话开始后自动遵循核心锁定规则禁用切换。
+ * 渲染当前空会话的 Agent 预设分段胶囊及右侧独立的「ACP 智能体」入口按钮；
+ * 原生会话开始后自动遵循核心锁定规则禁用切换，ACP 草稿态下点击原生预设可切回普通会话。
  */
-export function SessionPresetPicker() {
+export function SessionPresetPicker({
+  acpDraft = false,
+  projectId = null,
+}: {
+  readonly acpDraft?: boolean
+  readonly projectId?: string | null
+} = {}) {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
-  const session = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
+  const projectWorkspace = useOptionalProjectWorkspace()
+  const sessions = snapshot.sessions ?? []
+  const session = sessions.find(item => item.sessionId === snapshot.selectedSessionId)
   const [roster, setRoster] = useState<AgentPresetRoster | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -35,7 +133,7 @@ export function SessionPresetPicker() {
   useEffect(() => {
     const current = ++generation.current
     setError(null)
-    if (!ready) {
+    if (!ready || typeof store.callHost !== 'function') {
       setRoster(null)
       return
     }
@@ -59,34 +157,27 @@ export function SessionPresetPicker() {
   const projected = session?.projections?.values?.agentPreset
   const selected = typeof projected === 'string' ? projected : session?.agentPreset
   const currentPreset = selected ?? roster?.presets.find(preset => preset.isDefault)?.id
-  const draftProjectId = snapshot.newSessionProjectId ?? null
-  const draftReady =
-    session === undefined &&
-    draftProjectId !== null &&
-    (snapshot.projects ?? []).some(
-      item =>
-        item.id === draftProjectId &&
-        item.source === 'workspace' &&
-        (snapshot.selectedProjectId === null ||
-          snapshot.selectedProjectId === undefined ||
-          snapshot.selectedProjectId === item.id),
-    )
-  const disabled =
+  const resolvedProjectId = resolvePresetProjectId(projectId, snapshot, session?.cwd)
+  const draftReady = isNewSessionDraftReady(snapshot, session !== undefined)
+  const awaitingIds = snapshot.awaitingResponseSessionIds ?? []
+  const nativeLocked =
+    !acpDraft &&
+    !draftReady &&
+    (session?.blank !== true || session.running || awaitingIds.includes(session.sessionId))
+  const busy =
     !ready ||
-    roster === null ||
     snapshot.creatingSession ||
     snapshot.sendingMessage ||
     snapshot.sendingNewSession === true ||
-    (!draftReady &&
-      (session?.blank !== true ||
-        session.running ||
-        snapshot.awaitingResponseSessionIds.includes(session.sessionId)))
+    nativeLocked
+  const disabled = busy || roster === null
+
   const select = async (agentPreset: string) => {
     if (
       disabled ||
       savingRequest.current !== null ||
-      (session === undefined && !draftReady) ||
-      agentPreset === currentPreset
+      (!acpDraft && session === undefined && !draftReady) ||
+      (!acpDraft && agentPreset === currentPreset)
     )
       return
     const request = Symbol()
@@ -94,6 +185,19 @@ export function SessionPresetPicker() {
     setSaving(true)
     setError(null)
     try {
+      if (acpDraft) {
+        await applyAcpDraftNativePreset({
+          store,
+          snapshot,
+          session,
+          currentPreset,
+          agentPreset,
+          draftReady,
+          resolvedProjectId,
+          createSession: projectWorkspace?.createSession,
+        })
+        return
+      }
       if (session === undefined) {
         const createdId = await store.ensureComposerSession(agentPreset)
         if (createdId === null && savingRequest.current === request) {
@@ -119,17 +223,20 @@ export function SessionPresetPicker() {
 
   return (
     <section className={styles.preset} aria-label="会话预设">
-      {roster !== null && (
-        <SessionPresetPills
-          roster={roster}
-          selected={currentPreset}
-          disabled={disabled}
-          saving={saving}
-          onSelect={id => {
-            void select(id)
-          }}
-        />
-      )}
+      <div className={styles.row}>
+        {roster !== null && (
+          <SessionPresetPills
+            roster={roster}
+            selected={acpDraft ? undefined : currentPreset}
+            disabled={disabled}
+            saving={saving}
+            onSelect={id => {
+              void select(id)
+            }}
+          />
+        )}
+        <AcpPresetTrigger active={acpDraft} projectId={resolvedProjectId} disabled={busy} />
+      </div>
       {error !== null && <p role="alert">{error}</p>}
     </section>
   )

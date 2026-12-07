@@ -82,6 +82,7 @@ vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
 
 vi.mock('../src/renderer/src/features/source-control/SourceControlProvider.tsx', () => ({
   useOptionalSourceControl: () => uiMocks.sourceControl,
+  useOptionalSourceControlTabs: () => null,
 }))
 
 vi.mock('../src/renderer/src/features/workspace-tabs/WorkspaceTabsProvider.tsx', () => ({

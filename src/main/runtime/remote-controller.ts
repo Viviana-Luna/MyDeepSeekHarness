@@ -1,6 +1,7 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { isAbsolute } from 'node:path'
 import type { MydshRuntimeSupervisor } from './runtime-supervisor.ts'
+import { checkAcpArguments } from './acp-arguments.ts'
 import { checkDatabaseAgentAccess, checkSshAgentAccess } from './connection-access-arguments.ts'
 
 const sshFields: Record<string, readonly string[]> = {
@@ -264,6 +265,8 @@ function remoteRequest(
     checkSshArguments(endpoint.slice('mydshSsh/'.length), args as Record<string, unknown>)
   if (endpoint.startsWith('mydshDatabase/'))
     checkDatabaseArguments(endpoint.slice('mydshDatabase/'.length), args as Record<string, unknown>)
+  if (endpoint.startsWith('mydshAcp/'))
+    checkAcpArguments(endpoint.slice('mydshAcp/'.length), args as Record<string, unknown>)
   return { endpoint, payload: { args: args as Record<string, unknown> } }
 }
 
@@ -292,6 +295,7 @@ export function installRemoteController(
   let ordinarySequence = 0
   let sshUsed = false
   let databaseUsed = false
+  let acpUsed = false
   let pageLifetime = new AbortController()
   const startAttempt = (id: string, stream: Subscription): void => {
     if (stream.attempt || streams.get(id) !== stream || runtime.getState().kind !== 'ready') return
@@ -356,8 +360,12 @@ export function installRemoteController(
     if (databaseUsed && runtime.getState().kind === 'ready') {
       void runtime.call('mydshDatabase/closeAll', { args: {} }).catch(() => {})
     }
+    if (acpUsed && runtime.getState().kind === 'ready') {
+      void runtime.call('mydshAcp/closeAll', { args: {} }).catch(() => {})
+    }
     sshUsed = false
     databaseUsed = false
+    acpUsed = false
   }
   contents.on('did-navigate', closeConnections)
   contents.on('render-process-gone', closeConnections)
@@ -368,6 +376,7 @@ export function installRemoteController(
       const request = remoteRequest(endpoint, args)
       if (request.endpoint.startsWith('mydshSsh/')) sshUsed = true
       if (request.endpoint.startsWith('mydshDatabase/')) databaseUsed = true
+      if (request.endpoint.startsWith('mydshAcp/')) acpUsed = true
       if (calls.size >= 128) throw new Error('插件 Remote 调用超过并发上限')
       if (
         id !== undefined &&
@@ -410,6 +419,7 @@ export function installRemoteController(
       throw new Error('插件事件订阅无效或超过上限')
     const request = remoteRequest(endpoint, args)
     if (request.endpoint.startsWith('mydshSsh/')) sshUsed = true
+    if (request.endpoint.startsWith('mydshAcp/')) acpUsed = true
     const stream = { request }
     streams.set(id, stream)
     startAttempt(id, stream)

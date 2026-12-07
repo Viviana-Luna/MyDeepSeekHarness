@@ -1,21 +1,22 @@
 /**
- * 提供商详情编辑页：采用返回式钻取布局，分卡片呈现连接凭据、下属模型与危险移除区。
+ * 提供商详情编辑页：与「添加提供商」共用统一表单结构，支持编辑连接凭据、备注、官网链接、模型配置与危险移除。
  * 运行在 renderer；复用 useModelProviderForm 保持设置差分、凭据重试与模型拉取逻辑一致。
  */
-import { Button, Input, Modal, Select } from 'antd'
-import { ArrowLeft, ChevronRight, KeyRound, ShieldAlert, Trash2 } from 'lucide-react'
+import { Button, Modal } from 'antd'
+import { ArrowLeft, ShieldAlert, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { ModelCatalogEditor, type ModelDraft } from './ModelCatalogEditor.tsx'
+import type { ModelDraft } from './ModelCatalogEditor.tsx'
+import { ModelProviderFormFields } from './ModelProviderFormFields.tsx'
+import { describeCredentialBadge } from './model-provider-meta.ts'
 import {
-  asString,
-  describeCredentialBadge,
-  formatApiProtocol,
-  formatEndpointHost,
-} from './model-provider-meta.ts'
+  matchVendorPresetForProvider,
+  readProviderLocalMeta,
+  writeProviderLocalMeta,
+} from './model-vendor-presets.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
 import { StatusDot } from './SettingsPrimitives.tsx'
 import type { CredentialState, HostModelProvider, HostSettingsNamespace } from './settings-model.ts'
-import { useModelProviderForm, type ModelProviderFormState } from './useModelProviderForm.ts'
+import { useModelProviderForm } from './useModelProviderForm.ts'
 
 /** 提供商子详情页属性。 */
 export interface ModelProviderEditorProps {
@@ -44,289 +45,6 @@ function resolveFeedbackPill(options: {
   if (options.isDirty) return { label: '未保存更改', tone: 'accent' }
   if (options.readOnly) return { label: '只读模式', tone: 'neutral' }
   return null
-}
-
-function ProviderDetailHeader({
-  provider,
-  baseURL,
-  credential,
-  feedback,
-  busy,
-  onBack,
-}: {
-  readonly provider: HostModelProvider
-  readonly baseURL: string
-  readonly credential: CredentialState | undefined
-  readonly feedback: {
-    readonly label: string
-    readonly tone: 'warning' | 'accent' | 'neutral'
-  } | null
-  readonly busy: boolean
-  onBack(): void
-}) {
-  const credBadge = describeCredentialBadge(credential)
-
-  return (
-    <header className="models-detail-header">
-      <button type="button" className="models-back-button" disabled={busy} onClick={onBack}>
-        <ArrowLeft size={15} aria-hidden="true" />
-        <span>返回提供商</span>
-      </button>
-
-      <div className="models-detail-header__row">
-        <div className="models-detail-identity">
-          <ProviderBrandIcon
-            providerId={provider.provider}
-            displayName={provider.displayName}
-            baseURL={baseURL}
-            size="lg"
-          />
-          <div className="models-detail-identity__copy">
-            <div className="models-provider-title-row">
-              <h2 id="settings-model-detail-title">{provider.displayName}</h2>
-              {provider.declared && (
-                <span className="models-badge models-badge--custom">自定义</span>
-              )}
-              <span
-                className="settings-state-label models-credential-pill"
-                data-state={credBadge.state === 'positive' ? 'positive' : undefined}
-              >
-                <StatusDot state={credBadge.state} />
-                {credBadge.label}
-              </span>
-            </div>
-            <code className="models-detail-id">{provider.provider}</code>
-          </div>
-        </div>
-
-        {feedback !== null && (
-          <span className="models-feedback-pill" data-tone={feedback.tone} role="status">
-            {feedback.label}
-          </span>
-        )}
-      </div>
-    </header>
-  )
-}
-
-function PresetEndpointCollapse({ form }: { readonly form: ModelProviderFormState }) {
-  const [endpointOpen, setEndpointOpen] = useState(
-    () => asString(form.draft.baseURL).trim().length > 0,
-  )
-  const currentEndpointHost = formatEndpointHost(asString(form.draft.baseURL))
-
-  return (
-    <div className="models-collapse">
-      <button
-        type="button"
-        className="models-collapse__trigger"
-        aria-expanded={endpointOpen}
-        onClick={() => {
-          setEndpointOpen(current => !current)
-        }}
-      >
-        <ChevronRight
-          size={14}
-          className={endpointOpen ? 'models-collapse__arrow is-open' : 'models-collapse__arrow'}
-          aria-hidden="true"
-        />
-        <span>自定义 API 地址（可选）</span>
-        <small className="models-collapse__summary">
-          {currentEndpointHost ?? '默认使用官方地址'}
-        </small>
-      </button>
-      {endpointOpen && (
-        <div className="models-collapse__panel">
-          <div className="models-field">
-            <label className="models-field__label" htmlFor="provider-preset-base-url">
-              <span>API 地址</span>
-              <span className="models-field__optional">留空恢复默认</span>
-            </label>
-            <Input
-              id="provider-preset-base-url"
-              allowClear
-              aria-label="API 地址"
-              value={asString(form.draft.baseURL)}
-              disabled={form.blocked}
-              placeholder={asString(form.effective.baseURL) || '使用提供商默认地址'}
-              onChange={event => {
-                form.setField('baseURL', event.target.value)
-              }}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function DeclaredEndpointFields({ form }: { readonly form: ModelProviderFormState }) {
-  return (
-    <>
-      <div className="models-field-grid">
-        <div className="models-field">
-          <label className="models-field__label" htmlFor="provider-detail-display-name">
-            <span>显示名称</span>
-          </label>
-          <Input
-            id="provider-detail-display-name"
-            aria-label="提供商显示名称"
-            value={asString(form.draft.displayName)}
-            disabled={form.blocked}
-            placeholder="例如我的提供商"
-            onChange={event => {
-              form.setField('displayName', event.target.value)
-            }}
-          />
-        </div>
-
-        <div className="models-field">
-          <label className="models-field__label" htmlFor="provider-detail-api-protocol">
-            <span>API 协议</span>
-          </label>
-          <Select<string>
-            id="provider-detail-api-protocol"
-            aria-label="API 协议"
-            placeholder="选择 API 协议"
-            value={form.api || null}
-            disabled={form.blocked || form.protocols.length === 0}
-            options={form.protocols.map(value => ({
-              value,
-              label: formatApiProtocol(value),
-            }))}
-            onChange={value => {
-              form.setField('api', value)
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="models-field">
-        <label className="models-field__label" htmlFor="provider-detail-base-url">
-          <span>API 地址</span>
-        </label>
-        <Input
-          id="provider-detail-base-url"
-          aria-label="API 地址"
-          value={asString(form.draft.baseURL)}
-          disabled={form.blocked}
-          placeholder={asString(form.effective.baseURL) || 'https://gateway.example/v1'}
-          onChange={event => {
-            form.setField('baseURL', event.target.value)
-          }}
-        />
-      </div>
-    </>
-  )
-}
-
-function ConnectionCredentialsCard({
-  provider,
-  form,
-  readOnly,
-  onOpenRemoveKey,
-}: {
-  readonly provider: HostModelProvider
-  readonly form: ModelProviderFormState
-  readonly readOnly: boolean
-  onOpenRemoveKey(): void
-}) {
-  const credBadge = describeCredentialBadge(form.credential)
-  const canRemoveKey = form.credential?.configured === true && form.credential.writable
-
-  return (
-    <section className="models-card" aria-label="连接与凭据">
-      <header className="models-card__header">
-        <div>
-          <strong>连接与凭据</strong>
-          <small>管理此提供商的 API 密钥、请求端点与协议配置。</small>
-        </div>
-        <span className="models-chip models-chip--muted">
-          <KeyRound size={11} aria-hidden="true" />
-          {credBadge.storageLabel}
-        </span>
-      </header>
-
-      <div className="models-card__body">
-        <div className="models-field">
-          <div className="models-field__label">
-            <label htmlFor="provider-detail-api-key">API 密钥</label>
-            <code className="models-code-pill">{form.keyRef}</code>
-          </div>
-          <div className="models-secret-row">
-            <Input.Password
-              id="provider-detail-api-key"
-              aria-label={`${provider.displayName} API 密钥`}
-              autoComplete="off"
-              spellCheck={false}
-              value={form.key}
-              disabled={readOnly || form.busy || form.credential?.writable === false}
-              placeholder={
-                form.credential?.configured
-                  ? '已配置，留空保留当前密钥；输入新值替换'
-                  : '输入 API 密钥，或留空使用环境认证'
-              }
-              onChange={event => {
-                form.setKey(event.target.value)
-              }}
-            />
-            {canRemoveKey && (
-              <Button
-                danger
-                disabled={form.busy || readOnly}
-                icon={<Trash2 size={14} aria-hidden="true" />}
-                onClick={onOpenRemoveKey}
-              >
-                移除密钥
-              </Button>
-            )}
-          </div>
-          <small className="models-field__hint">{credBadge.helperText}</small>
-        </div>
-
-        {form.declared ? (
-          <DeclaredEndpointFields form={form} />
-        ) : (
-          <PresetEndpointCollapse form={form} />
-        )}
-      </div>
-    </section>
-  )
-}
-
-function ProviderDangerZone({
-  providerName,
-  disabled,
-  onRequestRemove,
-}: {
-  readonly providerName: string
-  readonly disabled: boolean
-  onRequestRemove(): void
-}) {
-  return (
-    <section className="models-card models-card--danger" aria-label="危险操作">
-      <div className="models-danger-zone">
-        <div className="models-danger-zone__copy">
-          <div className="models-danger-zone__title">
-            <ShieldAlert size={15} aria-hidden="true" />
-            <strong>移除提供商</strong>
-          </div>
-          <small>
-            将移除“{providerName}
-            ”的配置与独占密钥，已有会话记录会保留，但使用它的会话需要重新选择模型。
-          </small>
-        </div>
-        <Button
-          danger
-          disabled={disabled}
-          icon={<Trash2 size={14} aria-hidden="true" />}
-          onClick={onRequestRemove}
-        >
-          移除提供商
-        </Button>
-      </div>
-    </section>
-  )
 }
 
 function RemoveKeyConfirmModal({
@@ -380,6 +98,96 @@ function RemoveKeyConfirmModal({
   )
 }
 
+function ProviderDetailHeader({
+  provider,
+  baseURL,
+  subtitle,
+  credBadge,
+  feedback,
+  busy,
+  onBack,
+}: {
+  readonly provider: HostModelProvider
+  readonly baseURL: string
+  readonly subtitle: string
+  readonly credBadge: ReturnType<typeof describeCredentialBadge>
+  readonly feedback: ReturnType<typeof resolveFeedbackPill>
+  readonly busy: boolean
+  onBack(): void
+}) {
+  return (
+    <header className="models-detail-header">
+      <button type="button" className="models-back-button" disabled={busy} onClick={onBack}>
+        <ArrowLeft size={15} aria-hidden="true" />
+        <span>返回提供商</span>
+      </button>
+
+      <div className="models-vendor-banner">
+        <ProviderBrandIcon
+          providerId={provider.provider}
+          displayName={provider.displayName}
+          baseURL={baseURL}
+          size="lg"
+        />
+        <div className="models-vendor-banner__copy">
+          <div className="models-provider-title-row">
+            <h2 id="settings-model-detail-title">{provider.displayName}</h2>
+            {provider.declared && <span className="models-badge models-badge--custom">自定义</span>}
+            <span
+              className="settings-state-label models-credential-pill"
+              data-state={credBadge.state === 'positive' ? 'positive' : undefined}
+            >
+              <StatusDot state={credBadge.state} />
+              {credBadge.label}
+            </span>
+          </div>
+          <small>{subtitle}</small>
+        </div>
+        {feedback !== null && (
+          <span className="models-feedback-pill" data-tone={feedback.tone} role="status">
+            {feedback.label}
+          </span>
+        )}
+      </div>
+    </header>
+  )
+}
+
+function ProviderDangerZone({
+  displayName,
+  disabled,
+  onRequestRemove,
+}: {
+  readonly displayName: string
+  readonly disabled: boolean
+  onRequestRemove(): void
+}) {
+  return (
+    <section className="models-card models-card--danger" aria-label="危险操作">
+      <div className="models-danger-zone">
+        <div className="models-danger-zone__copy">
+          <div className="models-danger-zone__title">
+            <ShieldAlert size={15} aria-hidden="true" />
+            <strong>移除提供商</strong>
+          </div>
+          <small>
+            将移除“{displayName}
+            ”的配置与独占密钥，已有会话记录会保留，但使用它的会话需要重新选择模型。
+          </small>
+        </div>
+        <Button
+          danger
+          disabled={disabled}
+          icon={<Trash2 size={14} aria-hidden="true" />}
+          onClick={onRequestRemove}
+        >
+          移除提供商
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 /** 渲染单个已配置提供商的子详情配置页。 */
 export function ModelProviderEditor({
   provider,
@@ -398,6 +206,7 @@ export function ModelProviderEditor({
   const [confirmRemoveKey, setConfirmRemoveKey] = useState(false)
   const [removingKey, setRemovingKey] = useState(false)
   const [removeKeyError, setRemoveKeyError] = useState<string | null>(null)
+  const initialLocalMeta = readProviderLocalMeta(provider.provider)
 
   const form = useModelProviderForm({
     provider,
@@ -408,15 +217,28 @@ export function ModelProviderEditor({
     inheritedModels,
     reload,
     setCredential,
-    onSaved: onClose,
+    onSaved: () => {
+      writeProviderLocalMeta(provider.provider, { note, websiteUrl })
+      onClose()
+    },
   })
 
+  const matchedPreset = matchVendorPresetForProvider(provider, form.baseURL)
+  const [note, setNote] = useState(initialLocalMeta.note ?? '')
+  const [websiteUrl, setWebsiteUrl] = useState(
+    initialLocalMeta.websiteUrl ?? matchedPreset?.websiteUrl ?? '',
+  )
+
+  const localMetaDirty =
+    note.trim() !== (initialLocalMeta.note ?? '') ||
+    websiteUrl.trim() !== (initialLocalMeta.websiteUrl ?? matchedPreset?.websiteUrl ?? '')
   const feedback = resolveFeedbackPill({
     committed: form.committed,
     busy: form.busy,
-    isDirty: form.isDirty,
+    isDirty: form.isDirty || localMetaDirty,
     readOnly,
   })
+  const credBadge = describeCredentialBadge(form.credential)
 
   const handleBack = () => {
     if (form.committed) void reload()
@@ -425,6 +247,11 @@ export function ModelProviderEditor({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
+    if (!form.isDirty && localMetaDirty) {
+      writeProviderLocalMeta(provider.provider, { note, websiteUrl })
+      onClose()
+      return
+    }
     void form.submit()
   }
 
@@ -444,8 +271,9 @@ export function ModelProviderEditor({
     <div className="models-detail-view">
       <ProviderDetailHeader
         provider={provider}
-        baseURL={form.baseURL}
-        credential={form.credential}
+        baseURL={form.baseURL || websiteUrl}
+        subtitle={matchedPreset?.domain ?? provider.provider}
+        credBadge={credBadge}
         feedback={feedback}
         busy={form.busy}
         onBack={handleBack}
@@ -456,29 +284,18 @@ export function ModelProviderEditor({
         aria-label={`配置 ${provider.displayName}`}
         onSubmit={handleSubmit}
       >
-        <ConnectionCredentialsCard
-          provider={provider}
+        <ModelProviderFormFields
           form={form}
           readOnly={readOnly}
+          displayTitle={provider.displayName}
+          note={note}
+          websiteUrl={websiteUrl}
+          apiKeyUrl={matchedPreset?.apiKeyUrl}
+          onChangeNote={setNote}
+          onChangeWebsiteUrl={setWebsiteUrl}
           onOpenRemoveKey={() => {
             setRemoveKeyError(null)
             setConfirmRemoveKey(true)
-          }}
-        />
-
-        <ModelCatalogEditor
-          models={form.models}
-          inherited={!form.ownsModels && !form.custom}
-          canReset={!form.declared}
-          inputField={form.inputField}
-          {...(form.declared ? { providerApi: form.api } : {})}
-          disabled={form.blocked}
-          discover={form.discover}
-          onChange={next => {
-            form.setField('models', next)
-          }}
-          onReset={() => {
-            form.setField('models', undefined)
           }}
         />
 
@@ -491,7 +308,7 @@ export function ModelProviderEditor({
         <div className="models-detail-footer">
           <small className="models-detail-footer__hint">
             {form.committed
-              ? '配置已写入，仅 API 密钥待重试保存。'
+              ? '配置已写入，仅 API Key 待重试保存。'
               : '连接设置与模型将在点击保存后统一生效。'}
           </small>
           <div className="models-detail-footer__actions">
@@ -507,7 +324,7 @@ export function ModelProviderEditor({
 
       {removable && (
         <ProviderDangerZone
-          providerName={provider.displayName}
+          displayName={provider.displayName}
           disabled={readOnly || form.busy}
           onRequestRemove={onRequestRemove}
         />

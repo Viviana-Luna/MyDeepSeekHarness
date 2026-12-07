@@ -1,0 +1,178 @@
+/**
+ * 前端 ACP Remote 客户端封装：经受限 `callRemote` 与 `followRemote` 调用后台 `mydshAcp/*` 服务。
+ * 运行在 renderer；无持久状态，所有单次请求与订阅取消均由调用方生命周期管理。
+ */
+import { callRemote, followRemote } from '../../plugins/sdk.ts'
+import type {
+  AcpEngineProfile,
+  AcpHistorySessionItem,
+  AcpImageAttachment,
+  AcpInteractionAnswerItem,
+  AcpProbeResult,
+  AcpQueueAction,
+  AcpSessionEvent,
+  AcpSessionSummary,
+  AcpStatusSnapshot,
+  AcpToolDomain,
+  SaveAcpProfileRequest,
+} from './acp-types.ts'
+
+/** 读取 ACP 引擎配置、启用状态、探测缓存与当前活动会话总览。 */
+export function fetchAcpStatus(signal?: AbortSignal): Promise<AcpStatusSnapshot> {
+  return callRemote('mydshAcp/status', {}, signal) as Promise<AcpStatusSnapshot>
+}
+
+/** 切换内置 ACP 功能的全局启用开关（停用时后台立即释放全部会话与进程）。 */
+export function setAcpEnabled(enabled: boolean): Promise<boolean> {
+  return callRemote('mydshAcp/setEnabled', { enabled }) as Promise<boolean>
+}
+
+/** 对指定引擎执行本机动态探测与 `initialize` 握手。 */
+export function probeAcpEngine(profileId: string, signal?: AbortSignal): Promise<AcpProbeResult> {
+  return callRemote('mydshAcp/probeProfile', { profileId }, signal) as Promise<AcpProbeResult>
+}
+
+/** 新增或更新 ACP 引擎配置。 */
+export function saveAcpEngineProfile(request: SaveAcpProfileRequest): Promise<AcpEngineProfile> {
+  return callRemote('mydshAcp/saveProfile', { request }) as Promise<AcpEngineProfile>
+}
+
+/** 删除自定义 ACP 引擎配置。 */
+export function removeAcpEngineProfile(id: string, revision: number): Promise<boolean> {
+  return callRemote('mydshAcp/removeProfile', { id, revision }) as Promise<boolean>
+}
+
+/** 读取指定项目与引擎下的历史 ACP 会话列表。 */
+export function listAcpHistorySessions(request: {
+  readonly profileId: string
+  readonly projectId: string
+  readonly workspaceId: string | null
+}): Promise<AcpHistorySessionItem[]> {
+  return callRemote('mydshAcp/listSessions', { request }) as Promise<AcpHistorySessionItem[]>
+}
+
+/** 创建新的活动 ACP 会话。 */
+export function createAcpSession(request: {
+  readonly profileId: string
+  readonly projectId: string
+  readonly workspaceId: string | null
+  readonly enabledDomains: readonly AcpToolDomain[]
+}): Promise<AcpSessionSummary> {
+  return callRemote('mydshAcp/createSession', { request }) as Promise<AcpSessionSummary>
+}
+
+/** 打开或恢复历史 ACP 会话。 */
+export function openAcpHistorySession(request: {
+  readonly profileId: string
+  readonly remoteSessionId: string
+  readonly projectId: string
+  readonly workspaceId: string | null
+  readonly title: string | null
+  readonly enabledDomains: readonly AcpToolDomain[]
+  readonly updatedAt?: number | null
+}): Promise<AcpSessionSummary> {
+  return callRemote('mydshAcp/openSession', { request }) as Promise<AcpSessionSummary>
+}
+
+/** 向活动 ACP 会话发送或排队用户提示词与可选图片附件（`steer` 为真时调用插队通道）。 */
+export function sendAcpPrompt(
+  sessionId: string,
+  text: string,
+  images?: readonly AcpImageAttachment[],
+  steer?: boolean,
+): Promise<boolean> {
+  const payload =
+    images && images.length > 0 ? { sessionId, text, images: [...images] } : { sessionId, text }
+  const endpoint = steer === true ? 'mydshAcp/steerPrompt' : 'mydshAcp/prompt'
+  return callRemote(endpoint, payload) as Promise<boolean>
+}
+
+/** 修改活动 ACP 会话待发队列中的单条消息（移除、编辑或插队立即发送）。 */
+export function updateAcpQueue(request: {
+  readonly sessionId: string
+  readonly itemId: string
+  readonly action: AcpQueueAction
+  readonly text?: string | null
+}): Promise<boolean> {
+  return callRemote('mydshAcp/updateQueue', { request }) as Promise<boolean>
+}
+
+/** 中止活动 ACP 会话当前轮次。 */
+export function cancelAcpTurn(sessionId: string): Promise<boolean> {
+  return callRemote('mydshAcp/cancel', { sessionId }) as Promise<boolean>
+}
+
+/** 答复 ACP 引擎的权限审批请求。 */
+export function respondAcpPermission(request: {
+  readonly sessionId: string
+  readonly requestId: string
+  readonly optionId: string | null
+}): Promise<boolean> {
+  return callRemote('mydshAcp/respondPermission', { request }) as Promise<boolean>
+}
+
+/** 答复由 MyDSH 外围工具转发的确认卡请求。 */
+export function respondAcpInteraction(request: {
+  readonly sessionId: string
+  readonly interactionId: string
+  readonly cancelled: boolean
+  readonly answers: readonly AcpInteractionAnswerItem[]
+}): Promise<boolean> {
+  return callRemote('mydshAcp/respondInteraction', { request }) as Promise<boolean>
+}
+
+/** 切换活动 ACP 会话的模型。 */
+export function selectAcpModel(sessionId: string, modelId: string): Promise<AcpSessionSummary> {
+  return callRemote('mydshAcp/setModel', { sessionId, modelId }) as Promise<AcpSessionSummary>
+}
+
+/** 切换活动 ACP 会话的模型推理强度。 */
+export function selectAcpThoughtLevel(
+  sessionId: string,
+  thoughtLevelId: string,
+): Promise<AcpSessionSummary> {
+  return callRemote('mydshAcp/setThoughtLevel', {
+    sessionId,
+    thoughtLevelId,
+  }) as Promise<AcpSessionSummary>
+}
+
+/** 切换活动 ACP 会话的操作模式。 */
+export function selectAcpMode(sessionId: string, modeId: string): Promise<AcpSessionSummary> {
+  return callRemote('mydshAcp/setMode', { sessionId, modeId }) as Promise<AcpSessionSummary>
+}
+
+/** 开关活动 ACP 会话的客户端 Turbo 自动放行模式。 */
+export function setAcpTurbo(sessionId: string, enabled: boolean): Promise<AcpSessionSummary> {
+  return callRemote('mydshAcp/setTurbo', { sessionId, enabled }) as Promise<AcpSessionSummary>
+}
+
+/** 关闭单个活动 ACP 会话标签并释放其会话级租约（保留历史记录）。 */
+export function closeAcpSession(sessionId: string): Promise<boolean> {
+  return callRemote('mydshAcp/closeSession', { sessionId }) as Promise<boolean>
+}
+
+/** 彻底删除一条活动或历史 ACP 会话，并清理本地与远端历史记录。 */
+export function deleteAcpSession(request: {
+  readonly profileId: string
+  readonly sessionId: string | null
+  readonly remoteSessionId: string | null
+}): Promise<boolean> {
+  return callRemote('mydshAcp/deleteSession', { request }) as Promise<boolean>
+}
+
+/** 订阅单个活动 ACP 会话的实时事件流；调用方负责在卸载或关闭时执行返回的取消函数。 */
+export function subscribeAcpSessionEvents(
+  sessionId: string,
+  onEvent: (event: AcpSessionEvent) => void,
+  onError: (message: string) => void,
+): () => void {
+  return followRemote(
+    'mydshAcp/events',
+    { sessionId },
+    value => {
+      if (value && typeof value === 'object') onEvent(value as AcpSessionEvent)
+    },
+    onError,
+  )
+}

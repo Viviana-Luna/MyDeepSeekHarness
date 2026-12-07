@@ -39,7 +39,7 @@ const CUSTOM_RANK = 300
 const USER_DSH_RANK = 400
 const USER_AGENTS_RANK = 500
 const DEFAULT_WATCH_STABILITY_THRESHOLD_MS = 200
-const DEFAULT_WATCH_POLL_INTERVAL_MS = 100
+const DEFAULT_WATCH_POLL_INTERVAL_MS = 2500
 const DEFAULT_WATCH_MAX_PROJECTS = 128
 
 export const name = 'skill-filesystem'
@@ -499,7 +499,7 @@ class SkillWatchManager {
       atomic: true,
       awaitWriteFinish: {
         stabilityThreshold: this.config.stabilityThresholdMs,
-        pollInterval: this.config.pollIntervalMs,
+        pollInterval: Math.min(this.config.pollIntervalMs, 200),
       },
       usePolling: this.config.usePolling,
       interval: this.config.pollIntervalMs,

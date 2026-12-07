@@ -4,30 +4,18 @@
  */
 import { useLayoutEffect, useRef } from 'react'
 import { createTabGlass, scaleTabGlass } from '../../../../../shared/ui/tab-glass.ts'
+import {
+  BASE_STRENGTH,
+  clampNumber as clamp,
+  computePresetLensDeformation,
+  createPresetMotion,
+  type PresetLensDeformation,
+  type PresetLensPhysicsInput,
+  type PresetMotionController as MotionController,
+  type PresetMotionState as MotionState,
+} from './preset-glass-motion.ts'
 
-/** 预设透镜单帧形变计算所需的运动学与轨道状态输入。 */
-export interface PresetLensPhysicsInput {
-  readonly center: number
-  readonly width: number
-  readonly targetWidth: number
-  readonly trackWidth: number
-  readonly velocity: number
-  readonly pressure: number
-  readonly bulge: number
-  readonly impact: number
-  readonly reducedMotion: boolean
-}
-
-/** 预设透镜单帧计算出的缩放比例、约束后中心坐标及动态光学折射参数。 */
-export interface PresetLensDeformation {
-  readonly scaleX: number
-  readonly scaleY: number
-  readonly paintedCenter: number
-  readonly squeeze: number
-  readonly strengthBoost: number
-  readonly chromaticAberration: number
-  readonly specular: number
-}
+export { computePresetLensDeformation, type PresetLensDeformation, type PresetLensPhysicsInput }
 
 /** 启用预设透镜指针交互（按压蓄力与横向拖拽切换）的可选回调配置。 */
 export interface PresetGlassOptions {
@@ -36,22 +24,6 @@ export interface PresetGlassOptions {
 }
 
 type LensElements = Record<'root' | 'material' | 'defs' | 'lens', HTMLDivElement>
-type SpringAxis = { value: number; velocity: number }
-type MotionState = {
-  position: SpringAxis
-  size: SpringAxis
-  targetCenter: number
-  targetWidth: number
-  pressure: number
-  pressureTarget: number
-  bulge: number
-  impact: number
-  dragging: boolean
-  dragVelocity: number
-  reduced: boolean
-  frame: number
-  previous: number
-}
 type PointerState = {
   id: number
   startX: number
@@ -77,202 +49,17 @@ type LensRuntime = {
   targetWidth: number
   targetHeight: number
   active: HTMLButtonElement | null
+  lastStrength: number
+  lastAberration: number
+  lastSpecular: number
+  lastMapWidth: number
+  lastMapHeight: number
+  lastMapAt: number
+  mapTimer: number | null
 }
 
-const POSITION_SPRING = { stiffness: 300, damping: 21 } as const
-const WIDTH_SPRING = { stiffness: 280, damping: 21 } as const
-const BASE_STRENGTH = 0.018
-const BASE_ABERRATION = 0.16
-const BASE_SPECULAR = 0.7
+const isReducedPreference = (reduced: MediaQueryList) => reduced.matches
 
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
-const ease = (value: number, target: number, rate: number, dt: number) =>
-  value + (target - value) * (1 - Math.exp(-rate * dt))
-
-function stepAxis(
-  axis: SpringAxis,
-  target: number,
-  spring: { stiffness: number; damping: number },
-  dt: number,
-) {
-  axis.velocity += (spring.stiffness * (target - axis.value) - spring.damping * axis.velocity) * dt
-  axis.value += axis.velocity * dt
-}
-
-/**
- * 根据弹簧位置、水平速度、按压蓄力、落位过冲与轨道越界量，计算果冻挤压缩放与折射参数。
- * 在 `reducedMotion` 为真时返回零形变与静态光学参数，确保无障碍模式下无动画干扰。
- */
-export function computePresetLensDeformation(input: PresetLensPhysicsInput): PresetLensDeformation {
-  const safeTargetWidth = Math.max(1, input.targetWidth)
-  const displayedWidth = Math.min(Math.max(1, input.trackWidth), Math.max(1, input.width))
-  const widthRatio = displayedWidth / safeTargetWidth
-  if (input.reducedMotion) {
-    const half = displayedWidth / 2
-    return {
-      scaleX: widthRatio,
-      scaleY: 1,
-      paintedCenter: clamp(input.center, half, Math.max(half, input.trackWidth - half)),
-      squeeze: 0,
-      strengthBoost: 0,
-      chromaticAberration: BASE_ABERRATION,
-      specular: BASE_SPECULAR,
-    }
-  }
-  const pressure = clamp(input.pressure, 0, 1)
-  const bulge = clamp(input.bulge, 0, 1)
-  const impact = clamp(input.impact, 0, 1)
-  const edgeOverrun = Math.max(
-    0,
-    displayedWidth / 2 - input.center,
-    input.center + displayedWidth / 2 - input.trackWidth,
-  )
-  // 越界挤压按指数饱和，防止快速拖拽或过冲撞边时圆头过度压扁。
-  const edgeSqueeze = 0.095 * (1 - Math.exp(-edgeOverrun / Math.max(6, safeTargetWidth * 0.06)))
-  const deformX = clamp(
-    1 + pressure * 0.045 + bulge * 0.095 - impact * 0.065 - edgeSqueeze,
-    0.92,
-    1.1,
-  )
-  const scaleY = clamp(
-    1 + pressure * 0.11 - bulge * 0.055 + impact * 0.1 + edgeSqueeze * 0.95,
-    0.94,
-    1.14,
-  )
-  const scaleX = widthRatio * deformX
-  const half = Math.min(input.trackWidth / 2, (safeTargetWidth * scaleX) / 2)
-  const energy = Math.min(1, bulge * 0.7 + impact * 0.8 + edgeSqueeze * 5)
-  return {
-    scaleX,
-    scaleY,
-    paintedCenter: clamp(input.center, half, Math.max(half, input.trackWidth - half)),
-    squeeze: edgeSqueeze + impact * 0.065,
-    strengthBoost: pressure * 0.008 + energy * 0.005,
-    chromaticAberration: BASE_ABERRATION + pressure * 0.08 + energy * 0.05,
-    specular: BASE_SPECULAR + pressure * 0.22 + energy * 0.12,
-  }
-}
-
-function settleMotion(state: MotionState) {
-  state.position.value = state.targetCenter
-  state.position.velocity = 0
-  state.size.value = state.targetWidth
-  state.size.velocity = 0
-  state.pressure = state.pressureTarget
-  state.bulge = 0
-  state.impact = 0
-  state.dragVelocity = 0
-  state.previous = 0
-}
-
-function stepMotionFrame(state: MotionState, time: number) {
-  const dt = state.previous === 0 ? 1 / 60 : Math.min((time - state.previous) / 1000, 0.025)
-  state.previous = time
-  if (!state.dragging) stepAxis(state.position, state.targetCenter, POSITION_SPRING, dt)
-  stepAxis(state.size, state.targetWidth, WIDTH_SPRING, dt)
-  state.pressure = ease(state.pressure, state.pressureTarget, 26, dt)
-  const speed = Math.abs(state.dragging ? state.dragVelocity : state.position.velocity)
-  const speedNorm = Math.min(1, speed / Math.max(120, state.targetWidth * 4.5))
-  state.bulge = ease(state.bulge, state.reduced ? 0 : speedNorm, 24, dt)
-  if (state.dragging) state.dragVelocity *= Math.exp(-18 * dt)
-  // 弹簧冲过目标点并开始减速回弹时触发短暂的落位挤压，使中间项切换也有果冻缓冲感。
-  const overshooting =
-    !state.dragging && (state.position.value - state.targetCenter) * state.position.velocity > 0
-  const overshootNorm = Math.min(
-    1,
-    Math.abs(state.position.value - state.targetCenter) / Math.max(8, state.targetWidth * 0.12),
-  )
-  state.impact = ease(state.impact, state.reduced || !overshooting ? 0 : overshootNorm, 26, dt)
-  const springMoving =
-    !state.dragging &&
-    (Math.abs(state.position.value - state.targetCenter) > 0.08 ||
-      Math.abs(state.size.value - state.targetWidth) > 0.08 ||
-      Math.abs(state.position.velocity) > 0.4 ||
-      Math.abs(state.size.velocity) > 0.4)
-  const morphMoving =
-    Math.abs(state.pressure - state.pressureTarget) > 0.002 ||
-    state.bulge > 0.003 ||
-    state.impact > 0.003
-  const active = state.dragging || springMoving || morphMoving
-  if (!active) settleMotion(state)
-  return { active, moving: springMoving || state.dragging }
-}
-
-function createPresetMotion(paint: (state: MotionState, moving: boolean) => void) {
-  const state: MotionState = {
-    position: { value: 0, velocity: 0 },
-    size: { value: 100, velocity: 0 },
-    targetCenter: 0,
-    targetWidth: 100,
-    pressure: 0,
-    pressureTarget: 0,
-    bulge: 0,
-    impact: 0,
-    dragging: false,
-    dragVelocity: 0,
-    reduced: false,
-    frame: 0,
-    previous: 0,
-  }
-  const stop = () => {
-    cancelAnimationFrame(state.frame)
-    state.frame = 0
-    state.previous = 0
-  }
-  const draw = (time: number) => {
-    const result = stepMotionFrame(state, time)
-    paint(state, result.moving)
-    state.frame = result.active ? requestAnimationFrame(draw) : 0
-  }
-  const wake = () => {
-    if (state.reduced) {
-      stop()
-      settleMotion(state)
-      paint(state, false)
-    } else if (state.frame === 0) state.frame = requestAnimationFrame(draw)
-  }
-  return {
-    move(center: number, width: number, immediate: boolean) {
-      state.targetCenter = center
-      state.targetWidth = width
-      if (immediate || state.reduced) {
-        stop()
-        settleMotion(state)
-        paint(state, false)
-      } else wake()
-    },
-    setPressure(next: number) {
-      state.pressureTarget = clamp(next, 0, 1)
-      wake()
-    },
-    setDrag(center: number, width: number, velocity: number) {
-      state.dragging = true
-      state.position.value = center
-      state.position.velocity = 0
-      state.targetCenter = center
-      state.targetWidth = width
-      state.dragVelocity = velocity
-      wake()
-    },
-    endDrag(center: number, width: number, velocity: number) {
-      state.dragging = false
-      state.position.velocity = velocity
-      state.targetCenter = center
-      state.targetWidth = width
-      state.dragVelocity = 0
-      wake()
-    },
-    setReduced(next: boolean) {
-      state.reduced = next
-      if (next) wake()
-    },
-    repaint: () => paint(state, state.frame !== 0 || state.dragging),
-    getCenter: () => state.position.value,
-    stop,
-  }
-}
-
-type MotionController = ReturnType<typeof createPresetMotion>
 type PointerContext = {
   readonly elements: LensElements
   readonly motion: MotionController
@@ -455,6 +242,7 @@ function paintLensFrame(runtime: LensRuntime, state: MotionState, moving: boolea
   const rootBounds = root.getBoundingClientRect()
   const materialBounds = material.getBoundingClientRect()
   if (rootBounds.width <= 0 || materialBounds.width <= 0) return
+  const reducedMotion = isReducedPreference(runtime.reduced)
   const deformation = computePresetLensDeformation({
     center: state.position.value,
     width: state.size.value,
@@ -464,25 +252,67 @@ function paintLensFrame(runtime: LensRuntime, state: MotionState, moving: boolea
     pressure: state.pressure,
     bulge: state.bulge,
     impact: state.impact,
-    reducedMotion: runtime.reduced.matches,
+    reducedMotion,
   })
   const positionX =
     (deformation.paintedCenter + rootBounds.left - materialBounds.left) / materialBounds.width
   const widthScale = Math.min(1, 432 / Math.max(1, materialBounds.width))
+  const strength = (BASE_STRENGTH + deformation.strengthBoost) * widthScale
   runtime.engine.setPosition(positionX, 0.5)
-  runtime.engine.setOptions({
-    strength: (BASE_STRENGTH + deformation.strengthBoost) * widthScale,
-    chromaticAberration: deformation.chromaticAberration,
-    specular: deformation.specular,
-  })
-  scaleTabGlass(lens, runtime.regions, deformation.scaleX, deformation.scaleY)
-  if (moving && !runtime.reduced.matches) lens.dataset.moving = 'true'
+  if (
+    Math.abs(strength - runtime.lastStrength) > 1e-4 ||
+    Math.abs(deformation.chromaticAberration - runtime.lastAberration) > 1e-4 ||
+    Math.abs(deformation.specular - runtime.lastSpecular) > 1e-4
+  ) {
+    runtime.lastStrength = strength
+    runtime.lastAberration = deformation.chromaticAberration
+    runtime.lastSpecular = deformation.specular
+    runtime.engine.setOptions({
+      strength,
+      chromaticAberration: deformation.chromaticAberration,
+      specular: deformation.specular,
+    })
+  }
+  const widthRatio = runtime.lastMapWidth > 0 ? runtime.targetWidth / runtime.lastMapWidth : 1
+  scaleTabGlass(lens, runtime.regions, deformation.scaleX * widthRatio, deformation.scaleY)
+  if (moving && !reducedMotion) lens.dataset.moving = 'true'
   else delete lens.dataset.moving
+}
+
+function schedulePresetMapResize(runtime: LensRuntime, immediate: boolean) {
+  if (
+    !immediate &&
+    runtime.lastMapWidth !== 0 &&
+    Math.abs(runtime.targetWidth - runtime.lastMapWidth) < 1 &&
+    Math.abs(runtime.targetHeight - runtime.lastMapHeight) < 1
+  ) {
+    return
+  }
+  const apply = () => {
+    runtime.mapTimer = null
+    runtime.lastMapAt = performance.now()
+    runtime.lastMapWidth = runtime.targetWidth
+    runtime.lastMapHeight = runtime.targetHeight
+    const quality = Math.max(
+      512,
+      Math.ceil((runtime.targetWidth * (window.devicePixelRatio || 1)) / 2) * 2,
+    )
+    runtime.engine.setOptions({ width: runtime.targetWidth, height: runtime.targetHeight, quality })
+  }
+  const now = performance.now()
+  if (immediate || runtime.lastMapWidth === 0 || now - runtime.lastMapAt >= 120) {
+    if (runtime.mapTimer !== null) window.clearTimeout(runtime.mapTimer)
+    apply()
+    return
+  }
+  if (runtime.mapTimer !== null) window.clearTimeout(runtime.mapTimer)
+  runtime.mapTimer = window.setTimeout(apply, 120)
 }
 
 function syncLensTarget(runtime: LensRuntime, motion: MotionController, observer: ResizeObserver) {
   const { root, lens } = runtime.elements
-  motion.setReduced(runtime.reduced.matches)
+  const reducedMotion = isReducedPreference(runtime.reduced)
+  motion.setReduced(reducedMotion)
   const next = root.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
   const rect = next?.getBoundingClientRect()
   if (next === null || !rect || rect.width === 0) {
@@ -505,16 +335,10 @@ function syncLensTarget(runtime: LensRuntime, motion: MotionController, observer
   runtime.targetWidth = rect.width
   runtime.targetHeight = rect.height
   const targetCenter = rect.left + rect.width / 2 - root.getBoundingClientRect().left
-  if (first || shapeChanged) {
-    const quality = Math.max(
-      512,
-      Math.ceil((runtime.targetWidth * (window.devicePixelRatio || 1)) / 2) * 2,
-    )
-    runtime.engine.setOptions({ width: runtime.targetWidth, height: runtime.targetHeight, quality })
-  }
+  if (first || shapeChanged) schedulePresetMapResize(runtime, first)
   lens.hidden = false
   root.dataset.glassReady = 'true'
-  motion.move(targetCenter, runtime.targetWidth, first || runtime.reduced.matches)
+  motion.move(targetCenter, runtime.targetWidth, first || reducedMotion)
 }
 
 function bindLens(
@@ -536,9 +360,16 @@ function bindLens(
     targetWidth: 100,
     targetHeight: 28,
     active: null,
+    lastStrength: -1,
+    lastAberration: -1,
+    lastSpecular: -1,
+    lastMapWidth: 0,
+    lastMapHeight: 0,
+    lastMapAt: 0,
+    mapTimer: null,
   }
   const motion = createPresetMotion((state, moving) => paintLensFrame(runtime, state, moving))
-  motion.setReduced(reduced.matches)
+  motion.setReduced(isReducedPreference(reduced))
   engine.onMap = () => {
     if (!lens.hidden) motion.repaint()
   }
@@ -546,7 +377,7 @@ function bindLens(
   const observer = new ResizeObserver(sync)
   const pointer = bindPointerInteraction(elements, motion, {
     isInteractive: callbacks.isInteractive,
-    isReduced: () => reduced.matches,
+    isReduced: () => isReducedPreference(reduced),
     onDragSelect: callbacks.onDragSelect,
     onSync: sync,
   })
@@ -560,6 +391,10 @@ function bindLens(
       pointer.dispose()
       motion.stop()
       observer.disconnect()
+      if (runtime.mapTimer !== null) {
+        window.clearTimeout(runtime.mapTimer)
+        runtime.mapTimer = null
+      }
       reduced.removeEventListener('change', sync)
       engine.onMap = null
       engine.destroy()

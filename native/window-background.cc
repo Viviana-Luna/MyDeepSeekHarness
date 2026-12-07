@@ -95,8 +95,9 @@ static LRESULT resizeHit(HWND window, LPARAM position, const ResizeWindow& resiz
   if (x < 0 || y < 0 || x >= width || y >= height) return HTNOWHERE;
   // 使用同步更新的缩放因子，避免拖拽缩放瞬间物理宽度与滞后 logicalWidth 错配导致热区畸变。
   double scale = resize.scale;
-  // 8 DIP 小于画布留白；圆角内按到圆弧的距离命中，沿边留出 12 DIP 对角热区方便触控板抓取。
-  double edge = 8.0 * scale;
+  // 3 DIP 窄缩放边保留内侧 5 DIP 画布留白给原生窗口拖动；圆角按 4 DIP 圆弧带命中，沿边留出 12 DIP 对角热区方便抓取。
+  double edge = 3.0 * scale;
+  double cornerEdge = 4.0 * scale;
   double radius = resize.radius * scale;
   double cornerSpan = std::max(radius, 12.0 * scale);
   bool inCornerArcX = x < radius || x >= width - radius;
@@ -107,7 +108,7 @@ static LRESULT resizeHit(HWND window, LPARAM position, const ResizeWindow& resiz
     double dx = x - (left ? radius : width - radius);
     double dy = y - (top ? radius : height - radius);
     double distance = radius - std::hypot(dx, dy);
-    if (distance >= -scale && distance <= edge) {
+    if (distance >= -scale && distance <= cornerEdge) {
       return top ? (left ? HTTOPLEFT : HTTOPRIGHT) : (left ? HTBOTTOMLEFT : HTBOTTOMRIGHT);
     }
     return HTNOWHERE;
@@ -146,8 +147,14 @@ static LRESULT hitThroughSubclass(HWND window, WPARAM wParam, LPARAM lParam, con
   auto hit = resizeHit(resize.window, lParam, resize);
   if (hit != HTNOWHERE) return hit;
   hit = DefSubclassProc(window, WM_NCHITTEST, wParam, lParam);
-  if ((!resize.enabled || resize.radius == 0 || IsZoomed(resize.window) || IsIconic(resize.window))
-      && hit >= HTLEFT && hit <= HTBOTTOMRIGHT) return HTCLIENT;
+  if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT) {
+    // 禁用缩放、最大化或全屏时屏蔽 Electron 内置缩放区；普通态已越过自定义 3 DIP 窄缩放边，
+    // Electron 内置 5 DIP 缩放边会抢先截走 3..5 DIP 外缘画布留白，归还给 HTCAPTION 以支持边缘拖动窗口。
+    if (!resize.enabled || resize.radius == 0 || IsZoomed(resize.window) || IsIconic(resize.window)) {
+      return HTCLIENT;
+    }
+    return HTCAPTION;
+  }
   return hit;
 }
 
@@ -159,10 +166,12 @@ static LRESULT CALLBACK resizeChildProcedure(HWND child, UINT message, WPARAM wP
     resize->children.erase(child);
     return DefSubclassProc(child, message, wParam, lParam);
   }
-  // Chromium 子窗口绕过父 HWND 的命中检测；缩放区让 Windows 交给父窗口处理。
+  // Chromium 子窗口绕过父 HWND 的命中检测；缩放区与标题栏拖动区均让 Windows 直接交由顶层父窗口处理。
   if (message == WM_NCHITTEST) {
     if (resizeHit(resize->window, lParam, *resize) != HTNOWHERE) return HTTRANSPARENT;
-    return hitThroughSubclass(child, wParam, lParam, *resize);
+    auto hit = hitThroughSubclass(child, wParam, lParam, *resize);
+    if (hit == HTCAPTION) return HTTRANSPARENT;
+    return hit;
   }
   if (message == WM_SETCURSOR && resizeCursor(*resize)) return TRUE;
   // 内容层重新计算鼠标位置时会把系统缩放光标覆盖成箭头；缩放区的悬停由窗口层拥有。

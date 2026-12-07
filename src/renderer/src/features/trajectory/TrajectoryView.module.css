@@ -15,6 +15,15 @@
   gap: 8px;
   padding: 8px 14px;
   background: var(--surface);
+  -webkit-app-region: drag;
+}
+:global(:root[data-window-fullscreen='true']) .toolbar {
+  -webkit-app-region: no-drag;
+}
+.toolbar button,
+.toolbar input,
+.toolbar label {
+  -webkit-app-region: no-drag;
 }
 .toolbarActions {
   display: flex;
@@ -373,7 +382,6 @@
   color: var(--text);
   background: var(--surface-raised);
   box-shadow: 0 8px 20px rgb(0 0 0 / 0.24);
-  backdrop-filter: blur(12px);
   transform: translateX(-50%);
   cursor: pointer;
 }
@@ -462,6 +470,16 @@
 .inspectorFacts dd {
   margin: 0;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.inspectorBody pre,
+.inspectorBody code,
+.inspectorBody p {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .inspectorFacts [data-status='error'] {
   color: var(--negative);

@@ -6,6 +6,7 @@ import { useEffect, type ReactNode } from 'react'
 
 import { DESKTOP_WINDOW_CORNER_RADIUS } from '../../shared/window.ts'
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx'
+import { installDesktopSelectionGuard } from './shared/ui/desktopSelectionGuard.ts'
 import { installGlobalElasticPress } from './shared/ui/elasticPressGlobal.ts'
 
 // 桌面界面的默认语言同时用于读屏和浏览器语义。
@@ -36,20 +37,40 @@ function resetRootScroll(): void {
   }
 }
 
-document.addEventListener('scroll', resetRootScroll, { capture: true, passive: true })
+function handleDocumentScroll(event: Event): void {
+  const target = event.target
+  if (
+    target !== document &&
+    target !== document.documentElement &&
+    target !== document.body &&
+    !(target instanceof HTMLElement && target.id === 'root')
+  ) {
+    return
+  }
+  resetRootScroll()
+}
+
+document.addEventListener('scroll', handleDocumentScroll, { capture: true, passive: true })
 window.addEventListener('resize', resetRootScroll)
 resetRootScroll()
 
-function ElasticPressRoot({ children }: { readonly children: ReactNode }) {
-  useEffect(() => installGlobalElasticPress(), [])
+function DesktopInteractionRoot({ children }: { readonly children: ReactNode }) {
+  useEffect(() => {
+    const disposeElastic = installGlobalElasticPress()
+    const disposeSelectionGuard = installDesktopSelectionGuard()
+    return () => {
+      disposeSelectionGuard()
+      disposeElastic()
+    }
+  }, [])
   return <>{children}</>
 }
 
-/** Umi 在创建页面前装配全局按压委托与错误边界，页面与路由异常使用同一恢复入口。 */
+/** Umi 在创建页面前装配全局按压委托、选择守卫与错误边界，页面与路由异常使用同一恢复入口。 */
 export function rootContainer(container: ReactNode): ReactNode {
   return (
-    <ElasticPressRoot>
+    <DesktopInteractionRoot>
       <AppErrorBoundary>{container}</AppErrorBoundary>
-    </ElasticPressRoot>
+    </DesktopInteractionRoot>
   )
 }

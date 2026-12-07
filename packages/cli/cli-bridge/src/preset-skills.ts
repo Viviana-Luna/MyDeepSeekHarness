@@ -7,8 +7,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import type { Config as SkillFilesystemConfig } from '@deepseek-ai/dsh-skill-filesystem'
 
-/** 随 `@mydsh/cli-bridge` 包交付的内置 Skills 根目录。 */
-export const BUNDLED_CLI_SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url))
+/** 随 `@mydsh/cli-bridge` 包交付的内置 Skills 根目录（打包态自动映射至 `runtime.asar.unpacked` 真实目录）。 */
+export const BUNDLED_CLI_SKILLS_DIR = fileURLToPath(new URL('../skills/', import.meta.url)).replace(
+  /\.asar(?=[\\/])/iu,
+  '.asar.unpacked',
+)
 
 /** Cordis 插件名称。 */
 export const name = 'mydsh-preset-skills'

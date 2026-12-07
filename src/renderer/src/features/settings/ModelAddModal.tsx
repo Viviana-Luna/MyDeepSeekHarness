@@ -1,13 +1,21 @@
 /**
- * 添加提供商弹窗：统一承接「内置提供商」与「自定义提供商」接入流程。
- * 运行在 renderer；通过 useModelProviderForm 复用配置写入、模型拉取与凭据重试契约。
+ * 添加提供商页内流程：
+ * 第一步展示双列「模型厂商」预设卡片库（支持关键词检索与内置/主流厂商直达）；
+ * 第二步展示统一的「添加提供商」配置表单，顶部保留已选厂商卡片与「更换」入口。
+ * 运行在 renderer；复用 useModelProviderForm 与 ModelProviderFormFields 保持前后端契约一致。
  */
-import { Button, Input, Modal, Segmented, Select } from 'antd'
-import { ChevronRight } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { Button, Input, Select } from 'antd'
+import { ArrowLeft, Search } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
 import type { ModelProviderGroup } from '../../domain/session-controls.ts'
-import { ModelCatalogEditor, type ModelDraft } from './ModelCatalogEditor.tsx'
-import { asString, describeCredentialBadge, formatApiProtocol } from './model-provider-meta.ts'
+import type { ModelDraft } from './ModelCatalogEditor.tsx'
+import { ModelProviderFormFields } from './ModelProviderFormFields.tsx'
+import {
+  MODEL_VENDOR_PRESETS,
+  suggestUniqueProviderRoute,
+  writeProviderLocalMeta,
+  type ModelVendorPreset,
+} from './model-vendor-presets.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
 import {
   namespaceOf,
@@ -16,11 +24,10 @@ import {
   type HostSettingsDocument,
   type HostSettingsNamespace,
 } from './settings-model.ts'
-import { useModelProviderForm, type ModelProviderFormState } from './useModelProviderForm.ts'
+import { useModelProviderForm } from './useModelProviderForm.ts'
 
-/** 添加提供商弹窗属性。 */
-export interface ModelAddModalProps {
-  readonly open: boolean
+/** 页内添加提供商流程组件属性。 */
+export interface ModelProviderAddViewProps {
   readonly available: readonly HostModelProvider[]
   readonly customNamespace: HostSettingsNamespace | undefined
   readonly document: HostSettingsDocument | null
@@ -34,117 +41,130 @@ export interface ModelAddModalProps {
   onAdded(providerId: string): void
 }
 
-function CustomProviderFields({
-  form,
-  readOnly,
-}: {
-  readonly form: ModelProviderFormState
-  readonly readOnly: boolean
-}) {
-  return (
-    <>
-      <div className="models-field-grid">
-        <div className="models-field">
-          <label className="models-field__label" htmlFor="custom-provider-id">
-            <span>提供商 ID</span>
-            <span className="models-field__required">必填</span>
-          </label>
-          <Input
-            id="custom-provider-id"
-            className="models-mono-input"
-            autoFocus
-            aria-label="提供商 ID"
-            value={form.route}
-            disabled={form.blocked}
-            placeholder="例如 my-gateway"
-            onChange={event => {
-              form.setRoute(event.target.value)
-            }}
-          />
-          <small className="models-field__hint">小写字母开头，创建后不可修改。</small>
-        </div>
-
-        <div className="models-field">
-          <label className="models-field__label" htmlFor="custom-provider-name">
-            <span>显示名称</span>
-            <span className="models-field__optional">可选</span>
-          </label>
-          <Input
-            id="custom-provider-name"
-            aria-label="提供商显示名称"
-            value={asString(form.draft.displayName)}
-            disabled={form.blocked}
-            placeholder="例如我的提供商"
-            onChange={event => {
-              form.setField('displayName', event.target.value)
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="models-field-grid">
-        <div className="models-field">
-          <label className="models-field__label" htmlFor="custom-provider-url">
-            <span>API 地址</span>
-            <span className="models-field__required">必填</span>
-          </label>
-          <Input
-            id="custom-provider-url"
-            aria-label="API 地址"
-            value={asString(form.draft.baseURL)}
-            disabled={form.blocked}
-            placeholder="https://gateway.example/v1"
-            onChange={event => {
-              form.setField('baseURL', event.target.value)
-            }}
-          />
-        </div>
-
-        <div className="models-field">
-          <label className="models-field__label" htmlFor="custom-provider-api">
-            <span>API 协议</span>
-          </label>
-          <Select<string>
-            id="custom-provider-api"
-            aria-label="API 协议"
-            placeholder="选择 API 协议"
-            value={form.api || null}
-            disabled={form.blocked || form.protocols.length === 0}
-            options={form.protocols.map(value => ({
-              value,
-              label: formatApiProtocol(value),
-            }))}
-            onChange={value => {
-              form.setField('api', value)
-            }}
-          />
-        </div>
-      </div>
-
-      <div className="models-field">
-        <div className="models-field__label">
-          <label htmlFor="custom-provider-key">API 密钥</label>
-          <span className="models-field__optional">保存在本机私有凭据文件</span>
-        </div>
-        <Input.Password
-          id="custom-provider-key"
-          aria-label="自定义提供商 API 密钥"
-          autoComplete="off"
-          spellCheck={false}
-          value={form.key}
-          disabled={readOnly || form.busy}
-          placeholder="输入 API 密钥，或留空使用环境认证"
-          onChange={event => {
-            form.setKey(event.target.value)
-          }}
-        />
-      </div>
-    </>
-  )
+interface GalleryEntry {
+  readonly key: string
+  readonly preset: ModelVendorPreset
+  readonly builtin: HostModelProvider | null
+  readonly subtitle: string
+  readonly badge?: string | undefined
+  readonly searchText: string
 }
 
-function PresetProviderAddForm({
-  provider,
+function buildGalleryEntries(
+  available: readonly HostModelProvider[],
+  customNamespace: HostSettingsNamespace | undefined,
+  taken: readonly string[],
+): GalleryEntry[] {
+  const availableMap = new Map(available.map(item => [item.provider.toLowerCase(), item] as const))
+  const coveredBuiltins = new Set<string>()
+  const entries: GalleryEntry[] = []
+
+  for (const preset of MODEL_VENDOR_PRESETS) {
+    const matchedBuiltin =
+      preset.builtinProviderId === undefined
+        ? null
+        : (availableMap.get(preset.builtinProviderId.toLowerCase()) ?? null)
+    if (preset.builtinProviderId !== undefined) {
+      coveredBuiltins.add(preset.builtinProviderId.toLowerCase())
+    }
+    if (matchedBuiltin === null && customNamespace === undefined) continue
+    const versionSuffix =
+      preset.variants.length > 1 ? ` · ${String(preset.variants.length)} 个版本` : ''
+    const alreadyConfigured =
+      preset.builtinProviderId !== undefined &&
+      matchedBuiltin === null &&
+      taken.some(id => id.toLowerCase() === preset.builtinProviderId?.toLowerCase())
+    entries.push({
+      key: preset.key,
+      preset,
+      builtin: matchedBuiltin,
+      subtitle: `${preset.domain}${versionSuffix}`,
+      badge: alreadyConfigured ? '可添新配置' : undefined,
+      searchText:
+        `${preset.name} ${preset.key} ${preset.domain} ${preset.defaultRoute}`.toLowerCase(),
+    })
+  }
+
+  for (const provider of available) {
+    const idLower = provider.provider.toLowerCase()
+    if (coveredBuiltins.has(idLower)) continue
+    const fallbackPreset: ModelVendorPreset = {
+      key: `builtin:${provider.provider}`,
+      name: provider.displayName,
+      defaultRoute: provider.provider,
+      domain: provider.provider,
+      websiteUrl: '',
+      apiKeyUrl: '',
+      builtinProviderId: provider.provider,
+      variants: [
+        {
+          id: 'builtin',
+          label: '内置默认端点',
+          baseURL: '',
+          api: '',
+          builtin: true,
+          defaultModels: [],
+        },
+      ],
+    }
+    entries.push({
+      key: fallbackPreset.key,
+      preset: fallbackPreset,
+      builtin: provider,
+      subtitle: `内置提供商 · ${provider.provider}`,
+      searchText: `${provider.displayName} ${provider.provider}`.toLowerCase(),
+    })
+  }
+
+  return entries
+}
+
+function resolveInitialRoute(
+  entry: GalleryEntry,
+  useBuiltinProvider: boolean,
+  taken: readonly string[],
+): string {
+  if (useBuiltinProvider && entry.builtin !== null) return entry.builtin.provider
+  if (entry.preset.custom) return ''
+  return suggestUniqueProviderRoute(entry.preset.defaultRoute, taken)
+}
+
+function resolveInitialDraft(
+  entry: GalleryEntry,
+  variant: ModelVendorPreset['variants'][number],
+  useBuiltinProvider: boolean,
+): Record<string, unknown> | undefined {
+  if (useBuiltinProvider || entry.preset.custom) return undefined
+  return {
+    displayName: entry.preset.name,
+    ...(variant.baseURL ? { baseURL: variant.baseURL } : {}),
+    ...(variant.api ? { api: variant.api } : {}),
+    ...(variant.defaultModels.length > 0
+      ? { models: variant.defaultModels.map(item => structuredClone(item)) }
+      : {}),
+  }
+}
+
+function resolveVisibleVariants(
+  entry: GalleryEntry,
+  customNamespace: HostSettingsNamespace | undefined,
+): readonly ModelVendorPreset['variants'][number][] {
+  if (customNamespace !== undefined) return entry.preset.variants
+  const builtinOnly = entry.preset.variants.filter(
+    item => item.builtin === true && entry.builtin !== null,
+  )
+  return builtinOnly.length > 0 ? builtinOnly : entry.preset.variants.slice(0, 1)
+}
+
+function resolveSubmitButtonText(committed: boolean, useBuiltinProvider: boolean): string {
+  if (committed) return '重试保存密钥'
+  return useBuiltinProvider ? '添加提供商' : '创建提供商'
+}
+
+function VendorAddForm({
+  entry,
+  variants,
+  variantIndex,
   namespace,
   taken,
   credentials,
@@ -152,11 +172,14 @@ function PresetProviderAddForm({
   readOnly,
   reload,
   setCredential,
-  onLockChange,
+  onChangeVendor,
+  onSelectVariant,
   onCancel,
   onAdded,
 }: {
-  readonly provider: HostModelProvider
+  readonly entry: GalleryEntry
+  readonly variants: readonly ModelVendorPreset['variants'][number][]
+  readonly variantIndex: number
   readonly namespace: HostSettingsNamespace
   readonly taken: readonly string[]
   readonly credentials: Readonly<Record<string, CredentialState>>
@@ -164,104 +187,98 @@ function PresetProviderAddForm({
   readonly readOnly: boolean
   reload(): Promise<void>
   setCredential(reference: string, secret: string): Promise<boolean>
-  onLockChange(locked: boolean): void
+  onChangeVendor(): void
+  onSelectVariant(index: number): void
   onCancel(): void
   onAdded(providerId: string): void
 }) {
-  const [showEndpoint, setShowEndpoint] = useState(false)
+  const variant = variants[variantIndex] ?? variants[0]!
+  const useBuiltinProvider = entry.builtin !== null && variant.builtin === true
+  const initialRoute = resolveInitialRoute(entry, useBuiltinProvider, taken)
+  const initialDraft = resolveInitialDraft(entry, variant, useBuiltinProvider)
+
+  const [note, setNote] = useState('')
+  const [websiteUrl, setWebsiteUrl] = useState(variant.websiteUrl ?? entry.preset.websiteUrl)
+  const apiKeyUrl = variant.apiKeyUrl ?? entry.preset.apiKeyUrl
+
   const form = useModelProviderForm({
-    provider,
+    provider: useBuiltinProvider ? entry.builtin : null,
     namespace,
     taken,
     credentials,
     readOnly,
-    inheritedModels,
+    inheritedModels: useBuiltinProvider ? inheritedModels : [],
+    initialRoute,
+    initialDraft,
     reload,
     setCredential,
     onSaved: () => {
-      onAdded(provider.provider)
+      const targetId = useBuiltinProvider ? entry.builtin!.provider : form.route.trim()
+      if (targetId) writeProviderLocalMeta(targetId, { note, websiteUrl })
+      onAdded(targetId)
     },
   })
-  const credBadge = describeCredentialBadge(form.credential)
-
-  useEffect(() => {
-    onLockChange(form.busy || form.committed)
-  }, [form.busy, form.committed, onLockChange])
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     void form.submit()
   }
 
+  const submitText = resolveSubmitButtonText(form.committed, useBuiltinProvider)
+
   return (
     <form
-      className="models-modal-form"
-      aria-label={`添加 ${provider.displayName}`}
+      className="models-detail-form"
+      aria-label={`添加 ${entry.preset.name}`}
       onSubmit={handleSubmit}
     >
-      <div className="models-selected-preview">
+      <div className="models-vendor-banner">
         <ProviderBrandIcon
-          providerId={provider.provider}
-          displayName={provider.displayName}
-          baseURL={form.baseURL}
+          providerId={useBuiltinProvider ? entry.builtin!.provider : entry.preset.key}
+          displayName={entry.preset.name}
+          baseURL={form.baseURL || entry.preset.websiteUrl}
+          size="lg"
         />
-        <div className="models-selected-preview__copy">
-          <strong>{provider.displayName}</strong>
-          <code>{provider.provider}</code>
+        <div className="models-vendor-banner__copy">
+          <strong>{entry.preset.name}</strong>
+          <small>{entry.preset.domain}</small>
         </div>
-        <span className="models-chip models-chip--muted">{form.keyRef}</span>
-      </div>
-
-      <div className="models-field">
-        <div className="models-field__label">
-          <label htmlFor="preset-add-api-key">API 密钥</label>
-          <span className="models-field__optional">可选，可稍后配置</span>
-        </div>
-        <Input.Password
-          id="preset-add-api-key"
-          aria-label={`${provider.displayName} API 密钥`}
-          autoComplete="off"
-          spellCheck={false}
-          value={form.key}
-          disabled={readOnly || form.busy || form.credential?.writable === false}
-          placeholder="输入 API 密钥，或先留空稍后在详情页填写"
-          onChange={event => {
-            form.setKey(event.target.value)
-          }}
-        />
-        <small className="models-field__hint">{credBadge.helperText}</small>
-      </div>
-
-      <div className="models-collapse">
-        <button
-          type="button"
-          className="models-collapse__trigger"
-          aria-expanded={showEndpoint}
-          onClick={() => {
-            setShowEndpoint(current => !current)
-          }}
-        >
-          <ChevronRight
-            size={14}
-            className={showEndpoint ? 'models-collapse__arrow is-open' : 'models-collapse__arrow'}
-            aria-hidden="true"
-          />
-          <span>自定义 API 地址（可选）</span>
-        </button>
-        {showEndpoint && (
-          <div className="models-collapse__panel">
-            <Input
-              aria-label="API 地址"
-              value={asString(form.draft.baseURL)}
+        <div className="models-vendor-banner__actions">
+          {variants.length > 1 && (
+            <Select<number>
+              size="small"
+              aria-label="接入版本"
+              className="models-variant-select"
+              value={variantIndex}
               disabled={form.blocked}
-              placeholder={asString(form.effective.baseURL) || '使用提供商默认地址'}
-              onChange={event => {
-                form.setField('baseURL', event.target.value)
-              }}
+              options={variants.map((item, idx) => ({
+                value: idx,
+                label: item.label,
+              }))}
+              onChange={onSelectVariant}
             />
-          </div>
-        )}
+          )}
+          <Button
+            size="small"
+            type="text"
+            disabled={form.busy || form.committed}
+            onClick={onChangeVendor}
+          >
+            更换
+          </Button>
+        </div>
       </div>
+
+      <ModelProviderFormFields
+        form={form}
+        readOnly={readOnly}
+        displayTitle={entry.preset.name}
+        note={note}
+        websiteUrl={websiteUrl}
+        apiKeyUrl={apiKeyUrl}
+        onChangeNote={setNote}
+        onChangeWebsiteUrl={setWebsiteUrl}
+      />
 
       {form.error !== null && (
         <p className="settings-inline-error" role="alert">
@@ -269,252 +286,211 @@ function PresetProviderAddForm({
         </p>
       )}
 
-      <div className="models-modal-footer">
-        <Button
-          disabled={form.busy}
-          onClick={() => {
-            if (form.committed) void reload()
-            onCancel()
-          }}
-        >
-          取消
-        </Button>
-        <Button type="primary" htmlType="submit" loading={form.busy} disabled={readOnly}>
-          {form.committed ? '重试保存密钥' : '添加提供商'}
-        </Button>
+      <div className="models-detail-footer">
+        <small className="models-detail-footer__hint">
+          {form.committed
+            ? '配置已写入，仅 API Key 待重试保存。'
+            : 'API Key 会安全保存在本机私有凭据文件中。'}
+        </small>
+        <div className="models-detail-footer__actions">
+          <Button
+            disabled={form.busy}
+            onClick={() => {
+              if (form.committed) void reload()
+              onCancel()
+            }}
+          >
+            取消
+          </Button>
+          <Button type="primary" htmlType="submit" loading={form.busy} disabled={readOnly}>
+            {submitText}
+          </Button>
+        </div>
       </div>
     </form>
   )
 }
 
-function CustomProviderAddForm({
-  namespace,
+function VendorGallerySection({
+  entries,
+  onSelect,
+}: {
+  readonly entries: readonly GalleryEntry[]
+  onSelect(key: string): void
+}) {
+  return (
+    <section className="models-vendor-gallery" aria-label="模型厂商">
+      <div className="models-vendor-gallery__label">
+        <span>模型厂商</span>
+        <small>{entries.length} 个可选</small>
+      </div>
+      <div className="models-vendor-grid">
+        {entries.map(entry => (
+          <button
+            key={entry.key}
+            type="button"
+            className="models-vendor-card"
+            data-vendor-key={entry.key}
+            onClick={() => {
+              onSelect(entry.key)
+            }}
+          >
+            <ProviderBrandIcon
+              providerId={entry.builtin?.provider ?? entry.preset.key}
+              displayName={entry.preset.name}
+              baseURL={entry.preset.websiteUrl}
+              size="lg"
+            />
+            <span className="models-vendor-card__copy">
+              <span className="models-vendor-card__title">
+                <strong>{entry.preset.name}</strong>
+                {entry.badge !== undefined && (
+                  <span className="models-vendor-card__badge">{entry.badge}</span>
+                )}
+              </span>
+              <small>{entry.subtitle}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+      {entries.length === 0 && (
+        <div className="models-empty-card" role="status">
+          <strong>未找到匹配的模型厂商</strong>
+          <small>可清空搜索词，或选择“自定义提供商”手动填写兼容接口地址。</small>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** 渲染页内「添加提供商」全宽视图：双列模型厂商卡片库 + 统一配置表单。 */
+export function ModelProviderAddView({
+  available,
+  customNamespace,
+  document,
   taken,
   credentials,
+  groups,
   readOnly,
   reload,
   setCredential,
-  onLockChange,
   onCancel,
   onAdded,
-}: {
-  readonly namespace: HostSettingsNamespace
-  readonly taken: readonly string[]
-  readonly credentials: Readonly<Record<string, CredentialState>>
-  readonly readOnly: boolean
-  reload(): Promise<void>
-  setCredential(reference: string, secret: string): Promise<boolean>
-  onLockChange(locked: boolean): void
-  onCancel(): void
-  onAdded(providerId: string): void
-}) {
-  const form = useModelProviderForm({
-    provider: null,
-    namespace,
-    taken,
-    credentials,
-    readOnly,
-    inheritedModels: [],
-    reload,
-    setCredential,
-    onSaved: () => {
-      onAdded(form.route)
-    },
-  })
+}: ModelProviderAddViewProps) {
+  const [query, setQuery] = useState('')
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [variantIndex, setVariantIndex] = useState(0)
 
-  useEffect(() => {
-    onLockChange(form.busy || form.committed)
-  }, [form.busy, form.committed, onLockChange])
+  const entries = useMemo(
+    () => buildGalleryEntries(available, customNamespace, taken),
+    [available, customNamespace, taken],
+  )
+  const filteredEntries = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return entries
+    return entries.filter(entry => entry.searchText.includes(needle))
+  }, [entries, query])
+
+  const selectedEntry =
+    selectedKey === null ? null : (entries.find(item => item.key === selectedKey) ?? null)
+  const visibleVariants =
+    selectedEntry === null ? [] : resolveVisibleVariants(selectedEntry, customNamespace)
+  const safeVariantIndex =
+    visibleVariants.length === 0 ? 0 : Math.min(variantIndex, visibleVariants.length - 1)
+  const selectedVariant = visibleVariants[safeVariantIndex]
+  const useBuiltin =
+    selectedEntry !== null && selectedEntry.builtin !== null && selectedVariant?.builtin === true
+  let targetNamespace: HostSettingsNamespace | undefined
+  if (selectedEntry !== null) {
+    targetNamespace = useBuiltin
+      ? namespaceOf(document, selectedEntry.builtin!.settingsNs)
+      : customNamespace
+  }
+  const inheritedModels: ModelDraft[] =
+    useBuiltin && selectedEntry?.builtin !== null
+      ? (groups.find(group => group.id === selectedEntry.builtin!.provider)?.models ?? []).map(
+          model => ({ id: model.id, name: model.name }),
+        )
+      : []
 
   return (
-    <form
-      className="models-modal-form"
-      aria-label="添加自定义提供商"
-      onSubmit={event => {
-        event.preventDefault()
-        void form.submit()
-      }}
-    >
-      <CustomProviderFields form={form} readOnly={readOnly} />
-
-      <ModelCatalogEditor
-        compact
-        models={form.models}
-        inherited={false}
-        canReset={false}
-        inputField={form.inputField}
-        providerApi={form.api}
-        disabled={form.blocked}
-        discover={form.discover}
-        onChange={next => {
-          form.setField('models', next)
-        }}
-        onReset={() => {
-          form.setField('models', undefined)
-        }}
-      />
-
-      {form.error !== null && (
-        <p className="settings-inline-error" role="alert">
-          {form.error}
-        </p>
-      )}
-
-      <div className="models-modal-footer">
-        <Button
-          disabled={form.busy}
+    <div className="models-detail-view models-add-view">
+      <header className="models-add-header">
+        <button
+          type="button"
+          className="models-back-button"
           onClick={() => {
-            if (form.committed) void reload()
-            onCancel()
+            if (selectedEntry !== null) {
+              setSelectedKey(null)
+              setVariantIndex(0)
+            } else {
+              onCancel()
+            }
           }}
         >
-          取消
-        </Button>
-        <Button type="primary" htmlType="submit" loading={form.busy} disabled={readOnly}>
-          {form.committed ? '重试保存密钥' : '创建提供商'}
-        </Button>
-      </div>
-    </form>
-  )
-}
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span>{selectedEntry === null ? '返回提供商' : '返回厂商列表'}</span>
+        </button>
 
-function ModelAddModalContent(
-  props: Omit<ModelAddModalProps, 'open'> & { onLockChange(locked: boolean): void },
-) {
-  const { available, customNamespace, document, taken, credentials, groups, readOnly } = props
-  const defaultMode: 'preset' | 'custom' = available.length > 0 ? 'preset' : 'custom'
-  const [mode, setMode] = useState<'preset' | 'custom'>(defaultMode)
-  const [selectedId, setSelectedId] = useState(() => available[0]?.provider ?? '')
-  const [locked, setLocked] = useState(false)
-
-  const syncLock = (next: boolean) => {
-    setLocked(next)
-    props.onLockChange(next)
-  }
-
-  const activePreset = available.find(item => item.provider === selectedId) ?? available[0] ?? null
-  const presetNamespace =
-    activePreset === null ? undefined : namespaceOf(document, activePreset.settingsNs)
-  const presetInherited =
-    activePreset === null
-      ? []
-      : (groups.find(group => group.id === activePreset.provider)?.models ?? []).map(model => ({
-          id: model.id,
-          name: model.name,
-        }))
-
-  return (
-    <div className="models-add-modal">
-      <Segmented<'preset' | 'custom'>
-        block
-        value={mode}
-        disabled={locked}
-        options={[
-          { value: 'preset', label: '内置提供商', disabled: available.length === 0 },
-          { value: 'custom', label: '自定义提供商', disabled: customNamespace === undefined },
-        ]}
-        onChange={next => {
-          setMode(next)
-        }}
-      />
-
-      {mode === 'preset' && activePreset !== null && presetNamespace !== undefined && (
-        <>
-          <div className="models-field">
-            <label className="models-field__label" htmlFor="preset-provider-select">
-              <span>选择提供商</span>
-              <span className="models-field__optional">共 {available.length} 个可添加</span>
-            </label>
-            <Select<string>
-              id="preset-provider-select"
-              showSearch
-              optionFilterProp="label"
-              aria-label="选择提供商"
-              value={activePreset.provider}
-              disabled={locked}
-              options={available.map(provider => ({
-                value: provider.provider,
-                label:
-                  provider.displayName === provider.provider
-                    ? provider.displayName
-                    : `${provider.displayName} (${provider.provider})`,
-                provider,
-              }))}
-              optionRender={option => {
-                const item = option.data.provider
-                return (
-                  <span className="models-select-option">
-                    <ProviderBrandIcon
-                      providerId={item.provider}
-                      displayName={item.displayName}
-                      size="sm"
-                    />
-                    <span className="models-select-option__label">{option.data.label}</span>
-                  </span>
-                )
-              }}
-              onChange={setSelectedId}
-            />
+        <div className="models-add-header__bar">
+          <div>
+            <h2 id="settings-model-add-title">添加提供商</h2>
+            <p>
+              {selectedEntry === null
+                ? '从常用模型厂商快速接入，或选择自定义提供商填写兼容网关。'
+                : `配置 ${selectedEntry.preset.name} 的连接参数、API Key 与可用模型。`}
+            </p>
           </div>
+          {selectedEntry === null && (
+            <Input
+              allowClear
+              className="models-vendor-search"
+              aria-label="搜索模型厂商"
+              prefix={<Search size={14} aria-hidden="true" />}
+              placeholder="搜索厂商名称或域名…"
+              value={query}
+              onChange={event => {
+                setQuery(event.target.value)
+              }}
+            />
+          )}
+        </div>
+      </header>
 
-          <PresetProviderAddForm
-            key={activePreset.provider}
-            provider={activePreset}
-            namespace={presetNamespace}
+      {selectedEntry === null ? (
+        <VendorGallerySection
+          entries={filteredEntries}
+          onSelect={key => {
+            setSelectedKey(key)
+            setVariantIndex(0)
+          }}
+        />
+      ) : (
+        targetNamespace !== undefined && (
+          <VendorAddForm
+            key={`${selectedEntry.key}:${String(safeVariantIndex)}`}
+            entry={selectedEntry}
+            variants={visibleVariants}
+            variantIndex={safeVariantIndex}
+            namespace={targetNamespace}
             taken={taken}
             credentials={credentials}
-            inheritedModels={presetInherited}
+            inheritedModels={inheritedModels}
             readOnly={readOnly}
-            reload={props.reload}
-            setCredential={props.setCredential}
-            onLockChange={syncLock}
-            onCancel={props.onCancel}
-            onAdded={props.onAdded}
+            reload={reload}
+            setCredential={setCredential}
+            onChangeVendor={() => {
+              setSelectedKey(null)
+              setVariantIndex(0)
+            }}
+            onSelectVariant={nextIndex => {
+              setVariantIndex(nextIndex)
+            }}
+            onCancel={onCancel}
+            onAdded={onAdded}
           />
-        </>
-      )}
-
-      {mode === 'custom' && customNamespace !== undefined && (
-        <CustomProviderAddForm
-          key="custom"
-          namespace={customNamespace}
-          taken={taken}
-          credentials={credentials}
-          readOnly={readOnly}
-          reload={props.reload}
-          setCredential={props.setCredential}
-          onLockChange={syncLock}
-          onCancel={props.onCancel}
-          onAdded={props.onAdded}
-        />
+        )
       )}
     </div>
-  )
-}
-
-/** 统一添加内置与自定义提供商的厚玻璃弹窗。 */
-export function ModelAddModal(props: ModelAddModalProps) {
-  const [locked, setLocked] = useState(false)
-
-  return (
-    <Modal
-      open={props.open}
-      centered
-      destroyOnHidden
-      width={600}
-      footer={null}
-      closable={!locked}
-      mask={{ closable: !locked }}
-      title="添加提供商"
-      classNames={{
-        container: 'mydsh-glass-dialog models-glass-modal',
-        mask: 'mydsh-glass-mask',
-      }}
-      onCancel={() => {
-        if (!locked) props.onCancel()
-      }}
-    >
-      {props.open && <ModelAddModalContent {...props} onLockChange={setLocked} />}
-    </Modal>
   )
 }

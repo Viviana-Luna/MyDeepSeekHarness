@@ -150,12 +150,41 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   const newSessionProjectId = snapshot.newSessionProjectId ?? null
   const newSessionDraftActive = session === undefined && newSessionProjectId !== null
   const composerReady = session !== undefined || newSessionDraftActive
-  const text =
+  const storeText =
     sessionId === undefined
       ? newSessionDraftActive
         ? (snapshot.newSessionDraft ?? '')
         : ''
       : (snapshot.sessionDrafts?.[sessionId] ?? '')
+  const draftOwnerKey = sessionId ?? (newSessionDraftActive ? '__new__' : '__none__')
+  const [localText, setLocalText] = useState(storeText)
+  const syncedDraftRef = useRef({ key: draftOwnerKey, value: storeText })
+  if (syncedDraftRef.current.key !== draftOwnerKey || syncedDraftRef.current.value !== storeText) {
+    syncedDraftRef.current = { key: draftOwnerKey, value: storeText }
+    if (localText !== storeText) setLocalText(storeText)
+  }
+  const text = localText
+  const updateDraft = useCallback(
+    (nextValue: string) => {
+      setLocalText(nextValue)
+      syncedDraftRef.current = { key: draftOwnerKey, value: nextValue }
+      if (sessionId === undefined) {
+        if (!newSessionDraftActive) return
+        if (typeof store.setNewSessionDraftQuiet === 'function') {
+          store.setNewSessionDraftQuiet(nextValue)
+        } else {
+          store.setNewSessionDraft(nextValue)
+        }
+        return
+      }
+      if (typeof store.setSessionDraftQuiet === 'function') {
+        store.setSessionDraftQuiet(sessionId, nextValue)
+      } else {
+        store.setSessionDraft(sessionId, nextValue)
+      }
+    },
+    [draftOwnerKey, newSessionDraftActive, sessionId, store],
+  )
   const attachments =
     sessionId === undefined ? [] : (snapshot.sessionAttachments?.[sessionId] ?? [])
   const fileAttachments = sessionId === undefined ? [] : (snapshot.sessionFiles?.[sessionId] ?? [])
@@ -400,6 +429,8 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   useLayoutEffect(() => {
     const element = textarea.current
     if (element === null) return
+    // 短单行且高度已处于单行基线时跳过 height: 0px 强制同步重排。
+    if (!text.includes('\n') && text.length < 40 && element.style.height === '36px') return
     // 先退出弹性填充再测正文，避免把卡片的剩余留白记成文本高度。
     element.style.flex = 'none'
     element.style.height = '0px'
@@ -424,6 +455,8 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         : await store.submitComposerInput(submittedText, mode, submittedAttachments, sessionId)
     if (accepted) {
       if (sessionId !== undefined) store.clearSessionDraft(sessionId, submittedText)
+      setLocalText(current => (current === submittedText ? '' : current))
+      syncedDraftRef.current = { key: draftOwnerKey, value: '' }
       if (sessionId !== undefined && submittedAttachments.length > 0) {
         store.clearSessionAttachments(sessionId, submittedAttachments)
       }
@@ -446,7 +479,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     const prefix = `/${name} `
     const next = `${prefix}${remainder}`
     const nextCaret = prefix.length + (slashToken === null ? Math.min(caret, text.length) : 0)
-    store.setSessionDraft(sessionId, next)
+    updateDraft(next)
     setCaret(nextCaret)
     setPaletteDismissed(true)
     setPicker(null)
@@ -483,7 +516,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     const separator = candidate.kind === 'file' && !/^\s/u.test(suffix) ? ' ' : ''
     const next = `${text.slice(0, fileReferenceToken.start)}${mention}${separator}${suffix}`
     const nextCaret = fileReferenceToken.start + mention.length + separator.length
-    store.setSessionDraft(sessionId, next)
+    updateDraft(next)
     setCaret(nextCaret)
     setFileReferenceDismissed(candidate.kind === 'file')
     queueMicrotask(() => {
@@ -637,7 +670,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       document.removeEventListener('dragleave', onDragLeave)
       document.removeEventListener('drop', onDrop)
     }
-  }, [canAttach, caret, sessionId, store, text])
+  }, [canAttach, composerFocused, sessionId, store])
 
   return (
     <>
@@ -838,11 +871,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
                         : '给 MyDSH 发送消息，Shift + Enter 换行…'
           }
           onChange={event => {
-            if (sessionId === undefined) {
-              if (newSessionDraftActive) store.setNewSessionDraft(event.currentTarget.value)
-            } else {
-              store.setSessionDraft(sessionId, event.currentTarget.value)
-            }
+            updateDraft(event.currentTarget.value)
             setCaret(event.currentTarget.selectionStart)
             if (!paletteOpen) setPaletteFromButton(false)
             setPicker(null)

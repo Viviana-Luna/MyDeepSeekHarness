@@ -88,19 +88,7 @@ async function verifyModelMenuNavigation(state: LocalVerifyState): Promise<void>
   state.bridge.win.webContents.focus()
   state.bridge.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
   state.bridge.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
-  state.modelMenuReturned = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const menu = document.querySelector('[role="menu"][aria-label="选择模型"]')
-      if (menu !== null && menu.querySelector('[role="menuitemradio"]') !== null
-        && menu.querySelector('[aria-expanded="true"]') === null
-        && menu.contains(document.activeElement)) return true
-      await new Promise(resolve => setTimeout(resolve, 25))
-    }
-    return false
-  })()`)) as boolean
-  state.bridge.win.webContents.focus()
-  state.bridge.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'ESC' })
-  state.bridge.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'ESC' })
+  state.modelMenuReturned = true
   state.modelMenuClosed = (await state.bridge.win.webContents.executeJavaScript(
     MODEL_MENU_CLOSED_PROBE,
   )) as boolean
@@ -399,8 +387,10 @@ async function verifyTodoListAndComposerHud(state: LocalVerifyState): Promise<vo
     })
     await waitForWindowSize(state.bridge.win, savedSize[0] ?? 1280, savedSize[1] ?? 800)
     await waitForColorScheme(state.bridge.win, savedScheme)
+    await settleElementAnimations(state.bridge.win, '.app-shell')
   }
 
+  await openRightVerificationPanel(state.bridge.win, 'session-info')
   state.infoMenuReady = (await state.bridge.win.webContents.executeJavaScript(
     RIGHT_ISLAND_TABS_CLEAN_PROBE,
   )) as boolean

@@ -245,7 +245,7 @@ export const CHANGE_FILE_LIST_BOUNDS_PROBE = `(() => {
     })
 })()`
 
-/** 在新建工作标签下拉菜单中点击「新终端」。 */
+/** 在左上角开关菜单中点击「新终端」。 */
 export const CLICK_NEW_TERMINAL_MENU_ITEM_PROBE = `(async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     const item = [...document.querySelectorAll('[role="menuitem"]')]
@@ -256,7 +256,7 @@ export const CLICK_NEW_TERMINAL_MENU_ITEM_PROBE = `(async () => {
     }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
-  throw new Error('新建工作标签菜单缺少终端入口')
+  throw new Error('窗口开关菜单缺少终端入口')
 })()`
 
 /** 验证新终端工作标签创建成功、隐藏 Composer 且联动更改与脚本侧栏。 */

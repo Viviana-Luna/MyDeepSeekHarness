@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
-import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
+import { useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
+import { shallowEqual, useWorkspaceSelector } from '../../../../hooks/useWorkspaceSelector.ts'
 import { useCompactInformation } from '../../../../hooks/useCompactInformation.ts'
 import {
   contributionKey,
@@ -15,7 +16,6 @@ import type {
 import { useWorkTabs } from '../../../../features/workspace-tabs/useWorkTabs.ts'
 import { WorkTabPanels } from '../../../../features/workspace-tabs/WorkTabPanels.tsx'
 import { RightIslandTabs } from '../rightpanel/index.tsx'
-import { WindowControls } from '../../../../features/window/WindowControls.tsx'
 
 function scopeKey(
   island: IslandContribution,
@@ -31,28 +31,23 @@ function scopeKey(
  * 主区和右侧共用这一棵稳定实例树。位置变化只改外壳的网格位置与呈现属性，
  * 不把文件编辑器、对话或终端搬到另一个 React 父节点。
  */
-export function MainPanel({
-  windowControlsInTopbar = false,
-}: {
-  windowControlsInTopbar?: boolean
-}) {
+export function MainPanel() {
   const workTabs = useWorkTabs()
   const hasActiveTab = workTabs.some(tab => tab.active)
   const store = useWorkspaceStore()
-  const snapshot = useWorkspaceSnapshot()
+  const snapshot = useWorkspaceSelector(
+    state => ({
+      activeView: state.activeView,
+      informationCollapsed: state.informationCollapsed,
+      activeRightIslandId: state.activeRightIslandId,
+      rightIslandsInitialized: state.rightIslandsInitialized,
+      selectedSessionId: state.selectedSessionId,
+      selectedProjectId: state.selectedProjectId,
+      rightIslandSelectionRequest: state.rightIslandSelectionRequest,
+    }),
+    shallowEqual,
+  )
   const compact = useCompactInformation()
-  const controlsInMain = !windowControlsInTopbar && (compact || snapshot.informationCollapsed)
-  const controlsInRight = !windowControlsInTopbar && !controlsInMain
-  const workTabsAvailable =
-    [
-      'conversation',
-      'trajectory',
-      'files',
-      'terminal',
-      'browser',
-      'changes',
-      'connections',
-    ].includes(snapshot.activeView) && hasActiveTab
   const modes = useModes()
   const islands = useIslands()
   const mode = modes.find(item => item.id === snapshot.activeView)
@@ -63,7 +58,7 @@ export function MainPanel({
     island =>
       island.placements.includes('right') &&
       !island.contextual &&
-      !['conversation', 'terminal', 'browser', 'session-info'].includes(island.id),
+      !['conversation', 'terminal', 'browser'].includes(island.id),
   )
   const defaultRightCandidate = islandById.get(mode?.defaultRightIslandId ?? '')
   const defaultRight =
@@ -73,8 +68,7 @@ export function MainPanel({
   const requestedRightCandidate = islandById.get(snapshot.activeRightIslandId ?? '')
   const requestedRight =
     requestedRightCandidate &&
-    (rightIslands.includes(requestedRightCandidate) ||
-      (requestedRightCandidate.contextual && requestedRightCandidate.id !== 'session-info'))
+    (rightIslands.includes(requestedRightCandidate) || requestedRightCandidate.contextual)
       ? requestedRightCandidate
       : undefined
   const activeRight =
@@ -98,7 +92,7 @@ export function MainPanel({
 
   return (
     <>
-      <WorkTabPanels showWindowControls={controlsInMain && workTabsAvailable} />
+      <WorkTabPanels />
       {instantiated
         .filter(
           island =>
@@ -118,8 +112,12 @@ export function MainPanel({
           ].includes(island.id)
           const showsSshTab =
             island.id === 'connections' && snapshot.activeView === 'connections' && hasActiveTab
+          const showsAcpTab = island.id === 'acp' && snapshot.activeView === 'acp' && hasActiveTab
           const main =
-            island.id === mainIsland?.id && !(hasActiveTab && resourceHost) && !showsSshTab
+            island.id === mainIsland?.id &&
+            !(hasActiveTab && resourceHost) &&
+            !showsSshTab &&
+            !showsAcpTab
           const right = !main && island.id === activeRight?.id
           const placement: IslandPlacement = main
             ? 'main'
@@ -146,9 +144,6 @@ export function MainPanel({
               inert={parked || (right && (compact || snapshot.informationCollapsed))}
               data-placement={main ? 'main' : right ? 'right' : 'parked'}
             >
-              {((right && controlsInRight) || (main && !workTabsAvailable && controlsInMain)) && (
-                <WindowControls />
-              )}
               {right && !island.contextual && (
                 <div className="workspace-island-toolbar">
                   <RightIslandTabs
@@ -176,7 +171,6 @@ export function MainPanel({
         })}
       {mainIsland?.id === 'browser' && !hasActiveTab && (
         <main className="island main-island">
-          {controlsInMain && <WindowControls />}
           <section className="workspace-view workspace-empty">
             <strong>没有打开的网页</strong>
             <p>从顶部新建菜单打开浏览器标签。</p>
@@ -185,7 +179,6 @@ export function MainPanel({
       )}
       {mainIsland === undefined && (
         <main className="island main-island">
-          {controlsInMain && <WindowControls />}
           <section role="alert" className="workspace-empty">
             <strong>当前模式暂时不可用</strong>
             <p>它引用的中央浮岛尚未加载。</p>
@@ -194,7 +187,6 @@ export function MainPanel({
       )}
       {activeRight === undefined && (
         <aside className="island info-island">
-          {controlsInRight && <WindowControls />}
           <section role="status" className="workspace-empty">
             <strong>没有可用的右侧浮岛</strong>
           </section>

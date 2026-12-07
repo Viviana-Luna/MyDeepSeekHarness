@@ -1,0 +1,194 @@
+/**
+ * ACP 会话时间轴展示分组器：
+ * 1) 与原生对话对齐，将已完成且拥有最终正文回复的轮次过程（思考、工具调用与中间回复）折成可展开摘要，
+ *    显著降低长会话中的常驻 DOM 数量与视觉干扰；
+ * 2) 在展开的过程或运行中轮次里，将连续 2 条及以上已完成的只读探索操作（读取/搜索）聚合成紧凑摘要行。
+ * 运行在 renderer；纯函数无副作用。
+ */
+import type { AcpTimelineItem } from './acp-types.ts'
+
+type AcpToolItem = Extract<AcpTimelineItem, { kind: 'tool' }>
+
+/** ACP 列表渲染层消费的展示节点：单条原始项、已结束轮次过程折叠或连续只读探索组。 */
+export type AcpDisplayEntry =
+  | { readonly kind: 'item'; readonly key: string; readonly item: AcpTimelineItem }
+  | {
+      readonly kind: 'turn-process'
+      readonly key: string
+      readonly turnKey: string
+      readonly label: string
+      readonly entries: readonly AcpDisplayEntry[]
+    }
+  | {
+      readonly kind: 'explore-group'
+      readonly key: string
+      readonly label: string
+      readonly items: readonly AcpToolItem[]
+    }
+
+function isSettledExploreTool(item: AcpTimelineItem): item is AcpToolItem {
+  if (item.kind !== 'tool') return false
+  if (
+    item.status === 'pending' ||
+    item.status === 'in_progress' ||
+    item.status === 'failed' ||
+    item.status === 'error'
+  ) {
+    return false
+  }
+  if (item.diffs.length > 0) return false
+  const kind = (item.toolKind ?? '').toLowerCase()
+  const merged = `${item.toolName ?? ''} ${item.title}`.toLowerCase()
+  if (
+    kind === 'read' ||
+    merged === 'read' ||
+    merged.includes('read_file') ||
+    merged.includes('view_file')
+  ) {
+    return true
+  }
+  return (
+    kind === 'search' ||
+    merged.includes('grep') ||
+    merged.includes('glob') ||
+    merged.includes('find') ||
+    merged.includes('search')
+  )
+}
+
+function isReadExploreTool(item: AcpToolItem): boolean {
+  const kind = (item.toolKind ?? '').toLowerCase()
+  const merged = `${item.toolName ?? ''} ${item.title}`.toLowerCase()
+  return (
+    kind === 'read' ||
+    merged === 'read' ||
+    merged.includes('read_file') ||
+    merged.includes('view_file')
+  )
+}
+
+function formatExploreLabel(tools: readonly AcpToolItem[]): string {
+  let reads = 0
+  let searches = 0
+  for (const tool of tools) {
+    if (isReadExploreTool(tool)) reads += 1
+    else searches += 1
+  }
+  const parts: string[] = []
+  if (reads > 0) parts.push(`读取 ${String(reads)} 个文件`)
+  if (searches > 0) parts.push(`${String(searches)} 次搜索`)
+  return parts.join(' · ') || `${String(tools.length)} 次查阅`
+}
+
+function groupConsecutiveExploreTools(items: readonly AcpTimelineItem[]): AcpDisplayEntry[] {
+  const result: AcpDisplayEntry[] = []
+  let buffer: AcpToolItem[] = []
+  const flush = () => {
+    if (buffer.length === 0) return
+    if (buffer.length === 1) {
+      const single = buffer[0]!
+      result.push({ kind: 'item', key: single.id, item: single })
+    } else {
+      result.push({
+        kind: 'explore-group',
+        key: `explore:${buffer[0]!.id}:${String(buffer.length)}`,
+        label: formatExploreLabel(buffer),
+        items: buffer,
+      })
+    }
+    buffer = []
+  }
+  for (const item of items) {
+    if (isSettledExploreTool(item)) {
+      buffer.push(item)
+      continue
+    }
+    flush()
+    result.push({ kind: 'item', key: item.id, item })
+  }
+  flush()
+  return result
+}
+
+function formatTurnProcessLabel(items: readonly AcpTimelineItem[]): string {
+  let tools = 0
+  let thoughts = 0
+  let messages = 0
+  for (const item of items) {
+    if (item.kind === 'tool') tools += 1
+    else if (item.kind === 'thought') thoughts += 1
+    else if (item.kind === 'assistant') messages += 1
+  }
+  const parts: string[] = []
+  if (tools > 0) parts.push(`${String(tools)} 次工具调用`)
+  if (messages > 0) parts.push(`${String(messages)} 条中间回复`)
+  if (thoughts > 0 && tools === 0 && messages === 0) parts.push('思考过程')
+  else if (thoughts > 0) parts.push(`${String(thoughts)} 段思考`)
+  return parts.join(' · ') || '执行过程'
+}
+
+interface TurnSlice {
+  readonly key: string
+  readonly user: AcpTimelineItem | null
+  readonly rest: AcpTimelineItem[]
+}
+
+function splitTurns(items: readonly AcpTimelineItem[]): TurnSlice[] {
+  const turns: TurnSlice[] = []
+  let current: TurnSlice | null = null
+  for (const item of items) {
+    if (item.kind === 'user') {
+      current = { key: item.id, user: item, rest: [] }
+      turns.push(current)
+      continue
+    }
+    if (current === null) {
+      current = { key: `orphan:${item.id}`, user: null, rest: [] }
+      turns.push(current)
+    }
+    current.rest.push(item)
+  }
+  return turns
+}
+
+/**
+ * 将平铺的 ACP 时间轴整理为支持轮次过程折叠与连续只读探索聚合的展示节点列表。
+ * 正在进行的最后一轮、失败轮次或无最终回答的轮次保持直接展开，不隐藏错误与活跃进度。
+ */
+export function buildAcpDisplayEntries(
+  items: readonly AcpTimelineItem[],
+  running: boolean,
+): AcpDisplayEntry[] {
+  const turns = splitTurns(items)
+  const output: AcpDisplayEntry[] = []
+  for (let index = 0; index < turns.length; index += 1) {
+    const turn = turns[index]!
+    if (turn.user !== null) {
+      output.push({ kind: 'item', key: turn.user.id, item: turn.user })
+    }
+    const isCompletedTurn = index < turns.length - 1 || !running
+    const last = turn.rest.at(-1)
+    const hasErrorNotice = turn.rest.some(item => item.kind === 'notice' && item.tone === 'error')
+    const hasFinalAnswer =
+      isCompletedTurn &&
+      !hasErrorNotice &&
+      last?.kind === 'assistant' &&
+      !last.streaming &&
+      last.text.trim().length > 0 &&
+      turn.rest.length >= 2
+    if (!hasFinalAnswer || last === undefined) {
+      output.push(...groupConsecutiveExploreTools(turn.rest))
+      continue
+    }
+    const processItems = turn.rest.slice(0, -1)
+    output.push({
+      kind: 'turn-process',
+      key: `process:${turn.key}`,
+      turnKey: turn.key,
+      label: formatTurnProcessLabel(processItems),
+      entries: groupConsecutiveExploreTools(processItems),
+    })
+    output.push({ kind: 'item', key: last.id, item: last })
+  }
+  return output
+}

@@ -209,18 +209,6 @@ export function projectTrace(history: unknown, running = false): TraceTurn[] {
           type: string(chunk.type),
           text: (previous?.text ?? '') + string(chunk.text),
         })
-        const ordered = [...blocks.entries()]
-          .toSorted((a, b) => a[0] - b[0])
-          .map(([, block]) => block)
-        record.output = ordered
-          .filter(block => block.type === 'text-delta')
-          .map(block => block.text)
-          .join('\n')
-        record.thinking = ordered
-          .filter(block => block.type === 'reasoning-delta')
-          .map(block => block.text)
-          .join('\n')
-        record.text = record.output || record.thinking || '正在生成…'
       } else {
         const blocks = object(data.message).content
         record.output = content(blocks)
@@ -285,6 +273,8 @@ export function projectTrace(history: unknown, running = false): TraceTurn[] {
           chunks.delete(modelKey)
           starts.delete(modelKey)
           attempts.set(modelKey, (attempts.get(modelKey) ?? 0) + 1)
+        } else {
+          chunks.delete(modelKey)
         }
       }
       continue
@@ -336,6 +326,21 @@ export function projectTrace(history: unknown, running = false): TraceTurn[] {
           : 'complete'
       record.raw = traceJson({ arguments: record.input, result: event.data })
     }
+  }
+  // 流式分片统一在事件循环结束后归并一次，避免每个 assistant/chunk 重复排序拼接导致 O(K^3)。
+  for (const [modelKey, blocks] of chunks) {
+    const record = models.get(modelKey)
+    if (record === undefined) continue
+    const ordered = [...blocks.entries()].toSorted((a, b) => a[0] - b[0]).map(([, block]) => block)
+    record.output = ordered
+      .filter(block => block.type === 'text-delta')
+      .map(block => block.text)
+      .join('\n')
+    record.thinking = ordered
+      .filter(block => block.type === 'reasoning-delta')
+      .map(block => block.text)
+      .join('\n')
+    record.text = record.output || record.thinking || '正在生成…'
   }
   const result = [...turns.values()]
     .filter(item => item.records.length > 0)

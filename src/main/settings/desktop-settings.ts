@@ -5,7 +5,15 @@
  * 写入固定层文件名，只向 renderer 返回 data URL，永不暴露本机文件系统路径。
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
   DESKTOP_CANVAS_COLOR_SCHEMES,
@@ -24,6 +32,22 @@ import {
 } from '../../shared/appearance.ts'
 import { isRecord } from '../../shared/validation.ts'
 import { migrateLegacyDesktopSettingsFiles } from './desktop-settings-migration.ts'
+import {
+  DESKTOP_BACKGROUND_LAYERS,
+  DesktopSettingsValidationError,
+  normalizeEnumValue,
+  parseBackgroundLayers,
+  parseDesktopBackgroundApplyRequest,
+  parseDesktopBackgroundChooseRequest,
+  parseDesktopBackgroundLayer,
+  parseDesktopBackgroundSelectionId,
+  rejectUnexpectedObjectKeys,
+  type DesktopBackgroundApplyRequest,
+  type DesktopBackgroundChooseRequest,
+  type DesktopBackgroundCropRect,
+  type DesktopBackgroundLayer,
+  type DesktopBackgroundSelection,
+} from './desktop-settings-background.ts'
 
 export type {
   DesktopCanvasColorScheme,
@@ -32,18 +56,25 @@ export type {
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
+export {
+  DESKTOP_BACKGROUND_LAYERS,
+  DesktopSettingsValidationError,
+  parseDesktopBackgroundApplyRequest,
+  parseDesktopBackgroundChooseRequest,
+  parseDesktopBackgroundLayer,
+  parseDesktopBackgroundSelectionId,
+  type DesktopBackgroundApplyRequest,
+  type DesktopBackgroundChooseRequest,
+  type DesktopBackgroundCropRect,
+  type DesktopBackgroundLayer,
+  type DesktopBackgroundSelection,
+}
 
 const DESKTOP_THEME_MODES = ['classic', 'glass'] as const
 type DesktopThemeMode = (typeof DESKTOP_THEME_MODES)[number]
 
 /** 当前桌面外观持久化文件格式版本号。 */
 export const DESKTOP_SETTINGS_VERSION = 7 as const
-
-/** 支持自定义背景图的桌面图层标识列表。 */
-export const DESKTOP_BACKGROUND_LAYERS = ['canvas', 'sidebar', 'content'] as const
-
-/** 桌面自定义背景图层标识。 */
-export type DesktopBackgroundLayer = (typeof DESKTOP_BACKGROUND_LAYERS)[number]
 
 /** 桌面外观设置 IPC 通道名清单。 */
 export const DESKTOP_SETTINGS_CHANNELS = Object.freeze({
@@ -93,36 +124,6 @@ export interface DesktopSettingsSnapshot {
   contentScrimOpacity: number
   backgrounds: Record<DesktopBackgroundLayer, string | null>
   warning?: string
-}
-
-/** 发起背景图片系统文件选择与预览准备的请求载荷。 */
-export interface DesktopBackgroundChooseRequest {
-  layer: DesktopBackgroundLayer
-  targetAspectRatio: number
-}
-
-/** 背景图片选择成功后返回给裁剪弹窗的会话预览描述。 */
-export interface DesktopBackgroundSelection {
-  id: string
-  layer: DesktopBackgroundLayer
-  previewDataUrl: string
-  sourceWidth: number
-  sourceHeight: number
-  targetAspectRatio: number
-}
-
-/** 归一化到源图宽高比例（0–1）的裁剪矩形。 */
-export interface DesktopBackgroundCropRect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-/** 提交背景图裁剪结果并写入指定层文件的请求载荷。 */
-export interface DesktopBackgroundApplyRequest {
-  selectionId: string
-  crop: DesktopBackgroundCropRect
 }
 
 // 版本 1–7 的历史材质字段仅用于无损读取旧设置文件，当前公开快照与更新接口不再暴露它们。
@@ -181,7 +182,6 @@ const SETTINGS_FILE_NAME = 'desktop-settings.json'
 const BACKGROUND_DIRECTORY_NAME = 'backgrounds'
 const MAX_NORMALIZED_BACKGROUND_BYTES = 48 * 1024 * 1024
 const HEX_COLOR = /^#[\da-f]{6}$/iu
-const SELECTION_ID = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/iu
 
 const PATCHABLE_FIELDS = [
   'colorScheme',
@@ -233,20 +233,6 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
   },
 }
 
-/** 桌面设置与背景裁剪请求的输入校验错误。 */
-export class DesktopSettingsValidationError extends Error {}
-
-function rejectUnexpectedObjectKeys(
-  value: Record<string, unknown>,
-  allowed: ReadonlySet<string>,
-  prefix: string,
-): void {
-  const unknownKey = Object.keys(value).find(key => !allowed.has(key))
-  if (unknownKey !== undefined) {
-    throw new DesktopSettingsValidationError(`${prefix}：${unknownKey}`)
-  }
-}
-
 /**
  * 在正式产品名首次启动时只迁移桌面外观白名单文件，不复制缓存、会话或运行核心数据。
  * 目标目录已有设置文件时保持现状；设置文件最后原子落盘，避免提前引用尚未复制完的背景图。
@@ -276,17 +262,6 @@ function normalizeTransparency(value: unknown): number {
   return Math.round(value * 100) / 100
 }
 
-function normalizeEnumValue<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-  message: string,
-): T {
-  if (typeof value !== 'string' || !allowed.includes(value as T)) {
-    throw new DesktopSettingsValidationError(message)
-  }
-  return value as T
-}
-
 function normalizeIntegerRange(
   value: unknown,
   range: { readonly minimum: number; readonly maximum: number },
@@ -303,104 +278,6 @@ function normalizeIntegerRange(
     )
   }
   return value
-}
-
-function parseBackgroundLayers(value: unknown): DesktopBackgroundLayer[] {
-  if (!Array.isArray(value)) throw new DesktopSettingsValidationError('背景层列表必须是数组')
-  const backgroundLayers = value.map(parseDesktopBackgroundLayer)
-  if (new Set(backgroundLayers).size !== backgroundLayers.length) {
-    throw new DesktopSettingsValidationError('背景层列表不能包含重复项')
-  }
-  return backgroundLayers
-}
-
-/** 校验背景图文件选择请求，并将目标宽高比收敛到四位小数。 */
-export function parseDesktopBackgroundChooseRequest(
-  value: unknown,
-): DesktopBackgroundChooseRequest {
-  if (!isRecord(value)) throw new DesktopSettingsValidationError('背景图片选择请求必须是对象')
-  rejectUnexpectedObjectKeys(
-    value,
-    new Set(['layer', 'targetAspectRatio']),
-    '背景图片选择不支持字段',
-  )
-  if (
-    typeof value.targetAspectRatio !== 'number' ||
-    !Number.isFinite(value.targetAspectRatio) ||
-    value.targetAspectRatio < 0.1 ||
-    value.targetAspectRatio > 6
-  ) {
-    throw new DesktopSettingsValidationError('背景裁剪比例必须是 0.1 到 6 之间的有限数值')
-  }
-  return {
-    layer: parseDesktopBackgroundLayer(value.layer),
-    targetAspectRatio: Math.round(value.targetAspectRatio * 10_000) / 10_000,
-  }
-}
-
-/** 校验一次性背景图片裁剪会话 UUID 标识。 */
-export function parseDesktopBackgroundSelectionId(value: unknown): string {
-  if (typeof value !== 'string' || !SELECTION_ID.test(value)) {
-    throw new DesktopSettingsValidationError('背景图片选择标识无效或已经过期')
-  }
-  return value.toLowerCase()
-}
-
-function roundToSixDecimals(input: number): number {
-  return Math.round(input * 1_000_000) / 1_000_000
-}
-
-function parseNormalizedCropRect(value: unknown): DesktopBackgroundCropRect {
-  if (!isRecord(value)) throw new DesktopSettingsValidationError('背景图片裁剪区域必须是对象')
-  rejectUnexpectedObjectKeys(
-    value,
-    new Set(['x', 'y', 'width', 'height']),
-    '背景图片裁剪区域不支持字段',
-  )
-  for (const key of ['x', 'y', 'width', 'height'] as const) {
-    const coordinate = value[key]
-    if (typeof coordinate !== 'number' || !Number.isFinite(coordinate)) {
-      throw new DesktopSettingsValidationError('背景图片裁剪区域必须使用有限数值')
-    }
-  }
-  const { x, y, width, height } = value as Record<'x' | 'y' | 'width' | 'height', number>
-  if (
-    x < 0 ||
-    y < 0 ||
-    width <= 0 ||
-    height <= 0 ||
-    width > 1 ||
-    height > 1 ||
-    x + width > 1.000_001 ||
-    y + height > 1.000_001
-  ) {
-    throw new DesktopSettingsValidationError('背景图片裁剪区域必须完整位于源图范围内')
-  }
-  return {
-    x: roundToSixDecimals(x),
-    y: roundToSixDecimals(y),
-    width: roundToSixDecimals(width),
-    height: roundToSixDecimals(height),
-  }
-}
-
-/** 校验背景图裁剪提交请求，确保裁剪框位于归一化源图范围内。 */
-export function parseDesktopBackgroundApplyRequest(value: unknown): DesktopBackgroundApplyRequest {
-  if (!isRecord(value)) throw new DesktopSettingsValidationError('背景图片裁剪请求必须是对象')
-  rejectUnexpectedObjectKeys(value, new Set(['selectionId', 'crop']), '背景图片裁剪不支持字段')
-  return {
-    selectionId: parseDesktopBackgroundSelectionId(value.selectionId),
-    crop: parseNormalizedCropRect(value.crop),
-  }
-}
-
-/** 校验并返回受支持的背景图层名称。 */
-export function parseDesktopBackgroundLayer(value: unknown): DesktopBackgroundLayer {
-  return normalizeEnumValue(
-    value,
-    DESKTOP_BACKGROUND_LAYERS,
-    '背景目标必须是 canvas、sidebar 或 content',
-  )
 }
 
 const STORED_FIELD_APPLIERS: {
@@ -539,6 +416,10 @@ export class DesktopSettingsStore {
   #settings = cloneSettings(DEFAULT_SETTINGS)
   #revision = 0
   #warning: string | undefined
+  readonly #backgroundCache = new Map<
+    DesktopBackgroundLayer,
+    { signature: string; dataUrl: string }
+  >()
 
   constructor(root: string) {
     this.#root = root
@@ -574,10 +455,21 @@ export class DesktopSettingsStore {
   }
 
   #backgroundDataUrl(layer: DesktopBackgroundLayer): string | null {
-    if (!this.#settings.backgroundLayers.includes(layer)) return null
+    if (!this.#settings.backgroundLayers.includes(layer)) {
+      this.#backgroundCache.delete(layer)
+      return null
+    }
+    const filePath = this.#backgroundPath(layer)
     try {
-      return `data:image/png;base64,${readFileSync(this.#backgroundPath(layer)).toString('base64')}`
+      const stat = statSync(filePath)
+      const signature = `${String(stat.mtimeMs)}:${String(stat.size)}`
+      const cached = this.#backgroundCache.get(layer)
+      if (cached !== undefined && cached.signature === signature) return cached.dataUrl
+      const dataUrl = `data:image/png;base64,${readFileSync(filePath).toString('base64')}`
+      this.#backgroundCache.set(layer, { signature, dataUrl })
+      return dataUrl
     } catch {
+      this.#backgroundCache.delete(layer)
       this.#warning = `“${layer}”背景文件缺失，已保留设置供用户重新选择。`
       return null
     }
@@ -643,6 +535,7 @@ export class DesktopSettingsStore {
     if (!this.#settings.backgroundLayers.includes(layer)) {
       this.#settings.backgroundLayers.push(layer)
     }
+    this.#backgroundCache.delete(layer)
     this.#persist()
     this.#revision += 1
     return this.read()
@@ -652,6 +545,7 @@ export class DesktopSettingsStore {
     const layer = parseDesktopBackgroundLayer(value)
     if (!this.#settings.backgroundLayers.includes(layer)) return this.read()
     rmSync(this.#backgroundPath(layer), { force: true })
+    this.#backgroundCache.delete(layer)
     this.#settings.backgroundLayers = this.#settings.backgroundLayers.filter(item => item !== layer)
     this.#persist()
     this.#revision += 1

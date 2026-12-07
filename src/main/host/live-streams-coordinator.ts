@@ -82,6 +82,8 @@ function waitForAbortableDelay(signal: AbortSignal, delayMs: number): Promise<vo
   })
 }
 
+const MAX_OBSERVED_COMMAND_IDS = 512
+
 function recordObservedCommandLifecycle(
   frame: DesktopSessionFrame,
   runIds: Set<string>,
@@ -94,6 +96,10 @@ function recordObservedCommandLifecycle(
   if (typeof data.commandId !== 'string') return
   const target = frame.event.type === 'command/run' ? runIds : doneIds
   target.add(data.commandId)
+  if (target.size > MAX_OBSERVED_COMMAND_IDS) {
+    const oldest = target.values().next().value
+    if (oldest !== undefined) target.delete(oldest)
+  }
 }
 
 interface GenerationContext {
@@ -398,6 +404,8 @@ export function createLiveStreamsCoordinator(
     mutable.liveStreamsHost = undefined
     mutable.selectLiveSession = undefined
     mutable.liveStreamsTask = undefined
+    mutable.commandRunIdsObserved.clear()
+    mutable.commandDoneIdsObserved.clear()
     options.clearPendingInteractions()
     return task ?? Promise.resolve()
   }

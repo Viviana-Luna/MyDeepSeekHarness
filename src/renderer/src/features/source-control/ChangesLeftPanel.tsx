@@ -12,10 +12,25 @@ import './git-ai.css'
 
 type ChangeMode = 'working' | 'staged'
 
-function statusLabel(file: ChangedFile, mode: ChangeMode): string {
-  if (file.conflict) return '冲突'
-  const status = mode === 'staged' ? file.indexStatus : file.workingTreeStatus
-  return status === '?' ? 'U' : status === '.' ? 'M' : status
+function statusToneClass(file: ChangedFile, mode: ChangeMode): string {
+  if (file.conflict) return 'change-file-status status-conflict'
+  const raw = mode === 'staged' ? file.indexStatus : file.workingTreeStatus
+  if (raw === 'A' || raw === '?' || file.indexStatus === '?') {
+    return 'change-file-status status-added'
+  }
+  if (raw === 'D') return 'change-file-status status-deleted'
+  return 'change-file-status status-modified'
+}
+
+function renderDiffCount(file: ChangedFile, count: ReturnType<typeof modeCounts>) {
+  if (file.indexStatus === '?') return '新文件'
+  if (count.binary) return '二进制'
+  return (
+    <>
+      <b data-zero={count.additions === 0 || undefined}>+{count.additions}</b>
+      <em data-zero={count.deletions === 0 || undefined}>−{count.deletions}</em>
+    </>
+  )
 }
 
 function filePresentation(file: ChangedFile): { name: string; directory: string } {
@@ -24,6 +39,13 @@ function filePresentation(file: ChangedFile): { name: string; directory: string 
     name: segments.at(-1) ?? file.relativePath,
     directory: segments.slice(0, -1).join('/'),
   }
+}
+
+function statusLabel(file: ChangedFile, mode: ChangeMode): string {
+  if (file.conflict) return '冲突'
+  const status = mode === 'staged' ? file.indexStatus : file.workingTreeStatus
+  if (status === '?') return 'U'
+  return status === '.' ? 'M' : status
 }
 
 function mutationPaths(file: ChangedFile): string[] {
@@ -95,22 +117,13 @@ function ChangeRow({
           {presentation.directory !== '' && <small>{presentation.directory}</small>}
         </span>
         <span
-          className={file.conflict ? 'change-file-status status-conflict' : 'change-file-status'}
+          className={statusToneClass(file, mode)}
           data-status={file.conflict ? 'conflict' : status}
         >
           {status}
         </span>
         <span className={`diff-count ${count.binary ? 'diff-count--binary' : ''}`}>
-          {file.indexStatus === '?' ? (
-            '新文件'
-          ) : count.binary ? (
-            '二进制'
-          ) : (
-            <>
-              <b data-zero={count.additions === 0 || undefined}>+{count.additions}</b>
-              <em data-zero={count.deletions === 0 || undefined}>−{count.deletions}</em>
-            </>
-          )}
+          {renderDiffCount(file, count)}
         </span>
       </button>
       <IconButton
@@ -256,61 +269,64 @@ export function ChangesLeftPanel({ showCommitForm = true }: { showCommitForm?: b
                 )}
               </span>
             </div>
-            <div className="scm-resource-heading">
-              <button
-                className="scm-resource-toggle"
-                type="button"
-                aria-label="暂存的更改"
-                aria-expanded={stagedExpanded}
-                aria-controls={`${groupId}-staged`}
-                onClick={() => {
-                  setStagedExpanded(expanded => !expanded)
-                }}
-              >
-                <ChevronRight size={13} aria-hidden="true" />
-                <span>
-                  暂存的更改 <b>{stagedFiles.length}</b>
-                </span>
-              </button>
-              <Tooltip title="取消暂存全部更改" trigger={['hover', 'focus']}>
-                <IconButton
-                  label="取消暂存全部更改"
-                  title=""
-                  disabled={
-                    busy ||
-                    workspace.loading ||
-                    statusRevision === undefined ||
-                    stagedFiles.length === 0
-                  }
-                  onClick={() => {
-                    setUnstageTarget({ summary, unstage: workspace.unstageChanges })
-                  }}
-                >
-                  <Minus size={14} />
-                </IconButton>
-              </Tooltip>
-            </div>
-            <div className="change-list" id={`${groupId}-staged`} hidden={!stagedExpanded}>
-              {stagedFiles.map(file => (
-                <ChangeRow
-                  busy={busy}
-                  file={file}
-                  key={`staged-${file.relativePath}`}
-                  mode="staged"
-                  selected={
-                    workspace.selectedDiff?.mode === 'staged' &&
-                    workspace.selectedDiff.relativePath === file.relativePath
-                  }
-                  onMutate={() => {
-                    void workspace.unstageChanges(mutationPaths(file))
-                  }}
-                  onOpen={() => {
-                    void workspace.openDiff(file.relativePath, 'staged')
-                  }}
-                />
-              ))}
-              {stagedFiles.length === 0 && <p className="navigation-empty">暂存区为空。</p>}
-            </div>
+            {stagedFiles.length > 0 && (
+              <>
+                <div className="scm-resource-heading">
+                  <button
+                    className="scm-resource-toggle"
+                    type="button"
+                    aria-label="暂存的更改"
+                    aria-expanded={stagedExpanded}
+                    aria-controls={`${groupId}-staged`}
+                    onClick={() => {
+                      setStagedExpanded(expanded => !expanded)
+                    }}
+                  >
+                    <ChevronRight size={13} aria-hidden="true" />
+                    <span>
+                      暂存的更改 <b>{stagedFiles.length}</b>
+                    </span>
+                  </button>
+                  <Tooltip title="取消暂存全部更改" trigger={['hover', 'focus']}>
+                    <IconButton
+                      label="取消暂存全部更改"
+                      title=""
+                      disabled={
+                        busy ||
+                        workspace.loading ||
+                        statusRevision === undefined ||
+                        stagedFiles.length === 0
+                      }
+                      onClick={() => {
+                        setUnstageTarget({ summary, unstage: workspace.unstageChanges })
+                      }}
+                    >
+                      <Minus size={14} />
+                    </IconButton>
+                  </Tooltip>
+                </div>
+                <div className="change-list" id={`${groupId}-staged`} hidden={!stagedExpanded}>
+                  {stagedFiles.map(file => (
+                    <ChangeRow
+                      busy={busy}
+                      file={file}
+                      key={`staged-${file.relativePath}`}
+                      mode="staged"
+                      selected={
+                        workspace.selectedDiff?.mode === 'staged' &&
+                        workspace.selectedDiff.relativePath === file.relativePath
+                      }
+                      onMutate={() => {
+                        void workspace.unstageChanges(mutationPaths(file))
+                      }}
+                      onOpen={() => {
+                        void workspace.openDiff(file.relativePath, 'staged')
+                      }}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
             <div className="scm-resource-heading">
               <button
                 className="scm-resource-toggle"

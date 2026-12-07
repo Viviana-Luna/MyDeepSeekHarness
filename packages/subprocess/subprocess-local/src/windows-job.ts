@@ -49,20 +49,31 @@ function isWindowsStartCancellationError(error: SerializedRunnerError): boolean 
     && error.path === undefined
 }
 
+let cachedDefaultProbe: boolean | undefined
+
 /**
- * Re-check the runner entry, bindings, and current Job capability for every spawn.
+ * Check the runner entry, bindings, and current Job capability.
+ * Default probes are cached per process to avoid repeated Koffi FFI probing on every spawn;
+ * passing explicit test seams bypasses the cache.
  * @param internals - optional runner and Win32 capability seams used by tests.
  * @returns whether the Windows native containment path is currently available.
  */
 export function probeWindowsJob(internals: WindowsJobInternals = {}): boolean {
+  const useCache = Object.keys(internals).length === 0
+  if (useCache && cachedDefaultProbe !== undefined) return cachedDefaultProbe
   try {
     const invocation = internals.runnerInvocation
       ?? (internals.resolveRunnerInvocation ?? spawnRunnerInvocation)()
-    if (!(internals.runnerAvailable ?? runnerInvocationAvailable)(invocation)) return false
+    if (!(internals.runnerAvailable ?? runnerInvocationAvailable)(invocation)) {
+      if (useCache) cachedDefaultProbe = false
+      return false
+    }
     const api = (internals.loadWin32ProcessBindings ?? loadWin32ProcessBindings)()
     ;(internals.probeCurrentTokenJobSupport ?? probeCurrentTokenJobSupport)(api)
+    if (useCache) cachedDefaultProbe = true
     return true
   } catch {
+    if (useCache) cachedDefaultProbe = false
     return false
   }
 }

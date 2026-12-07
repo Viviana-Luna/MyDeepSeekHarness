@@ -62,6 +62,9 @@
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .options {
@@ -187,6 +190,9 @@
   min-width: 0;
   color: var(--negative);
   font-size: var(--text-caption);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .iconButton,
@@ -251,6 +257,9 @@
   overflow-y: auto;
   overflow-wrap: anywhere;
   padding: 10px 13px 8px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .approvalBody h2 {
   font-weight: var(--weight-medium);

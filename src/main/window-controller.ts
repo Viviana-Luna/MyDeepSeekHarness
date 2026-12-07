@@ -1,11 +1,157 @@
 import { release } from 'node:os'
-import { ipcMain, nativeTheme, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import {
+  ipcMain,
+  nativeTheme,
+  type BrowserWindow,
+  type Event as ElectronEvent,
+  type Input,
+  type IpcMainInvokeEvent,
+  type Rectangle,
+} from 'electron'
 import {
   DESKTOP_WINDOW_CHANNELS,
   type DesktopCanvasComposition,
   type DesktopWindowState,
 } from '../shared/window.ts'
 import { installWindowBackground } from './window-background.ts'
+
+function readOptionalBounds(win: BrowserWindow): Rectangle | undefined {
+  return typeof win.getBounds === 'function' ? win.getBounds() : undefined
+}
+
+function restoreBoundsIfChanged(win: BrowserWindow, target: Rectangle): void {
+  if (typeof win.getBounds !== 'function' || typeof win.setBounds !== 'function') return
+  const current = win.getBounds()
+  if (
+    current.x !== target.x ||
+    current.y !== target.y ||
+    current.width !== target.width ||
+    current.height !== target.height
+  ) {
+    win.setBounds(target)
+  }
+}
+
+/**
+ * 统一协调全屏、最大化与还原状态切换：
+ * Windows 无厚边框窗口在进入全屏后 Electron 的 `isFullScreen()` 仍可能返回 false，
+ * 且最大化态直接调用 `setFullScreen(true)` 会被系统忽略；由事件驱动状态机记录真实全屏态与还原矩形，
+ * 避免全屏与最大化互相覆盖、反复缩放或还原后缩放热区失效。
+ */
+function createWindowDisplayStateCoordinator(
+  win: BrowserWindow,
+  platform: string,
+  publish: () => void,
+) {
+  let fullScreen = win.isFullScreen()
+  let restoreMaximizedAfterFullScreen = false
+  let normalBoundsBeforeFullScreen: Rectangle | undefined
+  let transitioning = false
+
+  const isFullScreen = (): boolean => fullScreen || win.isFullScreen()
+
+  const runTransition = (work: () => void): void => {
+    transitioning = true
+    try {
+      work()
+    } finally {
+      transitioning = false
+    }
+    publish()
+  }
+
+  const enterFullScreen = (): void => {
+    if (typeof win.isFullScreenable === 'function' && !win.isFullScreenable()) {
+      throw new Error('当前窗口不能切换全屏')
+    }
+    restoreMaximizedAfterFullScreen = win.isMaximized()
+    runTransition(() => {
+      if (platform === 'win32' && win.isMaximized()) win.unmaximize()
+      normalBoundsBeforeFullScreen = readOptionalBounds(win)
+      fullScreen = true
+      win.setFullScreen(true)
+    })
+  }
+
+  const exitFullScreen = (): void => {
+    const shouldRemaximize = restoreMaximizedAfterFullScreen
+    const savedBounds = normalBoundsBeforeFullScreen
+    restoreMaximizedAfterFullScreen = false
+    normalBoundsBeforeFullScreen = undefined
+    runTransition(() => {
+      fullScreen = false
+      win.setFullScreen(false)
+      if (platform !== 'win32') return
+      if (savedBounds !== undefined) restoreBoundsIfChanged(win, savedBounds)
+      if (shouldRemaximize) win.maximize()
+    })
+  }
+
+  const toggleFullScreen = (): void => {
+    if (isFullScreen()) exitFullScreen()
+    else enterFullScreen()
+  }
+
+  const toggleMaximize = (): void => {
+    if (!win.isResizable() || !win.isMaximizable()) throw new Error('当前窗口不能最大化')
+    if (isFullScreen()) {
+      const savedBounds = normalBoundsBeforeFullScreen
+      restoreMaximizedAfterFullScreen = false
+      normalBoundsBeforeFullScreen = undefined
+      runTransition(() => {
+        fullScreen = false
+        win.setFullScreen(false)
+        if (platform === 'win32' && savedBounds !== undefined) {
+          restoreBoundsIfChanged(win, savedBounds)
+        }
+        win.maximize()
+      })
+      return
+    }
+    if (win.isMaximized()) win.unmaximize()
+    else win.maximize()
+  }
+
+  const handleEnterFullScreen = (): void => {
+    fullScreen = true
+    if (!transitioning) publish()
+  }
+  const handleLeaveFullScreen = (): void => {
+    fullScreen = false
+    if (!transitioning) publish()
+  }
+  const handleMaximizeBoundary = (): void => {
+    if (fullScreen && !win.isFullScreen()) fullScreen = false
+    if (!transitioning) publish()
+  }
+  const handleBeforeInputEvent = (event: ElectronEvent, input: Input): void => {
+    if (
+      platform !== 'win32' ||
+      input.type !== 'keyDown' ||
+      input.key !== 'F11' ||
+      input.isAutoRepeat ||
+      input.alt ||
+      input.control ||
+      input.meta ||
+      input.shift
+    ) {
+      return
+    }
+    event.preventDefault()
+    if (typeof win.isFullScreenable === 'function' && !win.isFullScreenable()) return
+    toggleFullScreen()
+  }
+
+  return {
+    isFullScreen,
+    toggleFullScreen,
+    toggleMaximize,
+    handleEnterFullScreen,
+    handleLeaveFullScreen,
+    handleMaximizeBoundary,
+    handleBeforeInputEvent,
+  }
+}
 
 export function supportsWindowsBackdrop(platform: string, version: string): boolean {
   const [major = 0, , build = 0] = version.split('.').map(Number)
@@ -32,6 +178,7 @@ export function installWindowController(options: {
     maximized: win.isMaximized(),
     maximizable: win.isResizable() && win.isMaximizable(),
     minimizable: win.isMinimizable(),
+    fullscreen: displayState.isFullScreen(),
     canvasComposition,
     cornerRadius: background.readCornerRadius(),
     canvasClip: background.readClip(),
@@ -110,6 +257,7 @@ export function installWindowController(options: {
     }
     publish()
   }
+  const displayState = createWindowDisplayStateCoordinator(win, platform, publish)
   const background = installWindowBackground(win, platform, error => {
     backdropFailed = true
     console.warn('Windows 背景裁剪不可用，已使用实色画布：', error)
@@ -126,7 +274,7 @@ export function installWindowController(options: {
     if (
       args.length !== 1 ||
       typeof args[0] !== 'string' ||
-      !['minimize', 'toggle-maximize', 'close'].includes(args[0])
+      !['minimize', 'toggle-maximize', 'toggle-fullscreen', 'close'].includes(args[0])
     ) {
       throw new Error('窗口动作无效')
     }
@@ -135,23 +283,27 @@ export function installWindowController(options: {
       if (!win.isMinimizable()) throw new Error('当前窗口不能最小化')
       win.minimize()
     } else if (action === 'toggle-maximize') {
-      if (!win.isResizable() || !win.isMaximizable()) throw new Error('当前窗口不能最大化')
-      if (win.isMaximized()) win.unmaximize()
-      else win.maximize()
+      displayState.toggleMaximize()
+    } else if (action === 'toggle-fullscreen') {
+      displayState.toggleFullScreen()
     } else if (action === 'close') {
       // 经过原有关闭事件，保留未保存文档保护及运行核心的退出清理。
       win.close()
     }
   })
-  win.on('maximize', publish)
-  win.on('unmaximize', publish)
+  win.on('maximize', displayState.handleMaximizeBoundary)
+  win.on('unmaximize', displayState.handleMaximizeBoundary)
   win.on('minimize', publish)
   win.on('restore', publish)
-  win.on('resize', publish)
+  // 普通缩放不会改变窗口最大化或合成状态，按状态去重避免拖动边角时每秒派发上百次无效 IPC。
+  win.on('resize', publishIfChanged)
   win.on('move', publishIfChanged)
-  win.on('enter-full-screen', publish)
-  win.on('leave-full-screen', publish)
+  win.on('enter-full-screen', displayState.handleEnterFullScreen)
+  win.on('leave-full-screen', displayState.handleLeaveFullScreen)
   win.webContents.on('did-finish-load', publish)
+  if (platform === 'win32') {
+    win.webContents.on('before-input-event', displayState.handleBeforeInputEvent)
+  }
   nativeTheme.on('updated', updateComposition)
   updateComposition()
 
@@ -162,15 +314,18 @@ export function installWindowController(options: {
     ipcMain.removeHandler(DESKTOP_WINDOW_CHANNELS.act)
     nativeTheme.removeListener('updated', updateComposition)
     win.removeListener('closed', dispose)
-    win.removeListener('maximize', publish)
-    win.removeListener('unmaximize', publish)
+    win.removeListener('maximize', displayState.handleMaximizeBoundary)
+    win.removeListener('unmaximize', displayState.handleMaximizeBoundary)
     win.removeListener('minimize', publish)
     win.removeListener('restore', publish)
-    win.removeListener('resize', publish)
+    win.removeListener('resize', publishIfChanged)
     win.removeListener('move', publishIfChanged)
-    win.removeListener('enter-full-screen', publish)
-    win.removeListener('leave-full-screen', publish)
+    win.removeListener('enter-full-screen', displayState.handleEnterFullScreen)
+    win.removeListener('leave-full-screen', displayState.handleLeaveFullScreen)
     contents.removeListener('did-finish-load', publish)
+    if (platform === 'win32') {
+      contents.removeListener('before-input-event', displayState.handleBeforeInputEvent)
+    }
     try {
       background.dispose()
     } catch (error) {
@@ -178,5 +333,5 @@ export function installWindowController(options: {
     }
   }
   win.once('closed', dispose)
-  return { read, publish, dispose }
+  return { read, publish, toggleFullScreen: displayState.toggleFullScreen, dispose }
 }

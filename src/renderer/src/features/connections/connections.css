@@ -113,15 +113,12 @@
   flex-wrap: wrap;
   flex: none;
   padding-bottom: 12px;
+  -webkit-app-region: drag;
 }
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island
-  .connections-heading,
-.app-shell[data-tab-actions-floating='true'][data-workspace-split]
-  .main-island
-  .work-tab-panel[data-split-pane='right']
-  .connections-heading {
-  padding-right: 84px;
+.connections-heading button,
+.connections-heading input,
+.connections-heading a {
+  -webkit-app-region: no-drag;
 }
 .connections-actions {
   display: flex;
@@ -393,6 +390,9 @@
   color: var(--text);
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .database-connection-card__status {
   display: inline-flex;
@@ -923,6 +923,11 @@
   vertical-align: middle;
   white-space: nowrap;
 }
+.database-results td:not(.database-row-number) {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
 .database-results th:last-child,
 .database-results td:last-child {
   border-right: 0;
@@ -1010,6 +1015,8 @@
   color: var(--text);
   font: inherit;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .database-object-list__name {
   font-family: var(--font-mono);

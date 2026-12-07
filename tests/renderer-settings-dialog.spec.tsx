@@ -558,37 +558,40 @@ describe('完整设置中心', () => {
     expect(deepseekEmblem?.dataset.brandMode).toBe('color')
     expect(deepseekEmblem?.querySelector('img.models-provider-emblem__img')).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: '添加提供商' }))
-    const addModal = (await screen.findByText('自定义提供商')).closest(
-      '[role="dialog"]',
-    ) as HTMLElement
-    fireEvent.click(within(addModal).getByText('自定义提供商'))
-    fireEvent.click(await within(addModal).findByRole('button', { name: '创建提供商' }))
-    expect(await within(addModal).findByText(/提供商 ID 必须/u)).toBeTruthy()
+    const dialog = screen.getByRole('dialog', { name: '设置' })
+    expect(await within(dialog).findByRole('region', { name: '模型厂商' })).toBeTruthy()
+    // 先点选预置厂商卡片验证自动预填与「更换」回到卡片库
+    fireEvent.click(within(dialog).getByRole('button', { name: /BaiLing/u }))
+    expect((await within(dialog).findByLabelText<HTMLInputElement>('提供商 ID')).value).toBe(
+      'bai-ling',
+    )
+    expect(within(dialog).getByLabelText<HTMLInputElement>('API 地址').value).toBe(
+      'https://api.ant-ling.com/v1',
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: '更换' }))
+
+    // 切换至「自定义提供商」完成校验与提交
+    fireEvent.click(await within(dialog).findByRole('button', { name: /自定义提供商/u }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: '创建提供商' }))
+    expect(await within(dialog).findByText(/提供商 ID 必须/u)).toBeTruthy()
     expect(hostCall.mock.calls.some(([operation]) => operation === 'mutateSettings')).toBe(false)
-    fireEvent.change(within(addModal).getByLabelText('提供商 ID'), {
+    fireEvent.change(within(dialog).getByLabelText('提供商 ID'), {
       target: { value: 'my-gateway' },
     })
-    fireEvent.change(within(addModal).getByLabelText('提供商显示名称'), {
+    fireEvent.change(within(dialog).getByLabelText('提供商显示名称'), {
       target: { value: '我的提供商' },
     })
-    fireEvent.change(within(addModal).getByLabelText('API 地址'), {
+    fireEvent.change(within(dialog).getByLabelText('API 地址'), {
       target: { value: 'https://example.invalid/v1' },
     })
-    fireEvent.change(within(addModal).getByLabelText('自定义提供商 API 密钥'), {
+    fireEvent.change(within(dialog).getByLabelText('自定义提供商 API 密钥'), {
       target: { value: 'test-only-key' },
     })
-    fireEvent.click(within(addModal).getByRole('button', { name: '手动添加' }))
-    const draftModal = (
-      await screen.findByText('添加模型', { selector: '.ant-modal-title' })
-    ).closest('[role="dialog"]') as HTMLElement
-    fireEvent.change(within(draftModal).getByLabelText('模型 ID'), {
+    fireEvent.click(within(dialog).getByRole('button', { name: '添加模型' }))
+    fireEvent.change(within(dialog).getByLabelText('第 1 个模型 ID'), {
       target: { value: 'my-model' },
     })
-    fireEvent.click(within(draftModal).getByRole('button', { name: '添加模型' }))
-    await waitFor(() =>
-      expect(screen.queryByText('添加模型', { selector: '.ant-modal-title' })).toBeNull(),
-    )
-    fireEvent.click(within(addModal).getByRole('button', { name: '创建提供商' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建提供商' }))
     await waitFor(() =>
       expect(hostCall).toHaveBeenCalledWith('mutateSettings', {
         ns: 'llm-pi-ai',
@@ -674,7 +677,7 @@ describe('完整设置中心', () => {
     fireEvent.click(googleButton)
     expect(await screen.findByRole('button', { name: '返回提供商' })).toBeTruthy()
     expect(screen.getByRole('region', { name: '模型' })).toBeTruthy()
-    fireEvent.click(await screen.findByRole('button', { name: '拉取模型' }))
+    fireEvent.click(await screen.findByRole('button', { name: '获取模型列表' }))
     expect(await screen.findByText('选择要添加的模型（1）')).toBeTruthy()
     expect(screen.getByText('Gemini 4 Neon')).toBeTruthy()
     expect(hostCall).toHaveBeenCalledWith('discoverProviderModels', {
@@ -836,9 +839,11 @@ describe('完整设置中心', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: '安装并启用' }))
     await screen.findByRole('switch', { name: '启用 测试扩展' })
-    fireEvent.click(screen.getByRole('button', { name: '内置 (5)' }))
+    fireEvent.click(screen.getByRole('button', { name: '内置 (6)' }))
     expect(screen.queryByRole('switch', { name: '启用 测试扩展' })).toBeNull()
     expect(screen.getByRole('button', { name: '配置 ChatGPT 订阅' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '配置 ACP 外部代理' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: '启用 ACP 外部代理' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '配置 ChatGPT 订阅' }))
     expect(await screen.findByText('尚未连接 ChatGPT 订阅')).toBeTruthy()
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1)
@@ -849,7 +854,7 @@ describe('完整设置中心', () => {
     expect(screen.queryByRole('button', { name: '配置 终端' })).toBeNull()
     expect(screen.queryByRole('button', { name: '配置 ChatGPT 订阅' })).toBeNull()
     expect(screen.getByRole('switch', { name: '启用 测试扩展' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '全部 (6)' }))
+    fireEvent.click(screen.getByRole('button', { name: '全部 (7)' }))
     const toggle = screen.getByRole('switch', { name: '启用 测试扩展' })
     fireEvent.click(toggle)
     expect(await screen.findByText('请先停用依赖此插件的扩展')).toBeTruthy()

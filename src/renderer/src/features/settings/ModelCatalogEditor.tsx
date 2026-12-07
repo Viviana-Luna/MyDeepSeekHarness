@@ -1,18 +1,11 @@
 /**
- * 提供商下属模型编辑器：以只读列表展示可用模型及其能力芯片，并通过弹窗完成拉取、新增与编辑。
- * 运行在 renderer；仅维护当前模型列表的编辑与拉取弹窗状态，保存由外层提供商表单统一提交。
+ * 提供商下属「模型配置」内联编辑器：
+ * 还原行内直填「模型 ID + 显示名称 + 删除」的高效录入体验，同时支持一键从端点获取模型列表，
+ * 并可通过每行左侧展开钮打开高级参数弹窗配置上下文窗口、图片多模态与思考档位。
+ * 运行在 renderer；保存由外层提供商表单统一提交。
  */
-import { Button, Tooltip } from 'antd'
-import {
-  Brain,
-  Cpu,
-  Image as ImageIcon,
-  Pencil,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Trash2,
-} from 'lucide-react'
+import { Button, Input, Tooltip } from 'antd'
+import { ChevronRight, Cpu, Download, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { isRecord } from '../../../../shared/validation.ts'
 import { ModelDiscoveryModal } from './ModelDiscoveryModal.tsx'
@@ -74,119 +67,127 @@ export function modelDraftError(models: readonly ModelDraft[]): string | null {
   return null
 }
 
-function ModelCatalogRow({
+function summarizeModelCapabilities(
+  model: ModelDraft,
+  inputField: 'input' | 'inputModalities',
+): string | null {
+  const parts: string[] = []
+  const contextChip = formatTokenCount(model.contextWindow)
+  if (contextChip !== null) parts.push(`${contextChip} 上下文`)
+  const modalities = model[inputField]
+  if (Array.isArray(modalities) && modalities.includes('image')) parts.push('视觉')
+  const reasoning = inputField === 'input' ? formatReasoningSummary(model.reasoningEfforts) : null
+  if (reasoning !== null) parts.push(reasoning)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+function InlineModelRow({
   model,
+  index,
   inputField,
   disabled,
-  onEdit,
+  onUpdate,
+  onOpenAdvanced,
   onRemove,
 }: {
   readonly model: ModelDraft
+  readonly index: number
   readonly inputField: 'input' | 'inputModalities'
   readonly disabled: boolean
-  onEdit(): void
+  onUpdate(patch: Partial<ModelDraft>): void
+  onOpenAdvanced(): void
   onRemove(): void
 }) {
-  const displayName =
-    typeof model.name === 'string' && model.name.trim().length > 0 ? model.name.trim() : model.id
-  const contextChip = formatTokenCount(model.contextWindow)
-  const outputChip = formatTokenCount(model.maxTokens)
-  const modalities = model[inputField]
-  const supportsImage = Array.isArray(modalities) && modalities.includes('image')
-  const reasoningSummary =
-    inputField === 'input' ? formatReasoningSummary(model.reasoningEfforts) : null
-  const isReasoningDisabled = model.reasoningEfforts === false
+  const rawName = typeof model.name === 'string' ? model.name : ''
+  const labelTarget = rawName.trim() || model.id.trim() || `第 ${String(index + 1)} 项`
+  const capabilityHint = summarizeModelCapabilities(model, inputField)
 
   return (
-    <li className="models-catalog-row">
-      <div className="models-catalog-row__identity">
-        <strong title={displayName}>{displayName}</strong>
-        <code title={model.id}>{model.id}</code>
-      </div>
-      <div className="models-catalog-row__tail">
-        <div className="models-catalog-row__chips">
-          {contextChip !== null && <span className="models-chip">{contextChip} 上下文</span>}
-          {outputChip !== null && <span className="models-chip">{outputChip} 输出</span>}
-          {supportsImage && (
-            <span className="models-chip models-chip--accent">
-              <ImageIcon size={11} aria-hidden="true" />
-              图片输入
-            </span>
-          )}
-          {reasoningSummary !== null && (
-            <span
-              className={
-                isReasoningDisabled
-                  ? 'models-chip models-chip--muted'
-                  : 'models-chip models-chip--reasoning'
-              }
-              title={reasoningSummary}
-            >
-              {!isReasoningDisabled && <Brain size={11} aria-hidden="true" />}
-              {reasoningSummary}
-            </span>
-          )}
-        </div>
-        <div className="models-catalog-row__actions">
-          <Tooltip title="编辑模型">
-            <Button
-              size="small"
-              type="text"
-              className="models-row-icon-btn"
-              aria-label={`编辑模型 ${displayName}`}
-              disabled={disabled}
-              icon={<Pencil size={13} aria-hidden="true" />}
-              onClick={onEdit}
-            />
-          </Tooltip>
-          <Tooltip title="移除模型">
-            <Button
-              size="small"
-              type="text"
-              danger
-              className="models-row-icon-btn"
-              aria-label={`移除模型 ${displayName}`}
-              disabled={disabled}
-              icon={<Trash2 size={13} aria-hidden="true" />}
-              onClick={onRemove}
-            />
-          </Tooltip>
-        </div>
-      </div>
+    <li className="models-inline-row">
+      <Tooltip
+        title={
+          capabilityHint === null
+            ? '展开配置上下文、视觉与思考档位'
+            : `高级能力（${capabilityHint}）`
+        }
+      >
+        <button
+          type="button"
+          className={
+            capabilityHint === null
+              ? 'models-inline-row__expand'
+              : 'models-inline-row__expand has-capabilities'
+          }
+          aria-label={`编辑模型高级参数 ${labelTarget}`}
+          disabled={disabled}
+          onClick={onOpenAdvanced}
+        >
+          <ChevronRight size={14} aria-hidden="true" />
+        </button>
+      </Tooltip>
+
+      <Input
+        className="models-mono-input"
+        aria-label={`第 ${String(index + 1)} 个模型 ID`}
+        value={model.id}
+        disabled={disabled}
+        placeholder="例如 deepseek-chat 或 gpt-4.1"
+        onChange={event => {
+          onUpdate({ id: event.target.value })
+        }}
+      />
+
+      <Input
+        aria-label={`第 ${String(index + 1)} 个模型显示名称`}
+        value={rawName}
+        disabled={disabled}
+        placeholder={model.id.trim() || '显示名称（可选）'}
+        onChange={event => {
+          onUpdate({ name: event.target.value })
+        }}
+      />
+
+      <Tooltip title="移除模型">
+        <Button
+          size="small"
+          type="text"
+          danger
+          className="models-row-icon-btn"
+          aria-label={`移除模型 ${labelTarget}`}
+          disabled={disabled}
+          icon={<Trash2 size={14} aria-hidden="true" />}
+          onClick={onRemove}
+        />
+      </Tooltip>
     </li>
   )
 }
 
-function CatalogToolbarHeader({
+function ModelCatalogHeader({
   count,
   inherited,
   canReset,
-  compact,
-  busy,
   blocked,
+  busy,
   onReset,
-  onDiscover,
+  onFetch,
   onAdd,
 }: {
   readonly count: number
   readonly inherited: boolean
   readonly canReset: boolean
-  readonly compact: boolean
-  readonly busy: boolean
   readonly blocked: boolean
+  readonly busy: boolean
   onReset(): void
-  onDiscover(): void
+  onFetch(): void
   onAdd(): void
 }) {
   return (
-    <header className="models-catalog__header">
-      <div className="models-catalog__heading">
-        <div className="models-catalog__title-row">
-          <strong>模型</strong>
-          <span className="settings-count-pill">{count} 个</span>
-          <span className="models-source-tag">{inherited ? '提供商默认' : '自定义'}</span>
-        </div>
-        {!compact && <small>支持从端点拉取模型，或手动添加与调整模型能力参数。</small>}
+    <header className="models-config-block__header">
+      <div className="models-catalog__title-row">
+        <strong>模型配置</strong>
+        <span className="settings-count-pill">{count} 个</span>
+        {inherited && <span className="models-source-tag">默认目录</span>}
       </div>
       <div className="models-catalog__toolbar">
         {canReset && !inherited && (
@@ -203,10 +204,10 @@ function CatalogToolbarHeader({
           size="small"
           disabled={blocked}
           loading={busy}
-          icon={<RefreshCw size={13} aria-hidden="true" />}
-          onClick={onDiscover}
+          icon={<Download size={13} aria-hidden="true" />}
+          onClick={onFetch}
         >
-          拉取模型
+          获取模型列表
         </Button>
         <Button
           size="small"
@@ -214,14 +215,14 @@ function CatalogToolbarHeader({
           icon={<Plus size={13} aria-hidden="true" />}
           onClick={onAdd}
         >
-          手动添加
+          添加模型
         </Button>
       </div>
     </header>
   )
 }
 
-/** 展示并管理单个提供商下的模型列表，支持端点拉取、弹窗编辑与恢复默认。 */
+/** 展示并管理单个提供商下的内联模型配置列表，支持端点拉取、行内直改与高级参数弹窗。 */
 export function ModelCatalogEditor({
   models,
   inherited,
@@ -229,7 +230,6 @@ export function ModelCatalogEditor({
   inputField,
   providerApi,
   disabled,
-  compact = false,
   discover,
   onChange,
   onReset,
@@ -237,18 +237,15 @@ export function ModelCatalogEditor({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [discovered, setDiscovered] = useState<readonly ModelDraft[] | null>(null)
-  const [draftTarget, setDraftTarget] = useState<
-    { mode: 'add' } | { mode: 'edit'; index: number } | null
-  >(null)
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
 
   const blocked = disabled || busy
   const existingIdSet = new Set(models.map(model => model.id))
-  const editingModel =
-    draftTarget !== null && draftTarget.mode === 'edit' ? (models[draftTarget.index] ?? null) : null
+  const editingModel = editingIndex === null ? null : (models[editingIndex] ?? null)
   const existingIdsForDraft =
-    draftTarget !== null && draftTarget.mode === 'edit'
-      ? models.filter((_, index) => index !== draftTarget.index).map(model => model.id)
-      : models.map(model => model.id)
+    editingIndex === null
+      ? models.map(model => model.id)
+      : models.filter((_, index) => index !== editingIndex).map(model => model.id)
 
   const fetchModels = async () => {
     setBusy(true)
@@ -257,46 +254,53 @@ export function ModelCatalogEditor({
       setDiscovered(await discover())
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : '拉取模型失败，请检查地址、协议和 API 密钥。',
+        cause instanceof Error ? cause.message : '获取模型列表失败，请检查地址、协议和 API Key。',
       )
     } finally {
       setBusy(false)
     }
   }
 
-  const handleSaveDraft = (saved: ModelDraft) => {
-    if (draftTarget === null) return
-    if (draftTarget.mode === 'add') onChange([...models, saved])
-    else onChange(models.map((item, index) => (index === draftTarget.index ? saved : item)))
-    setDraftTarget(null)
+  const appendBlankModel = () => {
+    onChange([...models, { id: '', name: '' }])
+  }
+
+  const updateRowAt = (targetIndex: number, patch: Partial<ModelDraft>) => {
+    const next = models.map((item, index) => {
+      if (index !== targetIndex) return item
+      const copy: ModelDraft = { ...structuredClone(item), ...patch }
+      return copy
+    })
+    onChange(next)
+  }
+
+  const handleSaveAdvanced = (saved: ModelDraft) => {
+    if (editingIndex === null) return
+    onChange(models.map((item, index) => (index === editingIndex ? saved : item)))
+    setEditingIndex(null)
   }
 
   const handleAdoptDiscovered = (picked: ModelDraft[]) => {
-    const known = new Set(models.map(model => model.id))
+    const known = new Set(models.map(model => model.id.trim()).filter(Boolean))
+    const cleanedExisting = models.filter(model => model.id.trim().length > 0)
     const appended = picked.filter(model => !known.has(model.id))
-    if (appended.length > 0) onChange([...models, ...appended])
+    if (appended.length > 0) onChange([...cleanedExisting, ...appended])
     setDiscovered(null)
   }
 
   return (
-    <section
-      className={compact ? 'models-catalog models-catalog--compact' : 'models-card models-catalog'}
-      aria-label="模型"
-    >
-      <CatalogToolbarHeader
+    <section className="models-config-block" aria-label="模型">
+      <ModelCatalogHeader
         count={models.length}
         inherited={inherited}
         canReset={canReset}
-        compact={compact}
-        busy={busy}
         blocked={blocked}
+        busy={busy}
         onReset={onReset}
-        onDiscover={() => {
+        onFetch={() => {
           void fetchModels()
         }}
-        onAdd={() => {
-          setDraftTarget({ mode: 'add' })
-        }}
+        onAdd={appendBlankModel}
       />
 
       {error !== null && (
@@ -308,42 +312,56 @@ export function ModelCatalogEditor({
       )}
 
       {models.length === 0 ? (
-        <div className="models-empty-box" role="status">
-          <Cpu size={18} aria-hidden="true" />
-          <strong>暂无模型</strong>
-          <small>点击“拉取模型”自动同步，或点击“手动添加”录入模型 ID。</small>
+        <div className="models-empty-box models-empty-box--inline" role="status">
+          <Cpu size={17} aria-hidden="true" />
+          <strong>暂未添加模型</strong>
+          <small>点击右上角“获取模型列表”自动拉取，或点击“添加模型”直接填写模型 ID。</small>
         </div>
       ) : (
-        <ul className="models-catalog__list" aria-label="模型列表">
-          {models.map((model, index) => (
-            <ModelCatalogRow
-              key={`${model.id}:${index}`}
-              model={model}
-              inputField={inputField}
-              disabled={blocked}
-              onEdit={() => {
-                setDraftTarget({ mode: 'edit', index })
-              }}
-              onRemove={() => {
-                onChange(models.filter((_, at) => at !== index))
-              }}
-            />
-          ))}
-        </ul>
+        <div className="models-inline-table">
+          <div className="models-inline-table__head" aria-hidden="true">
+            <span />
+            <span>
+              模型 ID <i>*</i>
+            </span>
+            <span>显示名称</span>
+            <span />
+          </div>
+          <ul className="models-inline-list" aria-label="模型列表">
+            {models.map((model, index) => (
+              <InlineModelRow
+                key={index}
+                model={model}
+                index={index}
+                inputField={inputField}
+                disabled={blocked}
+                onUpdate={patch => {
+                  updateRowAt(index, patch)
+                }}
+                onOpenAdvanced={() => {
+                  setEditingIndex(index)
+                }}
+                onRemove={() => {
+                  onChange(models.filter((_, at) => at !== index))
+                }}
+              />
+            ))}
+          </ul>
+        </div>
       )}
 
       <ModelDraftModal
-        open={draftTarget !== null}
-        mode={draftTarget?.mode ?? 'add'}
+        open={editingIndex !== null && editingModel !== null}
+        mode="edit"
         initialModel={editingModel}
         existingIds={existingIdsForDraft}
         inputField={inputField}
         {...(providerApi === undefined ? {} : { providerApi })}
         disabled={blocked}
         onCancel={() => {
-          setDraftTarget(null)
+          setEditingIndex(null)
         }}
-        onSave={handleSaveDraft}
+        onSave={handleSaveAdvanced}
       />
 
       <ModelDiscoveryModal

@@ -1,5 +1,6 @@
 import type { Plugin } from '@deepseek-ai/cordis'
 import { sessionUi } from './builtin/session.tsx'
+import { acpUi } from './builtin/acp.tsx'
 import { sourceControlUi } from './builtin/source-control.tsx'
 import { filesUi } from './builtin/files.tsx'
 import { terminalUi } from './builtin/terminal.tsx'
@@ -8,14 +9,60 @@ import { browserUi } from './builtin/browser.tsx'
 import { settingsUi } from './builtin/settings.tsx'
 import { pluginManagerUi } from './builtin/plugin-manager.tsx'
 
-/** 装配顺序只决定安装先后；模式与浮岛顺序由各插件自己的贡献声明。 */
-export const builtinUiPlugins: readonly { id: string; plugin: Plugin }[] = [
-  { id: 'mydsh.session-ui', plugin: sessionUi },
-  { id: 'mydsh.source-control-ui', plugin: sourceControlUi },
-  { id: 'mydsh.files-ui', plugin: filesUi },
-  { id: 'mydsh.terminal-ui', plugin: terminalUi },
-  { id: 'mydsh.connections-ui', plugin: connectionsUi },
-  { id: 'mydsh.browser-ui', plugin: browserUi },
-  { id: 'mydsh.settings-ui', plugin: settingsUi },
-  { id: 'mydsh.plugin-manager-ui', plugin: pluginManagerUi },
+/** 装配顺序只决定安装先后；使用惰性 getter 避免单测从单个内置插件反向导入时触发循环引用 TDZ。 */
+export const builtinUiPlugins: readonly { id: string; readonly plugin: Plugin }[] = [
+  {
+    id: 'mydsh.session-ui',
+    get plugin() {
+      return sessionUi
+    },
+  },
+  {
+    id: 'mydsh.acp-ui',
+    get plugin() {
+      return acpUi
+    },
+  },
+  {
+    id: 'mydsh.source-control-ui',
+    get plugin() {
+      return sourceControlUi
+    },
+  },
+  {
+    id: 'mydsh.files-ui',
+    get plugin() {
+      return filesUi
+    },
+  },
+  {
+    id: 'mydsh.terminal-ui',
+    get plugin() {
+      return terminalUi
+    },
+  },
+  {
+    id: 'mydsh.connections-ui',
+    get plugin() {
+      return connectionsUi
+    },
+  },
+  {
+    id: 'mydsh.browser-ui',
+    get plugin() {
+      return browserUi
+    },
+  },
+  {
+    id: 'mydsh.settings-ui',
+    get plugin() {
+      return settingsUi
+    },
+  },
+  {
+    id: 'mydsh.plugin-manager-ui',
+    get plugin() {
+      return pluginManagerUi
+    },
+  },
 ]

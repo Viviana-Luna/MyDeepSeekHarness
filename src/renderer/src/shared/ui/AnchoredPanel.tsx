@@ -75,18 +75,30 @@ interface AnchoredPanelLayoutOptions {
   readonly onDismiss: () => void
 }
 
+const HIDDEN_PANEL_POSITION: CSSProperties = {
+  position: 'fixed',
+  visibility: 'hidden',
+}
+
+function samePanelPosition(prev: CSSProperties, next: CSSProperties): boolean {
+  return (
+    prev.visibility === next.visibility &&
+    prev.left === next.left &&
+    prev.top === next.top &&
+    prev.maxHeight === next.maxHeight
+  )
+}
+
 function useAnchoredPanelLayout(options: AnchoredPanelLayoutOptions) {
-  const { open, present, activeAnchor, panelRef, align, side, focusOnOpen, children, onDismiss } =
-    options
-  const [position, setPosition] = useState<CSSProperties>({
-    position: 'fixed',
-    visibility: 'hidden',
-  })
+  const { open, present, activeAnchor, panelRef, align, side, focusOnOpen, onDismiss } = options
+  const [position, setPosition] = useState<CSSProperties>(HIDDEN_PANEL_POSITION)
   const [positionedForOpen, setPositionedForOpen] = useState(false)
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
 
   useLayoutEffect(() => {
     if (!present || activeAnchor === null) {
-      setPosition({ position: 'fixed', visibility: 'hidden' })
+      setPosition(prev => (prev.visibility === 'hidden' ? prev : HIDDEN_PANEL_POSITION))
       setPositionedForOpen(false)
       return
     }
@@ -99,17 +111,16 @@ function useAnchoredPanelLayout(options: AnchoredPanelLayoutOptions) {
 
     const update = () => {
       if (!activeAnchor.isConnected) {
-        onDismiss()
+        onDismissRef.current()
         return
       }
-      setPosition(
-        computePanelPosition(
-          activeAnchor.getBoundingClientRect(),
-          panel.getBoundingClientRect(),
-          align,
-          side,
-        ),
+      const next = computePanelPosition(
+        activeAnchor.getBoundingClientRect(),
+        panel.getBoundingClientRect(),
+        align,
+        side,
       )
+      setPosition(prev => (samePanelPosition(prev, next) ? prev : next))
       setPositionedForOpen(true)
     }
     const dismissOutside = (event: PointerEvent) => {
@@ -118,14 +129,14 @@ function useAnchoredPanelLayout(options: AnchoredPanelLayoutOptions) {
       // 面板内部嵌套的 Select 下拉层会 Portal 到 body，选择选项时不关闭所属面板。
       if (event.target instanceof Element && event.target.closest('.ant-select-dropdown') !== null)
         return
-      onDismiss()
+      onDismissRef.current()
     }
     const dismissOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)') !== null)
         return
       event.preventDefault()
-      onDismiss()
+      onDismissRef.current()
       if (focusOnOpen) activeAnchor.focus()
     }
 
@@ -145,7 +156,7 @@ function useAnchoredPanelLayout(options: AnchoredPanelLayoutOptions) {
       document.removeEventListener('pointerdown', dismissOutside)
       document.removeEventListener('keydown', dismissOnEscape)
     }
-  }, [activeAnchor, align, children, focusOnOpen, onDismiss, open, panelRef, present, side])
+  }, [activeAnchor, align, focusOnOpen, open, panelRef, present, side])
 
   useLayoutEffect(() => {
     if (!open || !focusOnOpen || position.visibility !== 'visible') return

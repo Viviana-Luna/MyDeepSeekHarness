@@ -51,13 +51,18 @@
   --island-shadow-offset: min(3px, calc(var(--window-gap) / 4));
   --island-shadow-blur: calc(var(--island-shadow-offset) * 2);
   --sidebar-rail-width: var(--mode-rail-width);
-  --navigation-width: calc(var(--navigation-expanded-width) * var(--navigation-reveal));
+  --navigation-width: calc(
+    var(--navigation-drag-width, var(--navigation-expanded-width)) * var(--navigation-reveal)
+  );
   --sidebar-width: calc(var(--sidebar-rail-width) + var(--navigation-width) + 2px);
   --information-width-limit: calc(
     100vw - var(--window-edge) * 2 - var(--sidebar-width) - 420px - var(--window-gap)
   );
   --information-width: calc(
-    min(var(--information-expanded-width), var(--information-width-limit)) *
+    min(
+        var(--information-drag-width, var(--information-expanded-width)),
+        var(--information-width-limit)
+      ) *
       var(--information-reveal)
   );
   --workspace-row: 2;
@@ -74,7 +79,7 @@
   --composer-bottom-inset: var(--composer-inset);
   --composer-block-size: clamp(
     104px,
-    var(--composer-height),
+    var(--composer-drag-height, var(--composer-height)),
     calc(
       100vh - var(--window-controls-height, 0px) - var(--window-edge) * 2 - var(--composer-inset) -
         var(--composer-bottom-inset) - 222px - var(--composer-readings-extra) -
@@ -102,20 +107,20 @@
 }
 
 /* 读数条在卡片下方单独占一行时，卡片上沿到浮岛底边多出这一行；
-   右下角把手与卡片高度上限都按它让位。 */
-.app-shell:has(.composer-dock [data-composer-readings]) {
+   右下角把手与卡片高度上限都按它让位。使用由局部输入区同步的 data 属性替代根级 :has()，避免长对话重算整树样式。 */
+.app-shell[data-composer-has-readings='true'] {
   --composer-readings-extra: calc(var(--composer-readings-size) + var(--composer-readings-gap));
   --composer-bottom-inset: 6px;
 }
 
 /* 为待办与空会话工作区条预留高度，拖高输入框后也不会把正文和操作挤出窗口。 */
-.app-shell:has(.composer-dock .composer-workspace-bar) {
+.app-shell[data-composer-has-workspace-bar='true'] {
   --composer-workspace-extra: 34px;
 }
-.app-shell:has(.composer-dock .todo-card) {
+.app-shell[data-composer-has-todos='true'] {
   --composer-todos-extra: 44px;
 }
-.app-shell:has(.composer-dock .todo-card__list) {
+.app-shell[data-composer-todos-expanded='true'] {
   --composer-todos-extra: 232px;
 }
 
@@ -294,6 +299,35 @@
   position: absolute;
   inset: 0;
   -webkit-app-region: drag;
+}
+
+/* 单标签沉浸态下主浮岛顶部留白带承接原生窗口拖动与双击最大化/还原；顶边无缝衔接外缘画布，右侧避开会话工具列。 */
+.window-main-drag-strip {
+  grid-column: 2;
+  grid-row: var(--workspace-row);
+  align-self: start;
+  z-index: 5;
+  height: 32px;
+  margin: 0 56px 0 var(--window-gap);
+  -webkit-app-region: drag;
+}
+
+/* 全屏期间关闭拖拽热区，避免无厚边框窗口被误拖离屏幕原点或触发系统最大化冲突。 */
+:root[data-window-fullscreen='true'] .window-drag-region,
+:root[data-window-fullscreen='true'] .window-main-drag-strip,
+:root[data-window-fullscreen='true'] .session-chrome,
+:root[data-window-fullscreen='true'] .session-tabs,
+:root[data-window-fullscreen='true'] .sidebar-island > .project-focus,
+:root[data-window-fullscreen='true'] .mode-rail,
+:root[data-window-fullscreen='true'] .workspace-toolbar-content,
+:root[data-window-fullscreen='true'] .project-section-heading,
+:root[data-window-fullscreen='true'] .right-island-header,
+:root[data-window-fullscreen='true'] .right-island-tabs,
+:root[data-window-fullscreen='true'] .file-breadcrumb,
+:root[data-window-fullscreen='true'] .diff-path-bar,
+:root[data-window-fullscreen='true'] .connections-heading,
+:root[data-window-fullscreen='true'] .database-home__header {
+  -webkit-app-region: no-drag;
 }
 
 .sidebar-island {
@@ -603,6 +637,28 @@
     visibility 0s var(--panel-motion-duration);
 }
 
+/* 拖动侧栏或输入区高度时冻结面板过渡并屏蔽子视图高频悬停重绘，保证 120fps 跟手缩放。 */
+.app-shell[data-panel-resizing='true'],
+.app-shell[data-panel-resizing='true'] .navigation-island,
+.app-shell[data-panel-resizing='true'] .info-island,
+.app-shell[data-panel-resizing='true'] .composer-card {
+  transition: none !important;
+}
+.app-shell[data-panel-resizing='true'],
+.app-shell[data-panel-resizing='true'] * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.app-shell[data-panel-resizing='true'] .navigation-island,
+.app-shell[data-panel-resizing='true'] .main-island,
+.app-shell[data-panel-resizing='true'] .info-island {
+  pointer-events: none;
+}
+/* 输入区顶部分隔条位于主浮岛内部，拖动期间必须保持可接收指针事件。 */
+.app-shell[data-panel-resizing='true'] .panel-divider--composer {
+  pointer-events: auto;
+}
+
 .panel-divider {
   position: absolute;
   z-index: 8;
@@ -717,6 +773,11 @@
   display: none;
 }
 .app-shell[data-information-collapsed='true'] .panel-divider--information {
+  /* 右栏收起时只保留中部展开胶囊悬停区，其余右外缘画布让回原生窗口拖动。 */
+  top: 50%;
+  bottom: auto;
+  height: 88px;
+  transform: translateY(-50%);
   right: calc((var(--window-edge) - var(--window-gap)) / 2);
   cursor: default;
 }
@@ -818,14 +879,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background-image:
-    linear-gradient(
-      color-mix(in srgb, var(--island-face) calc(var(--scrim-alpha) * 100%), transparent),
-      color-mix(in srgb, var(--island-face) calc(var(--scrim-alpha) * 100%), transparent)
-    ),
-    var(--content-image);
-  background-position: center;
-  background-size: cover;
+  /* 保持不透明实色底板以启用 Chromium 不透明滚动合成层与亚像素文字光栅化快路径。 */
+  background-color: var(--island-face);
 }
 .right-island-layer::-webkit-scrollbar-track:vertical,
 .workspace-view::-webkit-scrollbar-track:vertical {
@@ -868,7 +923,8 @@
     grid-column: 2;
     margin-left: 0;
   }
-  :root:not([data-platform='win32']) .app-shell .main-island {
+  :root:not([data-platform='win32']) .app-shell .main-island,
+  .window-main-drag-strip {
     margin-left: 0;
   }
 
@@ -890,6 +946,11 @@
     justify-content: center;
     padding: 42px 0 0;
     border-bottom: 0;
+  }
+  :root[data-platform='win32'] .sidebar-island > .project-focus {
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 0 4px;
   }
   .panel-divider--navigation {
     cursor: default;
@@ -1027,40 +1088,6 @@
 }
 .workbench-surface[data-workbench-split] {
   gap: 0;
-}
-/* Windows 顶栏收起且右栏隐藏时，由工作标签主浮岛顶部承接唯一窗口控制条，下方内容顺移到第二行。 */
-.workbench-surface:has(> .windows-chrome) {
-  grid-template-rows: auto minmax(0, 1fr);
-  row-gap: 0;
-}
-.workbench-surface > .windows-chrome {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-.workbench-surface:has(> .windows-chrome) > .work-tab-panel,
-.workbench-surface:has(> .windows-chrome) > .workbench-divider {
-  grid-row: 2;
-}
-/* 单窗格对话与空会话顶缘无横向工具栏，窗口控制条透明叠加于顶缘，让像素工坊背景与对话滚出区无缝延伸到顶。 */
-.workbench-surface:not([data-workbench-split]):has(
-    > .work-tab-panel:not([hidden]) [data-composer-overlay]
-  ) {
-  grid-template-rows: minmax(0, 1fr);
-}
-.workbench-surface:not([data-workbench-split]):has(
-    > .work-tab-panel:not([hidden]) [data-composer-overlay]
-  )
-  > .windows-chrome,
-.main-island:not(.workbench-surface):has(.workspace-island-content [data-composer-overlay])
-  > .windows-chrome {
-  position: absolute;
-  inset: 0 0 auto 0;
-}
-.workbench-surface:not([data-workbench-split]):has(
-    > .work-tab-panel:not([hidden]) [data-composer-overlay]
-  )
-  > .work-tab-panel {
-  grid-row: 1;
 }
 .work-tab-panel {
   display: flex;

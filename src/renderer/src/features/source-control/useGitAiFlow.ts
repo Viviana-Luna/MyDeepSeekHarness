@@ -38,18 +38,21 @@ export function useGitAiFlow(options: {
     },
     [controller],
   )
-  return {
-    ...state,
-    setPlan: controller.setPlan,
-    setScope: controller.setScope,
-    setModel: controller.setModel,
-    setWholeFileIds: controller.setWholeFileIds,
-    enter: controller.enter,
-    release: controller.release,
-    analyze: controller.analyze,
-    execute: controller.execute,
-    openFile: controller.openFile,
-  }
+  return useMemo(
+    () => ({
+      ...state,
+      setPlan: controller.setPlan,
+      setScope: controller.setScope,
+      setModel: controller.setModel,
+      setWholeFileIds: controller.setWholeFileIds,
+      enter: controller.enter,
+      release: controller.release,
+      analyze: controller.analyze,
+      execute: controller.execute,
+      openFile: controller.openFile,
+    }),
+    [controller, state],
+  )
 }
 
 /** 左栏消费同一状态机，不复制方案与执行进度。 */

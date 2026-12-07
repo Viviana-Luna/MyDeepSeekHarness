@@ -1,7 +1,8 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { memo, useCallback, useRef } from 'react'
 import type { WorkspaceSnapshot } from '../../../../../models/workspace/store.ts'
-import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../../hooks/useWorkspace.ts'
+import { useWorkspaceStore } from '../../../../../hooks/useWorkspace.ts'
+import { shallowEqual, useWorkspaceSelector } from '../../../../../hooks/useWorkspaceSelector.ts'
 import { useElementWidthAtLeast } from '../../../../../hooks/useElementWidth.ts'
 import { useProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { ConversationView } from '../../../../../features/conversation/ConversationView.tsx'
@@ -9,6 +10,7 @@ import { EmptyConversation } from '../../../../../features/conversation/EmptyCon
 import { Composer } from '../../../../../features/composer/Composer.tsx'
 import { ComposerTodos } from '../../../../../features/composer/ComposerTodos.tsx'
 import { ComposerWorkspaceBar } from '../../../../../features/composer/ComposerWorkspaceBar.tsx'
+import { useComposerDockShellFlags } from '../../../../../features/composer/useComposerDockShellFlags.ts'
 import { parseHubTodos } from '../../../../../domain/session-hub.ts'
 import { PendingInteractionPanel } from '../../../../../features/composer/PendingInteractionPanel.tsx'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
@@ -161,18 +163,29 @@ function ComposerCollapseToggle({
 export function ChatComposer({
   collapsible = false,
   collapsed = false,
+  visible = true,
   onCollapsedChange,
 }: {
   readonly collapsible?: boolean
   readonly collapsed?: boolean
+  readonly visible?: boolean
   readonly onCollapsedChange?: (collapsed: boolean) => void
 } = {}) {
-  const snapshot = useWorkspaceSnapshot()
+  const snapshot = useWorkspaceSelector(
+    state => ({
+      pendingInteraction: state.pendingInteractions?.[0],
+      selectedSessionId: state.selectedSessionId,
+      navigationCollapsed: state.navigationCollapsed,
+      session: state.sessions?.find(item => item.sessionId === state.selectedSessionId),
+    }),
+    shallowEqual,
+  )
   const dockRef = useRef<HTMLDivElement>(null)
+  useComposerDockShellFlags(dockRef, visible)
   const dockFitsReadings = useElementWidthAtLeast(dockRef, READINGS_DOCK_MIN_WIDTH)
-  const pendingInteraction = snapshot.pendingInteractions[0]
+  const pendingInteraction = snapshot.pendingInteraction
   const showReadings = dockFitsReadings
-  const session = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
+  const session = snapshot.session
   const todos = parseHubTodos(session?.projections?.values?.todos)
   const isDraftSession = session === undefined || session.blank === true
   const showWorkspaceBar =

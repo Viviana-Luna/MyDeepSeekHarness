@@ -1,0 +1,58 @@
+/* 会话运行态环形加载指示器样式：纯合成层旋转，支持明暗主题、高对比度、强制色彩与减少动态降级。 */
+.indicator {
+  display: block;
+  flex: none;
+  color: color-mix(in srgb, var(--text) 84%, transparent);
+  transform-origin: center;
+  animation: session-running-spin 900ms linear infinite;
+}
+
+.track {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  opacity: 0.22;
+}
+
+.arc {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+@keyframes session-running-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .indicator {
+    color: var(--text);
+  }
+
+  .track {
+    opacity: 0.36;
+  }
+}
+
+@media (forced-colors: active) {
+  .indicator {
+    color: CanvasText;
+  }
+
+  .track {
+    stroke: GrayText;
+    opacity: 1;
+  }
+
+  .arc {
+    stroke: Highlight !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .indicator {
+    animation: none;
+  }
+}

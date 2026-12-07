@@ -149,6 +149,9 @@
   overscroll-behavior: contain;
   padding: 18px 20px 36px;
   scrollbar-gutter: stable;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .history {
   max-width: 100%;

@@ -10,7 +10,7 @@ import {
   useProjectWorkspace,
 } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { useWorkspaceTabs, type WorkTab } from './WorkspaceTabsProvider.tsx'
-import { diffKey, useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
+import { diffKey, useOptionalSourceControlTabs } from '../source-control/SourceControlProvider.tsx'
 
 export {
   resolveWorkTabGroups,
@@ -23,7 +23,7 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
   const snapshot = useWorkspaceSnapshot()
   const store = useWorkspaceStore()
   const terminalTabs = useWorkspaceTabs()
-  const source = useOptionalSourceControl()
+  const source = useOptionalSourceControlTabs()
   const project = store.selectedProject?.()
   const projects = snapshot.projects ?? []
   const sessions = snapshot.sessions ?? []
@@ -57,7 +57,7 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
     ]
   })
   if (project !== undefined && workspace !== null) {
-    for (const file of workspace.openFiles) {
+    for (const file of workspace.openFiles ?? []) {
       const selected = workspace.selectedFile?.relativePath === file.relativePath
       resources.push({
         id: `file:${project.id}:${file.relativePath}`,
@@ -120,7 +120,7 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
       })
   }
   const ssh = terminalTabs?.sshGroup
-  if (ssh)
+  if (ssh?.tabs)
     for (const tab of ssh.tabs)
       resources.push({
         id: `ssh:${tab.id}`,
@@ -136,6 +136,33 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
           store.setView('connections')
         },
         close: () => ssh.close(tab.id),
+      })
+  const acp = terminalTabs?.acpGroup
+  if (acp)
+    for (const tab of acp.tabs)
+      resources.push({
+        id: `acp:${tab.id}`,
+        kind: 'acp',
+        projectId: tab.projectId,
+        title: tab.title,
+        description: tab.description,
+        active: snapshot.activeView === 'acp' && acp.activeId === tab.id,
+        running: tab.running,
+        unread: tab.unread,
+        closeLabel: `关闭 ACP 会话 ${tab.title}`,
+        closeDisabled: acp.busy,
+        select: () => {
+          const activate = () => {
+            acp.select(tab.id)
+            store.setView('acp')
+          }
+          if (workspace !== null && tab.projectId !== 'unassigned') {
+            workspace.navigateProjectTab(tab.projectId, activate)
+          } else {
+            activate()
+          }
+        },
+        close: () => acp.close(tab.id),
       })
   for (const tab of terminalTabs?.browserTabs ?? [])
     resources.push({
@@ -186,8 +213,12 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
       navigate,
       active: group ? tab.id === focused : tab.active,
       select: () => {
-        if (group?.tabs.includes(tab.id)) terminalTabs?.focus(tab.id)
-        else navigate()
+        if (group?.tabs.includes(tab.id)) {
+          terminalTabs?.focus(tab.id)
+          if (tab.kind === 'acp') acp?.select(tab.id.slice(4))
+        } else {
+          navigate()
+        }
       },
     })
   })

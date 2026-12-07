@@ -191,6 +191,33 @@ importers:
         specifier: ^4.1.8
         version: 4.1.11(@types/node@22.20.1)(jsdom@29.1.1(@noble/hashes@2.4.0))(vite@8.2.2(@types/node@22.20.1)(esbuild@0.28.1)(jiti@2.7.0)(less@4.1.3)(sass@1.54.0)(terser@5.51.2)(yaml@2.8.3))
 
+  packages/acp/client:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:*
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: workspace:*
+        version: link:../../core/agent
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:*
+        version: link:../../core/scope
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: workspace:*
+        version: link:../../typert/protocol
+      '@deepseek-ai/dsh-user-questions':
+        specifier: workspace:*
+        version: link:../../interaction/user-questions
+      '@deepseek-ai/dsh-workspace':
+        specifier: workspace:*
+        version: link:../../workspace/workspace
+      '@mydsh/cli-bridge':
+        specifier: workspace:*
+        version: link:../../cli/cli-bridge
+
   packages/api/gateway:
     dependencies:
       '@deepseek-ai/cordis':

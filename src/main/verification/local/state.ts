@@ -10,6 +10,7 @@ import {
   type HostVerificationBridge,
   type LocalSuiteName,
 } from '../host-verify-context.ts'
+import { pollRenderer } from '../verification-wait.ts'
 import { buildInitialWorkbenchProbe } from './smoke-probes.ts'
 
 /** 面板几何采样快照结构。 */
@@ -27,6 +28,7 @@ export interface MaterialAuditSample {
   canvasAlpha: string
   scrimAlpha: string
   contentBackground: string
+  contentOpaque: boolean
   topControlsReadable: boolean
   viewport: { width: number; height: number }
   opaquePoints: Array<{ x: number; y: number }>
@@ -69,14 +71,91 @@ export function createLocalVerifyState(bridge: HostVerificationBridge): LocalVer
   }
 }
 
+/**
+ * 采集初始工作台三浮岛几何与对话/轨迹切换指标：
+ * 若当前处于空对话（右上角切换胶囊按规则隐藏），先记录空态隐藏结论，再注入一条临时消息激活轨迹切换探针并在结束后还原空态。
+ */
+export async function sampleInitialWorkbenchGeometry(
+  state: LocalVerifyState,
+): Promise<Record<string, unknown>> {
+  const win = state.bridge.win
+  await pollRenderer<boolean>(win, {
+    probe: `document.querySelector('#composer') !== null`,
+    condition: 'state === true',
+    timeoutMs: 3_000,
+  })
+  const preflight = (await win.webContents.executeJavaScript(`(() => ({
+    sessionId: document.querySelector('.composer-card')?.dataset.sessionId ?? null,
+    toolsPresent: document.querySelector('.conversation-tools') !== null,
+  }))()`)) as { sessionId: string | null; toolsPresent: boolean }
+  const seededForProbe = !preflight.toolsPresent && preflight.sessionId !== null
+  if (seededForProbe) {
+    win.webContents.send(state.bridge.hostChannels.sessionFrame, {
+      type: 'session/snapshot',
+      sessionId: preflight.sessionId,
+      lastSeq: 0,
+      hasMore: false,
+      events: [
+        {
+          type: 'user/message',
+          seq: 0,
+          time: Date.now(),
+          data: {
+            content: [{ type: 'text', text: '验收初始化轨迹切换' }],
+            source: { kind: 'user' },
+          },
+        },
+      ],
+    })
+    const appeared = await pollRenderer<boolean>(win, {
+      probe: `document.querySelector('.conversation-view-tabs [data-view="trajectory"]') !== null`,
+      condition: 'state === true',
+      timeoutMs: 3_000,
+    })
+    if (!appeared.ok) {
+      throw new Error('空对话注入消息后未自动显示右上角对话/轨迹切换胶囊')
+    }
+  }
+  let result: Record<string, unknown> | null = null
+  let restoredHidden = true
+  try {
+    const initial = (await win.webContents.executeJavaScript(
+      buildInitialWorkbenchProbe(TRAFFIC_LIGHT_CENTER_Y),
+    )) as null | Record<string, unknown>
+    if (initial === null) throw new Error('自有 renderer 缺少核心工作台控件')
+    result = {
+      ...initial,
+      emptyConversationToolsHidden: !preflight.toolsPresent,
+    }
+  } finally {
+    if (seededForProbe && preflight.sessionId !== null) {
+      win.webContents.send(state.bridge.hostChannels.sessionFrame, {
+        type: 'session/snapshot',
+        sessionId: preflight.sessionId,
+        lastSeq: 0,
+        hasMore: false,
+        events: [],
+      })
+      const restored = await pollRenderer<boolean>(win, {
+        probe: `document.querySelector('.conversation-tools') === null`,
+        condition: 'state === true',
+        timeoutMs: 3_000,
+      })
+      restoredHidden = restored.ok
+    }
+  }
+  if (!restoredHidden) {
+    throw new Error('清空临时消息后右上角对话/轨迹切换胶囊未重新隐藏')
+  }
+  return result!
+}
+
 /** 当跳过 smoke 单独执行后续套件时，按需采集一次初始浮岛与侧栏几何基线。 */
 export async function ensureInitialShellSampled(state: LocalVerifyState): Promise<void> {
   if (state.initial !== undefined) return
-  state.initial = await state.bridge.win.webContents.executeJavaScript(
-    buildInitialWorkbenchProbe(TRAFFIC_LIGHT_CENTER_Y),
-  )
-  if (!state.initial || state.initial.verifyError !== undefined) {
-    throw new Error(`采集工作台初始几何基线失败：${String(state.initial?.verifyError ?? 'null')}`)
+  state.initial = await sampleInitialWorkbenchGeometry(state)
+  if (state.initial.verifyError !== undefined) {
+    throw new Error(`采集工作台初始几何基线失败：${String(state.initial.verifyError)}`)
   }
 }
 
@@ -125,6 +204,7 @@ const SUITE_CHECKERS: Record<LocalSuiteName, (state: LocalVerifyState) => Record
       sessionCostRemoved: Boolean(state.initial?.sessionCostRemoved),
       trajectoryVisible: Boolean(state.initial?.trajectoryVisible),
       trajectoryFocusReady: Boolean(state.initial?.trajectoryFocusReady),
+      emptyConversationToolsHidden: Boolean(state.initial?.emptyConversationToolsHidden),
       composerCapped: Boolean(state.initial?.composerCapped),
     }),
     conversation: state => ({

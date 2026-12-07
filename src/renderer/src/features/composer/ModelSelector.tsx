@@ -1,6 +1,9 @@
-/** 输入区模型菜单：在同一层展示模型，把推理等级放在对应行的侧边。 */
-import { Check, ChevronRight, ChevronUp, LoaderCircle, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
+/**
+ * 输入区模型菜单：单层直选模型，并在弹窗底部通过共用星云滑块调节当前模型的推理等级。
+ * 运行在 renderer；不持有持久化资源，关闭或卸载时自动清理弹窗状态。
+ */
+import { Check, ChevronUp, LoaderCircle, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type {
   ModelCatalogModel,
   ModelSelection,
@@ -9,25 +12,22 @@ import type {
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import {
+  ReasoningEffortSlider,
+  type ReasoningEffortChoice,
+} from '../../shared/ui/ReasoningEffortSlider.tsx'
 import { ProviderBrandIcon } from '../settings/ProviderBrandIcon.tsx'
 import styles from './ComposerControls.module.css'
-
-interface EffortMenu {
-  readonly provider: string
-  readonly model: ModelCatalogModel
-  readonly anchor: HTMLButtonElement
-  readonly focus: boolean
-}
 
 function isCurrent(
   current: ModelSelection | undefined,
   provider: string,
   model: ModelCatalogModel,
-) {
+): boolean {
   return current?.provider === provider && current.model === model.id
 }
 
-function effortName(model: ModelCatalogModel, effort: string | undefined) {
+function effortName(model: ModelCatalogModel, effort: string | undefined): string {
   return model.reasoning?.efforts.find(option => option.id === effort)?.name ?? effort ?? '默认'
 }
 
@@ -39,20 +39,54 @@ function selectionFor(
   return { provider, model: model.id, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
 }
 
+/** 为指定模型生成供星云滑块使用的有序推理档位；不支持推理等级时返回空数组。 */
+function buildModelEffortChoices(model: ModelCatalogModel): readonly ReasoningEffortChoice[] {
+  const reasoning = model.reasoning
+  if (!reasoning || reasoning.efforts.length === 0) return []
+  const items: ReasoningEffortChoice[] = reasoning.efforts.map(option => ({
+    id: option.id,
+    label: option.name,
+    description: option.description,
+  }))
+  if (reasoning.defaultEffort !== undefined) return items
+  // 仅当同组档位本身携带说明文案时才为「默认」附带说明，避免滑过默认档时滑块卡片高度突增引起弹窗上下跳动。
+  const hasPeerDescription = items.some(
+    item => item.description !== undefined && item.description !== '',
+  )
+  return [
+    {
+      id: undefined,
+      label: '默认',
+      ...(hasPeerDescription ? { description: '使用提供商的默认推理等级' } : {}),
+    },
+    ...items,
+  ]
+}
+
+/** 切换目标模型时优先保留当前兼容的推理等级，否则落回目标模型默认档位。 */
+function resolveTargetEffort(
+  model: ModelCatalogModel,
+  currentEffort: string | undefined,
+): string | undefined {
+  const reasoning = model.reasoning
+  if (!reasoning || reasoning.efforts.length === 0) return undefined
+  if (
+    currentEffort !== undefined &&
+    reasoning.efforts.some(option => option.id === currentEffort)
+  ) {
+    return currentEffort
+  }
+  return reasoning.defaultEffort
+}
+
 function ModelRows({
   directory,
   blocked,
-  submenuId,
-  active,
-  onOpen,
   onSelect,
 }: {
-  directory: SessionModels
-  blocked: boolean
-  submenuId: string
-  active: EffortMenu | null
-  onOpen: (submenu: EffortMenu | null) => void
-  onSelect: (selection: ModelSelection) => void
+  readonly directory: SessionModels
+  readonly blocked: boolean
+  readonly onSelect: (selection: ModelSelection) => void
 }) {
   return (
     <div className={styles.modelList}>
@@ -74,11 +108,10 @@ function ModelRows({
           </h3>
           {provider.models.map(model => {
             const current = isCurrent(directory.current, provider.id, model)
-            const effort =
+            const hasEfforts = (model.reasoning?.efforts.length ?? 0) > 0
+            const displayEffort =
               (current ? directory.current.reasoningEffort : undefined) ??
               model.reasoning?.defaultEffort
-            const hasEfforts = (model.reasoning?.efforts.length ?? 0) > 0
-            const expanded = active?.provider === provider.id && active.model.id === model.id
             return (
               <button
                 className={styles.modelOption}
@@ -86,54 +119,25 @@ function ModelRows({
                 role="menuitemradio"
                 aria-label={model.name}
                 aria-checked={current}
-                aria-haspopup={hasEfforts ? 'menu' : undefined}
-                aria-expanded={hasEfforts ? expanded : undefined}
-                aria-controls={expanded ? submenuId : undefined}
                 title={model.description ?? model.name}
                 disabled={blocked}
                 key={model.id}
-                onMouseEnter={event => {
-                  if (!blocked && !expanded)
-                    onOpen(
-                      hasEfforts
-                        ? {
-                            provider: provider.id,
-                            model,
-                            anchor: event.currentTarget,
-                            focus: false,
-                          }
-                        : null,
-                    )
-                }}
-                onKeyDown={event => {
-                  if (!hasEfforts || event.key !== 'ArrowRight') return
-                  event.preventDefault()
-                  onOpen({ provider: provider.id, model, anchor: event.currentTarget, focus: true })
-                }}
-                onClick={event => {
-                  if (hasEfforts)
-                    onOpen({
-                      provider: provider.id,
-                      model,
-                      anchor: event.currentTarget,
-                      focus: true,
-                    })
-                  else onSelect(selectionFor(provider.id, model, effort))
+                onClick={() => {
+                  const targetEffort = current
+                    ? displayEffort
+                    : resolveTargetEffort(model, directory.current.reasoningEffort)
+                  onSelect(selectionFor(provider.id, model, targetEffort))
                 }}
               >
                 <span className={styles.modelName}>{model.name}</span>
                 {hasEfforts && (
-                  <span className={styles.rowEffort}>{effortName(model, effort)}</span>
+                  <span className={styles.rowEffort}>{effortName(model, displayEffort)}</span>
                 )}
-                {hasEfforts ? (
-                  <ChevronRight size={14} aria-hidden="true" />
-                ) : (
-                  <Check
-                    size={14}
-                    aria-hidden="true"
-                    className={current ? undefined : styles.hiddenCheck}
-                  />
-                )}
+                <Check
+                  size={14}
+                  aria-hidden="true"
+                  className={current ? styles.selectedCheck : styles.hiddenCheck}
+                />
               </button>
             )
           })}
@@ -144,50 +148,6 @@ function ModelRows({
       )}
     </div>
   )
-}
-
-function EffortRows({
-  active,
-  current,
-  blocked,
-  onSelect,
-}: {
-  active: EffortMenu
-  current: ModelSelection | undefined
-  blocked: boolean
-  onSelect: (selection: ModelSelection) => void
-}) {
-  const reasoning = active.model.reasoning
-  if (!reasoning) return null
-  const selected =
-    (isCurrent(current, active.provider, active.model) ? current?.reasoningEffort : undefined) ??
-    reasoning.defaultEffort
-  const choices =
-    reasoning.defaultEffort === undefined
-      ? [
-          { id: undefined, name: '默认', description: '使用提供商的默认推理等级' },
-          ...reasoning.efforts,
-        ]
-      : reasoning.efforts
-  return choices.map(effort => (
-    <button
-      className={styles.modelOption}
-      type="button"
-      role="menuitemradio"
-      aria-checked={selected === effort.id}
-      disabled={blocked}
-      title={effort.description}
-      key={effort.id ?? 'provider-default'}
-      onClick={() => onSelect(selectionFor(active.provider, active.model, effort.id))}
-    >
-      <span className={styles.modelName}>{effort.name}</span>
-      <Check
-        size={14}
-        aria-hidden="true"
-        className={selected === effort.id ? undefined : styles.hiddenCheck}
-      />
-    </button>
-  ))
 }
 
 function ModelMenuStatus({
@@ -333,17 +293,15 @@ function ModelTriggerButton({
   )
 }
 
-/** 打开模型列表；选择强度时一次提交模型与等级，成功后归还输入区焦点。 */
+/** 打开单层模型列表并在底部提供推理等级滑块；点选模型即刻切换，拖动滑块留在菜单内实时调节。 */
 export function ModelSelector({ disabled = false }: { readonly disabled?: boolean }) {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
   const [open, setOpen] = useState(false)
-  const [active, setActive] = useState<EffortMenu | null>(null)
   const [draftError, setDraftError] = useState<string | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const openRef = useRef(false)
   const pendingOpenRef = useRef(false)
-  const submenuId = useId()
   const directory = snapshot.sessionModels
   const current = directory?.current
   const model = directory?.groups
@@ -354,7 +312,6 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
     openRef.current = false
     pendingOpenRef.current = false
     setOpen(false)
-    setActive(null)
     setDraftError(null)
   }, [])
   const { preparingSession, openDraftModels } = useModelSelectorDraft({
@@ -366,26 +323,33 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
     setDraftError,
   })
   const busyLoading = snapshot.loadingSessionModels || preparingSession
+  const initialLoading = busyLoading && directory === null
   const modelLabel = model?.name ?? current?.model ?? (busyLoading ? '读取模型…' : '选择模型')
   const effectiveEffort = current?.reasoningEffort ?? model?.reasoning?.defaultEffort
   const effort = model?.reasoning ? effortName(model, effectiveEffort) : undefined
   const label = effort === undefined ? modelLabel : `${modelLabel} · ${effort}`
   const blocked =
     disabled || snapshot.selectingSessionModel || preparingSession || snapshot.creatingSession
+  const effortChoices = useMemo(() => (model ? buildModelEffortChoices(model) : []), [model])
 
-  const choose = async (selection: ModelSelection) => {
+  const choose = async (selection: ModelSelection, closeOnSuccess: boolean) => {
     if (blocked) return
     const unchanged =
       current?.provider === selection.provider &&
       current.model === selection.model &&
       effectiveEffort === selection.reasoningEffort
-    if (unchanged || (await store.selectSessionModel(selection, snapshot.selectedSessionId))) {
+    const ok = unchanged || (await store.selectSessionModel(selection, snapshot.selectedSessionId))
+    if (ok && closeOnSuccess) {
       dismiss()
       triggerRef.current?.focus()
     }
   }
-  const select = (selection: ModelSelection) => {
-    void choose(selection)
+  const selectModel = (selection: ModelSelection) => {
+    void choose(selection, true)
+  }
+  const selectEffort = (choice: ReasoningEffortChoice) => {
+    if (!current || !model) return
+    void choose(selectionFor(current.provider, model, choice.id), false)
   }
   const refresh = () => {
     if (snapshot.selectedSessionId === null) {
@@ -396,21 +360,11 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
   }
 
   return (
-    <div
-      className={`${styles.control} ${styles.modelControl}`}
-      onKeyDownCapture={event => {
-        if (active && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
-          event.preventDefault()
-          event.stopPropagation()
-          active.anchor.focus()
-          setActive(null)
-        }
-      }}
-    >
+    <div className={`${styles.control} ${styles.modelControl}`}>
       <ModelTriggerButton
         triggerRef={triggerRef}
         open={open}
-        busy={busyLoading || snapshot.selectingSessionModel}
+        busy={initialLoading || snapshot.selectingSessionModel}
         disabled={disabled}
         label={label}
         modelLabel={modelLabel}
@@ -437,40 +391,20 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
         className={`${styles.menu} ${styles.modelMenu}`}
         label="选择模型"
         onDismiss={dismiss}
-        submenu={
-          active
-            ? {
-                id: submenuId,
-                anchor: active.anchor,
-                focus: active.focus,
-                className: `${styles.menu} ${styles.effortMenu}`,
-                label: `${active.model.name} 推理等级`,
-                children: (
-                  <EffortRows
-                    active={active}
-                    current={current}
-                    blocked={blocked}
-                    onSelect={select}
-                  />
-                ),
-              }
-            : undefined
-        }
       >
         <ModelMenuStatus
           error={snapshot.sessionModelsError ?? draftError}
           canRetry={directory === null}
-          loading={busyLoading}
+          loading={initialLoading}
           onRetry={refresh}
         />
-        {directory && (
-          <ModelRows
-            directory={directory}
-            blocked={blocked}
-            submenuId={submenuId}
-            active={active}
-            onOpen={setActive}
-            onSelect={select}
+        {directory && <ModelRows directory={directory} blocked={blocked} onSelect={selectModel} />}
+        {directory && model && effortChoices.length > 0 && (
+          <ReasoningEffortSlider
+            choices={effortChoices}
+            selectedId={effectiveEffort}
+            disabled={blocked}
+            onChange={selectEffort}
           />
         )}
         {directory !== null && !directory.routable && (

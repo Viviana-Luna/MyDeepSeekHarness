@@ -1,0 +1,50 @@
+{
+  "name": "@mydsh/acp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MyDSH 内置通用 ACP 客户端服务与受控外围工具 MCP 桥",
+  "main": "lib/index.js",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": "./types.d.ts",
+    "./mcp-bridge": {
+      "types": "./src/mcp-bridge.ts",
+      "default": "./lib/mcp-bridge.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "license": "GPL-3.0-or-later",
+  "files": [
+    "lib",
+    "src",
+    "types.d.ts",
+    "README.md",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts"
+  ],
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:*",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-scope": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-typert-protocol": "workspace:*",
+    "@deepseek-ai/dsh-user-questions": "workspace:*",
+    "@deepseek-ai/dsh-workspace": "workspace:*",
+    "@mydsh/cli-bridge": "workspace:*"
+  }
+}

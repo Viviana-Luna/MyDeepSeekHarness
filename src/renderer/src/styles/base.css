@@ -3,7 +3,8 @@
 }
 
 /* 根链只裁剪、不做滚动容器：overflow: hidden 仍允许 focus 与 scrollIntoView 程序化滚动，
-   偏移留在根上会把浮岛外壳顶出视口，底部因此多出一条空白画布。 */
+   偏移留在根上会把浮岛外壳顶出视口，底部因此多出一条空白画布。
+   按原生桌面客户端规范，默认禁止选中外壳文字并保持箭头指针，仅在可编辑控件与正文内容区显式开放可选。 */
 html,
 body,
 #root {
@@ -11,6 +12,65 @@ body,
   height: 100%;
   margin: 0;
   overflow: clip;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* 防止图标、插画与界面链接触发浏览器式幽灵拖拽；允许显式标记 draggable="true" 的行保留原生拖放。 */
+img,
+svg,
+a:not([draggable='true']) {
+  -webkit-user-drag: none;
+}
+
+input::placeholder,
+textarea::placeholder {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 桌面端白名单：文本输入控件、可编辑区、代码编辑器正文、告警/故障说明与显式标记的可选区开放文字选择。 */
+input:not([type='button']):not([type='checkbox']):not([type='radio']):not([type='range']):not(
+    [type='color']
+  ):not([type='file']):not([type='submit']):not([type='reset']),
+textarea,
+[contenteditable='true'],
+[contenteditable=''],
+[contenteditable='plaintext-only'] {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+[data-selectable='true'],
+.cm-editor .cm-content,
+.cm-editor .cm-line,
+.app-alert p,
+.ant-alert-description,
+.fatal-screen p {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+[data-selectable='false'] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* 选中高亮随主题强调色柔和着色，避免暗色浮岛上出现生硬的浏览器默认高亮蓝块。 */
+::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: inherit;
+}
+
+@media (forced-colors: active) {
+  ::selection {
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 body {

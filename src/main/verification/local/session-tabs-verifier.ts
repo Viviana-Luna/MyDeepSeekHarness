@@ -17,6 +17,7 @@ import {
 import { verifyTabEdgeMotion } from '../interaction-polish-verifier.ts'
 import { seedComposerReadings } from '../session-projection-fixture.ts'
 import { verifyTabOverflow } from '../tab-overflow-verifier.ts'
+import { pollRenderer } from '../verification-wait.ts'
 import { verifyWindowControls } from '../window-verifier.ts'
 import {
   ACCESSIBLE_TAB_MATERIAL_PROBE,
@@ -177,6 +178,68 @@ export async function verifySessionTabResponsiveSizes(state: LocalVerifyState): 
   }
 }
 
+async function verifyReducedMotionViewToggle(state: LocalVerifyState): Promise<boolean> {
+  let seeded = false
+  let originalView = (await state.bridge.win.webContents.executeJavaScript(
+    `document.querySelector('.conversation-view-tabs [aria-selected="true"]')?.dataset.view ?? null`,
+  )) as string | null
+  if (originalView === null && state.originalSessionTab !== null) {
+    seeded = true
+    state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
+      type: 'session/snapshot',
+      sessionId: state.originalSessionTab,
+      lastSeq: 0,
+      hasMore: false,
+      events: [
+        {
+          type: 'user/message',
+          seq: 0,
+          time: Date.now(),
+          data: {
+            content: [{ type: 'text', text: '减少动态轨迹切换验收' }],
+            source: { kind: 'user' },
+          },
+        },
+      ],
+    })
+    const toggleReady = await pollRenderer<string | null>(state.bridge.win, {
+      probe: `document.querySelector('.conversation-view-tabs [aria-selected="true"]')?.dataset.view ?? null`,
+      condition: 'state !== null',
+      timeoutMs: 3_000,
+    })
+    originalView = toggleReady.value
+  }
+  if (originalView === null) throw new Error('减少动态验收未找到对话/轨迹切换按钮')
+  try {
+    await clickTrustedElement(
+      state.bridge.win,
+      originalView === 'trajectory'
+        ? '.conversation-view-tabs [data-view="conversation"]'
+        : '.conversation-view-tabs [data-view="trajectory"]',
+    )
+    const noRunningAnimations = (await state.bridge.win.webContents.executeJavaScript(`(() => {
+      const targets = document.querySelectorAll('.app-shell, .session-chrome, .view-tabs__indicator, .main-island > :not([hidden])')
+      return [...targets].every(element => element.getAnimations().every(animation => animation.playState !== 'running'))
+        && getComputedStyle(document.querySelector('.app-shell')).transitionDuration === '0s'
+    })()`)) as boolean
+    await clickTrustedElement(
+      state.bridge.win,
+      `.conversation-view-tabs [data-view="${originalView}"]`,
+    )
+    return noRunningAnimations
+  } finally {
+    if (seeded && state.originalSessionTab !== null) {
+      state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
+        type: 'session/snapshot',
+        sessionId: state.originalSessionTab,
+        lastSeq: 0,
+        hasMore: false,
+        events: [],
+      })
+    }
+  }
+}
+
 /** 验证减少动态效果、减少透明度、高对比度与强制色彩下的标签无障碍降级。 */
 export async function verifySessionTabAccessibilityMedia(state: LocalVerifyState): Promise<void> {
   if (!hasTwoActivePeerTabs(state)) return
@@ -199,26 +262,8 @@ export async function verifySessionTabAccessibilityMedia(state: LocalVerifyState
         && Math.abs(lens.getBoundingClientRect().height - 26) < .1
         && Math.abs(lens.getBoundingClientRect().left - active.getBoundingClientRect().left) <= 1
     })()`)) as boolean
-    const originalView = (await state.bridge.win.webContents.executeJavaScript(
-      `document.querySelector('.conversation-view-tabs [aria-selected="true"]').dataset.view`,
-    )) as string
-    await clickTrustedElement(
-      state.bridge.win,
-      originalView === 'trajectory'
-        ? '.conversation-view-tabs [data-view="conversation"]'
-        : '.conversation-view-tabs [data-view="trajectory"]',
-    )
     state.reducedMotionReady =
-      state.reducedMotionReady &&
-      ((await state.bridge.win.webContents.executeJavaScript(`(() => {
-        const targets = document.querySelectorAll('.app-shell, .session-chrome, .view-tabs__indicator, .main-island > :not([hidden])')
-        return [...targets].every(element => element.getAnimations().every(animation => animation.playState !== 'running'))
-          && getComputedStyle(document.querySelector('.app-shell')).transitionDuration === '0s'
-      })()`)) as boolean)
-    await clickTrustedElement(
-      state.bridge.win,
-      `.conversation-view-tabs [data-view="${originalView}"]`,
-    )
+      state.reducedMotionReady && (await verifyReducedMotionViewToggle(state))
     /* oxlint-disable no-await-in-loop -- 媒体设置作用于同一渲染进程，必须串行验收。 */
     for (const [name, value] of [
       ['prefers-reduced-transparency', 'reduce'],
@@ -394,7 +439,12 @@ export async function verifySessionTabOverflowAndClose(state: LocalVerifyState):
       state.bridge.win,
       '.session-tab-shell[data-selected="true"] .session-tab-close',
     )
+    // 移出顶部标签栏热区以解除连续关闭锁定，让顶栏收起并切入单标签沉浸态。
+    state.bridge.win.webContents.sendInputEvent({ type: 'mouseMove', x: 640, y: 400 })
     await settleElementAnimations(state.bridge.win, '.app-shell')
+    const singleTabImmersionReady = (await state.bridge.win.webContents.executeJavaScript(
+      buildSingleTabImmersionProbe(state.originalSessionTab, state.otherSelector),
+    )) as boolean
     state.sessionTabsReady =
       state.liquidMotionReady &&
       state.reducedMotionReady &&
@@ -406,9 +456,25 @@ export async function verifySessionTabOverflowAndClose(state: LocalVerifyState):
       state.conversationRestored &&
       state.otherSessionRightRestored &&
       state.peerSessionConversationReady &&
-      ((await state.bridge.win.webContents.executeJavaScript(
-        buildSingleTabImmersionProbe(state.originalSessionTab, state.otherSelector),
-      )) as boolean)
+      singleTabImmersionReady
+    if (!state.sessionTabsReady) {
+      console.log('desktop-shell-verify-local: session-tabs-breakdown', {
+        liquidMotionReady: state.liquidMotionReady,
+        longPressReady: state.longPressReady,
+        reducedMotionReady: state.reducedMotionReady,
+        accessibleMaterialReady: state.accessibleMaterialReady,
+        dragReady: state.dragReady,
+        expandedTabsReady: state.expandedTabsReady,
+        tabsFillReady: state.tabsFillReady,
+        expandedTabsFill: state.expandedTabsFill,
+        collapsedTabsFill: state.collapsedTabsFill,
+        tabOverflowReady: state.tabOverflowReady,
+        conversationRestored: state.conversationRestored,
+        otherSessionRightRestored: state.otherSessionRightRestored,
+        peerSessionConversationReady: state.peerSessionConversationReady,
+        singleTabImmersionReady,
+      })
+    }
   }
 
   console.log('desktop-shell-verify-local: session-tabs', state.sessionTabsReady)

@@ -25,6 +25,7 @@ const TYPECHECK_PROJECTS = [
   'packages/automation/browser/tsconfig.json',
   'packages/automation/computer-use/tsconfig.json',
   'packages/cli/cli-bridge/tsconfig.json',
+  'packages/acp/client/tsconfig.json',
 ]
 
 function resolveTscBin(root) {

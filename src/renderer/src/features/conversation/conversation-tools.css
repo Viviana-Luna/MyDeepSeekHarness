@@ -1,5 +1,4 @@
-/* renderer 会话右侧的轻量光学胶囊工具列；布局盒严格保持 28px 宽，通过伪元素承载唯一一块 36px 完整玻璃外衣。
-   单标签隐藏顶栏且未分屏时，外衣向上无缝延伸包裹顶部「新建 / 平铺面板」，形成一整根 4 钮竖向胶囊。 */
+/* renderer 会话右侧的独立光学胶囊工具列；布局盒严格保持 28px 宽，通过伪元素承载完整玻璃外衣。 */
 .conversation-tools {
   position: absolute;
   z-index: 6;
@@ -24,7 +23,7 @@
   border-radius: 999px;
   background: var(--floating-glass-bg);
   box-shadow: var(--floating-glass-shadow);
-  backdrop-filter: blur(20px) saturate(1.55);
+  backdrop-filter: blur(10px) saturate(1.35);
   content: '';
   pointer-events: none;
 }
@@ -39,40 +38,9 @@
   content: '';
   pointer-events: none;
 }
-/* 浮动标签胶囊启用且未分屏时，工具列紧接上方 66px 竖排浮动按钮（10px + 66px = 76px）与 5px 分隔区，
-   扣除主岛 1px 内边后 top: 80px、right: 12px；唯一玻璃外衣向上扩至 top: -71px，从主岛内容区顶缘 10px 一气呵成包到底。
-   当 Windows 窗口控制条占主岛首行时内容已顺移 32px；而在对话/空会话视图中窗口控制条透明叠加于顶缘，内容不顺移，故工具列自行下移 32px 对齐。 */
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island
-  .conversation-tools {
-  top: 80px;
-  right: 12px;
-  transition: none;
-}
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island:has(> .windows-chrome):has(> .work-tab-panel:not([hidden]) [data-composer-overlay])
-  .conversation-tools,
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island:not(.workbench-surface):has(> .windows-chrome):has([data-composer-overlay])
-  .conversation-tools {
-  top: calc(80px + var(--window-controls-height, 32px));
-}
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island
-  .conversation-tools::before {
-  top: -71px;
-}
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island
-  .conversation-tools::after {
-  top: -70px;
-}
-/* 分屏时右上角独立横向胶囊（34px 高）位于右侧窗格顶缘，仅右侧窗格会话工具列下移避让并保持右缘同轴对齐。 */
-.app-shell[data-tab-actions-floating='true'][data-workspace-split]
-  .main-island
-  .work-tab-panel[data-split-pane='right']
-  .conversation-tools {
-  top: 50px;
+/* 单标签沉浸态下右侧会话工具列贴靠右上角并保留 12px 呼吸边距。 */
+.app-shell[data-session-tabs-visible='false'] .main-island .conversation-tools {
+  top: 13px;
   right: 12px;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -114,7 +82,7 @@
   box-shadow: var(--mode-lens-shadow);
   color: var(--accent);
 }
-/* 轨迹使用全宽记录表，为右侧 36px 胶囊外衣与呼吸留白预留独立轨道；对话沿用正文既有的双侧留白。 */
+/* 轨迹使用全宽记录表，为右侧 36px 胶囊外衣预留独立呼吸留白。 */
 .conversation-tools[data-view='trajectory'] ~ .workspace-view {
   margin-right: 56px;
 }

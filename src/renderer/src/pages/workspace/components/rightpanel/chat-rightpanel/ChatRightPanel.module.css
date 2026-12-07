@@ -1,0 +1,344 @@
+/* 右侧浮岛「会话概览」样式：高信号无嵌套卡片布局，保持等宽数字列与深浅主题兼容。 */
+
+.panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.envList {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.envRow {
+  display: flex;
+  min-width: 0;
+  min-height: 22px;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: var(--text-control);
+  line-height: 1.35;
+}
+
+.envIcon {
+  flex: none;
+  color: var(--muted);
+}
+
+.envText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.envPrimary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.envSecondary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.envBadge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.envEffort {
+  flex: none;
+  color: #f5a524;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+:global([data-theme='light']) .envEffort {
+  color: #b45309;
+}
+
+.runningDot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--positive, #22c55e);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--positive, #22c55e) 22%, transparent);
+}
+
+.contextSummary {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.contextPercent {
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+}
+
+.contextRatio {
+  color: var(--muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.contextNote {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.contextWarning {
+  color: var(--warning);
+}
+
+.breakdownList {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdownRow {
+  display: grid;
+  min-height: 22px;
+  grid-template-columns: 10px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  margin-inline: -4px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: var(--text-meta);
+  transition: background-color 110ms ease;
+}
+
+.breakdownRow:hover,
+.breakdownRow[data-active='true'] {
+  background: var(--surface-hover);
+}
+
+.breakdownRow[data-muted='true'] {
+  color: var(--muted);
+}
+
+.breakdownDivider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.swatch[data-kind='system'] {
+  background: #14b8a6;
+}
+
+.swatch[data-kind='tools'] {
+  background: #3b82f6;
+}
+
+.swatch[data-kind='messages'] {
+  background: #8b5cf6;
+}
+
+.swatch[data-kind='used'] {
+  background: var(--accent);
+}
+
+.swatch[data-kind='free'] {
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+}
+
+.rowLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowValue {
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.rowPercent {
+  color: var(--faint);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.subDisclosures {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+}
+
+.subToggle {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  margin-inline: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.subToggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.subToggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, white);
+  outline-offset: -1px;
+}
+
+.subChevron {
+  flex: none;
+  color: var(--faint);
+  transition: transform 130ms ease;
+}
+
+.subToggle[aria-expanded='true'] .subChevron {
+  transform: rotate(90deg);
+}
+
+.subTitle {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subCount {
+  flex: none;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.detailList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 10px;
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.detailList dt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detailList dd {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.metaList {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0;
+  font-size: var(--text-caption);
+}
+
+.metaList dt {
+  color: var(--muted);
+}
+
+.metaList dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .breakdownRow,
+  .subToggle,
+  .subChevron {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .swatch {
+    border: 1px solid CanvasText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  .envBadge {
+    border-color: CanvasText;
+  }
+}

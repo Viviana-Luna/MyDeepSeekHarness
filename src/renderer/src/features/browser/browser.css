@@ -16,16 +16,6 @@
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
 }
-/* 横向浮动操作胶囊（宽 64px、高 34px）完全落在 42px 地址栏右端，不与下方原生 WebContentsView 重叠，网页视口保持满宽。 */
-.app-shell[data-tab-actions-floating='true']:not([data-workspace-split])
-  .main-island
-  .browser-toolbar,
-.app-shell[data-tab-actions-floating='true'][data-workspace-split]
-  .main-island
-  .work-tab-panel[data-split-pane='right']
-  .browser-toolbar {
-  padding-right: 84px;
-}
 .browser-nav-button,
 .browser-caption button {
   width: 28px;

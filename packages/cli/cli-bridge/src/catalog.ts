@@ -156,7 +156,42 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
   },
 ]
 
+/** 面向外部 ACP 会话按域开放的能力分组标识（明确排除 plugin 与内部自省工具）。 */
+export type ExternalToolDomain = 'database' | 'ssh' | 'browser' | 'computer'
+
+/** 所有可向外部 ACP 会话按需开放的领域列表。 */
+export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
+  'database',
+  'ssh',
+  'browser',
+  'computer',
+]
+
+const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
+  db: 'database',
+  ssh: 'ssh',
+  browser: 'browser',
+  computer: 'computer',
+}
+
 const DOMAIN_MAP = new Map(CLI_DOMAINS.map(item => [item.domain, item]))
+
+const EXTERNAL_DOMAIN_BY_TOOL = new Map<string, ExternalToolDomain>()
+for (const spec of CLI_DOMAINS) {
+  const externalDomain = CLI_TO_EXTERNAL_DOMAIN[spec.domain]
+  if (externalDomain === undefined) continue
+  for (const action of spec.actions) {
+    EXTERNAL_DOMAIN_BY_TOOL.set(action.toolName, externalDomain)
+  }
+}
+
+/**
+ * 解析工具名称对应的外部暴露能力域。
+ * 插件转换器与 Cordis 自省工具不在外部域内，返回 `undefined` 以禁止外部 ACP 引擎访问。
+ */
+export function resolveExternalToolDomain(toolName: string): ExternalToolDomain | undefined {
+  return EXTERNAL_DOMAIN_BY_TOOL.get(toolName)
+}
 
 /** 根据领域名查找对应的二级 CLI 分组定义。 */
 export function findCliDomain(domain: string): CliDomainSpec | undefined {

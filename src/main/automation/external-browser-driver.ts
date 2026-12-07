@@ -37,6 +37,8 @@ interface PageSlot {
   transport: CdpTransport
 }
 
+const EXTERNAL_MANAGED_IDLE_STOP_MS = 5 * 60_000
+
 interface ExternalSessionState {
   mode: 'managed' | 'attached' | null
   port: number | null
@@ -52,6 +54,8 @@ interface ExternalSessionState {
   scaler?: ImageScaler
   connectingPromise: Promise<void> | null
   sessionAbort: AbortController
+  activeCalls: number
+  idleTimer: ReturnType<typeof setTimeout> | null
   disposed: boolean
 }
 
@@ -102,7 +106,27 @@ async function waitAndKillChild(child: ChildProcess): Promise<void> {
   })
 }
 
+function clearIdleTimer(state: ExternalSessionState): void {
+  if (state.idleTimer !== null) {
+    clearTimeout(state.idleTimer)
+    state.idleTimer = null
+  }
+}
+
+function scheduleManagedIdleStop(state: ExternalSessionState): void {
+  clearIdleTimer(state)
+  if (state.disposed || state.mode !== 'managed' || !state.browserTransport?.isAlive()) return
+  state.idleTimer = setTimeout(() => {
+    state.idleTimer = null
+    if (state.activeCalls === 0 && state.mode === 'managed') {
+      void stopExternalSession(state).catch(() => {})
+    }
+  }, EXTERNAL_MANAGED_IDLE_STOP_MS)
+  state.idleTimer.unref?.()
+}
+
 async function stopExternalSession(state: ExternalSessionState): Promise<void> {
+  clearIdleTimer(state)
   // 先中止所有在途启动/连接握手，防止停机期间新拉起的 Chrome 成为孤儿进程。
   state.sessionAbort.abort(new Error('外置浏览器会话已停止'))
   state.sessionAbort = new AbortController()
@@ -484,6 +508,8 @@ export function createExternalBrowserDriver(options: {
     ...(options.scaler ? { scaler: options.scaler } : {}),
     connectingPromise: null,
     sessionAbort: new AbortController(),
+    activeCalls: 0,
+    idleTimer: null,
     disposed: false,
   }
 
@@ -502,6 +528,8 @@ export function createExternalBrowserDriver(options: {
       // 未开启外置浏览器且仅用于连通性检测时，检测完成后自动清理临时拉起的托管进程。
       if (!settings.externalBrowser.enabled && !wasConnected && state.mode === 'managed') {
         await stopExternalSession(state)
+      } else {
+        scheduleManagedIdleStop(state)
       }
       return result
     },
@@ -515,16 +543,24 @@ export function createExternalBrowserDriver(options: {
     stop: () => stopExternalSession(state),
     async call(action, payload, signal, settings) {
       signal.throwIfAborted()
-      await ensureConnected(state, settings, signal)
-      if (action === 'tabs') return handleExternalTabs(state, payload, signal, settings)
-      if (action === 'navigate') return handleExternalNavigate(state, payload, signal, settings)
-      const { tabId, engine } = await ensurePageEngine(
-        state,
-        readOptionalString(payload, 'tabId'),
-        settings,
-        signal,
-      )
-      return dispatchCdpEngineAction({ engine, tabId, action, payload, signal })
+      clearIdleTimer(state)
+      state.activeCalls += 1
+      try {
+        await ensureConnected(state, settings, signal)
+        if (action === 'tabs') return await handleExternalTabs(state, payload, signal, settings)
+        if (action === 'navigate')
+          return await handleExternalNavigate(state, payload, signal, settings)
+        const { tabId, engine } = await ensurePageEngine(
+          state,
+          readOptionalString(payload, 'tabId'),
+          settings,
+          signal,
+        )
+        return await dispatchCdpEngineAction({ engine, tabId, action, payload, signal })
+      } finally {
+        state.activeCalls = Math.max(0, state.activeCalls - 1)
+        if (state.activeCalls === 0) scheduleManagedIdleStop(state)
+      }
     },
     async dispose() {
       state.disposed = true

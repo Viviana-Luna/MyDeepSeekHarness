@@ -27,6 +27,7 @@ export function RightIslandTabs({ islands, activeIsland, mainIslandId }: RightIs
   const dismiss = useCallback(() => {
     setMenuOpen(false)
   }, [])
+  const availableKey = available.map(island => island.id).join('\0')
   useLayoutEffect(() => {
     const header = headerRef.current
     const strip = stripRef.current
@@ -67,7 +68,7 @@ export function RightIslandTabs({ islands, activeIsland, mainIslandId }: RightIs
     return () => {
       observer?.disconnect()
     }
-  }, [activeIsland?.id, islands, mainIslandId])
+  }, [activeIsland?.id, availableKey])
   const overflow = available.filter(island => !visibleIds.includes(island.id))
 
   return (

@@ -45,6 +45,9 @@
   color: var(--muted);
   font-size: var(--text-caption);
   line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .risks {
@@ -58,6 +61,9 @@
   color: var(--text);
   font-size: var(--text-caption);
   line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .risks > svg {
@@ -80,6 +86,9 @@
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .footer {
@@ -97,6 +106,9 @@
   min-width: 0;
   color: var(--negative);
   font-size: var(--text-caption);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .actions {

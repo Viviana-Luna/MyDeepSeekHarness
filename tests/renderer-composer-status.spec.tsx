@@ -420,14 +420,14 @@ describe('会话读数组', () => {
         projectScopeKey="项目"
       />,
     )
-    const card = document.querySelector('.usage-card dl')
-    expect(card?.textContent).toContain('缓存读取')
-    expect(card?.textContent).toContain('缓存写入')
-    expect(card?.textContent).toContain('缓存命中')
     expect(screen.queryByText('当前任务')).toBeNull()
     expect(screen.queryByRole('heading', { name: '会话信息' })).toBeNull()
     expect(screen.queryByRole('region', { name: '本轮待办' })).toBeNull()
-    expect(screen.getByText('45 tok/s')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /耗时与速度/u }).textContent).toContain('45 tok/s')
+    fireEvent.click(screen.getByRole('button', { name: /Token 用量/u }))
+    expect(view.container.textContent).toContain('缓存读取')
+    expect(view.container.textContent).toContain('缓存写入')
+    expect(view.container.textContent).toContain('缓存命中')
     view.rerender(
       <ChatRightPanel
         values={{ ...projected, tokenUsage: { ...projected.tokenUsage, cacheWriteTokens: 0 } }}
@@ -437,14 +437,13 @@ describe('会话读数组', () => {
     )
     expect(screen.queryByText('缓存写入')).toBeNull()
     view.unmount()
-    // 没有投影时逐行留空占位，排版与字号保持不变。
+    // 没有投影时保留上下文空占位，展开 Token 用量明细后逐行留空占位。
     const empty = render(
       <ChatRightPanel values={{}} context={readChatContext({})} projectScopeKey="项目" />,
     )
-    const emptyUsage = document.querySelector('.usage-card dl')
-    expect(emptyUsage).not.toBeNull()
-    expect(emptyUsage?.textContent).toContain('—')
-    expect(document.querySelector('.context-card strong')?.textContent).toBe('—')
+    expect(document.querySelector('[data-context-percent="true"]')?.textContent).toBe('—')
+    fireEvent.click(screen.getByRole('button', { name: /Token 用量/u }))
+    expect(empty.container.querySelector('dl')?.textContent).toContain('—')
     expect(document.querySelector('.todo-card')).toBeNull()
     empty.unmount()
   })

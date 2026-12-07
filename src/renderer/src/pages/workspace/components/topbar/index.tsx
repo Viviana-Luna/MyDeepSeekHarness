@@ -1,15 +1,14 @@
 /**
- * 顶部工作标签栏与单标签态 Liquid Glass 浮动操作胶囊：管理标签混排、分屏预览、平铺选择与新建入口。
- * 运行在 renderer；按顶栏显隐状态自动在 `.session-chrome` 与 `.floating-tab-actions` 之间切换操作控件。
+ * 顶部工作标签栏与标签平铺总览弹窗：管理多标签混排、分屏预览与快捷键/菜单驱动的标签创建与总览。
+ * 运行在 renderer；新建标签与平铺选择入口统一收口至左上角开关菜单与应用菜单，不再在顶栏或主浮岛叠加浮动胶囊。
  */
 import {
+  Bot,
   ChevronLeft,
   ChevronRight,
   FileCode2,
   Globe,
   Columns2,
-  LayoutGrid,
-  LoaderCircle,
   MessageSquare,
   Pin,
   TerminalSquare,
@@ -18,28 +17,27 @@ import {
 import { Dropdown, Modal, Input } from 'antd'
 import { createPortal } from 'react-dom'
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
-  type RefObject,
 } from 'react'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import { useProjectWorkspace } from '../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useSessionTabGlass } from './useSessionTabGlass.ts'
-import { ElasticPress } from '../../../../shared/ui/ElasticPress.tsx'
-import { NewTabMenu, type NewTabMenuItem } from './NewTabMenu.tsx'
-import { WindowControls } from '../../../../features/window/WindowControls.tsx'
+import { useTabCloseLock } from './useTabCloseLock.ts'
 import { useWorkspaceTabs } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
+import { useTabCreateActions } from '../../../../features/workspace-tabs/useTabCreateActions.ts'
 import './session-tabs.css'
-import { DESKTOP_TERMINAL_LIMITS } from '../../../../../../shared/terminal.ts'
 import { AppAlert } from '../../../../shared/ui/AppAlert.tsx'
+import { SessionRunningIndicator } from '../../../../shared/ui/SessionRunningIndicator.tsx'
 import {
   resolveWorkTabGroups,
   useWorkTabs,
 } from '../../../../features/workspace-tabs/useWorkTabs.ts'
-import { useOptionalSourceControl } from '../../../../features/source-control/SourceControlProvider.tsx'
+import { useOptionalSourceControlTabs } from '../../../../features/source-control/SourceControlProvider.tsx'
 import type { WorkTab } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
 
 function tabKindLabel(tab: WorkTab) {
@@ -50,69 +48,43 @@ function tabKindLabel(tab: WorkTab) {
     browser: '网页',
     diff: 'Git 差异',
     file: '文件',
+    acp: 'ACP',
   }[tab.kind]
 }
 
-/** 顶栏收起时渲染于主浮岛右上角的苹果 Liquid Glass 液态玻璃操作胶囊。 */
-function FloatingTabActions({
-  newTabRef,
-  newItems,
-  onOpenOverview,
-  onCreateTab,
-}: {
-  readonly newTabRef: RefObject<HTMLButtonElement | null>
-  readonly newItems: readonly NewTabMenuItem[]
-  readonly onOpenOverview: () => void
-  readonly onCreateTab: (key: string) => void
-}) {
-  return (
-    <div
-      className="floating-tab-actions"
-      data-floating-tab-actions="true"
-      role="toolbar"
-      aria-label="工作标签操作"
-    >
-      <span className="floating-tab-actions__glass" aria-hidden="true" />
-      <NewTabMenu
-        visible
-        buttonRef={newTabRef}
-        buttonClassName="floating-tab-actions__button"
-        iconSize={16}
-        elastic
-        items={newItems}
-        primaryKey="session"
-        onSelect={onCreateTab}
-      />
-      <ElasticPress>
-        <button
-          type="button"
-          className="new-session-tab floating-tab-actions__button"
-          aria-label="平铺选择标签"
-          title="平铺选择标签（Ctrl / ⌘ + Shift + O）"
-          onClick={onOpenOverview}
-        >
-          <LayoutGrid size={15} aria-hidden="true" />
-        </button>
-      </ElasticPress>
-    </div>
-  )
+function renderTabKindIcon(tab: WorkTab) {
+  if (tab.running) return <SessionRunningIndicator size={13} />
+  if (tab.kind === 'acp') return <Bot size={13} aria-hidden="true" />
+  if (tab.kind === 'browser') return <Globe size={13} aria-hidden="true" />
+  if (tab.kind === 'file' || tab.kind === 'diff') return <FileCode2 size={13} aria-hidden="true" />
+  if (tab.kind === 'terminal' || tab.kind === 'ssh') {
+    return <TerminalSquare size={13} aria-hidden="true" />
+  }
+  return <MessageSquare size={13} aria-hidden="true" />
 }
 
-/** 顶部工作标签导航：多标签或侧栏收起时展示完整标签栏；单标签且侧栏展开（或 Windows 平台）时由右侧液态玻璃浮动胶囊承载新建与平铺操作。 */
+function tabCloseTitle(tab: WorkTab): string {
+  if (tab.kind === 'session') return '关闭标签，保留会话'
+  if (tab.kind === 'acp') return '关闭 ACP 标签，保留会话'
+  if (tab.kind === 'ssh') return '关闭标签并断开 SSH'
+  if (tab.kind === 'terminal') return '关闭终端并结束进程'
+  return '关闭文件'
+}
+
+/** 顶部工作标签导航：多标签或非对话工作标签时展示完整标签栏；单标签沉浸态自动收起顶栏，由左上角开关菜单与快捷键提供新建与平铺总览。 */
 export function Topbar({
   visible,
-  floatingActions,
+  onHoldVisibleChange,
 }: {
   visible: boolean
-  floatingActions?: boolean
+  onHoldVisibleChange?: (held: boolean) => void
 }) {
-  const showFloatingActions =
-    floatingActions ?? (!visible || document.documentElement.dataset.platform === 'win32')
   const snapshot = useWorkspaceSnapshot()
   const store = useWorkspaceStore()
   const workspace = useProjectWorkspace()
   const terminalTabs = useWorkspaceTabs()
-  const source = useOptionalSourceControl()
+  const { createTab } = useTabCreateActions()
+  const source = useOptionalSourceControlTabs()
   const project = store.selectedProject()
   const resources = useWorkTabs()
   // 混排只管理导航顺序，文件与终端仍由各自领域拥有。
@@ -487,6 +459,14 @@ export function Topbar({
     )
     return accepted
   }
+  const frameRef = useRef<HTMLDivElement>(null)
+  const closeLock = useTabCloseLock({
+    frameRef,
+    visible,
+    groupKey: activeGroup?.id ?? null,
+    tabCount: tabs.length,
+    onHoldVisibleChange,
+  })
   const {
     stripRef,
     rootRef,
@@ -497,40 +477,62 @@ export function Topbar({
     canScrollLeft,
     canScrollRight,
     scrollByPage,
-  } = useSessionTabGlass(visible, selectedId, tabLayout, moveTab, dragTab)
+  } = useSessionTabGlass(visible, selectedId, tabLayout, moveTab, dragTab, closeLock)
   const closingId = useRef<string | null>(null)
-  const newTabRef = useRef<HTMLButtonElement>(null)
+  const prevVisible = useRef(visible)
 
   useLayoutEffect(() => {
     const strip = stripRef.current
     if (strip === null) return
-    if (closingId.current !== null && !resources.some(tab => tab.id === closingId.current)) {
+    const becameHidden = prevVisible.current && !visible
+    prevVisible.current = visible
+    const closedTarget =
+      closingId.current !== null && !resources.some(tab => tab.id === closingId.current)
+    if (closedTarget || becameHidden) {
       const activeElement = document.activeElement
       const lostFocus =
         activeElement === null ||
         activeElement === document.body ||
         (!visible && strip.contains(activeElement))
       if (lostFocus) {
-        const focusableNewTab =
-          newTabRef.current !== null && !newTabRef.current.disabled ? newTabRef.current : null
         const focusTarget = visible
-          ? (strip.querySelector<HTMLButtonElement>('[aria-selected="true"]') ?? focusableNewTab)
-          : (focusableNewTab ??
+          ? (strip.querySelector<HTMLButtonElement>('[aria-selected="true"]') ??
             document.querySelector<HTMLButtonElement>('.session-search-trigger'))
+          : (document.querySelector<HTMLButtonElement>('.session-search-trigger') ??
+            document.querySelector<HTMLButtonElement>('[data-window-menu-trigger="true"]'))
         focusTarget?.focus()
       }
-      closingId.current = null
+      if (closedTarget) closingId.current = null
     }
   }, [resourceKeys, visible, stripRef])
 
-  const [overview, setOverview] = useState(false)
+  const [localOverview, setLocalOverview] = useState(false)
+  const overview = terminalTabs?.overviewOpen ?? localOverview
+  const setOverview = useCallback(
+    (next: boolean | ((open: boolean) => boolean)) => {
+      if (terminalTabs === null) {
+        setLocalOverview(next)
+        return
+      }
+      const target = typeof next === 'function' ? next(terminalTabs.overviewOpen) : next
+      if (target) terminalTabs.openOverview()
+      else terminalTabs.closeOverview()
+    },
+    [terminalTabs],
+  )
   const [query, setQuery] = useState('')
   useEffect(() => {
+    if (overview) setQuery('')
+  }, [overview])
+  useEffect(() => {
     if (overview && resources.length === 0) setOverview(false)
-  }, [overview, resources.length])
-  const closeTab = (id: string) => {
+  }, [overview, resources.length, setOverview])
+  const closeTab = (id: string, options?: { readonly fromPointerButton?: boolean }) => {
     const tab = resources.find(item => item.id === id)
     if (!tab || tab.closeDisabled) return
+    if (options?.fromPointerButton && visible) {
+      closeLock.lockForClose(stripRef.current, rootRef.current, overflow)
+    }
     closingId.current = id
     tab.close()
   }
@@ -561,51 +563,107 @@ export function Topbar({
       for (const id of sessions) workspace.closeSessionTab(id)
     }
   }
+  const hotkeyStateRef = useRef({
+    selectedId,
+    overview,
+    resources,
+    closeTab,
+    createTab,
+    setOverview,
+    saveFile: workspace.saveFile,
+  })
+  hotkeyStateRef.current = {
+    selectedId,
+    overview,
+    resources,
+    closeTab,
+    createTab,
+    setOverview,
+    saveFile: workspace.saveFile,
+  }
   useEffect(() => {
     const hasVisibleDialog = () =>
       [...document.querySelectorAll<HTMLElement>('[role="dialog"], dialog[open]')].some(node =>
         node.checkVisibility?.(),
       )
     const saveFocusedFile = () => {
+      const {
+        selectedId: currentSelected,
+        resources: currentResources,
+        saveFile,
+      } = hotkeyStateRef.current
       const focusedPath =
         document.activeElement instanceof HTMLElement
           ? (document.activeElement.closest<HTMLElement>('[data-file-path]')?.dataset.filePath ??
             null)
           : null
       if (focusedPath !== null) {
-        void workspace.saveFile(undefined, focusedPath)
+        void saveFile(undefined, focusedPath)
         return
       }
-      const activeTab = resources.find(item => item.id === selectedId)
-      if (activeTab?.kind === 'file') void workspace.saveFile(undefined, activeTab.description)
+      const activeTab = currentResources.find(item => item.id === currentSelected)
+      if (activeTab?.kind === 'file') void saveFile(undefined, activeTab.description)
     }
     const keydown = (event: globalThis.KeyboardEvent) => {
-      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.isComposing) return
+      const isMac = document.documentElement.dataset.platform === 'darwin'
+      const primaryModifier = isMac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey
+      if (!primaryModifier || event.altKey || event.isComposing) return
       const key = event.key.toLowerCase()
       const isOverviewShortcut = event.shiftKey && key === 'o'
       const isCloseShortcut = !event.shiftKey && key === 'w'
       const isSaveShortcut = !event.shiftKey && key === 's'
-      if (!isOverviewShortcut && !isCloseShortcut && !isSaveShortcut) return
-      if (!overview && hasVisibleDialog()) return
+      const isNewSessionShortcut = !event.shiftKey && key === 't'
+      if (!isOverviewShortcut && !isCloseShortcut && !isSaveShortcut && !isNewSessionShortcut) {
+        return
+      }
+      const {
+        selectedId: currentSelected,
+        overview: currentOverview,
+        closeTab: runClose,
+        createTab: runCreate,
+        setOverview: updateOverview,
+      } = hotkeyStateRef.current
+      if (!currentOverview && hasVisibleDialog()) return
       event.preventDefault()
       event.stopImmediatePropagation()
       if (isOverviewShortcut) {
         setQuery('')
-        setOverview(open => !open)
+        updateOverview(open => !open)
       } else if (isSaveShortcut) {
         saveFocusedFile()
-      } else if (selectedId !== null) closeTab(selectedId)
+      } else if (isNewSessionShortcut) {
+        updateOverview(false)
+        runCreate('session')
+      } else if (currentSelected !== null) runClose(currentSelected)
     }
     const off = window.dshDesktop?.onTabAction?.(({ action, browserId }) => {
-      if (!overview && hasVisibleDialog()) return
+      const {
+        selectedId: currentSelected,
+        overview: currentOverview,
+        closeTab: runClose,
+        createTab: runCreate,
+        setOverview: updateOverview,
+      } = hotkeyStateRef.current
+      if (!currentOverview && hasVisibleDialog()) return
       if (action === 'overview') {
         setQuery('')
-        setOverview(open => !open)
+        updateOverview(open => !open)
       } else if (action === 'save') {
         saveFocusedFile()
+      } else if (action === 'new-session') {
+        updateOverview(false)
+        runCreate('session')
+      } else if (action === 'new-terminal') {
+        updateOverview(false)
+        runCreate('terminal')
+      } else if (action === 'new-browser') {
+        updateOverview(false)
+        runCreate('browser')
       } else {
-        const target = browserId ? `browser:${browserId}` : selectedId
-        if (target !== null) closeTab(target)
+        const target = browserId ? `browser:${browserId}` : currentSelected
+        if (target !== null) runClose(target)
       }
     })
     window.addEventListener('keydown', keydown, true)
@@ -613,61 +671,7 @@ export function Topbar({
       off?.()
       window.removeEventListener('keydown', keydown, true)
     }
-  }, [selectedId, resources, overview, workspace.saveFile])
-  const terminalOwner =
-    (activeGroup?.id !== undefined && activeGroup.id !== 'unassigned'
-      ? snapshot.projects.find(item => item.id === activeGroup.id)
-      : undefined) ??
-    project ??
-    snapshot.projects.find(item => item.projectAccessId !== undefined)
-  const newItems = [
-    {
-      key: 'session',
-      label: '新聊天',
-      icon: <MessageSquare size={15} />,
-      disabled: snapshot.creatingSession || snapshot.hostStatus?.kind !== 'ready',
-    },
-    {
-      key: 'terminal',
-      label: '新终端',
-      icon: <TerminalSquare size={15} />,
-      disabled:
-        !terminalOwner?.projectAccessId ||
-        (terminalTabs?.terminalGroups.reduce((count, group) => count + group.tabs.length, 0) ??
-          0) >= DESKTOP_TERMINAL_LIMITS.maxTerminals,
-    },
-    {
-      key: 'browser',
-      label: '新浏览器',
-      icon: <Globe size={15} />,
-      disabled: (terminalTabs?.browserTabs.length ?? 0) >= 12,
-    },
-  ]
-  const createTab = (key: string) => {
-    if (key === 'session')
-      workspace.createSession(
-        activeGroup?.id === 'unassigned'
-          ? undefined
-          : (activeGroup?.id ?? snapshot.selectedProjectId ?? undefined),
-      )
-    else if (key === 'terminal') {
-      if (terminalOwner?.projectAccessId !== undefined) {
-        terminalTabs?.selectTerminalProject(terminalOwner.projectAccessId)
-      }
-      const group = terminalTabs?.terminalGroups.find(
-        item => item.projectAccessId === terminalOwner?.projectAccessId,
-      )
-      group?.create?.()
-      store.setView('terminal')
-    } else {
-      const browserProjectId =
-        activeGroup?.id !== undefined && activeGroup.id !== 'unassigned'
-          ? activeGroup.id
-          : (project?.id ?? snapshot.projects[0]?.id ?? 'unassigned')
-      terminalTabs?.openBrowser(browserProjectId)
-      store.setView('browser')
-    }
-  }
+  }, [])
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -697,11 +701,6 @@ export function Topbar({
     stripRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
   }
 
-  const openOverview = () => {
-    setQuery('')
-    setOverview(true)
-  }
-
   return (
     <>
       <header
@@ -711,10 +710,14 @@ export function Topbar({
         inert={!visible}
       >
         <div
+          ref={frameRef}
           className="session-tabs-frame"
           data-overflow={overflow || undefined}
           data-scroll-left={canScrollLeft || undefined}
           data-scroll-right={canScrollRight || undefined}
+          data-close-width-locked={closeLock.locked ? 'true' : undefined}
+          onPointerEnter={closeLock.handleFramePointerEnter}
+          onPointerLeave={closeLock.handleFramePointerLeave}
         >
           <button
             type="button"
@@ -734,6 +737,7 @@ export function Topbar({
               className="session-tab-glass"
               ref={rootRef}
               data-no-selection={selectedId === null || undefined}
+              data-close-width-locked={closeLock.locked ? 'true' : undefined}
             >
               <div className="session-tab-material" ref={materialRef} aria-hidden="true">
                 <div className="session-tab-track" />
@@ -852,21 +856,7 @@ export function Topbar({
                                       } else onKeyDown(event, index)
                                     }}
                                   >
-                                    {tab.running ? (
-                                      <LoaderCircle
-                                        className="spin"
-                                        size={13}
-                                        aria-label="进行中"
-                                      />
-                                    ) : tab.kind === 'browser' ? (
-                                      <Globe size={13} aria-hidden="true" />
-                                    ) : ['file', 'diff'].includes(tab.kind) ? (
-                                      <FileCode2 size={13} aria-hidden="true" />
-                                    ) : ['terminal', 'ssh'].includes(tab.kind) ? (
-                                      <TerminalSquare size={13} aria-hidden="true" />
-                                    ) : (
-                                      <MessageSquare size={13} aria-hidden="true" />
-                                    )}
+                                    {renderTabKindIcon(tab)}
                                     <span>{title}</span>
                                     {pairedGroup && <Columns2 size={12} aria-label="分屏组成员" />}
                                     {tab.unread && (
@@ -894,17 +884,12 @@ export function Topbar({
                                         ? `关闭 ${tab.description}`
                                         : `关闭标签：${title}`)
                                     }
-                                    title={
-                                      tab.kind === 'session'
-                                        ? '关闭标签，保留会话'
-                                        : tab.kind === 'ssh'
-                                          ? '关闭标签并断开 SSH'
-                                          : tab.kind === 'terminal'
-                                            ? '关闭终端并结束进程'
-                                            : '关闭文件'
-                                    }
-                                    onClick={() => {
-                                      closeTab(tab.id)
+                                    title={tabCloseTitle(tab)}
+                                    onClick={event => {
+                                      closeTab(tab.id, {
+                                        fromPointerButton:
+                                          event.detail > 0 || closeLock.isPointerInside(),
+                                      })
                                     }}
                                   >
                                     <X size={12} aria-hidden="true" />
@@ -942,53 +927,20 @@ export function Topbar({
             <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
-        {visible && (
-          <>
-            {!showFloatingActions && (
-              <button
-                type="button"
-                className="new-session-tab"
-                aria-label="平铺选择标签"
-                title="平铺选择标签（Ctrl / ⌘ + Shift + O）"
-                onClick={openOverview}
-              >
-                <LayoutGrid size={16} aria-hidden="true" />
-              </button>
-            )}
-            {displayedSplit && (
-              <button
-                type="button"
-                className="new-session-tab"
-                aria-label="合并分屏"
-                title="合并分屏"
-                onClick={() => {
-                  mergeSplit()
-                }}
-              >
-                <Columns2 size={16} aria-hidden="true" />
-              </button>
-            )}
-            {!showFloatingActions && (
-              <NewTabMenu
-                visible={visible}
-                buttonRef={newTabRef}
-                items={newItems}
-                primaryKey="session"
-                onSelect={createTab}
-              />
-            )}
-            <WindowControls />
-          </>
+        {visible && displayedSplit && (
+          <button
+            type="button"
+            className="new-session-tab"
+            aria-label="合并分屏"
+            title="合并分屏"
+            onClick={() => {
+              mergeSplit()
+            }}
+          >
+            <Columns2 size={16} aria-hidden="true" />
+          </button>
         )}
       </header>
-      {showFloatingActions && (
-        <FloatingTabActions
-          newTabRef={newTabRef}
-          newItems={newItems}
-          onOpenOverview={openOverview}
-          onCreateTab={createTab}
-        />
-      )}
       {dragPreview &&
         createPortal(
           <div className="tab-drag-layer" aria-hidden="true">

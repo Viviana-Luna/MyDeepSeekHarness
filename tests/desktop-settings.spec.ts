@@ -551,4 +551,22 @@ describe('Electron 自有桌面设置', () => {
       backgrounds: { canvas: expect.stringMatching(/^data:image\/png;base64,/u) },
     })
   })
+
+  it('背景图缓存复用同份数据，磁盘文件改动后自动失效重读', () => {
+    const root = temporaryDirectory()
+    const store = new DesktopSettingsStore(root)
+
+    const png1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01])
+    const png2 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01, 0x02])
+    const first = store.setBackground('sidebar', png1)
+    expect(first.backgrounds.sidebar).toBe(`data:image/png;base64,${png1.toString('base64')}`)
+    // 修改标量设置后命中背景缓存，内容保持一致。
+    const afterScalar = store.update({ fontSize: 14 })
+    expect(afterScalar.backgrounds.sidebar).toBe(first.backgrounds.sidebar)
+    // 磁盘背景图大小变化后缓存失效并读取新内容。
+    writeFileSync(join(root, 'backgrounds', 'sidebar.png'), png2)
+    expect(store.read().backgrounds.sidebar).toBe(
+      `data:image/png;base64,${png2.toString('base64')}`,
+    )
+  })
 })

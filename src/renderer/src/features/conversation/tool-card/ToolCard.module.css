@@ -1,0 +1,463 @@
+/* 统一语义工具卡片样式：覆盖 Diff、终端命令、文件读取、搜索与结构化参数表，支持明暗主题与无障碍降级。 */
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 2px 10px 10px;
+  color: var(--text-secondary, var(--muted, #989ba4));
+}
+
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.miniButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary, var(--faint, #676b75));
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.miniButton:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.miniButton[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.miniButton:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: 1px;
+}
+
+.badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  font: 500 11px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-tertiary, var(--faint, #676b75));
+  white-space: nowrap;
+}
+
+.badge[data-tone='positive'] {
+  background: color-mix(in srgb, var(--positive) 13%, transparent);
+  color: var(--positive);
+}
+
+.badge[data-tone='negative'] {
+  background: color-mix(in srgb, var(--negative) 13%, transparent);
+  color: var(--negative);
+}
+
+.diffList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diffCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+}
+
+.diffHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+  font-size: var(--text-caption);
+}
+
+.diffHeaderIcon {
+  flex: none;
+  color: var(--text-tertiary, var(--faint));
+}
+
+.diffPathButton,
+.diffPathText {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.diffPathButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.diffPathButton:hover {
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 2px;
+}
+
+.diffPathText {
+  color: var(--text);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.diffStats {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diffStatAdd {
+  color: var(--positive);
+  font-weight: 600;
+}
+
+.diffStatDel {
+  color: var(--negative);
+  font-weight: 600;
+}
+
+.diffTagMuted {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.diffScroll {
+  max-height: 340px;
+  overflow: auto;
+}
+
+.diffLines {
+  display: flex;
+  flex-direction: column;
+  min-width: max-content;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.diffHunkRow {
+  padding: 3px 10px;
+  border-block: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-raised));
+  color: var(--text-tertiary, var(--faint));
+  font-size: 11px;
+  user-select: none;
+}
+
+.diffHunkRow:first-child {
+  border-top: 0;
+}
+
+.diffLine {
+  display: grid;
+  grid-template-columns: 38px 38px 16px minmax(0, 1fr);
+  align-items: baseline;
+  padding-inline-end: 10px;
+}
+
+.diffLine[data-diff-kind='addition'] {
+  background: color-mix(in srgb, var(--positive) 11%, transparent);
+}
+
+.diffLine[data-diff-kind='deletion'] {
+  background: color-mix(in srgb, var(--negative) 11%, transparent);
+}
+
+.diffLineNum {
+  padding: 0 6px 0 4px;
+  color: var(--text-tertiary, var(--faint));
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  opacity: 0.72;
+}
+
+.diffSign {
+  text-align: center;
+  user-select: none;
+  font-weight: 600;
+}
+
+.diffLine[data-diff-kind='addition'] .diffSign {
+  color: var(--positive);
+}
+
+.diffLine[data-diff-kind='deletion'] .diffSign {
+  color: var(--negative);
+}
+
+.diffCode {
+  white-space: pre;
+  color: var(--text);
+  font-family: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.diffLine[data-diff-kind='addition'] .diffInlineChange {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--positive) 26%, transparent);
+}
+
+.diffLine[data-diff-kind='deletion'] .diffInlineChange {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--negative) 26%, transparent);
+}
+
+.diffEmpty,
+.diffTruncated,
+.mutedHint {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--text-tertiary, var(--faint));
+  font-size: 11.5px;
+}
+
+.diffTruncated {
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-raised) 50%, transparent);
+}
+
+.terminalCmdCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+
+.terminalCmdBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-raised) 68%, transparent);
+}
+
+.terminalCmdTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.inlineMeta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary, var(--faint));
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.terminalCmdPre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  color: var(--text);
+  font: 400 12px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.terminalPrompt {
+  color: var(--accent);
+  user-select: none;
+}
+
+.metaBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+  font-size: 12px;
+}
+
+.queryChip {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.scopeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sectionLabel {
+  color: var(--text-tertiary, var(--faint));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.outputPre,
+.multilinePre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  color: var(--text-secondary, var(--muted));
+  font: 400 12px/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.outputPre[data-error='true'] {
+  border-color: color-mix(in srgb, var(--negative) 45%, var(--line));
+  color: var(--danger, var(--negative));
+}
+
+.fieldsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fieldGrid {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  font: 400 12px/1.5 var(--font-mono);
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: minmax(72px, max-content) minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px 10px;
+}
+
+.fieldRow + .fieldRow {
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.fieldRow dt {
+  color: var(--text-tertiary, var(--faint));
+  word-break: keep-all;
+}
+
+.fieldRow dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.multilineField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+@media (forced-colors: active) {
+  .diffCard,
+  .terminalCmdCard,
+  .metaBar,
+  .outputPre,
+  .multilinePre,
+  .fieldGrid,
+  .miniButton {
+    border-color: CanvasText;
+  }
+}

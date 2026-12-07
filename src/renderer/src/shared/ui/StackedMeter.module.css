@@ -1,0 +1,140 @@
+/* 通用多色分段进度条：支持 1px 分缝、像素预算保底宽度与悬停语义读数，供右栏概览与输入区浮层共用。 */
+
+.root {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.track {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  align-items: stretch;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.track[data-size='compact'] {
+  height: 5px;
+}
+
+.segment {
+  display: block;
+  height: 100%;
+  flex: 0 0 auto;
+  border-radius: 1.5px;
+  background: var(--accent);
+  transition: opacity 120ms ease;
+}
+
+.segment:first-child {
+  border-start-start-radius: 999px;
+  border-end-start-radius: 999px;
+}
+
+.segment:last-child {
+  border-start-end-radius: 999px;
+  border-end-end-radius: 999px;
+}
+
+.track[data-has-active='true'] .segment[data-dimmed='true'] {
+  opacity: 0.36;
+}
+
+.segment[data-kind='system'] {
+  background: #14b8a6;
+}
+
+.segment[data-kind='tools'] {
+  background: #3b82f6;
+}
+
+.segment[data-kind='messages'] {
+  background: #8b5cf6;
+}
+
+.segment[data-kind='used'] {
+  background: var(--accent);
+}
+
+.segment[data-kind='buffer'] {
+  background: color-mix(in srgb, var(--muted) 64%, transparent);
+}
+
+.segment[data-kind='free'] {
+  background: color-mix(in srgb, var(--muted) 26%, transparent);
+}
+
+.readout {
+  display: flex;
+  min-height: 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.readoutLabel {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.readoutSwatch {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.readoutSwatch[data-kind='system'] {
+  background: #14b8a6;
+}
+
+.readoutSwatch[data-kind='tools'] {
+  background: #3b82f6;
+}
+
+.readoutSwatch[data-kind='messages'] {
+  background: #8b5cf6;
+}
+
+.readoutSwatch[data-kind='used'] {
+  background: var(--accent);
+}
+
+.readoutSwatch[data-kind='buffer'] {
+  background: color-mix(in srgb, var(--muted) 64%, transparent);
+}
+
+.readoutSwatch[data-kind='free'] {
+  background: color-mix(in srgb, var(--muted) 26%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segment {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .track {
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .segment {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

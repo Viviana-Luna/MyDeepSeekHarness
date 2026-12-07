@@ -519,7 +519,7 @@ export const RESET_TAB_STRIP_FLEX_PROBE = `(async () => {
   ])
 })()`
 
-/** 构造关闭第二个标签后验证单标签沉浸态（顶栏隐藏、悬浮新建按钮就位）的探测脚本。 */
+/** 构造关闭第二个标签后验证单标签沉浸态（顶栏隐藏、无冗余浮动胶囊且拖拽条就位）的探测脚本。 */
 export function buildSingleTabImmersionProbe(
   originalSessionId: string,
   closedTabSelector: string,
@@ -533,11 +533,12 @@ export function buildSingleTabImmersionProbe(
       const floating = document.querySelector('[data-floating-tab-actions="true"]')
       const overviewButtons = document.querySelectorAll('[aria-label="平铺选择标签"]')
       const newTabButtons = document.querySelectorAll('[aria-label="新建工作标签"]')
-      const tools = main?.querySelector('.conversation-tools')
+      const dragStrip = document.querySelector('[data-window-drag-strip="true"]')
       const blur = main?.querySelector('[data-top-progressive-blur="true"]')
       const windowEdge = Number.parseFloat(getComputedStyle(shell).getPropertyValue('--window-edge'))
-      const floatingRect = floating instanceof HTMLElement ? floating.getBoundingClientRect() : null
-      const toolsRect = tools instanceof HTMLElement ? tools.getBoundingClientRect() : null
+      const dragStripReady = document.documentElement.dataset.platform !== 'win32'
+        || (dragStrip instanceof HTMLElement
+          && getComputedStyle(dragStrip).getPropertyValue('-webkit-app-region') === 'drag')
       const ready = active?.getAttribute('data-session-tab') === ${JSON.stringify(originalSessionId)}
         && document.querySelector(${JSON.stringify(closedTabSelector)}) === null
         && document.querySelectorAll('.session-tab').length === 1
@@ -547,15 +548,12 @@ export function buildSingleTabImmersionProbe(
         && document.querySelectorAll('.session-search-trigger').length === 1
         && document.querySelector('.project-focus .session-search-trigger') instanceof HTMLButtonElement
         && Math.abs(main.getBoundingClientRect().top - windowEdge) <= 1
-        && floating instanceof HTMLElement && floating.checkVisibility()
-        && overviewButtons.length === 1 && newTabButtons.length === 1
-        && floating.contains(overviewButtons[0]) && floating.contains(newTabButtons[0])
-        && (toolsRect === null || (floatingRect !== null
-          && toolsRect.top >= floatingRect.bottom
-          && Math.abs(toolsRect.right - (floatingRect.right - 4)) <= 1))
+        && floating === null
+        && overviewButtons.length === 0 && newTabButtons.length === 0
+        && dragStripReady
         && blur instanceof HTMLElement && getComputedStyle(blur).pointerEvents === 'none'
-        && (document.activeElement === newTabButtons[0]
-          || document.activeElement === document.querySelector('.session-search-trigger'))
+        && (document.activeElement === document.querySelector('.session-search-trigger')
+          || document.activeElement === document.querySelector('[data-window-menu-trigger="true"]'))
         && document.querySelector('.main-island .composer-card') !== null
       if (ready) return true
       await new Promise(resolve => setTimeout(resolve, 25))

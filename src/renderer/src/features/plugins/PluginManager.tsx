@@ -22,6 +22,7 @@ import {
   PLUGIN_CONFIGURATIONS,
   PluginConfigurationFields,
 } from '../settings/PluginConfigurationFields.tsx'
+import { ACP_BUILTIN_PLUGIN, AcpBuiltinPluginRow, AcpPluginSettings } from './AcpPluginSettings.tsx'
 import { useRuntimePlugins } from './useRuntimePlugins.ts'
 import '../settings/settings.css'
 import './plugins.css'
@@ -102,6 +103,7 @@ export function PluginManager({
   }, [selected])
   const config = PLUGIN_CONFIGURATIONS.find(item => `config:${item.ns}` === selected)
   const isChatGPT = selected === CHATGPT_BUILTIN_PLUGIN.key
+  const isAcp = selected === ACP_BUILTIN_PLUGIN.key
   const extension = runtime.plugins.find(item => `plugin:${item.id}` === selected)
   const customSettings = contributed.find(item => `settings:${item.id}` === selected)
   const extensions = runtime.plugins.filter(item => item.source === 'user')
@@ -113,17 +115,23 @@ export function PluginManager({
   const showChatGPT = matches(
     `${CHATGPT_BUILTIN_PLUGIN.title} ${CHATGPT_BUILTIN_PLUGIN.description} ${CHATGPT_BUILTIN_PLUGIN.detailDescription}`,
   )
-  const builtinTotal = PLUGIN_CONFIGURATIONS.length + 1
+  const showAcp = matches(
+    `${ACP_BUILTIN_PLUGIN.title} ${ACP_BUILTIN_PLUGIN.description} ${ACP_BUILTIN_PLUGIN.detailDescription} antigravity`,
+  )
+  const builtinTotal = PLUGIN_CONFIGURATIONS.length + 2
   const visibleExtensions = extensions.filter(item => matches(`${item.name} ${item.id}`))
   const extraSettings = contributed.filter(item => matches(item.label))
   const busy = runtime.busy !== null
   const title =
     config?.title ??
     (isChatGPT ? CHATGPT_BUILTIN_PLUGIN.title : undefined) ??
+    (isAcp ? ACP_BUILTIN_PLUGIN.title : undefined) ??
     extension?.name ??
     customSettings?.label
   const detailDescription =
-    config?.description ?? (isChatGPT ? CHATGPT_BUILTIN_PLUGIN.detailDescription : undefined)
+    config?.description ??
+    (isChatGPT ? CHATGPT_BUILTIN_PLUGIN.detailDescription : undefined) ??
+    (isAcp ? ACP_BUILTIN_PLUGIN.detailDescription : undefined)
   const refresh = () => {
     void runtime.load()
     void settings.load()
@@ -211,6 +219,7 @@ export function PluginManager({
         </span>
         {config && <PluginConfigurationFields {...settings} id={config.ns} />}
         {isChatGPT && <ChatGPTSettings embedded />}
+        {isAcp && <AcpPluginSettings />}
         {customSettings && (
           <PluginBoundary key={contributionKey(customSettings)} name={customSettings.label}>
             <customSettings.component {...settings} />
@@ -291,7 +300,7 @@ export function PluginManager({
             </div>
           </div>
         )}
-        {selected && !config && !isChatGPT && !extension && !customSettings && (
+        {selected && !config && !isChatGPT && !isAcp && !extension && !customSettings && (
           <p className="plugin-manager__hint">此插件已移除或暂时不可用。</p>
         )}
         {!selected && (
@@ -385,7 +394,14 @@ export function PluginManager({
                     />
                   </button>
                 )}
-                {configured.length === 0 && !showChatGPT && (
+                {showAcp && (
+                  <AcpBuiltinPluginRow
+                    onOpen={() => {
+                      setSelected(ACP_BUILTIN_PLUGIN.key)
+                    }}
+                  />
+                )}
+                {configured.length === 0 && !showChatGPT && !showAcp && (
                   <p className="plugin-manager__hint">没有匹配的内置插件。</p>
                 )}
               </section>

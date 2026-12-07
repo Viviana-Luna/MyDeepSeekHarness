@@ -98,6 +98,31 @@ describe('AI 提交前端状态与边界', () => {
     expect(controller.snapshot().completed).toEqual(completed)
   })
 
+  it('执行提交期间调用 release 会立即复位 running 态，不会阻塞后续进入或分析', async () => {
+    let finishExecute!: (value: unknown) => void
+    const call = vi.fn<GitAiFlowOptions['call']>(async operation => {
+      if (operation === 'gitAiAnalyze') return analysis
+      if (operation === 'gitAiExecute') {
+        return new Promise(resolve => {
+          finishExecute = resolve
+        })
+      }
+      return {}
+    })
+    const { controller } = fixture(call)
+    await controller.enter()
+    await controller.analyze()
+    const runningTask = controller.execute()
+    await Promise.resolve()
+    expect(controller.snapshot().running).toBe(true)
+    await controller.release(false)
+    expect(controller.snapshot().running).toBe(false)
+    expect(controller.snapshot().phase).toBe('prepare')
+    finishExecute({ completed: [], error: '', stale: false })
+    await runningTask
+    expect(controller.snapshot().running).toBe(false)
+  })
+
   it('分析失败后重试或退出不会再次释放已经被后台撤销的请求', async () => {
     const call = vi.fn<GitAiFlowOptions['call']>(async () => {
       throw new Error('差异超过大小上限 256 KiB')

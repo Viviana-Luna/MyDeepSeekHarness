@@ -102,6 +102,11 @@ export function installWindowShape(
     isFullScreen = false
     update()
   }
+  const syncMaximizeBoundary = (): void => {
+    // 外部快捷操作在最大化或还原时离开全屏，若原生状态已非全屏则清掉陈旧标记，防止圆角与缩放热区被永久锁死。
+    if (isFullScreen && !win.isFullScreen()) isFullScreen = false
+    update()
+  }
   const forceUpdate = (): void => {
     previous = ''
     update()
@@ -113,10 +118,11 @@ export function installWindowShape(
     forceUpdate()
   }
 
-  const events = ['resize', 'maximize', 'unmaximize']
   const forceEvents = ['restore', 'show']
   const emitter: EventEmitter = win
-  for (const event of events) emitter.on(event, update)
+  emitter.on('resize', update)
+  emitter.on('maximize', syncMaximizeBoundary)
+  emitter.on('unmaximize', syncMaximizeBoundary)
   for (const event of forceEvents) emitter.on(event, forceUpdate)
   emitter.on('enter-full-screen', enterFullScreen)
   emitter.on('leave-full-screen', leaveFullScreen)
@@ -128,7 +134,9 @@ export function installWindowShape(
       // 原生 DWM 圆角由系统合成器直接完成边缘抗锯齿，保留空方法以兼容既有控制器接口。
     },
     dispose() {
-      for (const event of events) emitter.removeListener(event, update)
+      emitter.removeListener('resize', update)
+      emitter.removeListener('maximize', syncMaximizeBoundary)
+      emitter.removeListener('unmaximize', syncMaximizeBoundary)
       for (const event of forceEvents) emitter.removeListener(event, forceUpdate)
       emitter.removeListener('enter-full-screen', enterFullScreen)
       emitter.removeListener('leave-full-screen', leaveFullScreen)

@@ -4,17 +4,16 @@ import { ConversationMain } from '../../plugins/builtin/session.tsx'
 import { BrowserPanel } from '../browser/BrowserPanel.tsx'
 import { FileViewer } from '../files/FileViewer.tsx'
 import { FileDocumentScope } from '../project-workspace/ProjectWorkspaceProvider.tsx'
-import { diffKey, useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
+import { diffKey, useOptionalSourceControlTabs } from '../source-control/SourceControlProvider.tsx'
 import { SourceControlView } from '../source-control/SourceControlView.tsx'
-import { WindowControls } from '../window/WindowControls.tsx'
 import { useWorkspaceTabs, type WorkTab } from './WorkspaceTabsProvider.tsx'
 import { useWorkTabs } from './useWorkTabs.ts'
 
 /** 标签的 React 父节点始终不变，分屏只改变稳定宿主的网格位置。 */
-export function WorkTabPanels({ showWindowControls = false }: { showWindowControls?: boolean }) {
+export function WorkTabPanels() {
   const tabs = useWorkTabs()
   const state = useWorkspaceTabs()
-  const source = useOptionalSourceControl()
+  const source = useOptionalSourceControlTabs()
   const snapshot = useWorkspaceSnapshot()
   const store = useWorkspaceStore()
   const surface = useRef<HTMLDivElement>(null)
@@ -297,6 +296,8 @@ export function WorkTabPanels({ showWindowControls = false }: { showWindowContro
     }
     if (tab.kind === 'ssh')
       return state?.sshGroup?.render(tab.id.slice('ssh:'.length), visible, tab.active)
+    if (tab.kind === 'acp')
+      return state?.acpGroup?.render(tab.id.slice('acp:'.length), visible, tab.active)
     for (const group of state?.terminalGroups ?? []) {
       const terminal = group.tabs.find(
         item => `terminal:${group.projectAccessId}:${item.key}` === tab.id,
@@ -314,6 +315,7 @@ export function WorkTabPanels({ showWindowControls = false }: { showWindowContro
       'browser',
       'changes',
       'connections',
+      'acp',
     ].includes(snapshot.activeView) && shown.length > 0
   return (
     <div
@@ -331,11 +333,12 @@ export function WorkTabPanels({ showWindowControls = false }: { showWindowContro
       hidden={!available}
       aria-label="工作标签内容"
     >
-      {available && showWindowControls && <WindowControls />}
       {tabs
         .filter(
           tab =>
-            mounted.has(tab.id) || shown.includes(tab.id) || ['terminal', 'ssh'].includes(tab.kind),
+            mounted.has(tab.id) ||
+            shown.includes(tab.id) ||
+            ['terminal', 'ssh', 'acp'].includes(tab.kind),
         )
         .map(tab => {
           const visible = available && shown.includes(tab.id)

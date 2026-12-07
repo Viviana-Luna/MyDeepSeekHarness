@@ -181,7 +181,41 @@ function useMenuPresence(
 }
 
 function moveMenuItemFocus(event: KeyboardEvent<HTMLDivElement>, onDismiss: () => void) {
-  if (event.key === 'Tab') onDismiss()
+  const isRangeTarget = event.target instanceof HTMLInputElement && event.target.type === 'range'
+  if (event.key === 'Tab') {
+    const slider = event.currentTarget.querySelector<HTMLInputElement>(
+      'input[type="range"]:not(:disabled)',
+    )
+    if (!isRangeTarget && !event.shiftKey && slider !== null) {
+      event.preventDefault()
+      slider.focus()
+      return
+    }
+    if (isRangeTarget && event.shiftKey) {
+      const items = menuItems(event.currentTarget)
+      const selected =
+        items.find(item => item.matches('[aria-selected="true"], [aria-checked="true"]')) ??
+        items.at(-1)
+      if (selected !== undefined) {
+        event.preventDefault()
+        selected.focus()
+        return
+      }
+    }
+    onDismiss()
+    return
+  }
+  if (isRangeTarget) {
+    if (event.key === 'ArrowUp') {
+      const items = menuItems(event.currentTarget)
+      const target = items.at(-1)
+      if (target !== undefined) {
+        event.preventDefault()
+        target.focus()
+      }
+    }
+    return
+  }
   const items = menuItems(event.currentTarget)
   if (items.length === 0) return
   const current =
@@ -211,15 +245,28 @@ interface AnchoredMenuLayoutOptions {
   readonly onDismiss: () => void
 }
 
+const HIDDEN_MENU_POSITION: MenuPosition = { visibility: 'hidden' }
+
+function sameMenuPosition(prev: MenuPosition, next: MenuPosition): boolean {
+  return (
+    prev.visibility === next.visibility &&
+    prev.left === next.left &&
+    prev.top === next.top &&
+    prev.maxHeight === next.maxHeight
+  )
+}
+
 function useAnchoredMenuLayout(options: AnchoredMenuLayoutOptions) {
   const { open, present, anchorRef, menuRef, submenuRef, align, side, focusOnOpen, onDismiss } =
     options
-  const [position, setPosition] = useState<MenuPosition>({ visibility: 'hidden' })
+  const [position, setPosition] = useState<MenuPosition>(HIDDEN_MENU_POSITION)
   const [positionedForOpen, setPositionedForOpen] = useState(false)
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
 
   useLayoutEffect(() => {
     if (!present) {
-      setPosition({ visibility: 'hidden' })
+      setPosition(prev => (prev.visibility === 'hidden' ? prev : HIDDEN_MENU_POSITION))
       setPositionedForOpen(false)
       return
     }
@@ -232,12 +279,11 @@ function useAnchoredMenuLayout(options: AnchoredMenuLayoutOptions) {
     if (anchor === null || menu === null) return
 
     const update = () => {
-      setPosition(
-        anchoredPosition(anchor.getBoundingClientRect(), menu.getBoundingClientRect(), {
-          align,
-          side,
-        }),
-      )
+      const next = anchoredPosition(anchor.getBoundingClientRect(), menu.getBoundingClientRect(), {
+        align,
+        side,
+      })
+      setPosition(prev => (sameMenuPosition(prev, next) ? prev : next))
       setPositionedForOpen(true)
     }
     const dismissOutside = (event: PointerEvent) => {
@@ -248,12 +294,12 @@ function useAnchoredMenuLayout(options: AnchoredMenuLayoutOptions) {
         submenuRef.current?.contains(event.target)
       )
         return
-      onDismiss()
+      onDismissRef.current()
     }
     const dismissOnEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      onDismiss()
+      onDismissRef.current()
       anchor.focus()
     }
 
@@ -280,7 +326,7 @@ function useAnchoredMenuLayout(options: AnchoredMenuLayoutOptions) {
       document.removeEventListener('pointerdown', dismissOutside)
       document.removeEventListener('keydown', dismissOnEscape)
     }
-  }, [align, anchorRef, focusOnOpen, menuRef, onDismiss, open, present, side, submenuRef])
+  }, [align, anchorRef, focusOnOpen, menuRef, open, present, side, submenuRef])
 
   return { position, ready: open && positionedForOpen && position.visibility === 'visible' }
 }

@@ -23,6 +23,7 @@ export interface QueueDockProps {
   readonly queue: DesktopQueueSnapshot
   readonly running: boolean
   readonly updatingIds: readonly string[]
+  readonly allowPromoteWhenIdle?: boolean
   readonly onUpdate: (itemId: string, action: DesktopSessionQueueAction) => Promise<boolean>
 }
 
@@ -32,7 +33,13 @@ function readOnlyReason(reason: 'non-text' | 'multiple-blocks' | 'text-too-large
   return '消息包含非文本内容，不能在桌面端编辑'
 }
 
-export function QueueDock({ queue, running, updatingIds, onUpdate }: QueueDockProps) {
+export function QueueDock({
+  queue,
+  running,
+  updatingIds,
+  allowPromoteWhenIdle = false,
+  onUpdate,
+}: QueueDockProps) {
   const visible = useMemo(
     () => queue.items.filter(item => item.placement !== 'context'),
     [queue.items],
@@ -192,12 +199,12 @@ export function QueueDock({ queue, running, updatingIds, onUpdate }: QueueDockPr
                     >
                       <X size={14} aria-hidden="true" />
                     </IconButton>
-                    {running && (
+                    {(running || allowPromoteWhenIdle) && (
                       <IconButton
-                        label="插入当前轮"
+                        label={running ? '插入当前轮' : '立即发送'}
                         className={`${styles.action} ${styles.steer}`}
                         disabled={updating}
-                        title="让这条消息进入当前轮"
+                        title={running ? '让这条消息进入当前轮' : '立即发送这条排队消息'}
                         onClick={() => {
                           void onUpdate(item.id, { kind: 'steer' })
                         }}

@@ -37,6 +37,7 @@ src/renderer/src/.umi*/
 !/packages/automation/browser/
 !/packages/automation/computer-use/
 !/packages/cli/cli-bridge/
+!/packages/acp/client/
 # agent-presets 是上游模块，其中只有这两个文件由 MyDSH 新增。
 !/packages/preset/agent-presets/
 /packages/preset/agent-presets/*

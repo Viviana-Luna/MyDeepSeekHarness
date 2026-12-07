@@ -504,6 +504,12 @@
   background: transparent;
   color: var(--muted);
   font: var(--text-meta)/1.4 var(--font-mono);
+  -webkit-app-region: drag;
+}
+.file-breadcrumb button,
+.file-breadcrumb input,
+.file-breadcrumb a {
+  -webkit-app-region: no-drag;
 }
 .file-breadcrumb > div {
   display: flex;
@@ -591,6 +597,8 @@
   font-size: calc(var(--text-body) + 2px);
   line-height: 1.75;
   overflow-wrap: anywhere;
+  user-select: text;
+  cursor: auto;
 }
 .app-shell[data-session-tabs-visible='false'] .main-island .markdown-preview__article {
   padding-top: calc(var(--content-edge-blur-height, 40px) + 8px);

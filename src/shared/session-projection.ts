@@ -213,6 +213,13 @@ function nonNegativeInteger(value: unknown): number | null {
   return parsed !== null && parsed >= 0 ? parsed : null
 }
 
+const CANONICAL_EVENTS = new WeakSet<CanonicalSessionEvent>()
+
+function markCanonicalEvent(event: CanonicalSessionEvent): CanonicalSessionEvent {
+  CANONICAL_EVENTS.add(event)
+  return event
+}
+
 function eventFrom(value: unknown): CanonicalSessionEvent | null {
   if (!isRecord(value)) return null
 
@@ -229,13 +236,13 @@ function eventFrom(value: unknown): CanonicalSessionEvent | null {
   )
     return null
 
-  return {
+  return markCanonicalEvent({
     type,
     seq,
     time,
     data: value.data,
     ...(value.surfaceOp === undefined ? {} : { surfaceOp: value.surfaceOp }),
-  }
+  })
 }
 
 function packedMembers(value: UnknownRecord): readonly unknown[] | null {
@@ -301,12 +308,14 @@ function unpackChunkRow(value: unknown): CanonicalSessionEvent[] {
         argumentsDelta: text,
       }
     }
-    events.push({
-      type: 'assistant/chunk',
-      seq: seq0 + offset,
-      time,
-      data: { turn, step, chunk },
-    })
+    events.push(
+      markCanonicalEvent({
+        type: 'assistant/chunk',
+        seq: seq0 + offset,
+        time,
+        data: { turn, step, chunk },
+      }),
+    )
   }
   return events
 }
@@ -354,11 +363,31 @@ function inputRecords(input: unknown): readonly unknown[] {
   return []
 }
 
+function isAlreadyNormalizedCanonical(input: unknown): input is CanonicalSessionEvent[] {
+  if (!Array.isArray(input) || input.length === 0) return false
+  let previousSeq = -1
+  for (let index = 0; index < input.length; index += 1) {
+    const candidate = input[index]
+    if (
+      typeof candidate !== 'object' ||
+      candidate === null ||
+      !CANONICAL_EVENTS.has(candidate as CanonicalSessionEvent)
+    ) {
+      return false
+    }
+    const seq = (candidate as CanonicalSessionEvent).seq
+    if (seq <= previousSeq) return false
+    previousSeq = seq
+  }
+  return true
+}
+
 /**
  * 把旧版 history、新版 page 或 canonical 数组统一成按 seq 升序的事件列表。
  * 重叠分页中同 seq 的第一条有效事件胜出；无效输入只会被忽略。
  */
 export function normalizeSessionEvents(input: unknown): CanonicalSessionEvent[] {
+  if (isAlreadyNormalizedCanonical(input)) return input
   const bySeq = new Map<number, CanonicalSessionEvent>()
   for (const record of inputRecords(input)) {
     const candidates =

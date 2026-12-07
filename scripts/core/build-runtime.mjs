@@ -9,6 +9,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
+import { buildAcp } from '../../packages/acp/client/build.mjs'
 import { buildDatabase } from '../../packages/connections/database/build.mjs'
 import { buildSsh } from '../../packages/connections/ssh/build.mjs'
 import { buildDesktopServices } from '../../packages/desktop-services/build.mjs'
@@ -26,6 +27,7 @@ const librariesOnly = process.argv.includes('--libraries-only')
 const forceBuild = process.argv.includes('--force')
 
 const LOCAL_PACKAGE_PATHS = [
+  'packages/acp/client',
   'packages/connections/ssh',
   'packages/connections/database',
   'packages/connections/access',
@@ -443,8 +445,16 @@ async function copyRuntimeAssetsAndServices(appVersion, context) {
 
 async function bundleDesktopModules(context) {
   const { records } = context
-  await Promise.all([buildChatGPT(payload), buildSsh(payload), buildDatabase(payload)])
   await Promise.all([
+    buildChatGPT(payload),
+    buildSsh(payload),
+    buildDatabase(payload),
+    buildAcp(payload),
+  ])
+  await Promise.all([
+    cp(join(root, 'packages/acp/client/lib'), join(payload, 'node_modules/@mydsh/acp/lib'), {
+      recursive: true,
+    }),
     cp(join(root, 'packages/connections/ssh/lib'), join(payload, 'node_modules/@mydsh/ssh/lib'), {
       recursive: true,
     }),

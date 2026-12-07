@@ -21,6 +21,9 @@
   overflow: auto;
   padding: 6px 0;
   font: var(--text-meta)/1.55 var(--font-mono);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .preview pre span {

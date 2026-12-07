@@ -313,7 +313,10 @@ export interface DesktopBridge {
   projects?: DesktopProjectsApi
   terminal?: DesktopTerminalApi
   onTabAction?: (
-    listener: (event: { action: 'close' | 'overview' | 'save'; browserId?: string }) => void,
+    listener: (event: {
+      action: 'close' | 'overview' | 'save' | 'new-session' | 'new-terminal' | 'new-browser'
+      browserId?: string
+    }) => void,
   ) => () => void
   lifecycle?: DesktopLifecycleApi
   window?: DesktopWindowApi

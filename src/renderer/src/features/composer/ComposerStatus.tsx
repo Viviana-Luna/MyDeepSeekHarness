@@ -12,6 +12,7 @@
 import { Database, Gauge, LoaderCircle } from 'lucide-react'
 import { useCallback, useState, type MouseEvent, type ReactNode } from 'react'
 import { AnchoredPanel } from '../../shared/ui/AnchoredPanel.tsx'
+import { StackedMeter } from '../../shared/ui/StackedMeter.tsx'
 import { PluginActions } from '../../plugins/react.tsx'
 import {
   formatHubDuration,
@@ -218,19 +219,18 @@ function ContextPanel({
       {context.nativeCompaction && parts.length > 0 && (
         <p className={styles.panelNote}>本地保留历史与配置（估算，非请求占用）</p>
       )}
-      <div className={styles.contextBar} aria-hidden="true" title="各部分为估算值">
-        {parts.length === 0 ? (
-          <i style={{ width: `${String(Math.min(100, context.percent ?? 0))}%` }} />
-        ) : (
-          parts.map(part => (
-            <i
-              key={part.kind}
-              data-kind={part.kind}
-              style={{ width: `${String((part.value / capacity) * 100)}%` }}
-            />
-          ))
-        )}
-      </div>
+      <StackedMeter
+        size="compact"
+        segments={parts.map(part => ({
+          id: part.kind,
+          kind: part.kind,
+          label: part.label,
+          value: part.value,
+        }))}
+        capacity={capacity}
+        fallbackPercent={context.percent}
+        title="各部分为估算值"
+      />
       {parts.length > 0 ? (
         <dl className={styles.panelRows}>
           {parts.map(part => (

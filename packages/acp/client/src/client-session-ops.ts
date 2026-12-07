@@ -1,0 +1,414 @@
+/**
+ * 活动 ACP 会话底层协议辅助操作：承接 `session/resume` 快路径协商、
+ * `session/load` 静默回放、`session/new` 建链、独立进程传输绑定与会话元数据补丁计算。
+ * 供 `LiveAcpSessionClient` 调用，保持主状态机文件简洁易读。
+ */
+import { randomUUID } from 'node:crypto'
+import type {
+  AcpImageAttachment,
+  AcpPermissionRequest,
+  AcpSessionEvent,
+  AcpSessionSummary,
+} from '../types.d.ts'
+import type { AcpBridgeAgentHandle } from './bridge-agent.ts'
+import type { AcpMcpServerEntry } from './client.ts'
+import { buildAcpPromptBlocks, summarizeTitleFromAcpPrompt } from './image-attachments.ts'
+import type { ManagedAcpProcess } from './process-runner.ts'
+import type { JsonRpcStdioTransport } from './protocol.ts'
+import {
+  isCachedSnapshotFresh,
+  mergeModelEfforts,
+  type CachedAcpSessionSnapshot,
+} from './session-snapshots.ts'
+import type { AcpTimelineStore } from './timeline-store.ts'
+import { pickAutoApproveOption } from './turbo-policy.ts'
+import {
+  mergeSessionUsage,
+  normalizeSessionUpdate,
+  parsePermissionRequest,
+  parseSessionMetadata,
+  parseSessionUsage,
+  type NormalizedSessionUpdate,
+  type ParsedInitializeResult,
+  type ParsedSessionMetadata,
+} from './update-normalizer.ts'
+
+/** 单次会话级 ACP RPC 操作的默认超时（毫秒）。 */
+export const SESSION_OP_TIMEOUT_MS = 30_000
+
+function serializeMcpServers(entries: readonly AcpMcpServerEntry[]) {
+  return entries.map(item => ({
+    name: item.name,
+    command: item.command,
+    args: [...item.args],
+    env: item.env.map(entry => ({ name: entry.name, value: entry.value })),
+  }))
+}
+
+/** 协商建立或恢复远端 ACP 会话：命中新鲜本地缓存且引擎支持时走 `session/resume` 毫秒级秒开，否则静默回放 `session/load` 或新建。 */
+export async function openRemoteAcpSession(input: {
+  readonly transport: JsonRpcStdioTransport
+  readonly initInfo: ParsedInitializeResult | undefined
+  readonly cwd: string
+  readonly mcpServers: readonly AcpMcpServerEntry[]
+  readonly resumeRemoteSessionId: string | null | undefined
+  readonly cachedSnapshot: CachedAcpSessionSnapshot | null | undefined
+  readonly initialUpdatedAt: number | null | undefined
+  readonly timeline: AcpTimelineStore
+  readonly isClosed: () => boolean
+  readonly registerOnSharedConnection: (remoteSessionId: string) => void
+  readonly signal?: AbortSignal
+}): Promise<{ readonly meta: ParsedSessionMetadata; readonly replayed: boolean }> {
+  const { transport, initInfo, cwd, timeline, signal } = input
+  const mcpServers = serializeMcpServers(input.mcpServers)
+  const resumeId = input.resumeRemoteSessionId
+  if (
+    resumeId &&
+    initInfo?.supportsResume &&
+    isCachedSnapshotFresh(input.cachedSnapshot, input.initialUpdatedAt)
+  ) {
+    input.registerOnSharedConnection(resumeId)
+    try {
+      const raw = await transport.request(
+        'session/resume',
+        { sessionId: resumeId, cwd, mcpServers },
+        { timeoutMs: SESSION_OP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+      )
+      return {
+        meta: { ...parseSessionMetadata(raw), remoteSessionId: resumeId },
+        replayed: false,
+      }
+    } catch (error) {
+      if (input.isClosed() || signal?.aborted) throw error
+      // 远端拒绝 resume 时清空预水合缓存并自动降级至全量 session/load。
+      timeline.clear()
+    }
+  }
+  if (resumeId && initInfo?.supportsLoad) {
+    timeline.clear()
+    timeline.beginReplay()
+    input.registerOnSharedConnection(resumeId)
+    try {
+      const raw = await transport.request(
+        'session/load',
+        { sessionId: resumeId, cwd, mcpServers },
+        { timeoutMs: SESSION_OP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+      )
+      timeline.endReplay()
+      return {
+        meta: { ...parseSessionMetadata(raw), remoteSessionId: resumeId },
+        replayed: true,
+      }
+    } catch (error) {
+      timeline.endReplay()
+      throw error
+    }
+  }
+  if (resumeId) {
+    throw new Error('当前 ACP 引擎不支持恢复历史会话，请新建会话')
+  }
+  const raw = await transport.request(
+    'session/new',
+    { cwd, mcpServers },
+    { timeoutMs: SESSION_OP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+  )
+  const meta = parseSessionMetadata(raw)
+  if (!meta.remoteSessionId) throw new Error('ACP 服务端未返回有效 sessionId')
+  input.registerOnSharedConnection(meta.remoteSessionId)
+  return { meta, replayed: false }
+}
+
+/** 根据远端返回的元数据增量构造摘要补丁，保留既有模型的单模型推理强度与剩余额度。 */
+export function buildSessionMetadataPatch(
+  currentSummary: AcpSessionSummary,
+  meta: ParsedSessionMetadata,
+): Partial<AcpSessionSummary> {
+  const patch: Partial<AcpSessionSummary> = {}
+  if (meta.currentModelId) patch.currentModelId = meta.currentModelId
+  if (meta.availableModels.length > 0) {
+    patch.availableModels = mergeModelEfforts(currentSummary.availableModels, meta.availableModels)
+  }
+  if (meta.availableThoughtLevels.length > 0) {
+    patch.availableThoughtLevels = meta.availableThoughtLevels
+  }
+  if (meta.currentThoughtLevelId) {
+    patch.currentThoughtLevelId = meta.currentThoughtLevelId
+  } else if (
+    meta.hasConfigOptions &&
+    meta.availableModels.length > 0 &&
+    meta.availableThoughtLevels.length === 0
+  ) {
+    // 完整 configOptions 返回中不再包含 thought_level（如切换至不支持强度的模型），立即清空强度态。
+    patch.currentThoughtLevelId = null
+    patch.availableThoughtLevels = []
+  }
+  if (meta.currentModeId) patch.currentModeId = meta.currentModeId
+  if (meta.availableModes.length > 0) patch.availableModes = meta.availableModes
+  return patch
+}
+
+/** 将独立子进程传输通道的通知、反向权限请求与意外退出事件绑定到会话状态机。 */
+export function wireStandaloneAcpTransport(input: {
+  readonly transport: JsonRpcStdioTransport
+  readonly proc: ManagedAcpProcess
+  readonly isClosed: () => boolean
+  readonly onUpdate: (update: NormalizedSessionUpdate) => void
+  readonly onPermissionRequest: (
+    params: unknown,
+    signal: AbortSignal,
+  ) => Promise<Record<string, unknown>>
+  readonly onUnexpectedExit: (detail: string) => void
+}): void {
+  const { transport, proc, isClosed, onUpdate, onPermissionRequest, onUnexpectedExit } = input
+  transport.onNotification((method, params) => {
+    if (method === 'session/update') onUpdate(normalizeSessionUpdate(params))
+  })
+  transport.onServerRequest(async (method, params, signal) => {
+    if (method === 'session/request_permission') {
+      return onPermissionRequest(params, signal)
+    }
+    const error = new Error(`客户端未实现方法：${method}`) as Error & { code?: number }
+    error.code = -32601
+    throw error
+  })
+  void proc.exited.then(
+    ({ code, signal }) => {
+      if (isClosed()) return
+      const tail = proc.stderrTail()
+      const detail = tail
+        ? `ACP 进程意外退出（退出码 ${String(code ?? signal ?? '未知')}）：${tail.slice(0, 300)}`
+        : `ACP 进程意外退出（退出码 ${String(code ?? signal ?? '未知')}）`
+      onUnexpectedExit(detail)
+    },
+    error => {
+      if (isClosed()) return
+      onUnexpectedExit(error instanceof Error ? error.message : String(error))
+    },
+  )
+}
+
+/** 将归一化后的 `session/update` 增量路由到时间轴存储或会话摘要更新。 */
+export function dispatchNormalizedAcpUpdate(input: {
+  readonly update: NormalizedSessionUpdate
+  readonly timeline: AcpTimelineStore
+  readonly currentUsage: AcpSessionSummary['usage']
+  readonly applyMetadata: (meta: ParsedSessionMetadata) => void
+  readonly updateSummary: (
+    patch: Partial<AcpSessionSummary>,
+    options?: { readonly persist?: boolean; readonly touchUpdatedAt?: boolean },
+  ) => void
+}): void {
+  const { update, timeline, currentUsage, applyMetadata, updateSummary } = input
+  if (update.kind === 'ignore') return
+  if (update.kind === 'user-chunk') {
+    timeline.appendUserChunk(update.text, update.images)
+    return
+  }
+  if (update.kind === 'thought-chunk') return timeline.appendThoughtChunk(update.text)
+  if (update.kind === 'assistant-chunk') return timeline.appendAssistantChunk(update.text)
+  if (update.kind === 'tool') return timeline.upsertToolCall(update)
+  if (update.kind === 'plan') return timeline.upsertPlan(update.entries)
+  if (update.kind === 'mode-changed') return updateSummary({ currentModeId: update.modeId })
+  if (update.kind === 'options-changed') {
+    return applyMetadata({
+      remoteSessionId: null,
+      currentModelId: update.currentModelId ?? null,
+      availableModels: update.availableModels ?? [],
+      modelConfigId: update.modelConfigId ?? null,
+      currentThoughtLevelId: update.currentThoughtLevelId ?? null,
+      availableThoughtLevels: update.availableThoughtLevels ?? [],
+      thoughtLevelConfigId: update.thoughtLevelConfigId ?? null,
+      currentModeId: update.currentModeId ?? null,
+      availableModes: update.availableModes ?? [],
+      modeConfigId: update.modeConfigId ?? null,
+      hasConfigOptions: update.hasConfigOptions ?? false,
+    })
+  }
+  if (update.kind === 'usage-update') {
+    const nextUsage = mergeSessionUsage(currentUsage, update.usage)
+    // 用量读数未实质变化时跳过广播；变化时也不推进 updatedAt 或触发历史落盘，避免侧栏与磁盘抖动。
+    if (nextUsage !== currentUsage) {
+      updateSummary({ usage: nextUsage }, { persist: false })
+    }
+  }
+}
+
+interface PendingPermissionEntry {
+  readonly view: AcpPermissionRequest
+  resolve(outcome: Record<string, unknown>): void
+  cleanup(): void
+}
+
+/** 单会话的引擎反向权限审批挂起队列，支持 Turbo 自动放行、单条答复与取消时批量清理。 */
+export class AcpPermissionQueue {
+  private readonly pending = new Map<string, PendingPermissionEntry>()
+
+  constructor(private readonly emit: (event: AcpSessionEvent) => void) {}
+
+  /** 返回当前挂起待确认权限列表的不可变副本。 */
+  snapshot(): AcpPermissionRequest[] {
+    return [...this.pending.values()].map(item => structuredClone(item.view))
+  }
+
+  /** 答复指定权限请求；若已过期或不存在返回 `false`。 */
+  respond(requestId: string, optionId: string | null): boolean {
+    const entry = this.pending.get(requestId)
+    if (!entry) return false
+    this.pending.delete(requestId)
+    entry.cleanup()
+    this.emit({ type: 'permission-resolved', requestId })
+    const outcome = optionId === null ? { outcome: 'cancelled' } : { outcome: 'selected', optionId }
+    entry.resolve({ outcome })
+    return true
+  }
+
+  /** 批量取消全部在途权限请求并释放信号监听。 */
+  cancelAll(): void {
+    for (const [requestId, entry] of this.pending) {
+      entry.cleanup()
+      this.pending.delete(requestId)
+      this.emit({ type: 'permission-resolved', requestId })
+      entry.resolve({ outcome: { outcome: 'cancelled' } })
+    }
+  }
+
+  /** 开启 Turbo 模式时立即放行所有存在自动批准选项的在途权限请求。 */
+  flushInTurbo(): void {
+    for (const [requestId, entry] of this.pending) {
+      const autoOption = pickAutoApproveOption(entry.view.options)
+      if (!autoOption) continue
+      this.pending.delete(requestId)
+      entry.cleanup()
+      this.emit({ type: 'permission-resolved', requestId })
+      entry.resolve({ outcome: { outcome: 'selected', optionId: autoOption.optionId } })
+    }
+  }
+
+  /** 接收一条 ACP `session/request_permission` 请求并挂起等待界面或 Turbo 策略裁决。 */
+  request(input: {
+    readonly params: unknown
+    readonly signal: AbortSignal
+    readonly closed: boolean
+    readonly turbo: boolean
+  }): Promise<Record<string, unknown>> {
+    if (input.closed || input.signal.aborted) {
+      return Promise.resolve({ outcome: { outcome: 'cancelled' } })
+    }
+    const requestId = randomUUID()
+    const view = parsePermissionRequest(requestId, input.params)
+    if (input.turbo) {
+      const autoOption = pickAutoApproveOption(view.options)
+      if (autoOption) {
+        return Promise.resolve({ outcome: { outcome: 'selected', optionId: autoOption.optionId } })
+      }
+    }
+    return new Promise(resolve => {
+      const onAbort = (): void => {
+        const item = this.pending.get(requestId)
+        if (!item) return
+        this.pending.delete(requestId)
+        item.cleanup()
+        this.emit({ type: 'permission-resolved', requestId })
+        resolve({ outcome: { outcome: 'cancelled' } })
+      }
+      const cleanup = (): void => {
+        input.signal.removeEventListener('abort', onAbort)
+      }
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      this.pending.set(requestId, { view, resolve, cleanup })
+      this.emit({ type: 'permission-added', permission: structuredClone(view) })
+    })
+  }
+}
+
+/** 单轮 ACP `session/prompt` 执行所需上下文与回调集合。 */
+export interface RunSingleAcpPromptInput {
+  readonly text: string
+  readonly images: readonly AcpImageAttachment[]
+  readonly hasMoreQueued: () => boolean
+  readonly ensureReady: () => Promise<void>
+  readonly isClosed: () => boolean
+  readonly getTransport: () => JsonRpcStdioTransport | undefined
+  readonly getSummary: () => AcpSessionSummary
+  readonly timeline: AcpTimelineStore
+  readonly bridgeAgent: AcpBridgeAgentHandle | undefined
+  readonly markPromptSubmitted: () => void
+  readonly updateSummary: (
+    patch: Partial<AcpSessionSummary>,
+    options?: { readonly persist?: boolean; readonly touchUpdatedAt?: boolean },
+  ) => void
+  readonly onSnapshotDirty: () => void
+  readonly signal?: AbortSignal
+}
+
+/** 执行单轮 ACP `session/prompt` 请求，维护时间轴追加、运行状态流转与快照脏标记。 */
+export async function runSingleAcpPromptTurn(input: RunSingleAcpPromptInput): Promise<void> {
+  await input.ensureReady()
+  const transport = input.getTransport()
+  const initialSummary = input.getSummary()
+  if (input.isClosed() || !transport || !initialSummary.remoteSessionId) {
+    throw new Error('ACP 会话尚未就绪或已关闭')
+  }
+  const promptBlocks = buildAcpPromptBlocks(input.text, input.images)
+  if (promptBlocks.length === 0) throw new Error('ACP 消息内容与图片不能同时为空')
+  const now = Date.now()
+  input.timeline.finishStreaming()
+  input.markPromptSubmitted()
+  if (initialSummary.title === '新 ACP 会话') {
+    input.updateSummary(
+      { title: summarizeTitleFromAcpPrompt(input.text, input.images) },
+      { touchUpdatedAt: true },
+    )
+  }
+  input.timeline.append({
+    kind: 'user',
+    id: randomUUID(),
+    text: input.text,
+    ...(input.images.length > 0 ? { images: [...input.images] } : {}),
+    createdAt: now,
+  })
+  input.updateSummary({ status: 'running', error: null }, { touchUpdatedAt: true })
+  input.bridgeAgent?.setStatus('running')
+  try {
+    const promptResult = await transport.request(
+      'session/prompt',
+      {
+        sessionId: initialSummary.remoteSessionId,
+        prompt: promptBlocks,
+      },
+      input.signal ? { signal: input.signal } : {},
+    )
+    const promptUsage = parseSessionUsage(promptResult)
+    input.timeline.finishStreaming()
+    if (!input.isClosed()) {
+      const current = input.getSummary()
+      input.updateSummary(
+        {
+          status: input.hasMoreQueued() ? 'running' : 'idle',
+          error: null,
+          ...(promptUsage ? { usage: mergeSessionUsage(current.usage, promptUsage) } : {}),
+        },
+        { touchUpdatedAt: true },
+      )
+    }
+  } catch (error) {
+    input.timeline.finishStreaming()
+    const message = error instanceof Error ? error.message : String(error)
+    input.timeline.append({
+      kind: 'notice',
+      id: randomUUID(),
+      tone: 'error',
+      text: message,
+      createdAt: Date.now(),
+    })
+    if (!input.isClosed()) {
+      input.updateSummary(
+        { status: input.hasMoreQueued() ? 'running' : 'idle', error: message },
+        { touchUpdatedAt: true },
+      )
+    }
+  } finally {
+    if (!input.hasMoreQueued()) input.bridgeAgent?.setStatus('idle')
+    input.onSnapshotDirty()
+  }
+}

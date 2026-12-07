@@ -115,4 +115,31 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
+
+  it('全屏态经外部最大化再还原时清除陈旧全屏标记并恢复圆角与缩放热区', () => {
+    let maximized = false
+    let size = [1280, 800]
+    const onShape = vi.fn()
+    const win = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isMaximized: () => maximized,
+      isFullScreen: () => false,
+      getSize: () => size,
+      setShape: vi.fn(),
+    })
+    const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape)
+    win.emit('enter-full-screen')
+    expect(onShape).toHaveBeenLastCalledWith(0, 1280)
+    maximized = true
+    size = [2576, 1408]
+    win.emit('maximize')
+    expect(onShape).toHaveBeenLastCalledWith(0, 2576)
+    maximized = false
+    size = [1280, 800]
+    win.emit('unmaximize')
+    expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
+    shape.dispose()
+    expect(win.eventNames()).toEqual([])
+  })
 })

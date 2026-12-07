@@ -27,6 +27,7 @@ export function installWindowBackground(
   let enabled = false
   let disposed = false
   let radius = 0
+  let syncedRadius = -1
   let logicalWidth = 0
   let clip: DesktopCanvasClip | undefined
   const resize = installWindowResize(win, platform)
@@ -39,6 +40,7 @@ export function installWindowBackground(
 
   const release = (): void => {
     enabled = false
+    syncedRadius = -1
     clip = undefined
     try {
       if (native && handle) native.dispose(handle)
@@ -48,10 +50,20 @@ export function installWindowBackground(
   }
 
   const syncCornerPreference = (): void => {
-    if (disposed || platform !== 'win32' || logicalWidth <= 0 || win.isDestroyed()) return
+    if (
+      disposed ||
+      !enabled ||
+      platform !== 'win32' ||
+      logicalWidth <= 0 ||
+      win.isDestroyed() ||
+      syncedRadius === radius
+    ) {
+      return
+    }
     try {
       const addon = ensureNative()
       clip = addon.update(handle!, radius, logicalWidth)
+      syncedRadius = radius
     } catch (error) {
       if (!enabled) return
       try {
@@ -78,10 +90,15 @@ export function installWindowBackground(
         return
       }
       try {
-        const addon = ensureNative()
-        clip = addon.update(handle!, radius, logicalWidth)
         enabled = true
         shape.setAntialiasing(true)
+        if (logicalWidth > 0) {
+          const addon = ensureNative()
+          clip = addon.update(handle!, radius, logicalWidth)
+          syncedRadius = radius
+        } else {
+          syncedRadius = -1
+        }
       } catch (error) {
         try {
           release()

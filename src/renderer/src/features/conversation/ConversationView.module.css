@@ -58,8 +58,10 @@
   opacity: 1;
   transition: none;
 }
-.frame[data-resizing-content='true'] {
+.frame[data-resizing-content='true'],
+.frame[data-resizing-content='true'] * {
   user-select: none;
+  -webkit-user-select: none;
 }
 @container (width < 728px) {
   .widthHandle {
@@ -114,7 +116,6 @@
   box-shadow: 0 7px 24px rgb(0 0 0 / 0.22);
   color: var(--text);
   font-size: var(--text-meta);
-  backdrop-filter: blur(18px);
 }
 
 .loadingOlder {
@@ -187,6 +188,23 @@
   overflow-wrap: anywhere;
   font-size: calc(var(--text-body) + 1px);
   line-height: 1.7;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+/* 对已落定与流式正文块施加块级隔离，末尾流式块重绘时不牵动前方已定型块的布局与绘制。 */
+.messageText > * {
+  contain: layout;
+}
+@supports (overflow-clip-margin: 32px) {
+  .messageText > * {
+    contain: layout paint;
+    overflow-clip-margin: 32px;
+  }
+}
+.messageText > .tableScroll {
+  contain: none;
 }
 
 .messageBody {
@@ -197,6 +215,24 @@
   width: 100%;
   justify-items: start;
   gap: 6px;
+}
+
+/* 仅对已落定的助手正文与过程事件行启用离屏跳过；用户气泡带有外扩浮雕阴影，不能施加 paint 裁剪。 */
+.message.assistant[data-message-status='settled'] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.eventRow[data-row-status='settled'] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+
+/* 虚拟化启用时已由虚拟列表卸载离屏行；禁用 content-visibility 避免缓冲区回传占位高度引发锚点跳动。 */
+.view[data-virtualized='true'] .message.assistant[data-message-status='settled'],
+.view[data-virtualized='true'] .eventRow[data-row-status='settled'] {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
 }
 
 .messageActions {
@@ -217,7 +253,7 @@
   }
 
   .message:hover .messageActions,
-  .message:has(:focus-visible) .messageActions {
+  .message:focus-within .messageActions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -285,37 +321,41 @@
   margin-top: -11px;
 }
 
-/* 只让正在发生的过程入场，历史记录和加载更早内容保持静止。 */
-.eventRow:has(> .toolDisclosure[data-state='running']),
-.eventRow:has(> .commandDisclosure[data-state='running']) {
-  animation: conversation-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+/* 只让正在发生的过程入场，历史记录和加载更早内容保持静止；直接匹配行属性以避开 :has() 树扫描。 */
+.eventRow[data-row-status='active'] {
+  animation: conversation-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes conversation-enter {
   from {
-    opacity: 0.55;
+    opacity: 0;
+    filter: blur(3px);
     transform: translateY(5px);
   }
   to {
     opacity: 1;
+    filter: none;
     transform: translateY(0);
   }
 }
 
 .processToggle {
-  display: flex;
+  display: inline-flex;
   min-height: 26px;
   max-width: 100%;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  gap: 5px;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   cursor: pointer;
   color: var(--muted);
   font-size: var(--text-body);
   text-align: left;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 .processToggle:hover {
   color: var(--text);
@@ -323,8 +363,10 @@
 }
 .processToggle svg {
   flex: none;
+  opacity: 0.72;
+  transition: transform 150ms ease;
 }
-.processToggle[aria-expanded='true'] svg {
+.processToggle[aria-expanded='true'] svg:last-child {
   transform: rotate(90deg);
 }
 
@@ -358,6 +400,9 @@
   min-width: 0;
   flex: 1;
   gap: 2px;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .errorCopy > strong {
@@ -378,6 +423,9 @@
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .errorRow[data-severity='warning'] {
@@ -420,6 +468,9 @@
 .retryStatus p {
   margin: 6px 0 0;
   white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 @media (forced-colors: active) {
@@ -447,15 +498,34 @@
 .thinking,
 .toolDisclosure {
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+  transition:
+    background-color 140ms ease,
+    outline-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.thinking:hover,
+.toolDisclosure:hover {
+  background: color-mix(in srgb, var(--surface-hover) 58%, transparent);
+}
+
+.thinking[open],
+.toolDisclosure[open],
+.thinking[data-active='true'],
+.toolDisclosure[data-state='running'],
+.toolDisclosure[data-error] {
   background: transparent;
   box-shadow: var(--relief-recessed);
-  outline: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
-  outline-offset: -1px;
+  outline-color: color-mix(in srgb, var(--text) 9%, transparent);
 }
 
 .thinking[data-active='true'] {
-  animation: conversation-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: conversation-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .toolDisclosure[data-error] .disclosureLeading {
   color: var(--negative);
@@ -580,6 +650,8 @@
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .thinking[data-active='true'] .thinkingPreview {
     --summary-ink: var(--text-tertiary, var(--faint, #676b75));
+    contain: layout paint;
+    will-change: transform;
     background-image: linear-gradient(
       90deg,
       var(--summary-ink) 40%,
@@ -646,6 +718,9 @@
   font: var(--text-meta)/1.5 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .commandDisclosure[data-error='true'] :is(.disclosureLeading, .disclosureSummary, .commandBody) {
   color: var(--negative);
@@ -673,6 +748,9 @@
   background: var(--code-bg, color-mix(in srgb, var(--surface-raised, #202126) 72%, transparent));
   color: var(--text-secondary, var(--muted, #989ba4));
   font: 400 var(--text-caption)/1.55 var(--font-mono);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .contextBody pre {
@@ -753,14 +831,14 @@
   font: 400 var(--text-caption)/1.55 var(--font-mono);
 }
 
-.toolBody div {
+.toolBody > div {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 14px;
   padding: 10px 12px;
 }
 
-.toolBody div + div {
+.toolBody > div + div {
   border-top: 1px solid var(--line, #34363e);
 }
 
@@ -774,6 +852,9 @@
   overflow-wrap: anywhere;
   color: var(--text-secondary, var(--muted, #989ba4));
   white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .toolBody dd[data-error='true'] {
@@ -813,6 +894,8 @@
 }
 .replyText {
   display: inline-block;
+  contain: layout paint;
+  will-change: transform;
   background: linear-gradient(90deg, var(--muted), var(--text) 48%, var(--muted));
   background-size: 220% 100%;
   background-clip: text;
@@ -820,6 +903,10 @@
   animation:
     reply-quip-enter 240ms cubic-bezier(0.22, 1, 0.36, 1),
     text-shimmer 2.4s linear infinite;
+}
+/* 滚动帧期间暂停背景位置扫光动画，避免每帧主线程重绘与滚动合成竞争；静止后自动恢复。 */
+.view[data-scrolling='true'] :is(.thinkingPreview, .replyText) {
+  animation-play-state: paused;
 }
 .assistant[data-message-status='streaming'] .messageBody > .messageText {
   animation: conversation-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -998,9 +1085,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .toolResult,
-  .eventRow:has(> .toolDisclosure[data-state='running']),
-  .eventRow:has(> .commandDisclosure[data-state='running']),
+  .eventRow[data-row-status='active'],
   .assistant[data-message-status='streaming'] .messageBody > .messageText,
+  .processToggle,
+  .processToggle svg,
+  .thinking,
+  .toolDisclosure,
   .disclosureIcon,
   .disclosureChevron,
   .thinking[data-active='true'],
@@ -1021,8 +1111,7 @@
   .toolResult {
     animation: none;
   }
-  .eventRow:has(> .toolDisclosure[data-state='running']),
-  .eventRow:has(> .commandDisclosure[data-state='running']),
+  .eventRow[data-row-status='active'],
   .assistant[data-message-status='streaming'] .messageBody > .messageText {
     animation: none;
   }

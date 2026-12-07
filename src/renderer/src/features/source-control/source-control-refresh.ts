@@ -12,13 +12,37 @@ import {
 import type { GitReviewRequest } from '../../../../shared/git-review.ts'
 import type { GitAiFlow } from './useGitAiFlow.ts'
 
-/** 源代码管理上下文状态契约。 */
-export interface SourceControlState {
-  ai: GitAiFlow
-  openedDiffs: readonly GitDiff[]
+/** 供顶栏与工作标签消费的轻量 Git 差异标签上下文（独立于高频摘要与提交图刷新）。 */
+export interface SourceControlTabsState {
+  readonly openedDiffs: readonly GitDiff[]
+  readonly selectedDiff: GitDiff | null
   selectDiff(id: string): void
   closeDiff(id: string): void
   closeDiffs(): void
+}
+
+/** 生成单个 Git 差异文档的稳定复合键，供工作标签去重与匹配使用。 */
+export function diffKey(diff: GitDiff): string {
+  return JSON.stringify([
+    diff.mode,
+    diff.relativePath,
+    diff.commitHash,
+    diff.reviewTitle,
+    diff.sources,
+  ])
+}
+
+/** 清理 Git 远程调用异常中的 Electron IPC 包装前缀。 */
+export function formatSourceControlError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : 'Git 操作失败'
+  return raw
+    .replace(/^Error invoking remote method '[^']+': Error:\s*/u, '')
+    .replace(/^Error:\s*/u, '')
+}
+
+/** 源代码管理上下文状态契约。 */
+export interface SourceControlState extends SourceControlTabsState {
+  ai: GitAiFlow
   gitSummary: GitSummary | null
   gitSummaryProjectId?: string | null
   gitGraph: readonly GitCommit[]

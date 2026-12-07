@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /** 验证 renderer 标签宽度与标题居中；材质替身只隔离绘制，不替代真实视觉验收。 */
 import { readFileSync } from 'node:fs'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionTabGlass } from '../src/renderer/src/pages/workspace/components/topbar/useSessionTabGlass.ts'
+import { useTabCloseLock } from '../src/renderer/src/pages/workspace/components/topbar/useTabCloseLock.ts'
 
 const mocks = vi.hoisted(() => ({
   stripWidth: 1006,
@@ -445,5 +447,137 @@ describe('标签轨道自适应铺满', () => {
     } finally {
       style.remove()
     }
+  })
+
+  it('光标停留在标签栏点击关闭时临时锁定宽度与顶栏保活，移开光标后才恢复铺满并释放保活', () => {
+    const onHoldVisibleChange = vi.fn()
+    function CloseLockHarness({
+      items,
+      selectedId,
+      onClose,
+    }: {
+      items: readonly { id: string; label: string }[]
+      selectedId: string | null
+      onClose: (id: string) => void
+    }) {
+      const frameRef = useRef<HTMLDivElement>(null)
+      const closeLock = useTabCloseLock({
+        frameRef,
+        visible: true,
+        groupKey: 'p1',
+        tabCount: items.length,
+        onHoldVisibleChange,
+      })
+      const layout = JSON.stringify(items.map(item => [item.id, item.label]))
+      const glass = useSessionTabGlass(true, selectedId, layout, vi.fn(), undefined, closeLock)
+      return (
+        <div
+          ref={frameRef}
+          className="session-tabs-frame"
+          data-testid="标签外框"
+          data-overflow={glass.overflow || undefined}
+          data-close-width-locked={closeLock.locked ? 'true' : undefined}
+          onPointerEnter={closeLock.handleFramePointerEnter}
+          onPointerLeave={closeLock.handleFramePointerLeave}
+        >
+          <div
+            className="session-tabs"
+            ref={glass.stripRef}
+            style={{ paddingLeft: 3, paddingRight: 3 }}
+          >
+            <div className="session-tab-glass" ref={glass.rootRef} data-testid="标签宽度">
+              <div className="session-tab-material" ref={glass.materialRef}>
+                <div className="session-tab-track" />
+              </div>
+              <div className="session-tab-content">
+                <div className="session-tab-items">
+                  {items.map(item => (
+                    <div className="session-tab-unit" data-tab-unit={item.id} key={item.id}>
+                      <div
+                        className="session-tab-shell"
+                        data-selected={item.id === selectedId || undefined}
+                      >
+                        <button
+                          className="session-tab"
+                          type="button"
+                          role="tab"
+                          data-session-tab={item.id}
+                          aria-selected={item.id === selectedId}
+                        >
+                          {item.label}
+                        </button>
+                        <button
+                          className="session-tab-close"
+                          type="button"
+                          aria-label={`关闭 ${item.label}`}
+                          onClick={event => {
+                            if (event.detail > 0 || closeLock.isPointerInside()) {
+                              closeLock.lockForClose(
+                                glass.stripRef.current,
+                                glass.rootRef.current,
+                                glass.overflow,
+                              )
+                            }
+                            onClose(item.id)
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="session-glass-filter" ref={glass.defsRef} />
+              <div className="session-tab-lens" ref={glass.lensRef} />
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    const initial = [
+      { id: 't1', label: '标签一' },
+      { id: 't2', label: '标签二' },
+      { id: 't3', label: '标签三' },
+      { id: 't4', label: '标签四' },
+    ]
+    const onClose = vi.fn()
+    const view = render(<CloseLockHarness items={initial} selectedId="t1" onClose={onClose} />)
+    expect(readTabWidth()).toBe(250)
+
+    const frame = screen.getByTestId('标签外框')
+    fireEvent.pointerEnter(frame)
+    fireEvent.click(screen.getByRole('button', { name: '关闭 标签一' }), { detail: 1 })
+    expect(onHoldVisibleChange).toHaveBeenLastCalledWith(true)
+
+    // 4 -> 3 -> 2 -> 1 连续关闭期间，只要光标未离开标签栏，始终保持初始 250px 宽度不跳动
+    view.rerender(<CloseLockHarness items={initial.slice(1)} selectedId="t2" onClose={onClose} />)
+    expect(frame.dataset.closeWidthLocked).toBe('true')
+    expect(readTabWidth()).toBe(250)
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭 标签二' }), { detail: 1 })
+    view.rerender(<CloseLockHarness items={initial.slice(2)} selectedId="t3" onClose={onClose} />)
+    expect(readTabWidth()).toBe(250)
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭 标签三' }), { detail: 1 })
+    view.rerender(<CloseLockHarness items={initial.slice(3)} selectedId="t4" onClose={onClose} />)
+    expect(readTabWidth()).toBe(250)
+    expect(onHoldVisibleChange).toHaveBeenLastCalledWith(true)
+
+    // 光标移出标签栏后立即解除锁定，剩余标签铺满轨道并释放顶栏保活
+    fireEvent.pointerLeave(frame)
+    expect(frame.dataset.closeWidthLocked).toBeUndefined()
+    expect(readTabWidth()).toBe(1000)
+    expect(onHoldVisibleChange).toHaveBeenLastCalledWith(false)
+
+    // 新增标签时也必须立刻解除锁定，避免新标签被旧窄宽误锁
+    view.rerender(<CloseLockHarness items={initial.slice(2)} selectedId="t3" onClose={onClose} />)
+    expect(readTabWidth()).toBe(500)
+    fireEvent.pointerEnter(frame)
+    fireEvent.click(screen.getByRole('button', { name: '关闭 标签三' }), { detail: 1 })
+    view.rerender(<CloseLockHarness items={initial.slice(3)} selectedId="t4" onClose={onClose} />)
+    expect(readTabWidth()).toBe(500)
+    view.rerender(<CloseLockHarness items={initial.slice(1)} selectedId="t4" onClose={onClose} />)
+    expect(frame.dataset.closeWidthLocked).toBeUndefined()
+    expect(readTabWidth()).toBeCloseTo(1000 / 3, 2)
   })
 })

@@ -16,6 +16,9 @@
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: var(--text-meta);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
 }
 .language {
   flex: 1;
@@ -44,6 +47,9 @@
   padding: 10px 12px 12px;
   white-space: pre;
   font: var(--text-control)/1.65 var(--font-mono);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .block[data-wrap='true'] pre {
   white-space: pre-wrap;

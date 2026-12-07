@@ -2,8 +2,16 @@
  * 内置浏览器请求与导航守卫辅助：负责 IPC 字段白名单、同源本地预览校验、外部协议拦截及视口边界归一化。
  * 运行在 Electron 主进程，供 `browser-controller.ts` 复用。
  */
-import { session, WebContentsView, type Event, type Rectangle } from 'electron'
+import {
+  session,
+  WebContentsView,
+  type Event,
+  type Input,
+  type Rectangle,
+  type WebContents,
+} from 'electron'
 import { browserUrl, parsePreviewUrl } from '../../shared/browser.ts'
+import { isWindowsAltF4Input } from '../lifecycle/window-close-guard.ts'
 
 /** 校验内置浏览器标签页标识格式。 */
 export function isValidBrowserTabId(value: unknown): value is string {
@@ -127,5 +135,60 @@ export function parseLayoutRequest(
       width: Math.round(Number(value.width) * zoomFactor),
       height: Math.round(Number(value.height) * zoomFactor),
     },
+  }
+}
+
+/** 转发内置浏览器聚焦时的工作标签快捷键（关闭、总览、新聊天）与 Windows F11 / Alt+F4 窗口快捷键。 */
+export function forwardBrowserGuestShortcut(params: {
+  readonly event: Event
+  readonly input: Input
+  readonly tabId: string
+  readonly hostContents: WebContents
+  readonly onAltF4?: (() => void) | undefined
+  readonly onToggleFullScreen?: (() => void) | undefined
+}): void {
+  const { event, input, tabId, hostContents, onAltF4, onToggleFullScreen } = params
+  if (onAltF4 !== undefined && isWindowsAltF4Input(input)) {
+    event.preventDefault()
+    onAltF4()
+    return
+  }
+  if (
+    onToggleFullScreen !== undefined &&
+    process.platform === 'win32' &&
+    input.type === 'keyDown' &&
+    !input.isAutoRepeat &&
+    !input.alt &&
+    !input.control &&
+    !input.meta &&
+    !input.shift &&
+    input.key === 'F11'
+  ) {
+    event.preventDefault()
+    try {
+      onToggleFullScreen()
+    } catch {
+      /* 窗口当前不支持全屏切换时忽略同步异常。 */
+    }
+    return
+  }
+  if (
+    input.type !== 'keyDown' ||
+    !(input.meta || input.control) ||
+    input.alt ||
+    input.isAutoRepeat
+  ) {
+    return
+  }
+  const key = input.key.toLowerCase()
+  if (!input.shift && key === 'w') {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'close', browserId: tabId })
+  } else if (input.shift && key === 'o') {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'overview', browserId: tabId })
+  } else if (!input.shift && key === 't') {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
   }
 }

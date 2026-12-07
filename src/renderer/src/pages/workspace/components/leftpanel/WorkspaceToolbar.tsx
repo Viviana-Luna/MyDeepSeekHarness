@@ -7,6 +7,7 @@ import { Settings } from 'lucide-react'
 import { useRef, type CSSProperties } from 'react'
 
 import { useWorkspaceTabs } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
+import { WorkspaceWindowMenu } from '../WorkspaceWindowMenu.tsx'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import {
   PluginActions,
@@ -20,13 +21,18 @@ import { useSelectionWorm } from '../../../../shared/ui/useSelectionWorm.ts'
 /** 左侧窄模式切换栏，包含视图页签、插件扩展操作及设置按钮。 */
 export function WorkspaceToolbar() {
   const allModes = useModes()
-  const tabs = allModes.filter(mode => !['trajectory', 'terminal', 'browser'].includes(mode.id))
+  const tabs = allModes.filter(
+    mode => !['trajectory', 'terminal', 'browser', 'acp'].includes(mode.id),
+  )
   const store = useWorkspaceStore()
   const workTabs = useWorkspaceTabs()
   const snapshot = useWorkspaceSnapshot()
   const tabsRef = useRef<HTMLElement>(null)
   const indicatorRef = useRef<HTMLSpanElement>(null)
-  const normalizedView = snapshot.activeView === 'trajectory' ? 'conversation' : snapshot.activeView
+  const normalizedView =
+    snapshot.activeView === 'trajectory' || snapshot.activeView === 'acp'
+      ? 'conversation'
+      : snapshot.activeView
   const activeMode = allModes.find(mode => mode.id === snapshot.activeView)
   // 整页模式（如插件管理）在侧栏收起期间高亮自身；常规顶部标签切换始终保持左侧导航高亮不变。
   const highlightedView =
@@ -41,6 +47,7 @@ export function WorkspaceToolbar() {
 
   return (
     <div className="workspace-toolbar-content">
+      {snapshot.navigationCollapsed && <WorkspaceWindowMenu className="mode-window-menu" />}
       <nav
         ref={tabsRef}
         className="view-tabs"

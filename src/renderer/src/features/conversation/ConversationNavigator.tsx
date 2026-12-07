@@ -16,9 +16,30 @@ interface TurnMark {
 const preview = (text: string, limit: number) =>
   [...text.replace(/\s+/gu, ' ').trim()].slice(0, limit).join('')
 
+function findActiveTurnRow(
+  rows: NodeListOf<HTMLElement>,
+  thresholdTop: number,
+): HTMLElement | undefined {
+  if (rows.length === 0) return undefined
+  let low = 0
+  let high = rows.length - 1
+  let current = rows[0]
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const row = rows[mid]!
+    if (row.getBoundingClientRect().top <= thresholdTop) {
+      current = row
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  return current
+}
+
 /** 目录只补齐未加载轮次；正文和摘要仍优先来自同一份 Session 消息投影。 */
 function turnMarks(
-  history: unknown,
+  normalizedHistory: ReturnType<typeof normalizeSessionEvents>,
   items: readonly ConversationProjectionItem[],
   outline: unknown,
 ): TurnMark[] {
@@ -43,7 +64,7 @@ function turnMarks(
       })
     }
   }
-  for (const event of normalizeSessionEvents(history)) {
+  for (const event of normalizedHistory) {
     if (
       event.type !== 'turn/start' ||
       !isRecord(event.data) ||
@@ -87,6 +108,7 @@ function turnMarks(
 
 export function ConversationNavigator({
   history,
+  normalizedEvents,
   items,
   outline,
   scrollRef,
@@ -95,8 +117,10 @@ export function ConversationNavigator({
   loadingOlder,
   onLoadOlder,
   onJump,
+  onRevealTurn,
 }: {
   history: unknown
+  normalizedEvents?: ReturnType<typeof normalizeSessionEvents>
   items: readonly ConversationProjectionItem[]
   outline: unknown
   scrollRef: RefObject<HTMLElement | null>
@@ -105,8 +129,16 @@ export function ConversationNavigator({
   loadingOlder: boolean
   onLoadOlder: () => Promise<boolean>
   onJump: (element: HTMLElement) => void
+  onRevealTurn?: ((turn: number) => boolean) | undefined
 }) {
-  const marks = useMemo(() => turnMarks(history, items, outline), [history, items, outline])
+  const normalizedHistory = useMemo(
+    () => normalizedEvents ?? normalizeSessionEvents(history),
+    [history, normalizedEvents],
+  )
+  const marks = useMemo(
+    () => turnMarks(normalizedHistory, items, outline),
+    [normalizedHistory, items, outline],
+  )
   const [active, setActive] = useState<number | null>(null)
   const [hovered, setHovered] = useState<{ turn: number; top: number } | null>(null)
   const [pending, setPending] = useState<TurnMark | null>(null)
@@ -114,12 +146,17 @@ export function ConversationNavigator({
   const [pageRevision, setPageRevision] = useState(0)
   const [fades, setFades] = useState({ top: false, bottom: false })
   const request = useRef(false)
+  const revealAttemptsRef = useRef<{ readonly turn: number; readonly count: number } | null>(null)
   const pendingRef = useRef(pending)
   pendingRef.current = pending
+  const isAtBottomRef = useRef(isAtBottom)
+  isAtBottomRef.current = isAtBottom
+  const lastTurnRef = useRef<number | undefined>(marks.at(-1)?.turn)
+  lastTurnRef.current = marks.at(-1)?.turn
   const alive = useRef(true)
   const rail = useRef<HTMLDivElement>(null)
   const previewId = useId()
-  const firstSeq = normalizeSessionEvents(history)[0]?.seq ?? Infinity
+  const firstSeq = normalizedHistory[0]?.seq ?? Infinity
 
   useEffect(() => {
     const container = rail.current
@@ -154,17 +191,14 @@ export function ConversationNavigator({
     const update = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        const rows = [...port.querySelectorAll<HTMLElement>('[data-conversation-turn]')]
-        if (isAtBottom) {
-          setActive(Number(rows.at(-1)?.dataset.conversationTurn ?? marks.at(-1)?.turn))
+        const rows = port.querySelectorAll<HTMLElement>('[data-conversation-turn]')
+        if (isAtBottomRef.current) {
+          const tail = rows.length > 0 ? rows[rows.length - 1] : undefined
+          setActive(Number(tail?.dataset.conversationTurn ?? lastTurnRef.current))
           return
         }
         const line = port.getBoundingClientRect().top + 64
-        let current = rows[0]
-        for (const row of rows) {
-          if (row.getBoundingClientRect().top > line) break
-          current = row
-        }
+        const current = findActiveTurnRow(rows, line)
         setActive(current === undefined ? null : Number(current.dataset.conversationTurn))
       })
     }
@@ -172,13 +206,20 @@ export function ConversationNavigator({
     port.addEventListener('scroll', update, { passive: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     observer?.observe(port)
-    if (port.querySelector('ol') !== null) observer?.observe(port.querySelector('ol')!)
+    const list = port.querySelector('ol')
+    if (list !== null) observer?.observe(list)
     return () => {
       cancelAnimationFrame(frame)
       port.removeEventListener('scroll', update)
       observer?.disconnect()
     }
-  }, [isAtBottom, marks, scrollRef])
+  }, [scrollRef])
+
+  useEffect(() => {
+    if (!isAtBottom) return
+    const lastTurn = marks.at(-1)?.turn
+    if (lastTurn !== undefined) setActive(lastTurn)
+  }, [isAtBottom, marks])
 
   useEffect(() => {
     const container = rail.current
@@ -196,12 +237,27 @@ export function ConversationNavigator({
       `[data-conversation-turn="${String(pending.turn)}"]`,
     )
     if (target && firstSeq <= pending.seq) {
+      revealAttemptsRef.current = null
       onJump(target)
       setActive(pending.turn)
       setPending(null)
       return
     }
-    if (!hasMore) {
+    // 目标轮次已被虚拟列表移出 DOM 时先滚动挂载，允许最多 3 次收敛动态行高再精准对齐。
+    const currentAttempts =
+      revealAttemptsRef.current?.turn === pending.turn ? revealAttemptsRef.current.count : 0
+    if (
+      !target &&
+      firstSeq <= pending.seq &&
+      currentAttempts < 3 &&
+      onRevealTurn?.(pending.turn) === true
+    ) {
+      revealAttemptsRef.current = { turn: pending.turn, count: currentAttempts + 1 }
+      setPageRevision(value => value + 1)
+      return
+    }
+    if (!hasMore || firstSeq <= pending.seq) {
+      revealAttemptsRef.current = null
       setNotice('这一轮暂无可显示的消息。')
       setPending(null)
       return
@@ -233,6 +289,7 @@ export function ConversationNavigator({
     hasMore,
     onLoadOlder,
     onJump,
+    onRevealTurn,
     scrollRef,
   ])
 
@@ -281,6 +338,7 @@ export function ConversationNavigator({
               setHovered(null)
             }}
             onClick={() => {
+              revealAttemptsRef.current = null
               setNotice('')
               setPending(mark)
             }}

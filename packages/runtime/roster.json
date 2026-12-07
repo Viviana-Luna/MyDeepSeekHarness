@@ -410,6 +410,10 @@
     "name": "@mydsh/cli-bridge"
   },
   {
+    "id": "mydsh-acp",
+    "name": "@mydsh/acp"
+  },
+  {
     "id": "subagent-model-selection",
     "name": "@deepseek-ai/dsh-tool-subagent/model-selection-settings"
   },

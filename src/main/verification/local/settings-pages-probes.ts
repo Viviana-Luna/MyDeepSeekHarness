@@ -421,7 +421,7 @@ export const SETTINGS_FOCUS_RESTORED_PROBE = `(async () => {
   return false
 })()`
 
-/** 验证独立插件管理页展示 5 张内置插件配置卡片。 */
+/** 验证独立插件管理页展示 6 张内置插件配置卡片（含 ACP 外部代理）。 */
 export const STANDALONE_PLUGIN_MANAGER_PROBE = `(async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     const page = document.querySelector('.plugin-manager--standalone')
@@ -431,7 +431,7 @@ export const STANDALONE_PLUGIN_MANAGER_PROBE = `(async () => {
     const extraGroup = page?.querySelector('[aria-label="扩展配置"]')
     const extraText = extraGroup?.textContent ?? ''
     if (page instanceof HTMLElement && page.checkVisibility()
-      && builtinCards.length === 5
+      && builtinCards.length === 6
       && terminalButton instanceof HTMLButtonElement
       && chatgptButton instanceof HTMLButtonElement) {
       return !extraText.includes('浏览器与桌面操控') && !extraText.includes('ChatGPT 订阅')

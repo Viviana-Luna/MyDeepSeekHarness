@@ -179,6 +179,115 @@ it('扩展订阅在 Runtime 恢复后重新取基线，取消导航保留订阅�
     await expect(
       invoke('call', 'mydshDatabase/grants', { sessionId: '测试会话', windowToken: '伪造身份' }),
     ).rejects.toThrow('不在允许范围')
+    await expect(
+      invoke('call', 'mydshAcp/status', { windowToken: '伪造窗口身份' }),
+    ).rejects.toThrow('不在允许范围')
+    await expect(invoke('call', 'mydshAcp/setEnabled', { enabled: 'yes' })).rejects.toThrow(
+      '启用开关参数无效',
+    )
+    await expect(
+      invoke('call', 'mydshAcp/prompt', { sessionId: '../bad', text: '测试消息' }),
+    ).rejects.toThrow('标识无效')
+    const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    await expect(
+      invoke('call', 'mydshAcp/prompt', {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        text: '   ',
+        images: [],
+      }),
+    ).rejects.toThrow('消息内容为空')
+    await expect(
+      invoke('call', 'mydshAcp/prompt', {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        text: '',
+        images: [
+          {
+            name: 'clip.png',
+            mediaType: 'image/png',
+            base64: validPng.toString('base64'),
+            bytes: validPng.byteLength,
+            extra: true,
+          },
+        ],
+      }),
+    ).rejects.toThrow('图片附件字段')
+    await expect(
+      invoke('call', 'mydshAcp/prompt', {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        text: '',
+        images: [
+          {
+            name: 'clip.png',
+            mediaType: 'image/png',
+            base64: validPng.toString('base64'),
+            bytes: validPng.byteLength,
+          },
+        ],
+      }),
+    ).resolves.toBe('一次性操作')
+    call.mockClear()
+    await expect(invoke('call', 'mydshAcp/probeProfile', { profileId: '../bad' })).rejects.toThrow(
+      '配置标识无效',
+    )
+    await expect(invoke('call', 'mydshAcp/probeProfile', { profileId: 'a:b' })).rejects.toThrow(
+      '配置标识无效',
+    )
+    await expect(
+      invoke('call', 'mydshAcp/probeProfile', { profileId: 'claude-code' }),
+    ).resolves.toBe('一次性操作')
+    call.mockClear()
+    await expect(
+      invoke('call', 'mydshAcp/setThoughtLevel', {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        thoughtLevelId: '',
+      }),
+    ).rejects.toThrow('推理强度标识无效')
+    await expect(
+      invoke('call', 'mydshAcp/setTurbo', {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        enabled: 'yes',
+      }),
+    ).rejects.toThrow('启用开关参数无效')
+    await expect(
+      invoke('call', 'mydshAcp/setTurbo', {
+        sessionId: '11111111-1111-4111-8111-111111111111',
+        enabled: true,
+      }),
+    ).resolves.toBe('一次性操作')
+    call.mockClear()
+    await expect(
+      invoke('call', 'mydshAcp/deleteSession', {
+        request: {
+          profileId: 'builtin-antigravity',
+          sessionId: null,
+          remoteSessionId: null,
+        },
+      }),
+    ).rejects.toThrow('至少需要提供')
+    await expect(
+      invoke('call', 'mydshAcp/saveProfile', {
+        request: {
+          id: null,
+          revision: null,
+          name: '危险引擎',
+          command: 'agy',
+          args: ['acp', '--dangerously-skip-permissions'],
+          sandbox: false,
+          defaultDomains: ['database'],
+          disabled: false,
+        },
+      }),
+    ).rejects.toThrow('跳过权限')
+    await expect(
+      invoke('call', 'mydshAcp/createSession', {
+        request: {
+          profileId: 'builtin-antigravity',
+          projectId: 'project-1',
+          workspaceId: null,
+          enabledDomains: ['plugin'],
+        },
+      }),
+    ).rejects.toThrow('外围工具域')
     invoke('follow', '1', 'workspaceFiles/changes', {})
     await attempts[0]!.item('第一代基线')
     await invoke('call', 'workspaceFiles/list', {})

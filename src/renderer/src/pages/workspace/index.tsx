@@ -20,7 +20,8 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react'
-import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { AppearanceSystem } from '../../features/appearance/appearance-system.tsx'
 import { PanelDividers } from './components/PanelDividers.tsx'
 import {
@@ -47,6 +48,7 @@ import {
   useWorkTabs,
 } from '../../features/workspace-tabs/useWorkTabs.ts'
 import { ConnectionsProvider } from '../../features/connections/ConnectionsProvider.tsx'
+import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
 import { WindowStateSync } from '../../features/window/WindowControls.tsx'
 import { UpdateBanner } from '../../features/updates/UpdateBanner.tsx'
@@ -54,7 +56,7 @@ import { UpdateBanner } from '../../features/updates/UpdateBanner.tsx'
 /** 文件和项目操作共用页面级提示；其他领域通过提示插槽提供自己的错误内容。 */
 function ProjectWorkspaceAlert() {
   const workspace = useProjectWorkspace()
-  const { hostStatus } = useWorkspaceSnapshot()
+  const hostStatus = useWorkspaceSelector(snapshot => snapshot.hostStatus)
   if (hostStatus !== null && hostStatus.kind !== 'ready') {
     return (
       <AppAlert tone="error" title="MyDSH 运行时不可用">
@@ -129,7 +131,22 @@ function useVerticalViewSlide(
  * 四个区域入口按当前模式组合业务面板，共享状态仍由页面级 Provider 持有。
  */
 function DesktopWorkspace() {
-  const snapshot = useWorkspaceSnapshot()
+  const snapshot = useWorkspaceSelector(
+    state => ({
+      activeView: state.activeView,
+      navigationView: state.navigationView,
+      projects: state.projects,
+      selectedProjectId: state.selectedProjectId,
+      navigationCollapsed: state.navigationCollapsed,
+      informationCollapsed: state.informationCollapsed,
+      navigationWidth: state.navigationWidth,
+      informationWidth: state.informationWidth,
+      composerHeight: state.composerHeight,
+      panelCapsulesPersistent: state.panelCapsulesPersistent,
+      hasPendingInteraction: (state.pendingInteractions?.length ?? 0) > 0,
+    }),
+    shallowEqual,
+  )
   const store = useWorkspaceStore()
   const modes = useModes()
   const islands = useIslands()
@@ -148,6 +165,7 @@ function DesktopWorkspace() {
   }, [islands, modes, snapshot.activeView, snapshot.navigationView, store])
   const workspace = useProjectWorkspace()
   const [searchOpen, setSearchOpen] = useState(false)
+  const [holdSessionTabsVisible, setHoldSessionTabsVisible] = useState(false)
   const closeSearch = useCallback(() => {
     setSearchOpen(false)
   }, [])
@@ -164,10 +182,24 @@ function DesktopWorkspace() {
   const displayedSplit = tabs?.splitGroups.find(
     group => activeWorkTab !== undefined && group.tabs.includes(activeWorkTab.id),
   )
-  const sessionTabsVisible = shouldShowSessionTabs(snapshot.navigationCollapsed, activeGroupTabs)
-  // Windows 顶栏右侧由自定义最小化/最大化/关闭按钮占据，单/多标签下均将「新建 / 平铺」留在主区右侧悬浮胶囊内避免误触。
-  const floatingTabActions =
-    !sessionTabsVisible || document.documentElement.dataset.platform === 'win32'
+  const naturalSessionTabsVisible = shouldShowSessionTabs(
+    snapshot.navigationCollapsed,
+    activeGroupTabs,
+  )
+  // 光标仍在标签栏上连续关闭时暂缓收起顶栏，直至移开光标或最后一个标签也被关闭。
+  const sessionTabsVisible =
+    naturalSessionTabsVisible || (holdSessionTabsVisible && activeGroupTabs.length > 0)
+  useEffect(() => {
+    if (holdSessionTabsVisible && activeGroupTabs.length === 0) {
+      setHoldSessionTabsVisible(false)
+    }
+  }, [activeGroupTabs.length, holdSessionTabsVisible])
+  // 单标签沉浸态收起顶栏时，在顶部留白模式的主浮岛顶缘挂出透明拖拽条，保证 Windows 无边框窗口随时可拖动与双击最大化/还原。
+  // 数据库视图由自带顶栏（.connections-heading / .database-home__header）承接拖拽，避免浮层遮挡顶部操作按钮。
+  const showMainDragStrip =
+    !sessionTabsVisible &&
+    displayedSplit === undefined &&
+    ['conversation', 'acp', 'plugins'].includes(snapshot.activeView)
 
   const searchTrigger = (
     <button
@@ -185,7 +217,6 @@ function DesktopWorkspace() {
       <Search size={18} aria-hidden="true" />
     </button>
   )
-  const pendingInteraction = snapshot.pendingInteractions[0]
   const panelWidths = {
     '--navigation-expanded-width': `${String(snapshot.navigationWidth)}px`,
     '--information-expanded-width': `${String(snapshot.informationWidth)}px`,
@@ -213,14 +244,21 @@ function DesktopWorkspace() {
         data-information-collapsed={snapshot.informationCollapsed || undefined}
         data-composer-visible={composerVisible || undefined}
         data-session-tabs-visible={sessionTabsVisible}
-        data-tab-actions-floating={floatingTabActions}
-        data-pending-interaction={pendingInteraction !== undefined || undefined}
+        data-pending-interaction={snapshot.hasPendingInteraction || undefined}
         data-panel-capsules-persistent={snapshot.panelCapsulesPersistent || undefined}
       >
         <div className="window-drag-region" aria-hidden="true" />
-        <Topbar visible={sessionTabsVisible} floatingActions={floatingTabActions} />
+        <Topbar visible={sessionTabsVisible} onHoldVisibleChange={setHoldSessionTabsVisible} />
         <LeftPanel searchTrigger={snapshot.navigationCollapsed ? null : searchTrigger} />
-        <MainPanel windowControlsInTopbar={sessionTabsVisible} />
+        <MainPanel />
+        {/* 必须排在 MainPanel 之后：Electron 按 DOM 顺序叠加拖拽区，前置会被 .island 的 no-drag 整块抵消。 */}
+        {showMainDragStrip && (
+          <div
+            className="window-main-drag-strip"
+            data-window-drag-strip="true"
+            aria-hidden="true"
+          />
+        )}
         <PanelDividers />
         <div className="project-workspace-alert">
           <ProjectWorkspaceAlert />
@@ -256,14 +294,16 @@ export default function WorkspacePage() {
           <ProjectTasksProvider>
             <WorkspaceTabsProvider>
               <ConnectionsProvider>
-                <WindowStateSync />
-                <BrowserAutomationTabSync />
-                <DesktopWorkspace />
-                <PluginLoader />
-                <SettingsDialog />
-                <UpdateBanner />
-                <ProjectFileDialogs />
-                <UnsavedChangesDialog />
+                <AcpProvider>
+                  <WindowStateSync />
+                  <BrowserAutomationTabSync />
+                  <DesktopWorkspace />
+                  <PluginLoader />
+                  <SettingsDialog />
+                  <UpdateBanner />
+                  <ProjectFileDialogs />
+                  <UnsavedChangesDialog />
+                </AcpProvider>
               </ConnectionsProvider>
             </WorkspaceTabsProvider>
           </ProjectTasksProvider>

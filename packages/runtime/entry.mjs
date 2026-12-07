@@ -35,6 +35,7 @@ const ctx = new Context(),
   acknowledgements = new Map(),
   activeTasks = new Set()
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+const STREAM_WINDOW = 32
 let serial = 0,
   services,
   hooks,
@@ -42,9 +43,68 @@ let serial = 0,
   ready = false,
   stopTask,
   uiBusyReason
+const measureStringBytes = text => Buffer.byteLength(text, 'utf8') + 2
+
+/** 无需整包 JSON.stringify 即可检测大小上限与循环引用，避免高频流式消息制造大字符串垃圾。 */
+function assertPayloadWithinLimit(value, limit, errorMessage) {
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    throw new Error(errorMessage)
+  }
+  const seen = new WeakSet()
+  let total = 0
+  const visit = node => {
+    if (total > limit) throw new Error(errorMessage)
+    if (node === null || node === undefined) {
+      total += 4
+      return
+    }
+    const kind = typeof node
+    if (kind === 'string') {
+      total += measureStringBytes(node)
+      if (total > limit) throw new Error(errorMessage)
+      return
+    }
+    if (kind === 'number') {
+      total += Number.isFinite(node) ? String(node).length : 4
+      return
+    }
+    if (kind === 'boolean') {
+      total += node ? 4 : 5
+      return
+    }
+    if (kind === 'bigint') throw new Error(errorMessage)
+    if (kind !== 'object') return
+    if (node instanceof Uint8Array) {
+      total += node.byteLength
+      if (total > limit) throw new Error(errorMessage)
+      return
+    }
+    if (seen.has(node)) throw new Error(errorMessage)
+    seen.add(node)
+    try {
+      if (Array.isArray(node)) {
+        total += 2
+        for (const item of node) {
+          total += 1
+          visit(item)
+        }
+        return
+      }
+      total += 2
+      for (const [key, item] of Object.entries(node)) {
+        if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue
+        total += measureStringBytes(key) + 2
+        visit(item)
+      }
+    } finally {
+      seen.delete(node)
+    }
+  }
+  visit(value)
+  if (total > limit) throw new Error(errorMessage)
+}
 const send = message => {
-  const encoded = JSON.stringify(message)
-  if (Buffer.byteLength(encoded) > MAX_MESSAGE_BYTES) throw new Error('运行消息超过允许的大小')
+  assertPayloadWithinLimit(message, MAX_MESSAGE_BYTES, '运行消息超过允许的大小')
   try {
     parent.postMessage(message)
     return true
@@ -134,10 +194,15 @@ parent.on('message', ({ data: message }) => {
     return
   }
   try {
-    if (Buffer.byteLength(JSON.stringify(message)) > MAX_MESSAGE_BYTES) throw new Error('请求过大')
+    assertPayloadWithinLimit(message, MAX_MESSAGE_BYTES, '请求过大')
   } catch {
     const error = failure(new Error('运行请求超过允许的大小'))
-    send({ type: 'result', id: message.id, result: { ok: false, error } })
+    send({
+      type: message.type === 'open' ? 'stream-error' : 'result',
+      id: message.id,
+      result: { ok: false, error },
+      error,
+    })
     return
   }
   const task = dispatch(message)
@@ -157,23 +222,42 @@ async function dispatch(message) {
         message.payload,
         abort.signal,
       )
+      // 滑动信用窗口允许最多 32 条流事件在途，消除逐条停等往返延迟，同时保留消费背压。
+      let inFlight = 0
+      let resume = null
+      const windowFull = () => inFlight >= STREAM_WINDOW && !abort.signal.aborted
+      acknowledgements.set(message.id, () => {
+        inFlight = Math.max(0, inFlight - 1)
+        const wake = resume
+        resume = null
+        wake?.()
+      })
       for await (const value of stream) {
         if (abort.signal.aborted) break
-        await new Promise(resolve => {
-          acknowledgements.set(message.id, resolve)
-          if (!send({ type: 'item', id: message.id, value })) {
-            abort.abort()
-            resolve()
-          }
-        })
-        acknowledgements.delete(message.id)
+        while (windowFull()) {
+          // oxlint-disable-next-line no-await-in-loop -- 在途消息达到背压窗口上限时等待主进程消费 ACK。
+          await new Promise(resolve => {
+            resume = resolve
+          })
+        }
+        if (abort.signal.aborted) break
+        inFlight += 1
+        if (!send({ type: 'item', id: message.id, value })) {
+          abort.abort()
+          break
+        }
       }
-      send({ type: 'end', id: message.id })
+      acknowledgements.delete(message.id)
+      if (!abort.signal.aborted) send({ type: 'end', id: message.id })
       return
     }
     let value
     if (message.endpoint === 'mydshRuntime/status')
-      value = { busy: ctx.agents.list().some(agent => agent.status === 'running') }
+      value = {
+        busy:
+          ctx.agents.list().some(agent => agent.status === 'running') ||
+          Boolean(ctx.get('mydshAcp')?.hasRunningSessions?.()),
+      }
     else if (message.endpoint === 'mydshRuntime/uiBusy') {
       if (typeof message.payload?.reason !== 'string' || message.payload.reason.length > 4096)
         throw new Error('界面资源占用信息无效')
@@ -445,7 +529,10 @@ async function initialize() {
     toolchainDirectory: directory,
     onChange: () => send({ type: 'plugins-changed' }),
     isBusy: () =>
-      ctx.agents.list().some(agent => agent.status === 'running') ? '有任务正在运行' : uiBusyReason,
+      ctx.agents.list().some(agent => agent.status === 'running') ||
+      Boolean(ctx.get('mydshAcp')?.hasRunningSessions?.())
+        ? '有任务正在运行'
+        : uiBusyReason,
     builtin,
   })
   await services.initialize()

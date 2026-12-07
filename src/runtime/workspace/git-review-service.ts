@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { renameWithRetry as rename } from '../filesystem/file-operations.ts'
 import { join, resolve, isAbsolute } from 'node:path'
@@ -14,6 +15,8 @@ import type {
 const exec = promisify(execFile)
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 const treePattern = /^[0-9a-f]{40,64}$/u
+const LSTAT_CONCURRENCY = 32
+const MAX_CACHED_TURNS = 64
 interface TurnSnapshot {
   turn: number
   before: string
@@ -78,6 +81,101 @@ export class GitReviewService {
     return next
   }
 
+  private async collectSnapshotPaths(cwd: string, files: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(files)]
+    for (const filePath of unique) {
+      if (isAbsolute(filePath) || filePath.split(/[\\/]/u).includes('..'))
+        throw new Error('Git 返回了项目之外的路径')
+    }
+    const paths: string[] = []
+    let bytes = 0
+    for (let offset = 0; offset < unique.length; offset += LSTAT_CONCURRENCY) {
+      const batch = unique.slice(offset, offset + LSTAT_CONCURRENCY)
+      // 有界并发 stat：避免大仓串行上万次 IO 阻塞，同时限制文件描述符与内存峰值。
+      // oxlint-disable-next-line no-await-in-loop
+      const infos = await Promise.all(
+        batch.map(filePath =>
+          lstat(join(cwd, filePath)).catch(error => {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+            throw error
+          }),
+        ),
+      )
+      for (let index = 0; index < batch.length; index += 1) {
+        const info = infos[index]
+        if (info === null || info === undefined) continue
+        if (info.isDirectory())
+          throw new Error('项目含 Git 子模块，暂不生成可能遗漏子模块变更的轮次快照')
+        bytes += info.size
+        if (info.size > 32 * 1024 * 1024 || bytes > 256 * 1024 * 1024)
+          throw new Error('项目文件超过快照容量上限，未生成本轮快照')
+        paths.push(batch[index]!)
+      }
+    }
+    return paths
+  }
+
+  private async syncShadowIndex(
+    cwd: string,
+    objects: string,
+    directory: string,
+    paths: readonly string[],
+  ): Promise<void> {
+    if (paths.length === 0) {
+      await this.git(cwd, ['read-tree', '--empty'], objects)
+      return
+    }
+    const pathFile = join(directory, `paths-${randomUUID()}`)
+    const removedFile = join(directory, `removed-${randomUUID()}`)
+    try {
+      // 保留私有影子索引的 stat 缓存，只摘除已删路径并增量刷新变更文件，避免每轮全仓重哈希。
+      if (existsSync(join(objects, 'index'))) {
+        try {
+          const indexed = (await this.git(cwd, ['ls-files', '-z'], objects))
+            .split('\0')
+            .filter(Boolean)
+          const pathSet = new Set(paths)
+          const removed = indexed.filter(item => !pathSet.has(item))
+          if (removed.length > 0) {
+            await writeFile(removedFile, removed.join('\0') + '\0')
+            await this.git(
+              cwd,
+              [
+                '--literal-pathspecs',
+                'rm',
+                '--cached',
+                '--ignore-unmatch',
+                '--quiet',
+                `--pathspec-from-file=${removedFile}`,
+                '--pathspec-file-nul',
+              ],
+              objects,
+            )
+          }
+        } catch {
+          await this.git(cwd, ['read-tree', '--empty'], objects)
+        }
+      }
+      await writeFile(pathFile, paths.join('\0') + '\0')
+      await this.git(
+        cwd,
+        [
+          '--literal-pathspecs',
+          '-c',
+          'core.autocrlf=false',
+          'add',
+          '-f',
+          `--pathspec-from-file=${pathFile}`,
+          '--pathspec-file-nul',
+        ],
+        objects,
+      )
+    } finally {
+      await rm(pathFile, { force: true })
+      await rm(removedFile, { force: true })
+    }
+  }
+
   private async snapshot(cwd: string, ref: string): Promise<string> {
     await this.git(cwd, ['rev-parse', '--show-toplevel'])
     const files = (
@@ -94,60 +192,27 @@ export class GitReviewService {
       .split('\0')
       .filter(Boolean)
     if (files.length > 20_000) throw new Error('项目超过 20,000 个文件，未生成本轮快照')
-    const paths: string[] = []
-    let bytes = 0
-    for (const path of new Set(files)) {
-      if (isAbsolute(path) || path.split(/[\\/]/u).includes('..'))
-        throw new Error('Git 返回了项目之外的路径')
-      // 顺序检查限制内存占用；缺失的已跟踪文件由空索引表达为删除。
-      // oxlint-disable-next-line no-await-in-loop
-      const info = await lstat(join(cwd, path)).catch(error => {
-        if (error.code === 'ENOENT') return null
-        throw error
-      })
-      if (info === null) continue
-      if (info.isDirectory())
-        throw new Error('项目含 Git 子模块，暂不生成可能遗漏子模块变更的轮次快照')
-      bytes += info.size
-      if (info.size > 32 * 1024 * 1024 || bytes > 256 * 1024 * 1024)
-        throw new Error('项目文件超过快照容量上限，未生成本轮快照')
-      paths.push(path)
-    }
+    const paths = await this.collectSnapshotPaths(cwd, files)
     const directory = this.directory(cwd)
     const objects = join(directory, 'objects.git')
     await mkdir(directory, { recursive: true })
-    await this.git(cwd, ['init', '--bare', '--quiet', objects])
-    await this.git(cwd, ['read-tree', '--empty'], objects)
-    const pathFile = join(directory, `paths-${randomUUID()}`)
-    try {
-      if (paths.length > 0) {
-        await writeFile(pathFile, paths.join('\0') + '\0')
-        await this.git(
-          cwd,
-          [
-            '--literal-pathspecs',
-            '-c',
-            'core.autocrlf=false',
-            'add',
-            '-f',
-            `--pathspec-from-file=${pathFile}`,
-            '--pathspec-file-nul',
-          ],
-          objects,
-        )
-      }
-      const tree = await this.git(cwd, ['write-tree'], objects)
-      if (!treePattern.test(tree)) throw new Error('快照树标识无效')
-      await this.git(cwd, ['update-ref', ref, tree], objects)
-      return tree
-    } finally {
-      await rm(pathFile, { force: true })
+    if (!existsSync(join(objects, 'HEAD'))) {
+      await this.git(cwd, ['init', '--bare', '--quiet', objects])
     }
+    await this.syncShadowIndex(cwd, objects, directory, paths)
+    const tree = await this.git(cwd, ['write-tree'], objects)
+    if (!treePattern.test(tree)) throw new Error('快照树标识无效')
+    await this.git(cwd, ['update-ref', ref, tree], objects)
+    return tree
   }
 
   async begin(cwd: string, sessionId: string, turn: number): Promise<void> {
     const key = this.key(cwd, sessionId)
     if (this.turns.get(key)?.turn === turn) return
+    if (this.turns.size >= MAX_CACHED_TURNS && !this.turns.has(key)) {
+      const oldest = this.turns.keys().next().value
+      if (oldest !== undefined) this.turns.delete(oldest)
+    }
     const state: TurnSnapshot = { turn, before: '', after: '' }
     this.turns.set(key, state)
     await this.serial(cwd, async () => {

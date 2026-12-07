@@ -78,6 +78,27 @@ describe('流式正文与通用页面轮询验收辅助', () => {
     expect(result.attempts).toBeGreaterThanOrEqual(5)
   })
 
+  it('首帧正文通过 delta-fade 淡入节点渲染时正常通过并记录淡入切片数', async () => {
+    const expected = '正在读取真实内容并整理结果。'.repeat(4)
+    new Function(buildFluidTextProbeScript(expected))()
+
+    const node = document.createElement('div')
+    node.setAttribute('data-streaming-cursor', 'true')
+    const fade = document.createElement('span')
+    fade.setAttribute('data-delta-fade', 'true')
+    fade.textContent = expected
+    node.append(fade)
+    document.body.append(node)
+
+    const collect = new Function(
+      `return ${buildFluidTextCollectScript(expected, 500)}`,
+    ) as () => Promise<FluidTextProbeResult>
+    const result = await collect()
+    expect(result.ok).toBe(true)
+    expect(result.deltaFadeCount).toBe(1)
+    expect(result.samples).toEqual([expected.length])
+  })
+
   it('正文停留在首段不再推进时超时失败并保留采样上下文', async () => {
     const expected = '正在读取真实内容并整理结果。'.repeat(4)
     new Function(buildFluidTextProbeScript(expected))()

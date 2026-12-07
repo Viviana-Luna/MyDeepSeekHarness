@@ -7,7 +7,7 @@
 
 import { join } from 'node:path'
 import { app, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import { installApplicationMenu } from '../app-menu.ts'
+import { installApplicationMenu, sendWorkspaceTabAction } from '../app-menu.ts'
 import { installAttachmentController } from '../attachments/attachment-controller.ts'
 import type { createAutomationSystem } from '../automation/automation-system.ts'
 import { createComputerUseDriver } from '../automation/computer-use-driver.ts'
@@ -28,6 +28,7 @@ import {
   type LiveStreamsCoordinator,
 } from '../host/live-streams-coordinator.ts'
 import { focusPrimaryWindow } from '../lifecycle/app-lifecycle.ts'
+import { installAppTray, type AppTrayController } from '../lifecycle/app-tray.ts'
 import { startWindowsDevDesktopGuard } from '../lifecycle/desktop-session-guard.ts'
 import { installWindowCloseGuard } from '../lifecycle/window-close-guard.ts'
 import { shutdownImportController } from '../runtime/import-controller.ts'
@@ -73,6 +74,7 @@ export interface MainSessionState {
 /** 装配主窗口控制器的输入参数。 */
 export interface PrimarySessionOptions {
   readonly win: BrowserWindow
+  readonly appIcon: Electron.NativeImage
   readonly targetUrl: URL
   readonly startupUrl: string
   readonly rendererPath: string
@@ -172,6 +174,7 @@ function installWorkspaceControllers(
   options: PrimarySessionOptions,
   resolveProjectDirectory: (id: unknown) => string,
   assertSender: (event: IpcMainInvokeEvent) => void,
+  onAltF4: () => void,
 ) {
   const { win, startupUrl, verifyEnv, runtimeHome, automationSystem, supervisor, settingsStore } =
     options
@@ -200,6 +203,8 @@ function installWorkspaceControllers(
     window: win,
     assertSender,
     resolveProjectDirectory,
+    onAltF4,
+    onToggleFullScreen: windowController.toggleFullScreen,
   })
   const detachAutomation = registerAutomationDrivers({
     win,
@@ -237,6 +242,7 @@ function createShutdownController(options: {
   readonly devDesktopGuard: ReturnType<typeof startWindowsDevDesktopGuard>
   readonly workspaceControllers: ReturnType<typeof installWorkspaceControllers>
   readonly projectController: ProjectIpcController
+  readonly appTray: AppTrayController
   readonly closeGuard: ReturnType<typeof installWindowCloseGuard>
   readonly hostIpc: HostIpcController
   readonly liveStreams: LiveStreamsCoordinator
@@ -245,6 +251,7 @@ function createShutdownController(options: {
   const prepareShutdown = (): Promise<void> => {
     if (state.shutdownPreparation !== undefined) return state.shutdownPreparation
     state.quitting = true
+    options.appTray.dispose()
     options.menu.dispose()
     options.updateController.dispose()
     state.unsubscribeHostState?.()
@@ -287,15 +294,34 @@ function installSessionGuardsAndHostIpc(options: {
   readonly projectController: ProjectIpcController
   readonly interactionBroker: ReturnType<typeof createInteractionBroker>
   readonly liveStreams: LiveStreamsCoordinator
-  readonly refs: { hostIpc?: HostIpcController; shutdown?: (code: number) => Promise<void> }
+  readonly refs: {
+    hostIpc?: HostIpcController
+    closeGuard?: ReturnType<typeof installWindowCloseGuard>
+    shutdown?: (code: number) => Promise<void>
+  }
 }) {
   const { primary, assertSender, projectController, interactionBroker, liveStreams, refs } = options
   const { win, targetUrl, verifyEnv, supervisor, runtimeStream, state } = primary
+  const appTray = installAppTray({
+    icon: primary.appIcon,
+    enabled: !verifyEnv.isVerifyMode,
+    onShowWindow: () => {
+      focusPrimaryWindow(win)
+    },
+    onNewChat: () => {
+      focusPrimaryWindow(win)
+      sendWorkspaceTabAction(win, 'new-session')
+    },
+    onRequestQuit: () => {
+      refs.closeGuard?.requestQuit()
+    },
+  })
   const closeGuard = installWindowCloseGuard({
     window: win,
     assertSender,
     isTrustedRendererPage: primary.sameRendererPage,
     isQuitting: () => state.quitting,
+    keepInTray: () => appTray.active && state.workspaceOpened,
     onDocumentEditedChanged: () => refs.hostIpc?.syncPluginBusy() ?? Promise.resolve(),
     onConfirmQuit: () => void refs.shutdown?.(state.exitCode),
   })
@@ -329,19 +355,20 @@ function installSessionGuardsAndHostIpc(options: {
     onDidNavigate: () => void liveStreams.stop(),
     onFatalLoadFailure: () => void refs.shutdown?.(1),
   })
-  return { closeGuard, hostIpc, devDesktopGuard, navigationGuards }
+  return { appTray, closeGuard, hostIpc, devDesktopGuard, navigationGuards }
 }
 
 function installMenuAndUpdates(options: {
   readonly primary: PrimarySessionOptions
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly settingsController: ReturnType<typeof installWorkspaceControllers>['settingsController']
+  readonly onToggleFullScreen: () => void
   readonly refs: {
     closeGuard?: ReturnType<typeof installWindowCloseGuard>
     shutdown?: (code: number) => Promise<void>
   }
 }) {
-  const { primary, assertSender, settingsController, refs } = options
+  const { primary, assertSender, settingsController, onToggleFullScreen, refs } = options
   const updateController = installUpdateController({
     window: primary.win,
     runtimeHome: primary.runtimeHome,
@@ -357,6 +384,7 @@ function installMenuAndUpdates(options: {
     onCheckForUpdates: updateController.checkFromMenu,
     subscribeUpdateChecking: updateController.subscribeChecking,
     onOpenSettings: settingsController.requestOpen,
+    onToggleFullScreen,
   })
   return { updateController, menu }
 }
@@ -366,20 +394,24 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
   const { win, targetUrl, verifyEnv, supervisor, runtimeStream, runtimeCall, state } = options
   const assertSender = (event: IpcMainInvokeEvent): void => options.assertTrustedSender(event, win)
   const projectController = installProjectIpcController({ window: win, assertSender, runtimeCall })
-  const workspaceControllers = installWorkspaceControllers(
-    options,
-    projectController.resolveProjectDirectory,
-    assertSender,
-  )
   const refs: {
     hostIpc?: HostIpcController
     closeGuard?: ReturnType<typeof installWindowCloseGuard>
     shutdown?: (code: number) => Promise<void>
   } = {}
+  const workspaceControllers = installWorkspaceControllers(
+    options,
+    projectController.resolveProjectDirectory,
+    assertSender,
+    () => {
+      refs.closeGuard?.promptAltF4Exit()
+    },
+  )
   const { updateController, menu } = installMenuAndUpdates({
     primary: options,
     assertSender,
     settingsController: workspaceControllers.settingsController,
+    onToggleFullScreen: workspaceControllers.windowController.toggleFullScreen,
     refs,
   })
   const interactionBroker = createInteractionBroker({
@@ -397,16 +429,15 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     observeInteractionFrame: interactionBroker.observeFrame,
     clearPendingInteractions: interactionBroker.clear,
   })
-  const { closeGuard, hostIpc, devDesktopGuard, navigationGuards } = installSessionGuardsAndHostIpc(
-    {
+  const { appTray, closeGuard, hostIpc, devDesktopGuard, navigationGuards } =
+    installSessionGuardsAndHostIpc({
       primary: options,
       assertSender,
       projectController,
       interactionBroker,
       liveStreams,
       refs,
-    },
-  )
+    })
   refs.closeGuard = closeGuard
   const shutdown = createShutdownController({
     isVerifyMode: verifyEnv.isVerifyMode,
@@ -418,6 +449,7 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     devDesktopGuard,
     workspaceControllers,
     projectController,
+    appTray,
     closeGuard,
     hostIpc,
     liveStreams,

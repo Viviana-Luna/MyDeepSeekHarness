@@ -31,13 +31,59 @@ interface Stored {
   profile: Omit<SshProfile, 'credentialConfigured'>
   secrets: Secrets
 }
+const SSH_HISTORY_LIMIT = 1024 * 1024
+const SSH_OUTPUT_COALESCE_MS = 16
+const SSH_OUTPUT_COALESCE_CHARS = 32 * 1024
+
 interface LiveTerminal {
   descriptor: SshTerminal
   client: Client
   channel: ClientChannel
-  history: string
+  historyChunks: string[]
+  historyHead: number
+  historyChars: number
+  coalesceChunks: string[]
+  coalesceChars: number
+  coalesceTimer?: ReturnType<typeof setTimeout>
   closed: boolean
   listeners: Set<(event: SshTerminalEvent) => void>
+}
+
+function appendSshHistory(terminal: LiveTerminal, text: string): void {
+  if (!text) return
+  if (text.length >= SSH_HISTORY_LIMIT) {
+    terminal.historyChunks = [text.slice(-SSH_HISTORY_LIMIT)]
+    terminal.historyHead = 0
+    terminal.historyChars = terminal.historyChunks[0]!.length
+    return
+  }
+  terminal.historyChunks.push(text)
+  terminal.historyChars += text.length
+  while (
+    terminal.historyChars > SSH_HISTORY_LIMIT &&
+    terminal.historyHead < terminal.historyChunks.length
+  ) {
+    const excess = terminal.historyChars - SSH_HISTORY_LIMIT
+    const oldest = terminal.historyChunks[terminal.historyHead]!
+    if (oldest.length <= excess) {
+      terminal.historyChars -= oldest.length
+      terminal.historyHead += 1
+    } else {
+      terminal.historyChunks[terminal.historyHead] = oldest.slice(excess)
+      terminal.historyChars -= excess
+    }
+  }
+  if (terminal.historyHead >= 64 && terminal.historyHead * 2 >= terminal.historyChunks.length) {
+    terminal.historyChunks = terminal.historyChunks.slice(terminal.historyHead)
+    terminal.historyHead = 0
+  }
+}
+
+function readSshHistory(terminal: LiveTerminal): string {
+  if (terminal.historyHead >= terminal.historyChunks.length) return ''
+  return terminal.historyHead === 0
+    ? terminal.historyChunks.join('')
+    : terminal.historyChunks.slice(terminal.historyHead).join('')
 }
 export interface ConnectionSystem {
   token: string
@@ -725,20 +771,47 @@ export class SshConnections extends TypertRemoteService {
         },
         client,
         channel,
-        history: '',
+        historyChunks: [],
+        historyHead: 0,
+        historyChars: 0,
+        coalesceChunks: [],
+        coalesceChars: 0,
         closed: false,
         listeners: new Set(),
+      }
+      const flushOutput = () => {
+        if (terminal.coalesceTimer !== undefined) {
+          clearTimeout(terminal.coalesceTimer)
+          delete terminal.coalesceTimer
+        }
+        if (terminal.coalesceChunks.length === 0) return
+        const merged = terminal.coalesceChunks.join('')
+        terminal.coalesceChunks.length = 0
+        terminal.coalesceChars = 0
+        appendSshHistory(terminal, merged)
+        this.publish(terminal, { type: 'data', data: merged })
       }
       const decoder = new StringDecoder('utf8')
       const data = (chunk: Buffer) => {
         const text = decoder.write(chunk)
-        terminal.history = (terminal.history + text).slice(-1024 * 1024)
-        this.publish(terminal, { type: 'data', data: text })
+        if (!text) return
+        if (terminal.coalesceTimer === undefined) {
+          // 历史缓冲必须与 publish 保持同一时刻提交，避免 16ms 窗口内新订阅的 snapshot 与延迟合帧重复投递。
+          appendSshHistory(terminal, text)
+          this.publish(terminal, { type: 'data', data: text })
+          terminal.coalesceTimer = setTimeout(flushOutput, SSH_OUTPUT_COALESCE_MS)
+          terminal.coalesceTimer.unref?.()
+          return
+        }
+        terminal.coalesceChunks.push(text)
+        terminal.coalesceChars += text.length
+        if (terminal.coalesceChars >= SSH_OUTPUT_COALESCE_CHARS) flushOutput()
       }
       channel.on('data', data)
       channel.stderr.on('data', data)
       const end = (message: string | null) => {
         if (terminal.closed) return
+        flushOutput()
         terminal.closed = true
         terminal.client.destroy()
         terminal.descriptor = {
@@ -799,6 +872,12 @@ export class SshConnections extends TypertRemoteService {
   private async closeTerminal(id: string): Promise<void> {
     const terminal = this.terminals.get(id)
     if (!terminal) return
+    if (terminal.coalesceTimer !== undefined) {
+      clearTimeout(terminal.coalesceTimer)
+      delete terminal.coalesceTimer
+    }
+    terminal.coalesceChunks.length = 0
+    terminal.coalesceChars = 0
     this.terminals.delete(id)
     terminal.closed = true
     terminal.descriptor = { ...terminal.descriptor, status: 'disconnected' }
@@ -845,13 +924,14 @@ export class SshConnections extends TypertRemoteService {
     this.authorize(windowToken)
     const terminal = this.terminal(id)
     if (terminal.listeners.size >= 2) throw new Error('SSH 终端订阅超过上限')
-    const queue: SshTerminalEvent[] = []
+    let queue: SshTerminalEvent[] = []
+    let head = 0
     let bytes = 0,
       failure: Error | undefined,
       wake = () => {}
     const listener = (event: SshTerminalEvent) => {
       bytes += event.type === 'data' ? event.data.length : 0
-      if (bytes > 1024 * 1024 || queue.length >= 1024)
+      if (bytes > 1024 * 1024 || queue.length - head >= 1024)
         failure = new Error('终端输出积压，请关闭后重新连接')
       else queue.push(event)
       wake()
@@ -860,11 +940,19 @@ export class SshConnections extends TypertRemoteService {
     const abort = () => wake()
     signal.addEventListener('abort', abort, { once: true })
     try {
-      yield { type: 'snapshot', data: terminal.history, terminal: { ...terminal.descriptor } }
+      yield {
+        type: 'snapshot',
+        data: readSshHistory(terminal),
+        terminal: { ...terminal.descriptor },
+      }
       while (!signal.aborted) {
         if (failure) throw failure
-        const event = queue.shift()
-        if (event) {
+        if (head < queue.length) {
+          const event = queue[head++]!
+          if (head >= 64 && head * 2 >= queue.length) {
+            queue = queue.slice(head)
+            head = 0
+          }
           if (event.type === 'data') bytes -= event.data.length
           yield event
         } else if (terminal.closed) return

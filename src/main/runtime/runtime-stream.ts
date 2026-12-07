@@ -64,22 +64,20 @@ export function createRuntimeStreamCarrier(
           throw new Error('运行流标识重复或超过并发上限')
         const abort = new AbortController()
         requests.set(frame.streamId, abort)
-        // 等到 Remote 解析器完成异步投影后才返回，Supervisor 随后才向后台 ACK。
+        // 直接向进程内 Remote 解析器递交结构化帧对象，避免每帧 JSON.stringify -> Buffer -> TextDecoder -> JSON.parse 往返。
         const deliver = async (type: string, value?: unknown): Promise<void> => {
           if (state === 'open' && !abort.signal.aborted)
             await emit(
               'message',
-              Buffer.from(
-                JSON.stringify({
-                  type,
-                  streamId: frame.streamId,
-                  ...(type === 'item'
-                    ? { value }
-                    : type === 'error'
-                      ? { error: { code: 'mydsh/runtime', message: String(value), details: {} } }
-                      : {}),
-                }),
-              ),
+              {
+                type,
+                streamId: frame.streamId,
+                ...(type === 'item'
+                  ? { value }
+                  : type === 'error'
+                    ? { error: { code: 'mydsh/runtime', message: String(value), details: {} } }
+                    : {}),
+              },
               false,
             )
         }

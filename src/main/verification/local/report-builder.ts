@@ -267,7 +267,7 @@ function areProjectAndVisualChecksOk(state: LocalVerifyState): boolean {
     mat.canvasImage === 'none' &&
     Math.abs(Number(mat.canvasAlpha) - 0.68) <= 0.001 &&
     Math.abs(Number(mat.scrimAlpha) - 0.84) <= 0.001 &&
-    mat.contentBackground.includes('linear-gradient') &&
+    mat.contentOpaque &&
     state.mediumCanvasReady &&
     mat.topControlsReadable &&
     state.clearCanvasReady &&
@@ -291,5 +291,15 @@ export function buildFullVerificationReport(state: LocalVerifyState): {
   delete report.error
   assignShellAndSettingsFields(report, state)
   assignWorkspaceAndWindowFields(report, state)
-  return { report, ok: areCoreAndSessionChecksOk(state) && areProjectAndVisualChecksOk(state) }
+  const coreOk = areCoreAndSessionChecksOk(state)
+  const visualOk = areProjectAndVisualChecksOk(state)
+  const ok = coreOk && visualOk
+  if (!ok) {
+    console.error('desktop-shell-verify-summary-failed:', {
+      coreOk,
+      visualOk,
+      material: state.material,
+    })
+  }
+  return { report, ok }
 }

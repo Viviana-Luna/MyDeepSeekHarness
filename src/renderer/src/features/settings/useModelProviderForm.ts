@@ -26,6 +26,8 @@ export interface UseModelProviderFormOptions {
   readonly credentials: Readonly<Record<string, CredentialState>>
   readonly readOnly: boolean
   readonly inheritedModels: readonly ModelDraft[]
+  readonly initialRoute?: string | undefined
+  readonly initialDraft?: Readonly<Record<string, unknown>> | undefined
   reload(): Promise<void>
   setCredential(reference: string, secret: string): Promise<boolean>
   onSaved(): void
@@ -41,6 +43,7 @@ export interface ModelProviderFormState {
   readonly route: string
   readonly draft: Record<string, unknown>
   readonly effective: Record<string, unknown>
+  readonly explicitApi: string
   readonly api: string
   readonly baseURL: string
   readonly key: string
@@ -259,15 +262,24 @@ async function commitProviderSettings(
 ): Promise<void> {
   const { derived, draft, initial, namespace, revision, route, secret } = params
   const next: Record<string, unknown> = { ...draft }
-  if (secret) next.apiKeyEnv = derived.keyRef
+  if (secret || (!derived.isDeepSeek && Boolean(derived.credential) && !next.apiKeyEnv)) {
+    next.apiKeyEnv = derived.keyRef
+  }
   if (derived.custom) {
     next.api = derived.api
     next.baseURL = derived.baseURL.trim()
+  } else if (typeof next.baseURL === 'string') {
+    next.baseURL = next.baseURL.trim()
   }
   if (derived.ownsModels || derived.custom) {
     next.models = derived.models.map(model => {
       const cloned = structuredClone(model)
       cloned.id = cloned.id.trim()
+      if (typeof cloned.name === 'string') {
+        const trimmedName = cloned.name.trim()
+        if (trimmedName) cloned.name = trimmedName
+        else delete cloned.name
+      }
       return cloned
     })
   }
@@ -369,16 +381,20 @@ async function submitProviderChanges(params: {
  * 调用方在切换目标提供商时应通过 React key 重新挂载，确保 revision 与初始快照同步。
  */
 export function useModelProviderForm(options: UseModelProviderFormOptions): ModelProviderFormState {
-  const { provider, namespace, readOnly } = options
+  const { provider, namespace, readOnly, initialRoute, initialDraft } = options
   const store = useWorkspaceStore()
   const [initial] = useState(() =>
     provider === null
       ? {}
       : structuredClone(asRecordObject(valueAtPath(namespace.user, provider.settingsPath))),
   )
-  const [draft, setDraft] = useState<Record<string, unknown>>(() => structuredClone(initial))
+  const [draft, setDraft] = useState<Record<string, unknown>>(() =>
+    provider === null && initialDraft !== undefined
+      ? structuredClone({ ...initialDraft })
+      : structuredClone(initial),
+  )
   const [revision] = useState(namespace.revision)
-  const [route, setRoute] = useState(provider?.provider ?? '')
+  const [route, setRoute] = useState(provider?.provider ?? initialRoute ?? '')
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   const [committed, setCommitted] = useState(false)

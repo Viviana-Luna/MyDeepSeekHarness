@@ -1,3 +1,4 @@
+import type { Plugin as CordisPlugin } from '@deepseek-ai/cordis'
 import { Modal } from 'antd'
 import type { ConversationToolItem } from '../../../shared/session-projection.ts'
 import {
@@ -25,14 +26,49 @@ import { builtinUiPlugins } from './builtin.tsx'
 
 // 应用只创建一份根上下文；共享依赖及模块工厂也引用此实例。
 export const uiRuntime = new UiRuntime()
-for (const entry of builtinUiPlugins) {
-  void uiRuntime.install(entry.id, entry.plugin).catch(error => {
-    console.error(`内置界面插件「${entry.id}」加载失败`, error)
-  })
+
+function readBuiltinPluginSafe(entry: (typeof builtinUiPlugins)[number]): CordisPlugin | undefined {
+  try {
+    return entry.plugin
+  } catch {
+    return undefined
+  }
+}
+
+function installInitialBuiltinUiPlugins(): void {
+  for (const entry of builtinUiPlugins) {
+    if (uiRuntime.has(entry.id)) continue
+    const plugin = readBuiltinPluginSafe(entry)
+    if (plugin === undefined) continue
+    void uiRuntime.install(entry.id, plugin).catch(error => {
+      console.error(`内置界面插件「${entry.id}」加载失败`, error)
+    })
+  }
+}
+
+if (builtinUiPlugins.every(entry => readBuiltinPluginSafe(entry) !== undefined)) {
+  installInitialBuiltinUiPlugins()
+} else {
+  queueMicrotask(installInitialBuiltinUiPlugins)
 }
 export const UiRuntimeContext = createContext(uiRuntime)
 export function useUiRuntime(): UiRuntime {
   return useContext(UiRuntimeContext)
+}
+
+/** 按启用开关幂等装卸指定的内置界面插件，避免重复挂载或残留模式入口。 */
+export async function syncBuiltinUiPlugin(
+  runtime: UiRuntime,
+  id: string,
+  enabled: boolean,
+): Promise<void> {
+  if (!enabled) {
+    await runtime.uninstall(id)
+    return
+  }
+  if (runtime.has(id)) return
+  const entry = builtinUiPlugins.find(item => item.id === id)
+  if (entry) await runtime.install(entry.id, entry.plugin)
 }
 
 export function useSlotEntries<T>(name: string) {
@@ -131,6 +167,12 @@ export function PluginActions({
       </PluginBoundary>
     )
   })
+}
+
+/** 判断指定工具名是否注册了自定义前端结果视图贡献。 */
+export function useHasPluginToolResult(toolName: string | null): boolean {
+  const entries = useSlotEntries<React.ComponentType<ToolResultProps>>('tool.results')
+  return toolName !== null && entries.some(entry => entry.options.key === toolName)
 }
 
 /** 工具结果只替换输出区域，工具状态、输入和时间仍由同一份会话投影拥有。 */

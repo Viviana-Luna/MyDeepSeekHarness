@@ -55,6 +55,7 @@ vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider
 vi.mock('../src/renderer/src/features/source-control/SourceControlProvider.tsx', () => ({
   diffKey: () => 'diff',
   useOptionalSourceControl: () => null,
+  useOptionalSourceControlTabs: () => null,
 }))
 
 vi.mock('../src/renderer/src/features/source-control/SourceControlView.tsx', () => ({

@@ -1,13 +1,39 @@
 /**
- * Windows 自定义窗口控制与窗口几何状态同步：提供常驻的窗口状态订阅组件及最小化、最大化/还原、关闭按钮。
+ * Windows 左上角应用菜单式窗口控制与窗口几何状态同步：
+ * 提供常驻窗口状态订阅器、左上角一键展开的毛玻璃窗口菜单按钮，以及启动画面沿用的传统三键组件。
  * 运行在 renderer；持有模块级受限 `window.dshDesktop.window` 监听，在所有订阅方卸载后自动释放。
  */
-import { useEffect, useState } from 'react'
+import {
+  Copy,
+  Globe,
+  LayoutGrid,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Minus,
+  Power,
+  Settings,
+  Square,
+  TerminalSquare,
+} from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import {
   windowClipStyle,
   type DesktopWindowAction,
   type DesktopWindowState,
 } from '../../../../shared/window.ts'
+import type {
+  CreatableWorkTabItem,
+  CreatableWorkTabKind,
+} from '../workspace-tabs/useTabCreateActions.ts'
+import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
+import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
 import '../../styles/window-controls.css'
 
 interface SharedWindowSnapshot {
@@ -54,8 +80,9 @@ function startSharedWindowSubscription(): void {
     sharedSnapshot = { state: value, readError: '' }
     document.documentElement.dataset.canvasComposition = value.canvasComposition
     document.documentElement.dataset.windowMaximized = String(value.maximized)
+    document.documentElement.dataset.windowFullscreen = String(value.fullscreen === true)
     document.documentElement.dataset.windowSquare = String(
-      value.maximized || value.cornerRadius <= 0,
+      value.maximized || value.fullscreen === true || value.cornerRadius <= 0,
     )
     applyWindowClipToRoot(value)
     notifySnapshotListeners()
@@ -95,15 +122,387 @@ function useSharedWindowState(): SharedWindowSnapshot {
 }
 
 /**
- * 常驻窗口状态同步器：挂载在工作台根部，保证窗口按钮随顶栏/侧栏切换挂载位置时不中断裁切变量与最大化状态同步。
+ * 常驻窗口状态同步器：挂载在工作台根部，保证窗口控制入口随侧栏展开/收起切换挂载位置时不中断状态同步。
  */
 export function WindowStateSync(): null {
   useSharedWindowState()
   return null
 }
 
+/** 收口至左上角开关菜单的工作标签新建与平铺动作。 */
+export interface WindowMenuTabActions {
+  readonly items: readonly CreatableWorkTabItem[]
+  readonly onCreateTab: (kind: CreatableWorkTabKind) => void
+  readonly onOpenOverview?: (() => void) | undefined
+  readonly overviewDisabled?: boolean | undefined
+}
+
+/** 左上角窗口菜单按钮参数。 */
+export interface WindowMenuButtonProps {
+  /** 附加样式类名，用于在收起后的窄模式栏中匹配按钮尺寸。 */
+  readonly className?: string | undefined
+  /** 从开关菜单直接创建新标签或打开标签平铺总览的动作集合。 */
+  readonly tabActions?: WindowMenuTabActions | undefined
+  /** 从窗口菜单快速打开应用设置的回调。 */
+  readonly onOpenSettings?: (() => void) | undefined
+}
+
+function renderCreatableTabIcon(kind: CreatableWorkTabKind) {
+  if (kind === 'terminal') return <TerminalSquare size={15} aria-hidden="true" />
+  if (kind === 'browser') return <Globe size={15} aria-hidden="true" />
+  return <MessageSquare size={15} aria-hidden="true" />
+}
+
+function WindowMenuTabSection({
+  tabActions,
+  onDismiss,
+}: {
+  readonly tabActions: WindowMenuTabActions
+  readonly onDismiss: () => void
+}) {
+  return (
+    <>
+      {tabActions.items.map(item => (
+        <button
+          key={item.key}
+          type="button"
+          role="menuitem"
+          data-window-tab-action={`new-${item.key}`}
+          aria-label={item.label}
+          disabled={item.disabled}
+          onClick={() => {
+            onDismiss()
+            tabActions.onCreateTab(item.key)
+          }}
+        >
+          {renderCreatableTabIcon(item.key)}
+          <span>{item.label}</span>
+          {item.key === 'session' && <kbd className="window-app-menu__shortcut">Ctrl+T</kbd>}
+        </button>
+      ))}
+      {tabActions.onOpenOverview !== undefined && (
+        <button
+          type="button"
+          role="menuitem"
+          data-window-tab-action="overview"
+          aria-label="平铺选择标签"
+          disabled={tabActions.overviewDisabled}
+          onClick={() => {
+            onDismiss()
+            tabActions.onOpenOverview?.()
+          }}
+        >
+          <LayoutGrid size={15} aria-hidden="true" />
+          <span>平铺选择标签</span>
+          <kbd className="window-app-menu__shortcut">Ctrl+Shift+O</kbd>
+        </button>
+      )}
+      <hr />
+    </>
+  )
+}
+
+function WindowMenuSystemSection({
+  state,
+  onRunAction,
+  onOpenSettings,
+  onDismiss,
+}: {
+  readonly state: DesktopWindowState | null
+  readonly onRunAction: (action: DesktopWindowAction) => void
+  readonly onOpenSettings?: (() => void) | undefined
+  readonly onDismiss: () => void
+}) {
+  const isMaximized = state?.maximized === true
+  const isFullscreen = state?.fullscreen === true
+  const maximizeLabel = isMaximized ? '还原窗口' : '最大化窗口'
+  const fullscreenLabel = isFullscreen ? '退出全屏' : '进入全屏'
+  return (
+    <>
+      <button
+        type="button"
+        role="menuitem"
+        data-window-action="toggle-fullscreen"
+        aria-label={fullscreenLabel}
+        onClick={() => {
+          onRunAction('toggle-fullscreen')
+        }}
+      >
+        {isFullscreen ? (
+          <Minimize2 size={15} aria-hidden="true" />
+        ) : (
+          <Maximize2 size={15} aria-hidden="true" />
+        )}
+        <span>{fullscreenLabel}</span>
+        <kbd className="window-app-menu__shortcut">F11</kbd>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-window-action="toggle-maximize"
+        aria-label={maximizeLabel}
+        disabled={state?.maximizable !== true}
+        onClick={() => {
+          onRunAction('toggle-maximize')
+        }}
+      >
+        {isMaximized ? (
+          <Copy size={14} aria-hidden="true" />
+        ) : (
+          <Square size={14} aria-hidden="true" />
+        )}
+        <span>{maximizeLabel}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-window-action="minimize"
+        aria-label="最小化窗口"
+        disabled={state?.minimizable !== true}
+        onClick={() => {
+          onRunAction('minimize')
+        }}
+      >
+        <Minus size={15} aria-hidden="true" />
+        <span>最小化窗口</span>
+      </button>
+      {onOpenSettings !== undefined && (
+        <>
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            data-window-action="open-settings"
+            aria-label="应用设置"
+            onClick={() => {
+              onDismiss()
+              onOpenSettings()
+            }}
+          >
+            <Settings size={15} aria-hidden="true" />
+            <span>应用设置</span>
+            <kbd className="window-app-menu__shortcut">Ctrl+,</kbd>
+          </button>
+        </>
+      )}
+      <hr />
+      <button
+        type="button"
+        role="menuitem"
+        data-window-action="close"
+        aria-label="关闭窗口"
+        className="window-app-menu__danger"
+        onClick={() => {
+          onRunAction('close')
+        }}
+      >
+        <Power size={15} aria-hidden="true" />
+        <span>关闭窗口</span>
+        <kbd className="window-app-menu__shortcut">Alt+F4</kbd>
+      </button>
+    </>
+  )
+}
+
+const WINDOW_MENU_HOVER_OPEN_MS = 1_000
+const WINDOW_MENU_HOVER_CLOSE_MS = 260
+
+function useWindowMenuHover(params: {
+  readonly open: boolean
+  readonly onHoverOpen: () => void
+  readonly onHoverClose: () => void
+}) {
+  const { open, onHoverOpen, onHoverClose } = params
+  const openSourceRef = useRef<'hover' | 'click' | null>(null)
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearOpenTimer = useCallback(() => {
+    if (openTimerRef.current !== null) {
+      clearTimeout(openTimerRef.current)
+      openTimerRef.current = null
+    }
+  }, [])
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }, [])
+
+  const clearAllTimers = useCallback(() => {
+    clearOpenTimer()
+    clearCloseTimer()
+  }, [clearCloseTimer, clearOpenTimer])
+
+  const scheduleHoverClose = useCallback(() => {
+    if (!open || openSourceRef.current !== 'hover') return
+    clearCloseTimer()
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
+      openSourceRef.current = null
+      onHoverClose()
+    }, WINDOW_MENU_HOVER_CLOSE_MS)
+  }, [clearCloseTimer, onHoverClose, open])
+
+  const handleTriggerPointerEnter = useCallback(
+    (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'touch') return
+      clearCloseTimer()
+      if (open) return
+      clearOpenTimer()
+      openTimerRef.current = setTimeout(() => {
+        openTimerRef.current = null
+        openSourceRef.current = 'hover'
+        onHoverOpen()
+      }, WINDOW_MENU_HOVER_OPEN_MS)
+    },
+    [clearCloseTimer, clearOpenTimer, onHoverOpen, open],
+  )
+
+  const handleTriggerPointerLeave = useCallback(() => {
+    clearOpenTimer()
+    scheduleHoverClose()
+  }, [clearOpenTimer, scheduleHoverClose])
+
+  const handleMenuPointerEnter = useCallback(() => {
+    clearCloseTimer()
+  }, [clearCloseTimer])
+
+  const handleMenuPointerLeave = useCallback(() => {
+    scheduleHoverClose()
+  }, [scheduleHoverClose])
+
+  const resetSource = useCallback(() => {
+    clearAllTimers()
+    openSourceRef.current = null
+  }, [clearAllTimers])
+
+  const markClickOpen = useCallback(() => {
+    clearAllTimers()
+    openSourceRef.current = 'click'
+  }, [clearAllTimers])
+
+  useEffect(() => clearAllTimers, [clearAllTimers])
+
+  return {
+    handleTriggerPointerEnter,
+    handleTriggerPointerLeave,
+    handleMenuPointerEnter,
+    handleMenuPointerLeave,
+    resetSource,
+    markClickOpen,
+  }
+}
+
 /**
- * Windows 无边框窗口的自定义最小化、最大化/还原与关闭按钮组；非 Windows 平台返回 null。
+ * Windows 工作台左上角的开关式应用与窗口控制入口：
+ * 支持悬停 1 秒自动展开或点击立即切换苹果系统菜单风格的圆角毛玻璃面板，集中提供新建工作标签、平铺选择标签、进入/退出全屏、最大化/还原、最小化、应用设置与关闭窗口；非 Windows 平台返回 null。
+ */
+export function WindowMenuButton({ className, tabActions, onOpenSettings }: WindowMenuButtonProps) {
+  const { state, readError } = useSharedWindowState()
+  const [open, setOpen] = useState(false)
+  const [focusOnOpen, setFocusOnOpen] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const openByHover = useCallback(() => {
+    setFocusOnOpen(false)
+    setOpen(true)
+  }, [])
+  const closeMenu = useCallback(() => {
+    setOpen(false)
+  }, [])
+  const hover = useWindowMenuHover({
+    open,
+    onHoverOpen: openByHover,
+    onHoverClose: closeMenu,
+  })
+  const { resetSource } = hover
+  const dismiss = useCallback(() => {
+    resetSource()
+    setOpen(false)
+  }, [resetSource])
+
+  if (document.documentElement.dataset.platform !== 'win32') return null
+
+  const error = actionError || readError
+  const triggerClassName = className ? `window-menu-trigger ${className}` : 'window-menu-trigger'
+
+  const runAction = (action: DesktopWindowAction) => {
+    setActionError('')
+    dismiss()
+    void window.dshDesktop?.window?.act(action).catch(() => {
+      setActionError('窗口操作失败，请重试')
+    })
+  }
+
+  return (
+    <>
+      <ElasticPress>
+        <button
+          ref={anchorRef}
+          type="button"
+          data-window-menu-trigger="true"
+          className={triggerClassName}
+          aria-label="窗口菜单"
+          title={open ? undefined : '窗口开关菜单'}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onPointerEnter={hover.handleTriggerPointerEnter}
+          onPointerLeave={hover.handleTriggerPointerLeave}
+          onClick={event => {
+            if (open) {
+              dismiss()
+              return
+            }
+            hover.markClickOpen()
+            setFocusOnOpen(event.detail === 0)
+            setOpen(true)
+          }}
+        >
+          <Power
+            size={14}
+            strokeWidth={2.3}
+            aria-hidden="true"
+            className="window-menu-trigger__glyph"
+          />
+        </button>
+      </ElasticPress>
+      <AnchoredMenu
+        open={open}
+        anchorRef={anchorRef}
+        align="start"
+        side="bottom"
+        motion="morph"
+        focusOnOpen={focusOnOpen}
+        className="window-app-menu"
+        label="窗口菜单"
+        onPointerEnter={hover.handleMenuPointerEnter}
+        onPointerLeave={hover.handleMenuPointerLeave}
+        onDismiss={dismiss}
+      >
+        {tabActions !== undefined && (
+          <WindowMenuTabSection tabActions={tabActions} onDismiss={dismiss} />
+        )}
+        <WindowMenuSystemSection
+          state={state}
+          onRunAction={runAction}
+          onOpenSettings={onOpenSettings}
+          onDismiss={dismiss}
+        />
+      </AnchoredMenu>
+      {error !== '' && (
+        <span className="window-control-error" role="alert">
+          {error}
+        </span>
+      )}
+    </>
+  )
+}
+
+/**
+ * Windows 传统三键窗口控制组：保留给独立启动小窗或兼容挂载使用；工作台主界面统一采用 `WindowMenuButton`。
  */
 export function WindowControls() {
   const { state, readError } = useSharedWindowState()

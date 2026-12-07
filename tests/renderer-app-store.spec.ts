@@ -1772,6 +1772,105 @@ describe('renderer WorkspaceStore 会话模型与权限控制', () => {
     store.dispose()
   })
 
+  it('同模型切推理等级走乐观更新且不置灰菜单，后台目录刷新不触发 loading 也不覆盖新档位，失败自动回滚', async () => {
+    const pendingSelects: Array<{
+      readonly effort: string | undefined
+      readonly resolve: (value: unknown) => void
+      readonly reject: (error: Error) => void
+    }> = []
+    const bgCatalog: { resolve: ((value: unknown) => void) | null } = { resolve: null }
+    let catalogCalls = 0
+    const harness = createHarness(async (operation, payload) => {
+      if (operation === 'listSessions')
+        return initialSessions({
+          asOfSeq: 4,
+          values: {
+            modelSelection: {
+              lastUsed: null,
+              next: { provider: '官方', model: 'flash', reasoningEffort: 'high' },
+            },
+          },
+        })
+      if (operation === 'loadSessionPage') return history(payload.sessionId)
+      if (operation === 'getSessionModels') {
+        catalogCalls += 1
+        if (catalogCalls === 1) return sessionModelCatalogFixture
+        return new Promise(resolve => {
+          bgCatalog.resolve = resolve
+        })
+      }
+      if (operation === 'selectSessionModel') {
+        return new Promise((resolve, reject) => {
+          pendingSelects.push({
+            effort:
+              typeof payload.reasoningEffort === 'string' ? payload.reasoningEffort : undefined,
+            resolve,
+            reject,
+          })
+        })
+      }
+      throw new Error(`测试未处理 Host 操作：${operation}`)
+    })
+    const store = new WorkspaceStore(harness.bridge, harness.storage)
+    await store.initialize()
+    await expect(store.loadSessionModels()).resolves.toBe(true)
+
+    // 第一次同模型切档位：立即乐观生效，且不把 selectingSessionModel 置为 true
+    const firstSwitch = store.selectSessionModel({
+      provider: '官方',
+      model: 'flash',
+      reasoningEffort: 'max',
+    })
+    expect(store.getSnapshot().selectingSessionModel).toBe(false)
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('max')
+
+    // 模拟保存默认模型触发 host/settings-updated：已有目录静默刷新，不置 loadingSessionModels
+    harness.emitHostFrame({
+      type: 'host/settings-updated',
+      namespace: 'agent-default-model',
+      revision: 1,
+    })
+    expect(store.getSnapshot().loadingSessionModels).toBe(false)
+
+    // 第一个请求未落地前快速切回 high（最新优先），同时后台目录响应落地不应回跳旧档位
+    const secondSwitch = store.selectSessionModel({
+      provider: '官方',
+      model: 'flash',
+      reasoningEffort: 'high',
+    })
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('high')
+    bgCatalog.resolve?.(sessionModelCatalogFixture)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('high')
+
+    // 旧请求后到达但已被较新请求取代，不得把当前档位盖回 max
+    pendingSelects[0]?.resolve({
+      selected: { provider: '官方', model: 'flash', reasoningEffort: 'max' },
+    })
+    await expect(firstSwitch).resolves.toBe(true)
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('high')
+
+    pendingSelects[1]?.resolve({
+      selected: { provider: '官方', model: 'flash', reasoningEffort: 'high' },
+    })
+    await expect(secondSwitch).resolves.toBe(true)
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('high')
+
+    // 失败路径：回滚至最后已确认档位并展示错误
+    const failingSwitch = store.selectSessionModel({
+      provider: '官方',
+      model: 'flash',
+      reasoningEffort: 'max',
+    })
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('max')
+    pendingSelects[2]?.reject(new Error('档位切换失败'))
+    await expect(failingSwitch).resolves.toBe(false)
+    expect(store.getSnapshot().sessionModels?.current.reasoningEffort).toBe('high')
+    expect(store.getSnapshot().sessionModelsError).toBe('档位切换失败')
+    store.dispose()
+  })
+
   it('仅以 routable 阻塞发送，不要求 current 必须仍在目录中', async () => {
     let promptCount = 0
     const harness = createHarness(async (operation, payload) => {

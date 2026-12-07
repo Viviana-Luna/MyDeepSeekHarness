@@ -13,6 +13,7 @@ import { ConfigProvider } from 'antd'
 import { useState, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { SessionModels } from '../src/renderer/src/domain/session-controls.ts'
 import type { HostStatus } from '../src/renderer/src/platform/contracts.ts'
 
 const mocked = vi.hoisted(() => ({
@@ -491,7 +492,7 @@ describe('Composer 会话控制', () => {
     expect(mocked.store.loadPermissionCatalog).toHaveBeenCalledWith(true)
   })
 
-  it('直接列出模型并从对应行一次提交模型和推理等级', async () => {
+  it('单层直选模型并通过底部星云滑块实时调节当前模型的推理等级', async () => {
     const view = render(<ModelSelector />)
     const trigger = screen.getByRole('button', { name: /Flash · 高/u })
     fireEvent.click(trigger)
@@ -501,16 +502,24 @@ describe('Composer 会话控制', () => {
     const pro = within(root).getByRole('menuitemradio', { name: 'Pro' })
     expect(pro.textContent).toContain('低')
 
-    fireEvent.mouseEnter(pro)
-    const submenu = screen.getByRole('menu', { name: 'Pro 推理等级' })
-    expect(
-      within(submenu).getByRole('menuitemradio', { name: '低' }).getAttribute('aria-checked'),
-    ).toBe('true')
-    expect(mocked.store.selectSessionModel).not.toHaveBeenCalled()
-    fireEvent.click(within(submenu).getByRole('menuitemradio', { name: '最大' }))
+    // 底部内嵌推理等级滑块留在主菜单内，不再弹出侧拉二级菜单
+    const slider = within(root).getByRole<HTMLInputElement>('slider', { name: '推理等级' })
+    expect(slider.getAttribute('aria-valuetext')).toBe('高')
+    fireEvent.change(slider, { target: { value: '1' } })
     await waitFor(() =>
       expect(mocked.store.selectSessionModel).toHaveBeenCalledWith(
-        { provider: '提供方', model: 'pro', reasoningEffort: 'max' },
+        { provider: '提供方', model: 'flash', reasoningEffort: 'max' },
+        '会话-1',
+      ),
+    )
+    // 调整滑块后菜单保持展开便于微调，无侧拉子菜单
+    expect(screen.getByRole('menu', { name: '选择模型' })).toBeTruthy()
+
+    // 点选另一模型直接提交切换并关闭菜单
+    fireEvent.click(pro)
+    await waitFor(() =>
+      expect(mocked.store.selectSessionModel).toHaveBeenCalledWith(
+        { provider: '提供方', model: 'pro', reasoningEffort: 'low' },
         '会话-1',
       ),
     )
@@ -520,15 +529,57 @@ describe('Composer 会话控制', () => {
     view.rerender(<ModelSelector />)
     fireEvent.click(trigger)
     const flash = screen.getByRole('menuitemradio', { name: 'Flash' })
-    fireEvent.keyDown(flash, { key: 'ArrowRight' })
-    const max = screen.getByRole('menuitemradio', { name: '最大' })
-    expect(max.getAttribute('aria-checked')).toBe('true')
-    fireEvent.keyDown(max, { key: 'Escape' })
-    expect(screen.queryByRole('menu', { name: 'Flash 推理等级' })).toBeNull()
-    expect(document.activeElement).toBe(flash)
+    expect(screen.getByRole('slider', { name: '推理等级' }).getAttribute('aria-valuetext')).toBe(
+      '最大',
+    )
     fireEvent.keyDown(flash, { key: 'Escape' })
     expect(screen.queryByRole('menu', { name: '选择模型' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
+  })
+
+  it('已有模型目录时后台刷新不插入加载提示行，且无默认说明时切到默认档不增高弹窗', () => {
+    const snapshot = mocked.snapshot as unknown as { sessionModels: SessionModels }
+    const previousModels = snapshot.sessionModels
+    snapshot.sessionModels = {
+      default: { provider: '提供方', model: 'flash' },
+      routableProviders: ['提供方'],
+      current: { provider: '提供方', model: 'flash' },
+      routable: true,
+      groups: [
+        {
+          id: '提供方',
+          name: '模型提供方',
+          models: [
+            {
+              id: 'flash',
+              name: 'Flash',
+              reasoning: {
+                efforts: [
+                  { id: 'low', name: 'Low' },
+                  { id: 'xhigh', name: 'Xhigh' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      failures: [],
+    }
+    mocked.snapshot.loadingSessionModels = true
+    try {
+      render(<ModelSelector />)
+      const trigger = screen.getByRole('button', { name: /Flash · 默认/u })
+      expect(trigger.getAttribute('aria-busy')).toBe('false')
+      fireEvent.click(trigger)
+      const menu = screen.getByRole('menu', { name: '选择模型' })
+      // 后台刷新期间不把“正在读取模型列表…”插入已展开的菜单
+      expect(within(menu).queryByText('正在读取模型列表…')).toBeNull()
+      // 同组档位均无说明时，合成的「默认」档也不附加说明段落，防止卡片高度跳动
+      expect(within(menu).queryByText('使用提供商的默认推理等级')).toBeNull()
+    } finally {
+      snapshot.sessionModels = previousModels
+      mocked.snapshot.loadingSessionModels = false
+    }
   })
 
   it.each([
@@ -585,7 +636,6 @@ describe('Composer 会话控制', () => {
     const view = render(<ModelSelector />)
     fireEvent.click(screen.getByRole('button', { name: /Flash · 高/u }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Pro' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: '低' }))
     await waitFor(() => expect(mocked.store.selectSessionModel).toHaveBeenCalled())
     mocked.snapshot.sessionModelsError = '模型切换失败，请重试'
     view.rerender(<ModelSelector />)
@@ -646,7 +696,6 @@ describe('Composer 会话控制', () => {
     fireEvent.click(screen.getByRole('button', { name: /Flash · 高/u }))
     expect(screen.getByRole('menu', { name: '选择模型' })).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Pro' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: '低' }))
     expect(mocked.store.selectSessionModel).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }))
     expect(screen.getByRole('menu', { name: '选择访问模式' })).toBeTruthy()

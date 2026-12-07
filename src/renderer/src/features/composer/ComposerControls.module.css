@@ -99,7 +99,6 @@
   box-shadow:
     inset 0 1px var(--island-rim),
     0 18px 56px rgb(0 0 0 / 0.34);
-  backdrop-filter: blur(18px);
   color: var(--text);
 }
 
@@ -115,13 +114,12 @@
 .modelMenu {
   display: flex;
   width: max-content;
-  min-width: min(260px, calc(100vw - 32px));
+  min-width: min(296px, calc(100vw - 32px));
   max-width: min(420px, calc(100vw - 32px));
   flex-direction: column;
   overflow: hidden;
-  padding: 4px;
+  padding: 6px;
   border-radius: 15px;
-  backdrop-filter: blur(18px);
   box-shadow:
     inset 0 1px var(--island-rim),
     0 18px 56px rgb(0 0 0 / 0.34);
@@ -314,11 +312,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
+  color: #f5a524;
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
+}
+:global([data-theme='light']) .rowEffort {
+  color: #b45309;
 }
 .modelOption > svg {
   flex: none;
   color: var(--muted);
+}
+.selectedCheck {
+  color: var(--text);
 }
 .hiddenCheck {
   visibility: hidden;

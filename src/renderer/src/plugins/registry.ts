@@ -316,6 +316,10 @@ export class UiRuntime {
   constructor() {
     this.slots = new MydshSlots(this.context)
   }
+  /** 检查指定标识的界面插件当前是否已装配。 */
+  has(id: string): boolean {
+    return this.plugins.has(id)
+  }
   async install(id: string, plugin: Plugin): Promise<void> {
     if (this.plugins.has(id)) await this.uninstall(id)
     const fiber = this.context.plugin(plugin)

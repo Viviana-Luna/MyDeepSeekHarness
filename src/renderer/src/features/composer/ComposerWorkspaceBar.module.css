@@ -98,7 +98,6 @@ button.pill[aria-expanded='true'] > svg {
   box-shadow:
     inset 0 1px var(--island-rim),
     0 18px 48px rgb(0 0 0 / 0.34);
-  backdrop-filter: blur(18px);
   color: var(--text);
 }
 

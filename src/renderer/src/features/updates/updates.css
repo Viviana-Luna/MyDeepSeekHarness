@@ -68,6 +68,9 @@
   font-size: var(--text-meta);
   line-height: 1.45;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .update-banner__detail--error {
@@ -139,6 +142,9 @@
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .update-settings-error {
@@ -146,6 +152,9 @@
   color: var(--negative);
   font-size: var(--text-meta);
   line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 @media (prefers-reduced-motion: reduce) {

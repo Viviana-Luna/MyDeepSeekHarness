@@ -40,7 +40,7 @@ export const WAIT_MODEL_TRIGGER_READY_PROBE = `(async () => {
   return { ready: false, ...lastSnapshot }
 })()`
 
-/** 打开模型二级子菜单并测量 Portal 挂载位置与视口边界收敛。 */
+/** 验证单层模型菜单与内嵌星云推理滑块的 Portal 挂载位置与视口边界收敛。 */
 export const MODEL_SUBMENU_GEOMETRY_PROBE = `(async () => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   const selector = '[role="menu"][aria-label="选择模型"]'
@@ -48,32 +48,27 @@ export const MODEL_SUBMENU_GEOMETRY_PROBE = `(async () => {
     && rect.right <= innerWidth - 8 && rect.bottom <= innerHeight - 8
   for (let attempt = 0; attempt < 120; attempt += 1) {
     const menu = document.querySelector(selector)
-    const model = menu?.querySelector('[role="menuitemradio"][aria-haspopup="menu"]')
+    const sliderCard = menu?.querySelector('[data-reasoning-slider="true"]')
+    const range = sliderCard?.querySelector('input[type="range"]')
     if (menu instanceof HTMLElement
       && menu.dataset.menuMotion === 'open'
-      && menu.dataset.menuMorph !== 'active'
-      && model instanceof HTMLButtonElement
-      && !model.disabled) {
-      model.click()
-      for (let check = 0; check < 80; check += 1) {
-        const id = model.getAttribute('aria-controls')
-        const submenu = id && document.getElementById(id)
-        if (submenu instanceof HTMLElement
-          && submenu.dataset.menuMotion === 'open'
-          && getComputedStyle(submenu).visibility === 'visible') {
-          const rect = menu.getBoundingClientRect(), side = submenu.getBoundingClientRect()
-          return {
-            open: true,
-            selectedCount: menu.querySelectorAll('[role="menuitemradio"][aria-checked="true"]').length,
-            portal: menu.parentElement === document.body && submenu.parentElement === document.body,
-            fixed: getComputedStyle(menu).position === 'fixed' && getComputedStyle(submenu).position === 'fixed',
-            fits: fits(rect) && fits(side),
-            width: rect.width,
-            adjacent: side.right <= rect.left || side.left >= rect.right,
-            choices: submenu.querySelectorAll('[role="menuitemradio"]').length,
-          }
+      && menu.dataset.menuMorph !== 'active') {
+      const rect = menu.getBoundingClientRect()
+      const hasSlider = sliderCard instanceof HTMLElement && range instanceof HTMLInputElement
+      const sliderRect = hasSlider ? sliderCard.getBoundingClientRect() : null
+      const sliderChoices = hasSlider ? Number.parseInt(range.max || '0', 10) + 1 : 0
+      const hasModels = menu.querySelectorAll('[role="menuitemradio"]').length > 0
+      if (hasModels) {
+        return {
+          open: true,
+          selectedCount: menu.querySelectorAll('[role="menuitemradio"][aria-checked="true"]').length,
+          portal: menu.parentElement === document.body,
+          fixed: getComputedStyle(menu).position === 'fixed',
+          fits: fits(rect) && (!sliderRect || fits(sliderRect)),
+          width: rect.width,
+          adjacent: sliderRect === null || (sliderRect.left >= rect.left - 1 && sliderRect.right <= rect.right + 1),
+          choices: sliderChoices > 0 ? sliderChoices : menu.querySelectorAll('[role="menuitemradio"]').length,
         }
-        await sleep(25)
       }
     }
     await sleep(25)
@@ -304,14 +299,19 @@ export const HUD_TOKEN_USAGE_POPOVER_PROBE = `(async () => {
   return false
 })()`
 
-/** 验证右侧信息栏仅保留纯净图标标签且清空待办后不残留节点。 */
+/** 验证右侧信息栏仅保留纯净图标标签（会话概览与 Git 均在列且面板结构完整），清空待办后不残留节点。 */
 export const RIGHT_ISLAND_TABS_CLEAN_PROBE = `(async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     const menu = document.querySelector('.right-island-tabs')
+    const overview = document.querySelector('[data-chat-right-panel="true"]')
     if (menu && !menu.querySelector('small') && menu.querySelectorAll('[aria-selected="true"]').length === 1
       && menu.querySelector('[data-tab-id="conversation"]') === null
-      && menu.querySelector('[data-island-id="git-history"]')?.getAttribute('aria-selected') === 'true'
-      && !menu.querySelector('[data-tab-id="session-info"], [data-tab-id="plan-preview"]')
+      && menu.querySelector('[data-island-id="session-info"]')?.getAttribute('aria-selected') === 'true'
+      && menu.querySelector('[data-island-id="git-history"]') !== null
+      && !menu.querySelector('[data-tab-id="plan-preview"]')
+      && overview !== null
+      && overview.querySelector('[data-rail-section="environment"]') !== null
+      && overview.querySelector('[data-rail-section="context"]') !== null
       && !document.querySelector('.todo-card')) return true
     await new Promise(resolve => setTimeout(resolve, 25))
   }

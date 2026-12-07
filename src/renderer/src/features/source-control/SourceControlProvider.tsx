@@ -16,10 +16,13 @@ import {
   type SilentGitRefreshPatch,
 } from './useSourceControlAutoRefresh.ts'
 import {
+  diffKey,
+  formatSourceControlError,
   reconcileOpenedDiffs,
   resolveRefreshedDiff,
   resolveSourceControlTarget,
   type SourceControlState,
+  type SourceControlTabsState,
 } from './source-control-refresh.ts'
 import {
   parseGitCommit,
@@ -33,24 +36,10 @@ import {
   type GitSummary,
 } from './source-control-types.ts'
 
-export function diffKey(diff: GitDiff): string {
-  return JSON.stringify([
-    diff.mode,
-    diff.relativePath,
-    diff.commitHash,
-    diff.reviewTitle,
-    diff.sources,
-  ])
-}
+export { diffKey, type SourceControlTabsState } from './source-control-refresh.ts'
 
 const SourceControlContext = createContext<SourceControlState | null>(null)
-
-function message(error: unknown): string {
-  const raw = error instanceof Error ? error.message : 'Git 操作失败'
-  return raw
-    .replace(/^Error invoking remote method '[^']+': Error:\s*/u, '')
-    .replace(/^Error:\s*/u, '')
-}
+const SourceControlTabsContext = createContext<SourceControlTabsState | null>(null)
 
 /** Git 投影与写操作拥有独立的项目代次；文件读取和编辑不参与 Git 刷新。 */
 export function SourceControlProvider({ children }: { children: ReactNode }) {
@@ -59,7 +48,10 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   const { projectId, projectAccessId } = resolveSourceControlTarget(snapshot)
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
+  const projectGenerationRef = useRef(0)
   const sourceControlRequestGeneration = useRef(0)
+  const mutationGenerationRef = useRef(0)
+  const activeLoadingCountRef = useRef(0)
   const [summaryByProject, setSummaryByProject] = useState<[string | null, GitSummary | null]>([
     null,
     null,
@@ -114,9 +106,22 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   const clearError = useCallback(() => {
     setError(null)
   }, [])
+  const beginLoading = useCallback((): number => {
+    activeLoadingCountRef.current += 1
+    setLoading(true)
+    return projectGenerationRef.current
+  }, [])
+  const endLoading = useCallback((projectGeneration: number) => {
+    if (projectGenerationRef.current !== projectGeneration) return
+    activeLoadingCountRef.current = Math.max(0, activeLoadingCountRef.current - 1)
+    if (activeLoadingCountRef.current === 0) setLoading(false)
+  }, [])
 
   useEffect(() => {
+    const projectGeneration = ++projectGenerationRef.current
     const requestGeneration = ++sourceControlRequestGeneration.current
+    mutationGenerationRef.current += 1
+    activeLoadingCountRef.current = 0
     cancelAutoRefreshRef.current()
     setSummaryByProject([null, null])
     setGitGraph([])
@@ -130,7 +135,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
       setLoading(false)
       return
     }
-    setLoading(true)
+    beginLoading()
     void Promise.all([
       store.callProject('gitSummary').then(parseGitSummary),
       store.callProject('gitGraph').then(parseGitGraph),
@@ -149,25 +154,24 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
           sourceControlRequestGeneration.current === requestGeneration &&
           projectIdRef.current === projectId
         )
-          setError(message(caught))
+          setError(formatSourceControlError(caught))
       })
       .finally(() => {
-        if (
-          sourceControlRequestGeneration.current === requestGeneration &&
-          projectIdRef.current === projectId
-        )
-          setLoading(false)
+        endLoading(projectGeneration)
       })
     return () => {
+      projectGenerationRef.current += 1
       sourceControlRequestGeneration.current += 1
+      mutationGenerationRef.current += 1
+      activeLoadingCountRef.current = 0
     }
-  }, [projectAccessId, projectId, store])
+  }, [beginLoading, endLoading, projectAccessId, projectId, store])
 
   const refresh = useCallback(async () => {
     const requestGeneration = ++sourceControlRequestGeneration.current
     const requestProjectId = projectId
+    const loadingGeneration = beginLoading()
     cancelAutoRefreshRef.current()
-    setLoading(true)
     try {
       const currentDiff = selectedDiffRef.current
       const [summary, graph] = await Promise.all([
@@ -204,15 +208,11 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
         sourceControlRequestGeneration.current === requestGeneration &&
         projectIdRef.current === requestProjectId
       )
-        setError(message(caught))
+        setError(formatSourceControlError(caught))
     } finally {
-      if (
-        sourceControlRequestGeneration.current === requestGeneration &&
-        projectIdRef.current === requestProjectId
-      )
-        setLoading(false)
+      endLoading(loadingGeneration)
     }
-  }, [projectId, store])
+  }, [beginLoading, endLoading, projectId, store])
 
   const ai = useGitAiFlow({
     projectId: projectAccessId,
@@ -260,7 +260,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
     async (relativePath: string, mode: 'working' | 'staged' = 'working') => {
       const requestGeneration = ++sourceControlRequestGeneration.current
       const requestProjectId = projectId
-      setLoading(true)
+      const loadingGeneration = beginLoading()
       try {
         const diff = parseGitDiff(await store.callProject('gitDiff', { relativePath, mode }))
         if (
@@ -277,23 +277,19 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
           sourceControlRequestGeneration.current === requestGeneration &&
           projectIdRef.current === requestProjectId
         )
-          setError(message(caught))
+          setError(formatSourceControlError(caught))
       } finally {
-        if (
-          sourceControlRequestGeneration.current === requestGeneration &&
-          projectIdRef.current === requestProjectId
-        )
-          setLoading(false)
+        endLoading(loadingGeneration)
       }
     },
-    [projectId, store],
+    [beginLoading, endLoading, projectId, store],
   )
 
   const openCommit = useCallback(
     async (commitHash: string) => {
       const requestGeneration = ++sourceControlRequestGeneration.current
       const requestProjectId = projectId
-      setLoading(true)
+      const loadingGeneration = beginLoading()
       try {
         const commit = parseGitCommit(await store.callProject('gitCommit', { commitHash }))
         if (
@@ -310,23 +306,19 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
           sourceControlRequestGeneration.current === requestGeneration &&
           projectIdRef.current === requestProjectId
         )
-          setError(message(caught))
+          setError(formatSourceControlError(caught))
       } finally {
-        if (
-          sourceControlRequestGeneration.current === requestGeneration &&
-          projectIdRef.current === requestProjectId
-        )
-          setLoading(false)
+        endLoading(loadingGeneration)
       }
     },
-    [projectId, store],
+    [beginLoading, endLoading, projectId, store],
   )
 
   const openCommitFile = useCallback(
     async (commitHash: string, relativePath: string) => {
       const requestGeneration = ++sourceControlRequestGeneration.current
       const requestProjectId = projectId
-      setLoading(true)
+      const loadingGeneration = beginLoading()
       try {
         const diff = parseGitDiff(
           await store.callProject('gitCommitFileDiff', { commitHash, relativePath }),
@@ -344,16 +336,12 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
           sourceControlRequestGeneration.current === requestGeneration &&
           projectIdRef.current === requestProjectId
         )
-          setError(message(caught))
+          setError(formatSourceControlError(caught))
       } finally {
-        if (
-          sourceControlRequestGeneration.current === requestGeneration &&
-          projectIdRef.current === requestProjectId
-        )
-          setLoading(false)
+        endLoading(loadingGeneration)
       }
     },
-    [projectId, store],
+    [beginLoading, endLoading, projectId, store],
   )
 
   const closeCommit = useCallback(() => {
@@ -367,7 +355,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
     async (request: GitReviewRequest) => {
       const generation = ++sourceControlRequestGeneration.current
       const requestedProject = projectId
-      setLoading(true)
+      const loadingGeneration = beginLoading()
       try {
         const diff = parseGitDiff(await store.callProject('gitReview', { ...request }))
         if (
@@ -384,24 +372,20 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
           generation === sourceControlRequestGeneration.current &&
           projectIdRef.current === requestedProject
         )
-          setError(message(caught))
+          setError(formatSourceControlError(caught))
       } finally {
-        if (
-          generation === sourceControlRequestGeneration.current &&
-          projectIdRef.current === requestedProject
-        )
-          setLoading(false)
+        endLoading(loadingGeneration)
       }
     },
-    [projectId, store],
+    [beginLoading, endLoading, projectId, store],
   )
 
   const refreshGitAfterFailure = useCallback(
-    async (requestGeneration: number, requestProjectId: string | null) => {
+    async (mutationGeneration: number, requestProjectId: string | null) => {
       try {
         const summary = parseGitSummary(await store.callProject('gitSummary'))
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
         )
           setSummaryByProject([requestProjectId, summary])
@@ -415,140 +399,145 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   const stageChanges = useCallback(
     async (relativePaths?: readonly string[]) => {
       if (ai.running) return false
+      const mutationGeneration = ++mutationGenerationRef.current
       const requestGeneration = ++sourceControlRequestGeneration.current
       const requestProjectId = projectId
+      const loadingGeneration = beginLoading()
       setGitMutation('stage')
-      setLoading(true)
       try {
-        const summary = parseGitSummary(
-          await store.callProject(
-            'gitStage',
-            relativePaths === undefined ? { all: true } : { relativePaths: [...relativePaths] },
-          ),
-        )
+        const payload =
+          relativePaths === undefined ? { all: true } : { relativePaths: [...relativePaths] }
+        const summary = parseGitSummary(await store.callProject('gitStage', payload))
         if (
-          sourceControlRequestGeneration.current !== requestGeneration ||
+          mutationGenerationRef.current !== mutationGeneration ||
           projectIdRef.current !== requestProjectId
         )
           return false
         setSummaryByProject([requestProjectId, summary])
-        setSelectedDiff(null)
+        setOpenedDiffs(current => reconcileOpenedDiffs(current, summary, null, diffKey))
+        if (sourceControlRequestGeneration.current === requestGeneration) setSelectedDiff(null)
         setError(null)
         return true
       } catch (caught) {
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
         ) {
-          setError(message(caught))
-          await refreshGitAfterFailure(requestGeneration, requestProjectId)
+          setError(formatSourceControlError(caught))
+          await refreshGitAfterFailure(mutationGeneration, requestProjectId)
         }
         return false
       } finally {
+        // 写操作锁归属于独立 mutationGeneration，不被并发的 openDiff/closeCommit 跳过而造成永久死锁。
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
-        ) {
+        )
           setGitMutation(null)
-          setLoading(false)
-        }
+        endLoading(loadingGeneration)
       }
     },
-    [ai.running, projectId, refreshGitAfterFailure, store],
+    [ai.running, beginLoading, endLoading, projectId, refreshGitAfterFailure, store],
   )
 
   const unstageChanges = useCallback(
     async (relativePaths?: readonly string[], expectedStatusRevision?: string) => {
       if (ai.running) return false
+      const mutationGeneration = ++mutationGenerationRef.current
       const requestGeneration = ++sourceControlRequestGeneration.current
       const requestProjectId = projectId
+      const loadingGeneration = beginLoading()
       setGitMutation('unstage')
-      setLoading(true)
       try {
-        const summary = parseGitSummary(
-          await store.callProject(
-            'gitUnstage',
-            relativePaths === undefined
-              ? { all: true, expectedStatusRevision }
-              : { relativePaths: [...relativePaths] },
-          ),
-        )
+        const payload =
+          relativePaths === undefined
+            ? { all: true, expectedStatusRevision }
+            : { relativePaths: [...relativePaths] }
+        const summary = parseGitSummary(await store.callProject('gitUnstage', payload))
         if (
-          sourceControlRequestGeneration.current !== requestGeneration ||
+          mutationGenerationRef.current !== mutationGeneration ||
           projectIdRef.current !== requestProjectId
         )
           return false
         setSummaryByProject([requestProjectId, summary])
-        setSelectedDiff(null)
+        setOpenedDiffs(current => reconcileOpenedDiffs(current, summary, null, diffKey))
+        if (sourceControlRequestGeneration.current === requestGeneration) setSelectedDiff(null)
         setError(null)
         return true
       } catch (caught) {
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
         ) {
-          setError(message(caught))
-          await refreshGitAfterFailure(requestGeneration, requestProjectId)
+          setError(formatSourceControlError(caught))
+          await refreshGitAfterFailure(mutationGeneration, requestProjectId)
         }
         return false
       } finally {
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
-        ) {
+        )
           setGitMutation(null)
-          setLoading(false)
-        }
+        endLoading(loadingGeneration)
       }
     },
-    [ai.running, projectId, refreshGitAfterFailure, store],
+    [ai.running, beginLoading, endLoading, projectId, refreshGitAfterFailure, store],
   )
 
   const commitStaged = useCallback(
     async (commitMessage: string) => {
       if (ai.running) return false
+      const mutationGeneration = ++mutationGenerationRef.current
       const requestGeneration = ++sourceControlRequestGeneration.current
       const requestProjectId = projectId
+      const loadingGeneration = beginLoading()
       setGitMutation('commit')
-      setLoading(true)
       try {
         const result = parseGitCommitCreation(
           await store.callProject('gitCreateCommit', { message: commitMessage }),
         )
         if (
-          sourceControlRequestGeneration.current !== requestGeneration ||
+          mutationGenerationRef.current !== mutationGeneration ||
           projectIdRef.current !== requestProjectId
         )
           return false
         setSummaryByProject([requestProjectId, result.summary])
+        setOpenedDiffs(current => reconcileOpenedDiffs(current, result.summary, null, diffKey))
         setGitGraph(result.graph)
-        setSelectedDiff(null)
-        setSelectedCommit(null)
+        if (sourceControlRequestGeneration.current === requestGeneration) {
+          setSelectedDiff(null)
+          setSelectedCommit(null)
+        }
         setError(null)
         store.setView('changes')
         return true
       } catch (caught) {
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
         ) {
-          setError(message(caught))
-          await refreshGitAfterFailure(requestGeneration, requestProjectId)
+          setError(formatSourceControlError(caught))
+          await refreshGitAfterFailure(mutationGeneration, requestProjectId)
         }
         return false
       } finally {
         if (
-          sourceControlRequestGeneration.current === requestGeneration &&
+          mutationGenerationRef.current === mutationGeneration &&
           projectIdRef.current === requestProjectId
         ) {
           setGitMutation(null)
-          setLoading(false)
         }
+        endLoading(loadingGeneration)
       }
     },
-    [ai.running, projectId, refreshGitAfterFailure, store],
+    [ai.running, beginLoading, endLoading, projectId, refreshGitAfterFailure, store],
   )
 
+  const tabsValue = useMemo<SourceControlTabsState>(
+    () => ({ openedDiffs, selectedDiff, selectDiff, closeDiff, closeDiffs }),
+    [openedDiffs, selectedDiff, selectDiff, closeDiff, closeDiffs],
+  )
   const value = useMemo<SourceControlState>(
     () => ({
       ai,
@@ -603,7 +592,11 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
       commitStaged,
     ],
   )
-  return <SourceControlContext.Provider value={value}>{children}</SourceControlContext.Provider>
+  return (
+    <SourceControlTabsContext.Provider value={tabsValue}>
+      <SourceControlContext.Provider value={value}>{children}</SourceControlContext.Provider>
+    </SourceControlTabsContext.Provider>
+  )
 }
 
 export function useSourceControl(): SourceControlState {
@@ -614,4 +607,9 @@ export function useSourceControl(): SourceControlState {
 
 export function useOptionalSourceControl() {
   return useContext(SourceControlContext)
+}
+
+/** 仅订阅已打开 Git 差异标签列表与切换操作，隔离工作区监听触发的高频 Git 摘要刷新。 */
+export function useOptionalSourceControlTabs(): SourceControlTabsState | null {
+  return useContext(SourceControlTabsContext)
 }

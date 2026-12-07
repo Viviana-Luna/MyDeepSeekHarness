@@ -50,15 +50,31 @@ export async function verifyWorkspaceTabs(
       `document.querySelector('.workbench-surface[data-workbench-split]')&&document.querySelectorAll('.work-tab-panel:not([hidden])').length===2`,
     )
   }
+  const openOverview = async () => {
+    if (process.platform === 'win32') {
+      await click('[data-window-menu-trigger="true"]')
+      await chooseMenu('平铺选择标签')
+    } else {
+      win.webContents.send('mydsh:workspace:tab-action', { action: 'overview' })
+    }
+  }
+  const createWorkTab = async (kind: 'terminal' | 'browser') => {
+    if (process.platform === 'win32') {
+      await click('[data-window-menu-trigger="true"]')
+      await chooseMenu(kind === 'terminal' ? '新终端' : '新浏览器')
+    } else {
+      win.webContents.send('mydsh:workspace:tab-action', { action: `new-${kind}` })
+    }
+  }
   await emulateVerificationMedia(win)
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {
     enabled: true,
   })
   win.webContents.setBackgroundThrottling(false)
-  await wait(`document.querySelector('[aria-label="新建工作标签"]')`)
-  // 启动初始态仅有 0 或 1 个标签且侧栏展开：先验证自动隐藏顶栏、Liquid Glass 浮动胶囊与渐进模糊。
+  await wait(`document.querySelector('.app-shell')`)
+  // 启动初始态仅有 0 或 1 个标签且侧栏展开：验证自动隐藏顶栏、无冗余浮动胶囊且保留顶部渐进模糊。
   await wait(
-    `document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='false'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='true'&&document.querySelector('.session-chrome')?.inert===true&&document.querySelector('[data-floating-tab-actions="true"]')?.checkVisibility()===true&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===1&&document.querySelectorAll('[aria-label="新建工作标签"]').length===1&&document.querySelector('.main-island [data-top-progressive-blur="true"]')!==null`,
+    `document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='false'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='true'&&document.querySelector('.session-chrome')?.inert===true&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0&&document.querySelector('.main-island [data-top-progressive-blur="true"]')!==null`,
   )
   const sessions = (await js(`(async()=>{
     const {workspace}=await window.dshDesktop.host.call('createWorkspace',{path:${JSON.stringify(process.env.MYDSH_VERIFY_PROJECT)}})
@@ -84,9 +100,9 @@ export async function verifyWorkspaceTabs(
       `document.querySelector('.session-tab[aria-selected="true"]')?.dataset.sessionTab===${JSON.stringify(id)}`,
     )
     if (index === 0) {
-      // 打开第 2 个标签后顶栏平滑展开；macOS 回收浮动胶囊，Windows 继续保留在右侧悬浮胶囊内，且平铺与新建按钮全页唯一。
+      // 打开第 2 个标签后顶栏平滑展开，不渲染冗余浮动胶囊或顶栏右侧平铺/新建按钮。
       await wait(
-        `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-chrome')?.inert===false&&(document.documentElement.dataset.platform==='win32'?document.querySelector('[data-floating-tab-actions="true"]')?.checkVisibility()===true:document.querySelector('[data-floating-tab-actions="true"]')===null)&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===1&&document.querySelectorAll('[aria-label="新建工作标签"]').length===1`,
+        `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-chrome')?.inert===false&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0`,
       )
     }
   }
@@ -291,7 +307,7 @@ export async function verifyWorkspaceTabs(
       )
     images.push(await capture(`verify-workbench-${width}-${scheme}.png`))
     const recoveryPolled = await pollRenderer<Record<string, unknown>>(win, {
-      probe: `(()=>{const row=document.querySelector('[data-model-retry]'),s=row&&getComputedStyle(row),r=row?.getBoundingClientRect(),composer=row?.closest('.work-tab-panel')?.querySelector('.composer-card')?.getBoundingClientRect();return {visible:row?.checkVisibility()===true,count:row?.textContent.includes('3 / 5')===true,reason:row?.textContent.includes('UND_ERR_SOCKET')===true,fits:Boolean(row&&r&&composer&&row.scrollWidth<=row.clientWidth+1&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=composer.top),border:Boolean(s&&['Top','Right','Bottom','Left'].every(side=>parseFloat(s['border'+side+'Width'])>0)),background:s?.backgroundColor,stop:Boolean(document.querySelector('button[aria-label="停止运行"]')),rect:r?.toJSON()}})()`,
+      probe: `(()=>{const view=document.querySelector(${JSON.stringify(panel(sessions[0]!))})?.querySelector('[aria-label="会话对话"]');if(view)view.scrollTop=view.scrollHeight;const row=document.querySelector('[data-model-retry]'),s=row&&getComputedStyle(row),r=row?.getBoundingClientRect(),composer=row?.closest('.work-tab-panel')?.querySelector('.composer-card')?.getBoundingClientRect();return {visible:row?.checkVisibility()===true,count:row?.textContent.includes('3 / 5')===true,reason:row?.textContent.includes('UND_ERR_SOCKET')===true,fits:Boolean(row&&r&&composer&&row.scrollWidth<=row.clientWidth+1&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=composer.top),border:Boolean(s&&['Top','Right','Bottom','Left'].every(side=>parseFloat(s['border'+side+'Width'])>0)),background:s?.backgroundColor,stop:Boolean(document.querySelector('button[aria-label="停止运行"]')),rect:r?.toJSON()}})()`,
       condition: `state.visible && state.count && state.reason && state.fits && state.border && state.background !== 'rgba(0, 0, 0, 0)' && state.stop`,
       timeoutMs: 2_500,
     })
@@ -416,7 +432,7 @@ export async function verifyWorkspaceTabs(
   await wait(
     `document.querySelector('[aria-label="调整分屏比例"]').getAttribute('aria-valuenow')==='50'`,
   )
-  await click('[aria-label="平铺选择标签"]')
+  await openOverview()
   await wait(`document.querySelector('.tab-overview input')`)
   await fill('.tab-overview input', '第二份')
   await wait(`document.querySelectorAll('.tab-overview-card').length===1`)
@@ -434,12 +450,10 @@ export async function verifyWorkspaceTabs(
     if (!ok) throw new Error(`${context}改变了左侧导航栏或高亮模式`)
   }
   await assertConversationSidebarUnchanged('切换顶部标签前')
-  await click('[aria-label="新建工作标签"]')
-  await chooseMenu('新终端')
+  await createWorkTab('terminal')
   await wait(`document.querySelector('[data-terminal-id]')`)
   await assertConversationSidebarUnchanged('新建并切换到终端标签')
-  await click('[aria-label="新建工作标签"]')
-  await chooseMenu('新终端')
+  await createWorkTab('terminal')
   await wait(`document.querySelectorAll('[data-terminal-id]').length===2`)
   const terminalTabs = (await js(
     `[...document.querySelectorAll('[data-work-tab="terminal"]')].map(node=>node.dataset.sessionTab)`,
@@ -551,12 +565,10 @@ export async function verifyWorkspaceTabs(
   await wait(
     `document.querySelectorAll('.work-tab-panel:not([hidden])').length===1&&document.querySelector('.work-tab-panel:not([hidden])').dataset.workPanel===${JSON.stringify(terminalTabs[1])}`,
   )
-  await click('[aria-label="新建工作标签"]')
-  await chooseMenu('新浏览器')
+  await createWorkTab('browser')
   await wait(`document.querySelector('[data-work-tab="browser"]')`)
   await assertConversationSidebarUnchanged('新建并切换到浏览器标签')
-  await click('[aria-label="新建工作标签"]')
-  await chooseMenu('新浏览器')
+  await createWorkTab('browser')
   await wait(`document.querySelectorAll('[data-work-tab="browser"]').length===2`)
   const browsers = (await js(
     `[...document.querySelectorAll('[data-work-tab="browser"]')].map(node=>node.dataset.sessionTab)`,
@@ -653,7 +665,7 @@ export async function verifyWorkspaceTabs(
       )
     )
       throw new Error('取消拖拽后原生网页没有恢复')
-    await click('[aria-label="平铺选择标签"]')
+    await openOverview()
     await wait(`document.querySelector('.tab-overview')?.checkVisibility()`)
     if (
       !(await Promise.all(guests.map(guest => waitForGuestVisibility(guest, false, 2_000)))).every(
@@ -762,7 +774,7 @@ export async function verifyWorkspaceTabs(
     )
     if (navigationWasExpanded) await click('.panel-divider--navigation .panel-divider__capsule')
     await wait(`document.querySelector('.session-group-switcher')===null`)
-    await click('[aria-label="平铺选择标签"]')
+    await openOverview()
     await wait(`document.querySelector('.tab-overview-group__close')`)
     await click('.tab-overview-group__close')
     await wait(`document.querySelector('.unsaved-dialog[open]')`)
@@ -775,7 +787,7 @@ export async function verifyWorkspaceTabs(
     )
       throw new Error('取消整组关闭后标签或文件草稿丢失')
     images.push(await capture('verify-workbench-files.png'))
-    await click('[aria-label="平铺选择标签"]')
+    await openOverview()
     await wait(`document.querySelector('.tab-overview-group__close')`)
     await click('.tab-overview-group__close')
     await wait(`document.querySelector('.unsaved-dialog[open]')`)

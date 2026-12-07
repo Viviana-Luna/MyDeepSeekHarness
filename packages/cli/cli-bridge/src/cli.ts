@@ -6,18 +6,37 @@ import { createConnection } from 'node:net'
 import { parseCliArgv, type ParsedCliCommand } from './argv-parser.ts'
 import { renderDomainHelp, renderRootHelp } from './catalog.ts'
 
-/** CLI 客户端向后台桥发送的单次请求载荷。 */
-export interface CliBridgeRequest {
-  readonly lease: string
-  readonly argv: readonly string[]
-  readonly stdin: string
+/** MCP 结构化列表返回的单条工具描述。 */
+export interface McpToolDescriptor {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: Record<string, unknown>
 }
 
-/** 后台桥返回给 CLI 客户端的响应载荷。 */
+/** 截图类工具返回给 MCP Bridge 的内联图片载荷。 */
+export interface CliBridgeImagePayload {
+  readonly dataBase64: string
+  readonly mediaType: string
+  readonly filePath: string
+}
+
+/** CLI 或本地 MCP Bridge 客户端向后台桥发送的单次请求载荷。 */
+export interface CliBridgeRequest {
+  readonly lease: string
+  readonly mode?: 'argv' | 'mcp-list' | 'mcp-call'
+  readonly argv?: readonly string[]
+  readonly stdin?: string
+  readonly toolName?: string
+  readonly arguments?: Record<string, unknown>
+}
+
+/** 后台桥返回给 CLI 或 MCP Bridge 客户端的响应载荷。 */
 export interface CliBridgeResponse {
   readonly ok: boolean
   readonly output?: string
   readonly error?: string
+  readonly tools?: readonly McpToolDescriptor[]
+  readonly image?: CliBridgeImagePayload
 }
 
 const IPC_ENV = 'DSH_MYDSH_IPC'

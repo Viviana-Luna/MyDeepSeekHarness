@@ -9,11 +9,12 @@ interface FluidOptions {
   readonly emit: (frame: DesktopSessionFrame) => void
 }
 
-/** 流式正文探针的收集结果，用于确认真实分片逐步显现并在失败时提供诊断上下文。 */
+/** 流式正文探针的收集结果，用于确认真实分片逐步显现或合成层淡入并在失败时提供诊断上下文。 */
 export interface FluidTextProbeResult {
   readonly ok: boolean
   readonly firstLength: number
   readonly nextLength: number
+  readonly deltaFadeCount?: number
   readonly expectedLength: number
   readonly attempts: number
   readonly samples: readonly number[]
@@ -36,9 +37,14 @@ export function buildFluidTextProbeScript(expected: string): string {
     const samples = []
     let firstLength = 0
     let nextLength = 0
+    let deltaFadeCount = 0
     const sample = () => {
       const element = document.querySelector('[data-streaming-cursor="true"]')
       const current = element?.textContent ?? ''
+      if (element) {
+        const fades = element.querySelectorAll('[data-delta-fade="true"]')
+        if (fades.length > deltaFadeCount) deltaFadeCount = fades.length
+      }
       if (current.length === 0 || !expected.startsWith(current)) return
       if (samples[samples.length - 1] !== current.length) samples.push(current.length)
       if (firstLength === 0 && current.length < expected.length) {
@@ -54,14 +60,14 @@ export function buildFluidTextProbeScript(expected: string): string {
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ['data-streaming-cursor'],
+        attributeFilter: ['data-streaming-cursor', 'data-delta-fade'],
       })
     }
     sample()
     globalThis[key] = {
       expected,
       sample,
-      snapshot: () => ({ firstLength, nextLength, samples: [...samples] }),
+      snapshot: () => ({ firstLength, nextLength, deltaFadeCount, samples: [...samples] }),
       dispose: () => {
         observer.disconnect()
         delete globalThis[key]
@@ -85,12 +91,19 @@ export function buildFluidTextCollectScript(expected: string, timeoutMs = 2_500)
       while (true) {
         attempts += 1
         probe?.sample()
-        const state = probe?.snapshot() ?? { firstLength: 0, nextLength: 0, samples: [] }
-        if (state.firstLength > 0 && state.nextLength > state.firstLength) {
+        const state = probe?.snapshot() ?? {
+          firstLength: 0,
+          nextLength: 0,
+          deltaFadeCount: 0,
+          samples: [],
+        }
+        const hasDeltaFade = state.deltaFadeCount > 0 && state.samples.includes(expected.length)
+        if ((state.firstLength > 0 && state.nextLength > state.firstLength) || hasDeltaFade) {
           return {
             ok: true,
             firstLength: state.firstLength,
             nextLength: state.nextLength,
+            deltaFadeCount: state.deltaFadeCount,
             expectedLength: expected.length,
             attempts,
             samples: state.samples,
@@ -98,12 +111,18 @@ export function buildFluidTextCollectScript(expected: string, timeoutMs = 2_500)
             forcedColors: matchMedia('(forced-colors: active)').matches,
           }
         }
-        // 已完整渲染且未捕获任何部分前缀时提前失败，避免无效空等至超时。
-        if (state.firstLength === 0 && state.samples.includes(expected.length) && attempts >= 5) {
+        // 已完整渲染且未捕获任何部分前缀或 delta-fade 淡入层时提前失败，避免无效空等至超时。
+        if (
+          state.firstLength === 0 &&
+          state.deltaFadeCount === 0 &&
+          state.samples.includes(expected.length) &&
+          attempts >= 5
+        ) {
           return {
             ok: false,
             firstLength: state.firstLength,
             nextLength: state.nextLength,
+            deltaFadeCount: state.deltaFadeCount,
             expectedLength: expected.length,
             attempts,
             samples: state.samples,

@@ -53,7 +53,7 @@ import { installWindowController, supportsWindowsBackdrop } from '../src/main/wi
 import { DESKTOP_WINDOW_CHANNELS, windowClipStyle } from '../src/shared/window.ts'
 
 function createWindow() {
-  const state = { maximized: false, resizable: true, destroyed: false }
+  const state = { maximized: false, fullscreen: false, resizable: true, destroyed: false }
   const mainFrame = { url: 'file:///mydsh/renderer/index.html' }
   const webContents = Object.assign(new EventEmitter(), {
     mainFrame,
@@ -66,7 +66,12 @@ function createWindow() {
     isDestroyed: () => state.destroyed,
     isMaximized: () => state.maximized,
     isMinimized: () => false,
-    isFullScreen: () => false,
+    isFullScreen: () => state.fullscreen,
+    isFullScreenable: () => true,
+    setFullScreen: vi.fn((next: boolean) => {
+      state.fullscreen = next
+      win.emit(next ? 'enter-full-screen' : 'leave-full-screen')
+    }),
     getSize: () => [1280, 800],
     setShape: vi.fn(),
     isResizable: () => state.resizable,
@@ -207,6 +212,10 @@ describe('自定义窗口控制', () => {
     )
     act(event, 'toggle-maximize')
     expect(controller.read().maximized).toBe(false)
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(true)
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(false)
     act(event, 'minimize')
     expect(win.minimize).toHaveBeenCalledOnce()
     const protect = vi.fn()
@@ -214,6 +223,94 @@ describe('自定义窗口控制', () => {
     act(event, 'close')
     expect(protect).toHaveBeenCalledOnce()
     controller.dispose()
+  })
+
+  it('Windows 无厚边框窗口在 isFullScreen 恒为 false 时仍可正常进出全屏并与最大化安全互切', () => {
+    const { win, state, event, install } = createWindow()
+    let bounds = { x: 100, y: 80, width: 1280, height: 800 }
+    let savedMaxRestore = { ...bounds }
+    // 模拟 Windows thickFrame: false 真实表现：isFullScreen() 恒返回 false，且最大化态直接 setFullScreen(true) 不生效。
+    win.isFullScreen = () => false
+    Object.assign(win, {
+      getBounds: vi.fn(() => ({ ...bounds })),
+      setBounds: vi.fn((next: typeof bounds) => {
+        bounds = { ...next }
+      }),
+    })
+    win.maximize.mockImplementation(() => {
+      savedMaxRestore = { ...bounds }
+      state.maximized = true
+      bounds = { x: -8, y: -8, width: 2576, height: 1408 }
+      win.emit('maximize')
+    })
+    win.unmaximize.mockImplementation(() => {
+      state.maximized = false
+      bounds = { ...savedMaxRestore }
+      win.emit('unmaximize')
+    })
+    win.setFullScreen.mockImplementation((next: boolean) => {
+      if (next) {
+        if (!state.maximized) bounds = { x: 0, y: 0, width: 2560, height: 1440 }
+        win.emit('enter-full-screen')
+      } else {
+        win.emit('leave-full-screen')
+      }
+    })
+
+    const controller = install()
+    const act = mocked.handlers.get(DESKTOP_WINDOW_CHANNELS.act)!
+
+    // 1. 普通态进/出全屏：即使 setFullScreen(false) 未恢复边界也应回到原普通尺寸。
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(true)
+    expect(bounds).toEqual({ x: 0, y: 0, width: 2560, height: 1440 })
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(false)
+    expect(bounds).toEqual({ x: 100, y: 80, width: 1280, height: 800 })
+
+    // 2. 最大化态进全屏：先还原再覆盖整屏，退出全屏后恢复最大化，再次还原回到普通尺寸。
+    act(event, 'toggle-maximize')
+    expect(controller.read().maximized).toBe(true)
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(true)
+    expect(controller.read().maximized).toBe(false)
+    expect(bounds).toEqual({ x: 0, y: 0, width: 2560, height: 1440 })
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(false)
+    expect(controller.read().maximized).toBe(true)
+    act(event, 'toggle-maximize')
+    expect(controller.read().maximized).toBe(false)
+    expect(bounds).toEqual({ x: 100, y: 80, width: 1280, height: 800 })
+
+    // 3. 全屏态直接点最大化：先退全屏并恢复普通矩形再最大化，后续还原不锁死在整屏尺寸。
+    act(event, 'toggle-fullscreen')
+    expect(controller.read().fullscreen).toBe(true)
+    act(event, 'toggle-maximize')
+    expect(controller.read().fullscreen).toBe(false)
+    expect(controller.read().maximized).toBe(true)
+    act(event, 'toggle-maximize')
+    expect(controller.read().maximized).toBe(false)
+    expect(bounds).toEqual({ x: 100, y: 80, width: 1280, height: 800 })
+
+    // 4. F11 快捷键经统一状态机切换全屏，并在销毁时移除监听。
+    const preventDefault = vi.fn()
+    win.webContents.emit(
+      'before-input-event',
+      { preventDefault },
+      {
+        type: 'keyDown',
+        key: 'F11',
+        isAutoRepeat: false,
+        alt: false,
+        control: false,
+        meta: false,
+        shift: false,
+      },
+    )
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(controller.read().fullscreen).toBe(true)
+    controller.dispose()
+    expect(win.webContents.listenerCount('before-input-event')).toBe(0)
   })
 
   it('关闭时释放全部 IPC、主题和窗口订阅，拒绝已销毁窗口的在途动作', () => {

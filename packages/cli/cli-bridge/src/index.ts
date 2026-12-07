@@ -37,11 +37,15 @@ import {
   renderDomainHelp,
   renderRootHelp,
   type CliToolSchema,
+  type ExternalToolDomain,
 } from './catalog.ts'
 import type { CliBridgeRequest, CliBridgeResponse } from './cli.ts'
-import { CliLeaseStore, type CliExecutionLease } from './lease-store.ts'
+import { CliLeaseStore, type CliExecutionLease, type ScopedCliLeaseHandle } from './lease-store.ts'
+import { dispatchMcpRequest } from './mcp-dispatch.ts'
 import { createCliWorkspace, type CliWorkspaceHandle } from './shims.ts'
 import { hardenWindowsNamedPipe } from './windows-pipe-acl.ts'
+
+export type { ExternalToolDomain, ScopedCliLeaseHandle }
 
 /** CLI 桥插件的可选扩展配置。 */
 export interface CliBridgeConfig {
@@ -49,12 +53,22 @@ export interface CliBridgeConfig {
   readonly mountExtraTools?: (isolatedCtx: Context) => Promise<void> | void
 }
 
-/** 挂载在 Cordis Context 上的二级 CLI 桥服务接口（供测试与评测检查隔离工具目录）。 */
+/** 签发带能力域限制的会话级租约参数。 */
+export interface IssueScopedCliLeaseOptions {
+  readonly agent?: CliExecutionLease['agent']
+  readonly allowedDomains: readonly ExternalToolDomain[]
+  readonly ttlMs?: number
+}
+
+/** 挂载在 Cordis Context 上的二级 CLI 桥服务接口（供测试、评测与外部 ACP MCP 桥消费）。 */
 export interface MydshCliBridgeService {
   readonly endpoint: string
   readonly cliBinaryPath: string
+  readonly nodeExecutable: string
+  readonly runtimeDir: string
   listHiddenSchemas(): CliToolSchema[]
   issueTestLease(agent?: CliExecutionLease['agent']): string
+  issueScopedLease(options: IssueScopedCliLeaseOptions): ScopedCliLeaseHandle
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -265,6 +279,12 @@ async function dispatchCliRequest(options: {
   if (!lease) {
     return { ok: false, error: '二级 CLI 会话租约无效或已过期，请从当前会话的 Shell 工具重试。' }
   }
+  if (request.mode === 'mcp-list' || request.mode === 'mcp-call') {
+    return dispatchMcpRequest({ ctx, registry, lease, capturesDir, request, connectionSignal })
+  }
+  if (lease.allowedDomains !== undefined) {
+    return { ok: false, error: '当前受控租约仅允许经 MCP 协议调用已开放工具域。' }
+  }
   const parsed = parseCliArgv(Array.isArray(request.argv) ? request.argv : [])
   const schemas = registry.schemas()
   if (parsed.kind === 'help') return resolveHelpResponse(parsed, schemas)
@@ -336,6 +356,12 @@ function attachSocketHandler(
     let buffer = ''
     let handled = false
     socket.setEncoding('utf8')
+    // 捕获对端提前复位（ECONNRESET/EPIPE）引发的 socket error，避免未监听事件拖垮后台 utilityProcess。
+    socket.on('error', () => {
+      sockets.delete(socket)
+      abortController.abort(new Error('CLI 客户端连接异常'))
+      if (!socket.destroyed) socket.destroy()
+    })
     socket.once('close', () => {
       sockets.delete(socket)
       abortController.abort(new Error('CLI 客户端连接已断开'))
@@ -363,7 +389,7 @@ function attachSocketHandler(
             error: error instanceof Error ? error.message : String(error),
           }
         }
-        if (!socket.destroyed) {
+        if (!socket.destroyed && socket.writable) {
           socket.end(`${JSON.stringify(response)}\n`)
         }
       })()
@@ -424,6 +450,8 @@ export async function apply(ctx: Context, config: CliBridgeConfig = {}): Promise
       server.once('error', rejectListen)
       server.listen(workspace.ipcEndpoint, () => {
         server.off('error', rejectListen)
+        // 监听成功后补挂常驻错误处理器，避免后续命名管道或套接字异常产生未捕获事件。
+        server.on('error', () => undefined)
         resolveListen()
       })
     })
@@ -451,8 +479,11 @@ export async function apply(ctx: Context, config: CliBridgeConfig = {}): Promise
   ctx.mydshCliBridge = {
     endpoint: workspace.ipcEndpoint,
     cliBinaryPath: workspace.cliBinaryPath,
+    nodeExecutable,
+    runtimeDir: workspace.rootDir,
     listHiddenSchemas: () => registry.schemas(),
     issueTestLease: agent => leases.issue(agent),
+    issueScopedLease: options => leases.issueScoped(options),
   }
 
   ctx.effect(() => async () => {

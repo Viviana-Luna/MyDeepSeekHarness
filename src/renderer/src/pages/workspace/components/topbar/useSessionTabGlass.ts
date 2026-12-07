@@ -1,5 +1,6 @@
 import { createTabGlass, scaleTabGlass } from '../../../../shared/ui/tab-glass.ts'
 import { useLayoutEffect, useRef, useState } from 'react'
+import type { TabCloseLockView } from './useTabCloseLock.ts'
 
 /** 透镜与标签共用一次拖动；松手才提交顺序，点击仍由会话导航处理。 */
 export function useSessionTabGlass(
@@ -13,6 +14,7 @@ export function useSessionTabGlass(
     y: number,
     phase: 'detach' | 'move' | 'drop' | 'cancel',
   ) => boolean,
+  closeLock?: TabCloseLockView,
 ) {
   const stripRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -29,6 +31,8 @@ export function useSessionTabGlass(
   reorder.current = onMove
   const dragAction = useRef(onDrag)
   dragAction.current = onDrag
+  const closeLockRef = useRef(closeLock)
+  closeLockRef.current = closeLock
 
   useLayoutEffect(() => {
     const strip = stripRef.current,
@@ -46,6 +50,7 @@ export function useSessionTabGlass(
     )
       return
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    const isReduced = () => reduced.matches
     const engine = createTabGlass({ container: root, filtered, defsHost, shadow: lens }, 150, 26)
     const regions = [...defsHost.querySelectorAll<SVGElement>('[data-lens]')]
     let savedFilter = filtered.style.filter
@@ -70,14 +75,20 @@ export function useSessionTabGlass(
       target = 0,
       velocity = 0,
       width = 150,
-      appliedMapWidth = 150,
       contentWidth = 1
     let pressure = 0,
       pressureTarget = 0,
       bulge = 0,
       frame = 0,
       previous = 0,
-      mapRegenTimer = 0
+      dragFrame = 0
+    let lastStrength = -1,
+      lastAberration = -1,
+      lastSpecular = -1
+    let lastMapWidth = 0,
+      lastMapQuality = 0,
+      lastMapAt = 0,
+      mapTimer: number | null = null
     let lastId: string | null = null,
       pointer = -1,
       offset = 0,
@@ -99,7 +110,8 @@ export function useSessionTabGlass(
       const trackWidth = (strip.parentElement ?? strip).getBoundingClientRect().width
       const availableWidth =
         trackWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
-      const overflow = tabs().length * 96 > availableWidth + 1
+      const lockedOverflow = closeLockRef.current?.lockedOverflow ?? null
+      const overflow = lockedOverflow ?? tabs().length * 96 > availableWidth + 1
       const next = {
         overflow,
         canScrollLeft: overflow && strip.scrollLeft > 1,
@@ -156,32 +168,41 @@ export function useSessionTabGlass(
       )
     }
     const paint = () => {
+      const reducedMotion = isReduced()
       const materialBounds = filtered.getBoundingClientRect()
+      const rootBounds = root.getBoundingClientRect()
       contentWidth = Math.max(1, materialBounds.width)
       // 标签中心相对 root，滤镜位置相对扩展后的材质盒；外沿由引擎换算回 root。
-      const materialOffset = materialBounds.left - root.getBoundingClientRect().left
+      const materialOffset = materialBounds.left - rootBounds.left
       // 保留弹簧的连续位移，把两端的越界量变成挤压；绘制外沿始终留在轨道内。
       // 中心随压缩后的半宽退让，因此圆头不会先越界再被滚动容器切平。
-      const trackWidth = root.getBoundingClientRect().width
+      const trackWidth = rootBounds.width
       const overrun = Math.max(0, width / 2 - x, x + width / 2 - trackWidth)
-      const squeeze = reduced.matches
+      const squeeze = reducedMotion
         ? 0
         : 0.08 * (1 - Math.exp(-overrun / Math.max(1, width * 0.04)))
-      const deformX = reduced.matches ? 1 : 1 - pressure * 0.01 - bulge * 0.03 - squeeze
-      const widthRatio = appliedMapWidth > 0 ? width / appliedMapWidth : 1
-      const scaleX = deformX * widthRatio
-      const scaleY = reduced.matches ? 1 : 1 - pressure * 0.02 + bulge * 0.06 + squeeze * 0.7
-      const halfWidth = (width * deformX) / 2
+      const scaleX = reducedMotion ? 1 : 1 - pressure * 0.01 - bulge * 0.03 - squeeze
+      const scaleY = reducedMotion ? 1 : 1 - pressure * 0.02 + bulge * 0.06 + squeeze * 0.7
+      const halfWidth = (width * scaleX) / 2
       const paintedX = Math.max(halfWidth, Math.min(trackWidth - halfWidth, x))
       engine.setPosition((paintedX - materialOffset) / contentWidth, 0.5)
-      // 按绘制区域宽度归一化强度，使不同窗口中的材质形变保持一致。
+      // 按绘制区域宽度归一化强度；仅在光学参数实际变化时通知引擎，避免每帧触发二次滤镜更新。
       const strength = (0.018 + pressure * 0.004 + bulge * 0.003) * Math.min(1, 432 / contentWidth)
-      engine.setOptions({
-        strength,
-        chromaticAberration: 0.16 + pressure * 0.04,
-        specular: 0.7 + pressure * 0.1,
-      })
-      scaleTabGlass(lens, regions, scaleX, scaleY)
+      const chromaticAberration = 0.16 + pressure * 0.04
+      const specular = 0.7 + pressure * 0.1
+      if (
+        Math.abs(strength - lastStrength) > 1e-4 ||
+        Math.abs(chromaticAberration - lastAberration) > 1e-4 ||
+        Math.abs(specular - lastSpecular) > 1e-4
+      ) {
+        lastStrength = strength
+        lastAberration = chromaticAberration
+        lastSpecular = specular
+        engine.setOptions({ strength, chromaticAberration, specular })
+      }
+      // 缩放节流窗口内按新旧贴图宽度比即时补偿透镜缩放，保证首帧几何与描边对齐。
+      const widthRatio = lastMapWidth > 0 ? width / lastMapWidth : 1
+      scaleTabGlass(lens, regions, scaleX * widthRatio, scaleY)
     }
     const draw = (time: number) => {
       const dt = previous === 0 ? 1 / 60 : Math.min((time - previous) / 1000, 0.025)
@@ -196,7 +217,7 @@ export function useSessionTabGlass(
         }
       }
       pressure += (pressureTarget - pressure) * (1 - Math.exp(-22 * dt))
-      const bulgeTarget = reduced.matches ? 0 : Math.min(1, Math.abs(velocity) / (width * 4))
+      const bulgeTarget = isReduced() ? 0 : Math.min(1, Math.abs(velocity) / (width * 4))
       bulge += (bulgeTarget - bulge) * (1 - Math.exp(-20 * dt))
       const moving = pointer < 0 && (Math.abs(target - x) > 0.08 || Math.abs(velocity) > 0.5)
       if (moving) lens.dataset.moving = 'true'
@@ -220,7 +241,7 @@ export function useSessionTabGlass(
       paint()
     }
     const wake = () => {
-      if (reduced.matches) {
+      if (isReduced()) {
         cancelAnimationFrame(frame)
         frame = 0
         previous = 0
@@ -232,21 +253,45 @@ export function useSessionTabGlass(
         paint()
       } else if (frame === 0) frame = requestAnimationFrame(draw)
     }
-    const commitMapSize = () => {
-      if (mapRegenTimer !== 0) {
-        window.clearTimeout(mapRegenTimer)
-        mapRegenTimer = 0
-      }
-      if (width <= 0 || Math.abs(width - appliedMapWidth) < 0.5) return
-      appliedMapWidth = width
-      // 位移图横向按设备像素采样并封顶至 1024 列，避免宽屏少量标签在主线程生成超大 PNG；生成器按四象限镜像，分辨率为偶数。
-      const quality = Math.min(1024, Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2))
-      engine.setOptions({ width, quality })
-    }
     engine.onMap = () => {
       if (!lens.hidden) paint()
     }
-    const sync = (deferMapRegen = false) => {
+    const scheduleMapResize = (nextWidth: number, nextQuality: number) => {
+      if (
+        lastMapWidth !== 0 &&
+        Math.abs(nextWidth - lastMapWidth) < 1 &&
+        nextQuality === lastMapQuality
+      ) {
+        return
+      }
+      const applyMap = () => {
+        mapTimer = null
+        lastMapAt = performance.now()
+        lastMapWidth = width
+        // 位移图横向按设备像素采样并封顶至 1024 列，避免宽屏少量标签在主线程生成超大 PNG；生成器按四象限镜像，分辨率为偶数。
+        const latestQuality = Math.min(
+          1024,
+          Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2),
+        )
+        lastMapQuality = latestQuality
+        engine.setOptions({ width, quality: latestQuality })
+      }
+      const now = performance.now()
+      // 离散尺寸变化（切换/增删标签或单次改窗）立即重建；连续拖拽窗口按 120ms 前后沿节流，避免每帧编码 PNG。
+      if (lastMapWidth === 0 || now - lastMapAt >= 120) {
+        if (mapTimer !== null) window.clearTimeout(mapTimer)
+        applyMap()
+        return
+      }
+      if (mapTimer !== null) window.clearTimeout(mapTimer)
+      mapTimer = window.setTimeout(() => {
+        mapTimer = null
+        if (root.dataset.noActiveTab === 'true') return
+        applyMap()
+        paint()
+      }, 120)
+    }
+    const sync = () => {
       refreshScrollState()
       const active = root.querySelector<HTMLButtonElement>('.session-tab[aria-selected="true"]')
       lens.hidden = active === null
@@ -254,6 +299,10 @@ export function useSessionTabGlass(
         // DOM 中找不到选中标签时同步关闭材质滤镜与透镜状态，避免轨道残留空白胶囊轮廓。
         root.dataset.noActiveTab = 'true'
         syncMaterialFilter(false)
+        if (mapTimer !== null) {
+          window.clearTimeout(mapTimer)
+          mapTimer = null
+        }
         delete lens.dataset.moving
         delete lens.dataset.pressed
         cancelAnimationFrame(frame)
@@ -278,17 +327,9 @@ export function useSessionTabGlass(
       width = nextWidth
       contentWidth = Math.max(1, nextContentWidth)
       target = activeBounds.left + activeBounds.width / 2 - root.getBoundingClientRect().left
-      // 侧栏过渡或窗口缩放期先按比例缩放既有位移图，待尺寸稳定后再单次重算 PNG，避免逐帧阻塞主线程。
-      if (!deferMapRegen || lastId === null) {
-        commitMapSize()
-      } else if (width > 0 && Math.abs(width - appliedMapWidth) >= 0.5) {
-        if (mapRegenTimer !== 0) window.clearTimeout(mapRegenTimer)
-        mapRegenTimer = window.setTimeout(() => {
-          mapRegenTimer = 0
-          commitMapSize()
-          paint()
-        }, 120)
-      }
+      // 位移图横向按设备像素采样并封顶至 1024 列，避免宽屏少量标签在主线程生成超大 PNG；生成器按四象限镜像，分辨率为偶数。
+      const quality = Math.min(1024, Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2))
+      scheduleMapResize(width, quality)
       const snapped =
         lastId === null || (shapeResized && (id === lastId || tabs().length === 1)) || skipMotion
       // 侧栏伸缩只改变容器宽度，保留透镜正在进行的滑动。
@@ -302,7 +343,7 @@ export function useSessionTabGlass(
         reveal(active.parentElement ?? active)
       }
       lastId = id
-      if (snapped && !reduced.matches) {
+      if (snapped && !isReduced()) {
         cancelAnimationFrame(frame)
         frame = 0
         previous = 0
@@ -335,6 +376,12 @@ export function useSessionTabGlass(
     }
     const release = (cancelled: boolean) => {
       if (pointer < 0) return
+      if (dragFrame !== 0) {
+        cancelAnimationFrame(dragFrame)
+        dragFrame = 0
+        // 松手前补算待执行帧的最终落位，避免同帧内 pointermove + pointerup 丢失目标索引。
+        if (!cancelled && !detached && moved > 4) applyDragLayout()
+      }
       const captured = pointer
       pointer = -1
       pressureTarget = 0
@@ -376,44 +423,23 @@ export function useSessionTabGlass(
       event.preventDefault()
       wake()
     }
-    const move = (event: PointerEvent) => {
-      if (event.pointerId !== pointer || dragged === null) return
+    const applyDragLayout = () => {
+      dragFrame = 0
+      if (pointer < 0 || dragged === null || detached) return
       const options = units(),
         first = options[0],
         last = options.at(-1)
       if (first === undefined || last === undefined) return
-      lastPointerX = event.clientX
-      lastPointerY = event.clientY
-      moved = Math.max(
-        moved,
-        Math.hypot(event.clientX - startPointerX, event.clientY - startPointerY),
-      )
-      if (moved <= 4) return
-      // 达到拖动阈值后才捕获，保留普通点击的原始按钮目标。
-      if (!strip.hasPointerCapture(pointer)) strip.setPointerCapture(pointer)
-      if (!detached && event.clientY - startPointerY > 10) {
-        detached = true
-        clearDrag()
-        unitFor(dragged).dataset.detached = 'true'
-        if (dragged.dataset.sessionTab)
-          dragAction.current?.(dragged.dataset.sessionTab, event.clientX, event.clientY, 'detach')
-      }
-      if (detached) {
-        if (dragged.dataset.sessionTab)
-          dragAction.current?.(dragged.dataset.sessionTab, event.clientX, event.clientY, 'move')
-        event.preventDefault()
-        return
-      }
       const bounds = strip.getBoundingClientRect()
-      if (event.clientX < bounds.left + 32) strip.scrollLeft -= 16
-      else if (event.clientX > bounds.right - 32) strip.scrollLeft += 16
+      if (lastPointerX < bounds.left + 32) strip.scrollLeft -= 16
+      else if (lastPointerX > bounds.right - 32) strip.scrollLeft += 16
       const movingUnit = unitFor(dragged)
       const halfWidth = movingUnit.offsetWidth / 2
       const dragCenter = Math.max(
         first.offsetLeft + halfWidth,
         Math.min(
           last.offsetLeft + last.offsetWidth - halfWidth,
-          event.clientX - root.getBoundingClientRect().left - offset,
+          lastPointerX - root.getBoundingClientRect().left - offset,
         ),
       )
       toIndex = options.reduce(
@@ -446,6 +472,37 @@ export function useSessionTabGlass(
         if (selected) x = center(selected) + shift
       })
       paint()
+    }
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointer || dragged === null) return
+      lastPointerX = event.clientX
+      lastPointerY = event.clientY
+      moved = Math.max(
+        moved,
+        Math.hypot(event.clientX - startPointerX, event.clientY - startPointerY),
+      )
+      if (moved <= 4) return
+      // 达到拖动阈值后才捕获，保留普通点击的原始按钮目标。
+      if (!strip.hasPointerCapture(pointer)) strip.setPointerCapture(pointer)
+      if (!detached && event.clientY - startPointerY > 10) {
+        detached = true
+        if (dragFrame !== 0) {
+          cancelAnimationFrame(dragFrame)
+          dragFrame = 0
+        }
+        clearDrag()
+        unitFor(dragged).dataset.detached = 'true'
+        if (dragged.dataset.sessionTab)
+          dragAction.current?.(dragged.dataset.sessionTab, event.clientX, event.clientY, 'detach')
+      }
+      if (detached) {
+        if (dragged.dataset.sessionTab)
+          dragAction.current?.(dragged.dataset.sessionTab, event.clientX, event.clientY, 'move')
+        event.preventDefault()
+        return
+      }
+      // 拖动重排和滤镜重绘合并到下一渲染帧，避免高回报率鼠标在单帧内重复触发布局计算。
+      if (dragFrame === 0) dragFrame = requestAnimationFrame(applyDragLayout)
       event.preventDefault()
     }
     const end = (event: PointerEvent) => {
@@ -470,20 +527,27 @@ export function useSessionTabGlass(
         cancel()
       }
     }
-    const resync = (deferMapRegen = false) => {
+    const resync = () => {
       if (pointer >= 0) return
       const style = getComputedStyle(strip)
       const availableWidth =
         strip.clientWidth -
         Number.parseFloat(style.paddingLeft) -
         Number.parseFloat(style.paddingRight)
-      const tabWidth = Math.max(96, availableWidth / Math.max(1, tabs().length))
+      const naturalWidth = Math.max(96, availableWidth / Math.max(1, tabs().length))
+      const lockedWidth = closeLockRef.current?.lockedWidth ?? null
+      const tabWidth =
+        lockedWidth !== null && lockedWidth > 0 ? Math.min(lockedWidth, naturalWidth) : naturalWidth
       root.style.setProperty('--session-tab-width', `${String(tabWidth)}px`)
-      sync(deferMapRegen)
+      sync()
     }
-    synchronize.current = () => resync(false)
-    resync(false)
-    const observer = new ResizeObserver(() => resync(true))
+    const handleObservedResize = () => {
+      closeLockRef.current?.onResizeUnlock()
+      resync()
+    }
+    synchronize.current = resync
+    resync()
+    const observer = new ResizeObserver(handleObservedResize)
     observer.observe(filtered)
     observer.observe(strip)
     strip.addEventListener('scroll', refreshScrollState, { passive: true })
@@ -502,6 +566,11 @@ export function useSessionTabGlass(
     return () => {
       synchronize.current = null
       observer.disconnect()
+      if (mapTimer !== null) {
+        window.clearTimeout(mapTimer)
+        mapTimer = null
+      }
+      cancelAnimationFrame(dragFrame)
       reduced.removeEventListener('change', wake)
       strip.removeEventListener('scroll', refreshScrollState)
       scrollSurface.removeEventListener('wheel', wheel)
@@ -518,7 +587,6 @@ export function useSessionTabGlass(
       if (pointer >= 0 && strip.hasPointerCapture(pointer)) strip.releasePointerCapture(pointer)
       if (detached && dragged?.dataset.sessionTab)
         dragAction.current?.(dragged.dataset.sessionTab, lastPointerX, lastPointerY, 'cancel')
-      if (mapRegenTimer !== 0) window.clearTimeout(mapRegenTimer)
       cancelAnimationFrame(frame)
       engine.onMap = null
       engine.destroy()
@@ -532,12 +600,13 @@ export function useSessionTabGlass(
 
   useLayoutEffect(() => {
     synchronize.current?.()
-  }, [selectedId, tabLayout])
+  }, [selectedId, tabLayout, closeLock?.lockedWidth, closeLock?.lockedOverflow])
   const scrollByPage = (direction: -1 | 1) => {
     const strip = stripRef.current
+    const instant = matchMedia('(prefers-reduced-motion: reduce)').matches
     strip?.scrollBy({
       left: direction * Math.max(150, strip.clientWidth * 0.75),
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      behavior: instant ? 'instant' : 'smooth',
     })
   }
   return { stripRef, rootRef, materialRef, defsRef, lensRef, ...scrollState, scrollByPage }

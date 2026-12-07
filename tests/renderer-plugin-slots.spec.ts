@@ -36,6 +36,7 @@ describe('界面插件插槽生命周期', () => {
     try {
       await Promise.all(builtinUiPlugins.map(entry => runtime.install(entry.id, entry.plugin)))
       expect(ids('modes')).toEqual([
+        'acp',
         'browser',
         'changes',
         'connections',
@@ -47,6 +48,7 @@ describe('界面插件插槽生命周期', () => {
         'trajectory',
       ])
       expect(ids('islands')).toEqual([
+        'acp',
         'browser',
         'changes',
         'connections',
@@ -75,6 +77,7 @@ describe('界面插件插槽生命周期', () => {
 
       await runtime.uninstall('mydsh.session-ui')
       expect(ids('modes')).toEqual([
+        'acp',
         'browser',
         'changes',
         'connections',
@@ -84,6 +87,7 @@ describe('界面插件插槽生命周期', () => {
         'terminal',
       ])
       expect(ids('islands')).toEqual([
+        'acp',
         'browser',
         'changes',
         'connections',

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
 
@@ -93,5 +95,23 @@ describe('原生窗口缩放生命周期', () => {
     expect(() => resize.dispose()).not.toThrow()
     expect(mocked.disposeResize).toHaveBeenCalledTimes(2)
     warn.mockRestore()
+  })
+
+  it('原生缩放边窄于 8px 外缘留白并把内侧外缘与子窗口标题栏命中交还给拖动', () => {
+    const nativeSource = readFileSync(resolve('native/window-background.cc'), 'utf8')
+    const edgeMatch = /double\s+edge\s*=\s*([0-9.]+)\s*\*\s*scale/.exec(nativeSource)
+    expect(edgeMatch).not.toBeNull()
+    expect(Number(edgeMatch?.[1])).toBeLessThan(5)
+    expect(nativeSource).toContain('return HTCAPTION;')
+    expect(nativeSource).toContain('if (hit == HTCAPTION) return HTTRANSPARENT;')
+
+    const workspaceSource = readFileSync(
+      resolve('src/renderer/src/pages/workspace/index.tsx'),
+      'utf8',
+    )
+    const mainPanelIndex = workspaceSource.indexOf('<MainPanel />')
+    const dragStripIndex = workspaceSource.indexOf('className="window-main-drag-strip"')
+    expect(mainPanelIndex).toBeGreaterThan(-1)
+    expect(dragStripIndex).toBeGreaterThan(mainPanelIndex)
   })
 })

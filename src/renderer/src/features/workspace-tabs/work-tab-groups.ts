@@ -51,7 +51,7 @@ export function resolveWorkTabGroups(
 }
 
 /**
- * 判断顶部工作标签栏是否需要展开：无论左侧栏展开或收起，无标签或仅有单个对话／文件／Git 差异标签时均自动收起顶栏；
+ * 判断顶部工作标签栏是否需要展开：无论左侧栏展开或收起，无标签或仅有单个对话／ACP／文件／Git 差异标签时均自动收起顶栏；
  * 若存在多个标签，或唯一标签为终端、浏览器、SSH 等视图，则展开顶栏以便切换与关闭返回欢迎页。
  */
 export function shouldShowSessionTabs(
@@ -64,7 +64,7 @@ export function shouldShowSessionTabs(
   if (activeGroupTabsOrCount.length === 0) return false
   if (activeGroupTabsOrCount.length === 1) {
     const kind = activeGroupTabsOrCount[0]?.kind
-    return kind !== 'session' && kind !== 'file' && kind !== 'diff'
+    return kind !== 'session' && kind !== 'acp' && kind !== 'file' && kind !== 'diff'
   }
   return true
 }

@@ -283,6 +283,21 @@ async function ensureEmbeddedEngine(
   }
 }
 
+function isAllowedEmbeddedTabUrl(rawUrl: string, settings: AutomationSettings): boolean {
+  try {
+    assertEmbeddedAutomationUrlAllowed(rawUrl, settings, true)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function listVisibleEmbeddedTabs(state: EmbeddedDriverState, settings: AutomationSettings) {
+  return state.controller
+    .listTabs()
+    .filter(tab => state.ownedTabs.has(tab.tabId) || isAllowedEmbeddedTabUrl(tab.url, settings))
+}
+
 async function handleEmbeddedTabs(
   state: EmbeddedDriverState,
   payload: Record<string, unknown>,
@@ -294,16 +309,18 @@ async function handleEmbeddedTabs(
     const requestedId = readOptionalString(payload, 'tabId') ?? `agent-${state.nextTabSequence++}`
     const rawUrl = readOptionalString(payload, 'url')
     const safeUrl = rawUrl ? browserUrl(rawUrl) : undefined
-    if (safeUrl) assertEmbeddedAutomationUrlAllowed(safeUrl, settings, false)
-    if (safeUrl) await state.controller.navigateTab(requestedId, safeUrl, signal)
-    else {
+    if (safeUrl) {
+      assertEmbeddedAutomationUrlAllowed(safeUrl, settings, false)
+      const navState = await state.controller.navigateTab(requestedId, safeUrl, signal)
+      assertEmbeddedAutomationUrlAllowed(navState.url || safeUrl, settings, false)
+    } else {
       state.controller.ensureTab(requestedId)
       state.controller.revealTab(requestedId)
     }
     await ensureEmbeddedEngine(state, requestedId, signal)
     state.ownedTabs.add(requestedId)
     state.activeTabId = requestedId
-    return { activeTabId: state.activeTabId, tabs: state.controller.listTabs() }
+    return { activeTabId: state.activeTabId, tabs: listVisibleEmbeddedTabs(state, settings) }
   }
   if (op === 'switch') {
     const tabId = readOptionalString(payload, 'tabId')
@@ -314,18 +331,28 @@ async function handleEmbeddedTabs(
     state.controller.revealTab(tabId)
     state.ownedTabs.add(tabId)
     state.activeTabId = tabId
-    return { activeTabId: state.activeTabId, tabs: state.controller.listTabs() }
+    return { activeTabId: state.activeTabId, tabs: listVisibleEmbeddedTabs(state, settings) }
   }
   if (op === 'close') {
     const tabId = readOptionalString(payload, 'tabId') ?? resolveTargetTabId(state, payload)
+    const current = state.controller.listTabs().find(tab => tab.tabId === tabId)
+    if (current) {
+      assertEmbeddedAutomationUrlAllowed(current.url, settings, true)
+      if (!state.ownedTabs.has(tabId) && !isBlankBrowserUrl(current.url)) {
+        throw new Error('SECURITY_BLOCK：禁止自动化关闭用户手动打开且尚未授权接管的标签页')
+      }
+    }
     await detachEmbeddedTab(state, tabId)
     state.ownedTabs.delete(tabId)
     state.controller.tabAction(tabId, 'close')
-    const remaining = state.controller.listTabs()
+    const remaining = listVisibleEmbeddedTabs(state, settings)
     state.activeTabId = remaining[0]?.tabId ?? 'default'
     return { activeTabId: state.activeTabId, tabs: remaining }
   }
-  return { activeTabId: resolveTargetTabId(state, payload), tabs: state.controller.listTabs() }
+  return {
+    activeTabId: resolveTargetTabId(state, payload),
+    tabs: listVisibleEmbeddedTabs(state, settings),
+  }
 }
 
 async function handleEmbeddedNavigate(
@@ -345,6 +372,16 @@ async function handleEmbeddedNavigate(
     const attached = await ensureEmbeddedEngine(state, tabId, signal)
     const beforeUrl = attached.webContents.isDestroyed() ? '' : attached.webContents.getURL()
     assertEmbeddedAutomationUrlAllowed(beforeUrl, settings, true)
+    const history = attached.webContents.navigationHistory
+    if (
+      (mode === 'back' || mode === 'forward') &&
+      typeof history?.getActiveIndex === 'function' &&
+      typeof history?.getEntryAtIndex === 'function'
+    ) {
+      const targetIndex = history.getActiveIndex() + (mode === 'back' ? -1 : 1)
+      const targetEntry = history.getEntryAtIndex(targetIndex)
+      if (targetEntry?.url) assertEmbeddedAutomationUrlAllowed(targetEntry.url, settings, true)
+    }
     state.controller.revealTab(tabId)
     const nextState = state.controller.tabAction(tabId, mode)
     assertEmbeddedAutomationUrlAllowed(nextState.url, settings, true)
@@ -365,6 +402,8 @@ async function handleEmbeddedNavigate(
   return { tabId, ...navState, url: finalUrl }
 }
 
+const EMBEDDED_IDLE_DETACH_MS = 60_000
+
 /** 创建主进程内置浏览器自动化驱动。 */
 export function createEmbeddedBrowserDriver(
   controller: EmbeddedBrowserController,
@@ -376,25 +415,51 @@ export function createEmbeddedBrowserDriver(
     activeTabId: 'default',
     nextTabSequence: 1,
   }
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  let inflightCalls = 0
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer)
+      idleTimer = undefined
+    }
+  }
   const detachAll = async () => {
+    clearIdleTimer()
     const ids = [...state.attached.keys()]
     await Promise.all(ids.map(id => detachEmbeddedTab(state, id)))
+  }
+  // 自动化任务空闲 60 秒后自动分离 CDP 调试器并恢复后台节流，避免后台网页长期满帧耗电。
+  const scheduleIdleDetach = () => {
+    clearIdleTimer()
+    if (inflightCalls > 0 || state.attached.size === 0) return
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined
+      if (inflightCalls === 0) void detachAll()
+    }, EMBEDDED_IDLE_DETACH_MS)
+    idleTimer.unref?.()
   }
   return {
     async call(action, payload, signal, settings) {
       signal.throwIfAborted()
-      if (action === 'tabs') return handleEmbeddedTabs(state, payload, signal, settings)
-      const tabId = resolveTargetTabId(state, payload)
-      if (action === 'navigate') {
-        return handleEmbeddedNavigate(state, { tabId, payload, signal, settings })
+      inflightCalls += 1
+      clearIdleTimer()
+      try {
+        if (action === 'tabs') return await handleEmbeddedTabs(state, payload, signal, settings)
+        const tabId = resolveTargetTabId(state, payload)
+        if (action === 'navigate') {
+          return await handleEmbeddedNavigate(state, { tabId, payload, signal, settings })
+        }
+        const existingTab = state.controller.listTabs().find(tab => tab.tabId === tabId)
+        if (existingTab) assertEmbeddedAutomationUrlAllowed(existingTab.url, settings, true)
+        const { engine, webContents } = await ensureEmbeddedEngine(state, tabId, signal)
+        const liveUrl = webContents.isDestroyed() ? '' : webContents.getURL()
+        assertEmbeddedAutomationUrlAllowed(liveUrl, settings, true)
+        state.activeTabId = tabId
+        return await dispatchCdpEngineAction({ engine, tabId, action, payload, signal })
+      } finally {
+        inflightCalls = Math.max(0, inflightCalls - 1)
+        scheduleIdleDetach()
       }
-      const existingTab = state.controller.listTabs().find(tab => tab.tabId === tabId)
-      if (existingTab) assertEmbeddedAutomationUrlAllowed(existingTab.url, settings, true)
-      const { engine, webContents } = await ensureEmbeddedEngine(state, tabId, signal)
-      const liveUrl = webContents.isDestroyed() ? '' : webContents.getURL()
-      assertEmbeddedAutomationUrlAllowed(liveUrl, settings, true)
-      state.activeTabId = tabId
-      return dispatchCdpEngineAction({ engine, tabId, action, payload, signal })
     },
     stop: detachAll,
     async dispose() {

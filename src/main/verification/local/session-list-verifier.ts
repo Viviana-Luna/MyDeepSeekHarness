@@ -4,6 +4,7 @@
 import { writeFileSync } from 'node:fs'
 import { captureVerifiedPage, clickTrustedElement } from '../desktop-verifier.ts'
 import { openRightVerificationPanel, settleElementAnimations } from '../host-verify-context.ts'
+import { pollRenderer } from '../verification-wait.ts'
 import {
   PROJECT_FOCUS_FILTER_PROBE,
   SESSION_SEARCH_CLOSE_PROBE,
@@ -251,6 +252,58 @@ async function switchAndCloseOtherWorkspaceGroup(state: LocalVerifyState): Promi
   }
 }
 
+async function verifyPeerTrajectoryIsolation(state: LocalVerifyState): Promise<void> {
+  state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
+    type: 'session/snapshot',
+    sessionId: state.otherSessionTab,
+    lastSeq: 0,
+    hasMore: false,
+    events: [
+      {
+        type: 'user/message',
+        seq: 0,
+        time: Date.now(),
+        data: {
+          content: [{ type: 'text', text: '标签隔离轨迹切换验收' }],
+          source: { kind: 'user' },
+        },
+      },
+    ],
+  })
+  const trajectoryToggleReady = await pollRenderer<boolean>(state.bridge.win, {
+    probe: `document.querySelector('.conversation-view-tabs [data-view="trajectory"]') !== null`,
+    condition: 'state === true',
+    timeoutMs: 3_000,
+  })
+  if (!trajectoryToggleReady.ok) {
+    throw new Error('同项目验收会话注入消息后未显示轨迹切换按钮')
+  }
+  try {
+    await clickTrustedElement(state.bridge.win, '.conversation-view-tabs [data-view="trajectory"]')
+    await clickTrustedElement(state.bridge.win, state.originalSelector)
+    state.conversationRestored = (await state.bridge.win.webContents.executeJavaScript(
+      `document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page' && document.querySelector('.main-island .composer-card') !== null`,
+    )) as boolean
+    await clickTrustedElement(state.bridge.win, state.otherSelector)
+    state.otherSessionRightRestored = (await state.bridge.win.webContents
+      .executeJavaScript(`document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page'
+        && document.querySelector('.right-island-tabs [aria-selected="true"]')?.getAttribute('aria-label') === '脚本'
+        && document.querySelector('.info-island.file-info-island [data-project-tasks]') !== null`)) as boolean
+    await clickTrustedElement(
+      state.bridge.win,
+      '.conversation-view-tabs [data-view="conversation"]',
+    )
+  } finally {
+    state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
+      type: 'session/snapshot',
+      sessionId: state.otherSessionTab,
+      lastSeq: 0,
+      hasMore: false,
+      events: [],
+    })
+  }
+}
+
 /** 验证双标签切换时右侧面板保留、轨迹/对话独立状态与悬浮底色。 */
 export async function verifyPeerTabFocusAndViewIsolation(state: LocalVerifyState): Promise<void> {
   if (
@@ -285,15 +338,5 @@ export async function verifyPeerTabFocusAndViewIsolation(state: LocalVerifyState
   if (!state.hoverState.ready) {
     throw new Error(`未选中标签缺少悬浮或焦点底色：${JSON.stringify(state.hoverState)}`)
   }
-  await clickTrustedElement(state.bridge.win, '.conversation-view-tabs [data-view="trajectory"]')
-  await clickTrustedElement(state.bridge.win, state.originalSelector)
-  state.conversationRestored = (await state.bridge.win.webContents.executeJavaScript(
-    `document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page' && document.querySelector('.main-island .composer-card') !== null`,
-  )) as boolean
-  await clickTrustedElement(state.bridge.win, state.otherSelector)
-  state.otherSessionRightRestored = (await state.bridge.win.webContents
-    .executeJavaScript(`document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page'
-      && document.querySelector('.right-island-tabs [aria-selected="true"]')?.getAttribute('aria-label') === '脚本'
-      && document.querySelector('.info-island.file-info-island [data-project-tasks]') !== null`)) as boolean
-  await clickTrustedElement(state.bridge.win, '.conversation-view-tabs [data-view="conversation"]')
+  await verifyPeerTrajectoryIsolation(state)
 }

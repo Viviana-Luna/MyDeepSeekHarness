@@ -244,6 +244,7 @@ export class MydshWorkspaceRemote extends TypertRemoteService {
 
 interface EventSubscription {
   queue: DesktopTerminalEvent[]
+  head: number
   characters: number
   failure?: Error
   closed: boolean
@@ -281,12 +282,11 @@ export class MydshTerminalRemote extends TypertRemoteService {
   private publish(event: DesktopTerminalEvent): void {
     for (const subscription of this.subscriptions) {
       const characters = event.type === 'data' ? event.data.length : 0
-      if (
-        subscription.queue.length >= 1024 ||
-        subscription.characters + characters > 2 * 1024 * 1024
-      ) {
+      const pendingLength = subscription.queue.length - subscription.head
+      if (pendingLength >= 1024 || subscription.characters + characters > 2 * 1024 * 1024) {
         subscription.failure = new Error('终端输出积压超过上限，请重新连接终端视图')
         subscription.queue.length = 0
+        subscription.head = 0
         subscription.closed = true
         this.subscriptions.delete(subscription)
       } else {
@@ -338,6 +338,7 @@ export class MydshTerminalRemote extends TypertRemoteService {
       throw new Error('终端事件服务已停止或订阅数超过上限')
     const subscription: EventSubscription = {
       queue: [],
+      head: 0,
       characters: 0,
       closed: false,
       wake: () => {},
@@ -350,8 +351,12 @@ export class MydshTerminalRemote extends TypertRemoteService {
     signal.addEventListener('abort', abort, { once: true })
     try {
       while (!signal.aborted && !subscription.closed) {
-        const event = subscription.queue.shift()
-        if (event !== undefined) {
+        if (subscription.head < subscription.queue.length) {
+          const event = subscription.queue[subscription.head++]!
+          if (subscription.head >= 64 && subscription.head * 2 >= subscription.queue.length) {
+            subscription.queue = subscription.queue.slice(subscription.head)
+            subscription.head = 0
+          }
           if (event.type === 'data') subscription.characters -= event.data.length
           yield event
         } else {
@@ -367,6 +372,7 @@ export class MydshTerminalRemote extends TypertRemoteService {
       signal.removeEventListener('abort', abort)
       this.subscriptions.delete(subscription)
       subscription.queue.length = 0
+      subscription.head = 0
     }
   }
 }

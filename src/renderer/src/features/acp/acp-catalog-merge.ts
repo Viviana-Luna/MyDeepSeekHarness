@@ -1,0 +1,150 @@
+/**
+ * ACP 引擎模型与模式目录合并工具：合并来自探测与会话摘要的目录信息，
+ * 并在目录实质内容未变化时保留原对象引用，避免流式用量更新反复触发 `setCatalogs` 导致全树重渲染。
+ * 运行在 renderer；纯函数模块，无副作用。
+ */
+import type {
+  AcpModelQuota,
+  AcpOptionItem,
+  AcpProbeResult,
+  AcpProfileCatalog,
+  AcpSessionSummary,
+} from './acp-types.ts'
+
+function isSameQuota(
+  left: AcpModelQuota | null | undefined,
+  right: AcpModelQuota | null | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return (
+    left.remainingPercent === right.remainingPercent &&
+    left.resetAt === right.resetAt &&
+    left.label === right.label
+  )
+}
+
+function isSameOptionList(
+  left: readonly AcpOptionItem[] | undefined,
+  right: readonly AcpOptionItem[] | undefined,
+): boolean {
+  if (left === right) return true
+  if (!left || !right || left.length !== right.length) return false
+  return left.every((item, index) => isSameOptionItem(item, right[index]!))
+}
+
+function isSameOptionItem(left: AcpOptionItem, right: AcpOptionItem): boolean {
+  if (left === right) return true
+  return (
+    left.id === right.id &&
+    left.name === right.name &&
+    left.description === right.description &&
+    isSameQuota(left.quota, right.quota) &&
+    isSameOptionList(left.efforts, right.efforts)
+  )
+}
+
+function isSameCatalogContent(left: AcpProfileCatalog, right: AcpProfileCatalog): boolean {
+  return (
+    left.profileId === right.profileId &&
+    left.defaultModelId === right.defaultModelId &&
+    (left.defaultThoughtLevelId ?? null) === (right.defaultThoughtLevelId ?? null) &&
+    left.defaultModeId === right.defaultModeId &&
+    isSameOptionList(left.availableModels, right.availableModels) &&
+    isSameOptionList(left.availableThoughtLevels ?? [], right.availableThoughtLevels ?? []) &&
+    isSameOptionList(left.availableModes, right.availableModes)
+  )
+}
+
+/** 从会话事件载荷中提取可用于刷新引擎目录的会话摘要。 */
+export function extractEventSummary(event: {
+  readonly type: string
+  readonly snapshot?: { readonly session: AcpSessionSummary }
+  readonly session?: AcpSessionSummary
+}): AcpSessionSummary | null {
+  if (event.type === 'snapshot') return event.snapshot?.session ?? null
+  if (event.type === 'session') return event.session ?? null
+  return null
+}
+
+/** 从活动会话摘要构造对应引擎的模型与模式目录快照。 */
+export function catalogFromSummary(summary: AcpSessionSummary): AcpProfileCatalog | null {
+  if (summary.availableModels.length === 0 && summary.availableModes.length === 0) return null
+  return {
+    profileId: summary.profileId,
+    availableModels: summary.availableModels,
+    defaultModelId: summary.currentModelId,
+    availableThoughtLevels: summary.availableThoughtLevels ?? [],
+    defaultThoughtLevelId: summary.currentThoughtLevelId ?? null,
+    availableModes: summary.availableModes,
+    defaultModeId: summary.currentModeId,
+    updatedAt: Date.now(),
+  }
+}
+
+/** 从引擎探测结果构造对应引擎的模型与模式目录快照。 */
+export function catalogFromProbe(probe: AcpProbeResult): AcpProfileCatalog | null {
+  const models = probe.availableModels ?? []
+  const modes = probe.availableModes ?? []
+  if (models.length === 0 && modes.length === 0) return null
+  return {
+    profileId: probe.profileId,
+    availableModels: models,
+    defaultModelId: probe.defaultModelId ?? null,
+    availableThoughtLevels: probe.availableThoughtLevels ?? [],
+    defaultThoughtLevelId: probe.defaultThoughtLevelId ?? null,
+    availableModes: modes,
+    defaultModeId: probe.defaultModeId ?? null,
+    updatedAt: probe.checkedAt,
+  }
+}
+
+/** 合并单个引擎的新旧目录，内容无变化时直接返回旧引用。 */
+export function mergeSingleCatalog(
+  previous: AcpProfileCatalog | undefined,
+  incoming: AcpProfileCatalog,
+): AcpProfileCatalog {
+  if (!previous) return incoming
+  const prevById = new Map(previous.availableModels.map(item => [item.id, item]))
+  const availableModels = incoming.availableModels.map(model => {
+    const prevModel = prevById.get(model.id)
+    if (!prevModel) return model
+    const efforts = model.efforts !== undefined ? model.efforts : prevModel.efforts
+    const quota = model.quota !== undefined ? model.quota : prevModel.quota
+    return {
+      ...model,
+      ...(efforts !== undefined ? { efforts } : {}),
+      ...(quota !== undefined ? { quota } : {}),
+    }
+  })
+  const incomingLevels = incoming.availableThoughtLevels ?? []
+  const prevLevels = previous.availableThoughtLevels ?? []
+  const keepPrevLevels = incomingLevels.length === 0 && prevLevels.length > 0
+  const merged: AcpProfileCatalog = {
+    ...incoming,
+    availableModels,
+    availableThoughtLevels: keepPrevLevels ? prevLevels : incomingLevels,
+    defaultThoughtLevelId: keepPrevLevels
+      ? (previous.defaultThoughtLevelId ?? null)
+      : (incoming.defaultThoughtLevelId ?? null),
+  }
+  return isSameCatalogContent(previous, merged) ? previous : merged
+}
+
+/** 批量合并引擎目录映射，全部引擎目录均未变化时返回原映射引用。 */
+export function mergeCatalogMap(
+  prev: Record<string, AcpProfileCatalog>,
+  items: readonly AcpProfileCatalog[],
+): Record<string, AcpProfileCatalog> {
+  if (items.length === 0) return prev
+  let next: Record<string, AcpProfileCatalog> | null = null
+  for (const item of items) {
+    const current = (next ?? prev)[item.profileId]
+    const merged = mergeSingleCatalog(current, item)
+    if (merged !== current) {
+      next ??= { ...prev }
+      next[item.profileId] = merged
+    }
+  }
+  return next ?? prev
+}

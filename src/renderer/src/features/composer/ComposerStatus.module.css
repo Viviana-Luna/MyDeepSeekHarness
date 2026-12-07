@@ -214,17 +214,14 @@ button.pill:focus-visible {
   flex: none;
   border-radius: 1px;
 }
-.contextSwatch[data-kind='system'],
-.contextBar > i[data-kind='system'] {
-  background: #a4aab0;
+.contextSwatch[data-kind='system'] {
+  background: #14b8a6;
 }
-.contextSwatch[data-kind='tools'],
-.contextBar > i[data-kind='tools'] {
-  background: #a78bfa;
+.contextSwatch[data-kind='tools'] {
+  background: #3b82f6;
 }
-.contextSwatch[data-kind='messages'],
-.contextBar > i[data-kind='messages'] {
-  background: #4b8df8;
+.contextSwatch[data-kind='messages'] {
+  background: #8b5cf6;
 }
 @container composer-readings (max-width: 460px) {
   .secondaryReading {

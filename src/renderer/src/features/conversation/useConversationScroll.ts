@@ -7,6 +7,7 @@ import {
   type RefObject,
   type UIEventHandler,
 } from 'react'
+import { useScrollActivityFlag } from './useScrollActivityFlag.ts'
 
 const DEFAULT_BOTTOM_THRESHOLD = 32
 const UNINITIALIZED_SESSION = Symbol('uninitialized-session')
@@ -39,6 +40,12 @@ export interface ConversationScrollController {
   readonly hasUnread: boolean
   /** 显式返回最新内容，同时清除未读标记。 */
   readonly scrollToBottom: () => void
+  /** 仅当实时 ref 仍处于吸底跟随时才贴底，避免覆盖刚恢复的非吸底会话阅读位。 */
+  readonly pinToBottomIfFollowing: () => void
+  /** 同步滚动到目标像素偏移并立即更新吸底态，供虚拟列表轮次导航使用。 */
+  readonly scrollToOffset: (targetTop: number) => void
+  /** 由虚拟列表锚点补偿调用的程序化滚动写入，避免误判为用户主动滚回底部。 */
+  readonly adjustScroll: (element: HTMLElement, nextScrollTop: number) => void
   readonly scrollToElement: (element: HTMLElement) => void
   /**
    * 在请求更早历史前调用。若传入当前可见的稳定消息节点，前插后会优先保持该节点；
@@ -71,6 +78,26 @@ function nearBottom(element: HTMLElement, threshold: number): boolean {
   return bottomOffset(element) - element.scrollTop <= threshold
 }
 
+function findFirstVisibleRow(
+  rows: NodeListOf<HTMLElement>,
+  thresholdTop: number,
+): HTMLElement | undefined {
+  let low = 0
+  let high = rows.length - 1
+  let found: HTMLElement | undefined
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const row = rows[mid]!
+    if (row.getBoundingClientRect().bottom > thresholdTop) {
+      found = row
+      high = mid - 1
+    } else {
+      low = mid + 1
+    }
+  }
+  return found
+}
+
 function relativeTop(element: HTMLElement, scrollport: HTMLElement): number {
   return element.getBoundingClientRect().top - scrollport.getBoundingClientRect().top
 }
@@ -91,20 +118,49 @@ export function useConversationScroll({
   const mountedScrollportRef = useRef<HTMLElement | null>(null)
   const sessionRef = useRef<string | null | typeof UNINITIALIZED_SESSION>(UNINITIALIZED_SESSION)
   const tailVersionRef = useRef<unknown>(tailVersion)
-  const atBottomRef = useRef(true)
+  const initialSaved = sessionKey === null ? undefined : positions?.get(sessionKey)
+  const initialAtBottom = initialSaved === undefined ? true : initialSaved.atBottom
+  const atBottomRef = useRef(initialAtBottom)
   const lastScrollTopRef = useRef(0)
   const lastBottomOffsetRef = useRef(0)
   const pendingPrependRef = useRef<PendingPrependAnchor | null>(null)
   const readingAnchorRef = useRef<{ element: HTMLElement; top: number; width: number } | null>(null)
-  const [isAtBottom, setIsAtBottom] = useState(true)
+  const programmaticScrollTopRef = useRef<number | null>(null)
+  const programmaticResetTimerRef = useRef<number | null>(null)
+  const [isAtBottom, setIsAtBottom] = useState(initialAtBottom)
   const [hasUnread, setHasUnread] = useState(false)
+  const markScrolling = useScrollActivityFlag()
+
+  const applyProgrammaticScroll = useCallback((element: HTMLElement, targetTop: number) => {
+    element.scrollTop = targetTop
+    lastScrollTopRef.current = element.scrollTop
+    lastBottomOffsetRef.current = bottomOffset(element)
+    programmaticScrollTopRef.current = element.scrollTop
+    if (programmaticResetTimerRef.current !== null) {
+      window.clearTimeout(programmaticResetTimerRef.current)
+    }
+    programmaticResetTimerRef.current = window.setTimeout(() => {
+      programmaticScrollTopRef.current = null
+      programmaticResetTimerRef.current = null
+    }, 80)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (programmaticResetTimerRef.current !== null) {
+        window.clearTimeout(programmaticResetTimerRef.current)
+        programmaticResetTimerRef.current = null
+      }
+    },
+    [],
+  )
 
   const scrollToBottom = useCallback(() => {
     const element = scrollRef.current
     if (element === null) return
     pendingPrependRef.current = null
     const bottom = bottomOffset(element)
-    element.scrollTop = bottom
+    applyProgrammaticScroll(element, bottom)
     lastScrollTopRef.current = element.scrollTop
     lastBottomOffsetRef.current = bottom
     atBottomRef.current = true
@@ -117,7 +173,12 @@ export function useConversationScroll({
         anchorTop: 0,
         atBottom: true,
       })
-  }, [positions, sessionKey])
+  }, [applyProgrammaticScroll, positions, sessionKey])
+
+  const pinToBottomIfFollowing = useCallback(() => {
+    if (!atBottomRef.current) return
+    scrollToBottom()
+  }, [scrollToBottom])
 
   const capturePrependAnchor = useCallback(
     (anchor?: HTMLElement | null) => {
@@ -143,24 +204,37 @@ export function useConversationScroll({
   const rememberReadingAnchor = useCallback(() => {
     const port = scrollRef.current
     if (port === null) return
-    const top = port.getBoundingClientRect().top + 64
-    const element = [...port.querySelectorAll<HTMLElement>('[data-conversation-seq]')].find(
-      row => row.getBoundingClientRect().bottom > top,
-    )
+    // 吸底跟随态无需遍历长列表读取 DOM 矩形，避免流式换行时每帧 O(N) 强制回流。
+    if (atBottomRef.current) {
+      readingAnchorRef.current = null
+      if (sessionKey !== null && sessionRef.current === sessionKey) {
+        positions?.set(sessionKey, {
+          scrollTop: port.scrollTop,
+          anchorSeq: undefined,
+          anchorTop: 0,
+          atBottom: true,
+        })
+      }
+      return
+    }
+    const portTop = port.getBoundingClientRect().top
+    const rows = port.querySelectorAll<HTMLElement>('[data-conversation-seq]')
+    const element = findFirstVisibleRow(rows, portTop + 64)
+    const offsetTop = element === undefined ? 0 : element.getBoundingClientRect().top - portTop
     readingAnchorRef.current =
       element === undefined
         ? null
         : {
             element,
-            top: relativeTop(element, port),
+            top: offsetTop,
             width: port.querySelector('ol')?.getBoundingClientRect().width ?? 0,
           }
     if (sessionKey !== null && sessionRef.current === sessionKey) {
       positions?.set(sessionKey, {
         scrollTop: port.scrollTop,
         anchorSeq: element?.dataset.conversationSeq,
-        anchorTop: element === undefined ? 0 : relativeTop(element, port),
-        atBottom: atBottomRef.current,
+        anchorTop: offsetTop,
+        atBottom: false,
       })
     }
   }, [positions, sessionKey])
@@ -168,6 +242,17 @@ export function useConversationScroll({
   const onScroll = useCallback<UIEventHandler<HTMLElement>>(() => {
     const element = scrollRef.current
     if (element === null) return
+    // 程序自动吸底或虚拟化锚点补偿触发的 scroll 不写入 data-scrolling，也不改变吸底意图。
+    const isProgrammatic =
+      programmaticScrollTopRef.current !== null &&
+      Math.abs(element.scrollTop - programmaticScrollTopRef.current) <= 2
+    if (isProgrammatic) {
+      programmaticScrollTopRef.current = null
+      lastScrollTopRef.current = element.scrollTop
+      lastBottomOffsetRef.current = bottomOffset(element)
+      return
+    }
+    markScrolling(element)
     const pending = pendingPrependRef.current
     if (pending !== null) {
       const anchoredElement = pending.element
@@ -188,17 +273,20 @@ export function useConversationScroll({
     const previousScrollTop = lastScrollTopRef.current
     lastBottomOffsetRef.current = currentBottom
     lastScrollTopRef.current = element.scrollTop
+    const movedUp = element.scrollTop < previousScrollTop - 0.5
     const stillFollowingExpandingBottom =
       atBottomRef.current &&
       previousBottom > 0 &&
       currentBottom > previousBottom &&
       element.scrollTop >= previousScrollTop - 2
-    const nextAtBottom = nearBottom(element, threshold) || stillFollowingExpandingBottom
+    const nextAtBottom = movedUp
+      ? false
+      : nearBottom(element, threshold) || stillFollowingExpandingBottom
     atBottomRef.current = nextAtBottom
     setIsAtBottom(nextAtBottom)
     if (nextAtBottom) setHasUnread(false)
     rememberReadingAnchor()
-  }, [threshold, rememberReadingAnchor])
+  }, [markScrolling, threshold, rememberReadingAnchor])
 
   const scrollToElement = useCallback(
     (target: HTMLElement) => {
@@ -217,11 +305,31 @@ export function useConversationScroll({
     [threshold, rememberReadingAnchor],
   )
 
+  const scrollToOffset = useCallback(
+    (targetTop: number) => {
+      const port = scrollRef.current
+      if (port === null) return
+      pendingPrependRef.current = null
+      applyProgrammaticScroll(port, Math.max(0, targetTop))
+      const nextAtBottom = nearBottom(port, threshold)
+      atBottomRef.current = nextAtBottom
+      setIsAtBottom(nextAtBottom)
+      if (nextAtBottom) setHasUnread(false)
+      rememberReadingAnchor()
+    },
+    [applyProgrammaticScroll, threshold, rememberReadingAnchor],
+  )
+
   // 宽度变化会重新排版整段历史；离底时保留可见消息的位置，吸底时继续跟随最新。
   // loading 或空状态占位切换会让滚动节点晚于 headVersion 挂载，每次提交核对实际 DOM 引用以免漏绑观察器。
   const observerRef = useRef<ResizeObserver | null>(null)
   const observedPortRef = useRef<HTMLElement | null>(null)
   const observedListRef = useRef<HTMLElement | null>(null)
+  const lastObservedWidthRef = useRef(0)
+  const scrollToBottomRef = useRef(scrollToBottom)
+  scrollToBottomRef.current = scrollToBottom
+  const rememberReadingAnchorRef = useRef(rememberReadingAnchor)
+  rememberReadingAnchorRef.current = rememberReadingAnchor
   useEffect(
     () => () => {
       observerRef.current?.disconnect()
@@ -250,19 +358,23 @@ export function useConversationScroll({
       (observedPortRef.current !== scrollport || observedListRef.current !== list)
     ) {
       observerRef.current?.disconnect()
+      lastObservedWidthRef.current = list?.getBoundingClientRect().width ?? scrollport.clientWidth
       const observer = new ResizeObserver(() => {
         const port = scrollRef.current
         if (port === null || pendingPrependRef.current !== null) return
+        if (atBottomRef.current) {
+          scrollToBottomRef.current()
+          return
+        }
+        const currentWidth =
+          port.querySelector('ol')?.getBoundingClientRect().width ?? port.clientWidth
+        if (Math.abs(currentWidth - lastObservedWidthRef.current) < 0.5) return
+        lastObservedWidthRef.current = currentWidth
         const anchor = readingAnchorRef.current
-        if (atBottomRef.current) scrollToBottom()
-        else if (
-          anchor &&
-          port.contains(anchor.element) &&
-          anchor.width !== port.querySelector('ol')?.getBoundingClientRect().width
-        ) {
+        if (anchor && port.contains(anchor.element) && anchor.width !== currentWidth) {
           port.scrollTop += relativeTop(anchor.element, port) - anchor.top
         }
-        rememberReadingAnchor()
+        rememberReadingAnchorRef.current()
       })
       observer.observe(scrollport)
       if (list !== null) observer.observe(list)
@@ -282,18 +394,22 @@ export function useConversationScroll({
       pendingPrependRef.current = null
       const saved = sessionKey === null ? undefined : positions?.get(sessionKey)
       if (saved !== undefined && !saved.atBottom) {
-        scrollport.scrollTop = saved.scrollTop
+        applyProgrammaticScroll(scrollport, saved.scrollTop)
         const anchor = [
           ...scrollport.querySelectorAll<HTMLElement>('[data-conversation-seq]'),
         ].find(element => element.dataset.conversationSeq === saved.anchorSeq)
-        if (anchor !== undefined)
-          scrollport.scrollTop += relativeTop(anchor, scrollport) - saved.anchorTop
-        lastScrollTopRef.current = scrollport.scrollTop
-        lastBottomOffsetRef.current = bottomOffset(scrollport)
+        if (anchor !== undefined) {
+          applyProgrammaticScroll(
+            scrollport,
+            scrollport.scrollTop + relativeTop(anchor, scrollport) - saved.anchorTop,
+          )
+        }
         atBottomRef.current = false
         setIsAtBottom(false)
         setHasUnread(false)
-        rememberReadingAnchor()
+        if (anchor !== undefined || saved.anchorSeq === undefined) {
+          rememberReadingAnchor()
+        }
       } else scrollToBottom()
       return
     }
@@ -301,18 +417,14 @@ export function useConversationScroll({
     const pending = pendingPrependRef.current
     if (pending !== null && !Object.is(pending.headVersion, headVersion)) {
       const anchoredElement = pending.element
-      if (
+      const nextTop =
         anchoredElement !== null &&
         scrollport.contains(anchoredElement) &&
         pending.elementTop !== null
-      ) {
-        scrollport.scrollTop += relativeTop(anchoredElement, scrollport) - pending.elementTop
-      } else {
-        scrollport.scrollTop = pending.scrollTop + (scrollport.scrollHeight - pending.scrollHeight)
-      }
+          ? scrollport.scrollTop + relativeTop(anchoredElement, scrollport) - pending.elementTop
+          : pending.scrollTop + (scrollport.scrollHeight - pending.scrollHeight)
+      applyProgrammaticScroll(scrollport, nextTop)
       pendingPrependRef.current = null
-      lastScrollTopRef.current = scrollport.scrollTop
-      lastBottomOffsetRef.current = bottomOffset(scrollport)
       const nextAtBottom = nearBottom(scrollport, threshold)
       atBottomRef.current = nextAtBottom
       setIsAtBottom(nextAtBottom)
@@ -329,12 +441,21 @@ export function useConversationScroll({
     }
   })
 
+  const sessionSwitchPending =
+    sessionRef.current !== UNINITIALIZED_SESSION && !Object.is(sessionRef.current, sessionKey)
+  const reportedAtBottom = sessionSwitchPending
+    ? sessionKey === null || (positions?.get(sessionKey)?.atBottom ?? true)
+    : isAtBottom
+
   return {
     scrollRef,
     onScroll,
-    isAtBottom,
+    isAtBottom: reportedAtBottom,
     hasUnread,
     scrollToBottom,
+    pinToBottomIfFollowing,
+    scrollToOffset,
+    adjustScroll: applyProgrammaticScroll,
     scrollToElement,
     capturePrependAnchor,
     cancelPrependAnchor,

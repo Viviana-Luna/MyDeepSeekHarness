@@ -6,8 +6,9 @@ import { Button } from 'antd'
 import { Plus, Server } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
-import { ModelAddModal } from './ModelAddModal.tsx'
+import { ModelProviderAddView } from './ModelAddModal.tsx'
 import { ModelProviderEditor } from './ModelProviderEditor.tsx'
+import { writeProviderLocalMeta } from './model-vendor-presets.ts'
 import {
   ProviderOverviewCard,
   RemoveProviderModal,
@@ -217,21 +218,14 @@ function ModelsOverviewContent({
   groups,
   providers,
   configured,
-  available,
-  customNamespace,
   groupModelsByProvider,
   credentials,
   saving,
-  readOnly,
   blocked,
   canAddAny,
-  addOpen,
   removeBusy,
   mutate,
-  setCredential,
-  reload,
   onOpenAdd,
-  onCloseAdd,
   onOpenProvider,
   onRemoveProvider,
   removeModal,
@@ -242,24 +236,17 @@ function ModelsOverviewContent({
   readonly groups: NonNullable<HostModelCatalog>['groups']
   readonly providers: readonly HostModelProvider[]
   readonly configured: readonly HostModelProvider[]
-  readonly available: readonly HostModelProvider[]
-  readonly customNamespace: ReturnType<typeof namespaceOf>
   readonly groupModelsByProvider: ReadonlyMap<
     string,
     NonNullable<HostModelCatalog>['groups'][number]['models']
   >
   readonly credentials: Readonly<Record<string, CredentialState>>
   readonly saving: string | null
-  readonly readOnly: boolean
   readonly blocked: boolean
   readonly canAddAny: boolean
-  readonly addOpen: boolean
   readonly removeBusy: boolean
   mutate: ModelsSettingsProps['mutate']
-  setCredential: ModelsSettingsProps['setCredential']
-  reload: ModelsSettingsProps['reload']
   onOpenAdd(): void
-  onCloseAdd(): void
   onOpenProvider(providerId: string): void
   onRemoveProvider(provider: HostModelProvider): void
   readonly removeModal: ReactNode
@@ -303,23 +290,63 @@ function ModelsOverviewContent({
         onOpen={onOpenProvider}
         onRemove={onRemoveProvider}
       />
-      <ModelAddModal
-        open={addOpen}
-        available={available}
-        customNamespace={customNamespace}
-        document={document}
-        taken={providers.map(item => item.provider)}
-        credentials={credentials}
-        groups={groups}
-        readOnly={readOnly}
-        reload={reload}
-        setCredential={setCredential}
-        onCancel={onCloseAdd}
-        onAdded={onCloseAdd}
-      />
       {removeModal}
     </div>
   )
+}
+
+function useRemoveProviderController(options: {
+  readonly store: ReturnType<typeof useWorkspaceStore>
+  readonly document: HostSettingsDocument | null
+  readonly configured: readonly HostModelProvider[]
+  readonly credentials: Readonly<Record<string, CredentialState>>
+  readonly onRemoved: (removedId: string) => void
+  reload(): Promise<void>
+}) {
+  const { store, document, configured, credentials, onRemoved, reload } = options
+  const [removing, setRemoving] = useState<HostModelProvider | null>(null)
+  const [removeBusy, setRemoveBusy] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+
+  const confirm = async () => {
+    if (removing === null) return
+    setRemoveBusy(true)
+    setRemoveError(null)
+    try {
+      await removeProviderWithCredentials({ store, removing, document, configured, credentials })
+      const removedId = removing.provider
+      writeProviderLocalMeta(removedId, {})
+      setRemoving(null)
+      onRemoved(removedId)
+      await reload()
+    } catch (cause) {
+      setRemoveError(cause instanceof Error ? cause.message : '移除提供商失败，请重试。')
+    } finally {
+      setRemoveBusy(false)
+    }
+  }
+
+  return {
+    removing,
+    busy: removeBusy,
+    requestRemove: (provider: HostModelProvider) => {
+      setRemoveError(null)
+      setRemoving(provider)
+    },
+    modal: (
+      <RemoveProviderModal
+        provider={removing}
+        busy={removeBusy}
+        error={removeError}
+        onCancel={() => {
+          if (!removeBusy) setRemoving(null)
+        }}
+        onConfirm={() => {
+          void confirm()
+        }}
+      />
+    ),
+  }
 }
 
 /** 渲染「模型」设置页，按「提供商 → 模型」两级管理提供商卡片、新增弹窗与下属模型。 */
@@ -337,9 +364,6 @@ export function ModelsSettings({
   const store = useWorkspaceStore()
   const [activeProviderId, setActiveProviderId] = useState<string | null>(null)
   const [addOpen, setAddOpen] = useState(false)
-  const [removing, setRemoving] = useState<HostModelProvider | null>(null)
-  const [removeBusy, setRemoveBusy] = useState(false)
-  const [removeError, setRemoveError] = useState<string | null>(null)
   const pageRef = useRef<HTMLDivElement>(null)
 
   const groups = modelCatalog?.groups ?? []
@@ -354,7 +378,17 @@ export function ModelsSettings({
   )
   const customNamespace = namespaceOf(document, 'llm-pi-ai')
   const readOnly = document?.writable !== true
-  const blocked = readOnly || saving !== null || removeBusy
+  const removal = useRemoveProviderController({
+    store,
+    document,
+    configured,
+    credentials,
+    onRemoved: removedId => {
+      if (activeProviderId === removedId) setActiveProviderId(null)
+    },
+    reload,
+  })
+  const blocked = readOnly || saving !== null || removal.busy
   const canAddAny = available.length > 0 || customNamespace !== undefined
   const activeProvider =
     activeProviderId === null
@@ -363,38 +397,35 @@ export function ModelsSettings({
   const activeNamespace =
     activeProvider === null ? undefined : namespaceOf(document, activeProvider.settingsNs)
 
-  useProviderDrilldownFocus(pageRef, activeProvider?.provider ?? null)
+  useProviderDrilldownFocus(pageRef, addOpen ? '__add__' : (activeProvider?.provider ?? null))
 
-  const confirmRemoveProvider = async () => {
-    if (removing === null) return
-    setRemoveBusy(true)
-    setRemoveError(null)
-    try {
-      await removeProviderWithCredentials({ store, removing, document, configured, credentials })
-      const removedId = removing.provider
-      setRemoving(null)
-      if (activeProviderId === removedId) setActiveProviderId(null)
-      await reload()
-    } catch (cause) {
-      setRemoveError(cause instanceof Error ? cause.message : '移除提供商失败，请重试。')
-    } finally {
-      setRemoveBusy(false)
-    }
+  if (addOpen) {
+    return (
+      <div
+        ref={pageRef}
+        className="settings-page models-page models-page--detail"
+        aria-labelledby="settings-model-add-title"
+      >
+        <ModelProviderAddView
+          available={available}
+          customNamespace={customNamespace}
+          document={document}
+          taken={providers.map(item => item.provider)}
+          credentials={credentials}
+          groups={groups}
+          readOnly={readOnly}
+          reload={reload}
+          setCredential={setCredential}
+          onCancel={() => {
+            setAddOpen(false)
+          }}
+          onAdded={() => {
+            setAddOpen(false)
+          }}
+        />
+      </div>
+    )
   }
-
-  const removeModal = (
-    <RemoveProviderModal
-      provider={removing}
-      busy={removeBusy}
-      error={removeError}
-      onCancel={() => {
-        if (!removeBusy) setRemoving(null)
-      }}
-      onConfirm={() => {
-        void confirmRemoveProvider()
-      }}
-    />
-  )
 
   if (activeProvider !== null && activeNamespace !== undefined) {
     const inheritedModels = (groupModelsByProvider.get(activeProvider.provider) ?? []).map(
@@ -419,14 +450,13 @@ export function ModelsSettings({
             setActiveProviderId(null)
           }}
           onRequestRemove={() => {
-            setRemoveError(null)
-            setRemoving(activeProvider)
+            removal.requestRemove(activeProvider)
           }}
           reload={reload}
           setCredential={setCredential}
           unsetCredential={unsetCredential}
         />
-        {removeModal}
+        {removal.modal}
       </div>
     )
   }
@@ -439,31 +469,19 @@ export function ModelsSettings({
       groups={groups}
       providers={providers}
       configured={configured}
-      available={available}
-      customNamespace={customNamespace}
       groupModelsByProvider={groupModelsByProvider}
       credentials={credentials}
       saving={saving}
-      readOnly={readOnly}
       blocked={blocked}
       canAddAny={canAddAny}
-      addOpen={addOpen}
-      removeBusy={removeBusy}
+      removeBusy={removal.busy}
       mutate={mutate}
-      setCredential={setCredential}
-      reload={reload}
       onOpenAdd={() => {
         setAddOpen(true)
       }}
-      onCloseAdd={() => {
-        setAddOpen(false)
-      }}
       onOpenProvider={setActiveProviderId}
-      onRemoveProvider={provider => {
-        setRemoveError(null)
-        setRemoving(provider)
-      }}
-      removeModal={removeModal}
+      onRemoveProvider={removal.requestRemove}
+      removeModal={removal.modal}
     />
   )
 }

@@ -1372,7 +1372,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const navigateProjectTab = useCallback(
     (targetProjectId: string, action: () => void) => {
       const run = () => {
-        if (targetProjectId !== projectId) store.selectProject(targetProjectId)
+        if (snapshot.selectedProjectId !== null && targetProjectId !== projectId) {
+          store.selectProject(targetProjectId)
+        }
         action()
       }
       if (targetProjectId === projectId || !hasDirtyDocuments) {
@@ -1381,7 +1383,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       }
       queueUnsavedAction({ kind: 'navigation', reason: '切换到其他项目的工作标签', run })
     },
-    [hasDirtyDocuments, projectId, queueUnsavedAction, store],
+    [hasDirtyDocuments, projectId, queueUnsavedAction, snapshot.selectedProjectId, store],
   )
 
   const sessionProjectId = useCallback(
@@ -1429,7 +1431,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       if (index < 0) return
       if (
         snapshot.selectedSessionId !== sessionId ||
-        ['files', 'terminal', 'browser', 'changes', 'connections'].includes(snapshot.activeView)
+        ['files', 'terminal', 'browser', 'changes', 'connections', 'acp'].includes(
+          snapshot.activeView,
+        )
       ) {
         store.closeSessionTab(sessionId)
         return

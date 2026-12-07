@@ -56,6 +56,9 @@ export type TerminalProcessFactory = (
   options: TerminalSpawnOptions,
 ) => TerminalProcess | Promise<TerminalProcess>
 
+const TERMINAL_OUTPUT_COALESCE_MS = 16
+const TERMINAL_OUTPUT_COALESCE_CHARS = 32 * 1024
+
 interface TerminalRecord {
   readonly id: string
   readonly ownerId: number
@@ -63,9 +66,19 @@ interface TerminalRecord {
   readonly taskId?: string
   attached: boolean
   pendingOutput: string
+  coalesceChunks: string[]
+  coalesceChars: number
+  coalesceTimer?: ReturnType<typeof setTimeout>
   exitEvent?: Extract<DesktopTerminalEvent, { type: 'exit' }>
   dataSubscription?: Disposable
   exitSubscription?: Disposable
+}
+
+function clearCoalesceTimer(entry: TerminalRecord): void {
+  if (entry.coalesceTimer !== undefined) {
+    clearTimeout(entry.coalesceTimer)
+    delete entry.coalesceTimer
+  }
 }
 
 /** Runtime 拥有 PTY；窗口标识仅用于资源归属，事件订阅取消不销毁终端。 */
@@ -267,8 +280,20 @@ export function createTerminalService(options: {
     if (!disposed) onEvent(event)
   }
 
+  const flushCoalescedOutput = (entry: TerminalRecord): void => {
+    clearCoalesceTimer(entry)
+    if (entry.coalesceChunks.length === 0) return
+    const data = entry.coalesceChunks.join('')
+    entry.coalesceChunks.length = 0
+    entry.coalesceChars = 0
+    if (entry.attached) send({ type: 'data', terminalId: entry.id, data })
+  }
+
   const removeRecord = (entry: TerminalRecord): void => {
     if (terminals.get(entry.id) !== entry) return
+    clearCoalesceTimer(entry)
+    entry.coalesceChunks.length = 0
+    entry.coalesceChars = 0
     terminals.delete(entry.id)
     entry.dataSubscription?.dispose()
     entry.exitSubscription?.dispose()
@@ -366,13 +391,28 @@ export function createTerminalService(options: {
         ...(launch.kind === 'task' ? { taskId: launch.taskId } : {}),
         attached: false,
         pendingOutput: '',
+        coalesceChunks: [],
+        coalesceChars: 0,
       }
       terminals.set(id, entry)
       registered = true
       entry.dataSubscription = processHandle.onData(data => {
         if (terminals.get(id) !== entry) return
         if (entry.attached) {
-          send({ type: 'data', terminalId: id, data })
+          // 首包立即直发保证交互回显零延迟；16ms 窗口内的连续高频输出合并发包以降低 IPC 压力。
+          if (entry.coalesceTimer === undefined) {
+            send({ type: 'data', terminalId: id, data })
+            entry.coalesceTimer = setTimeout(() => {
+              flushCoalescedOutput(entry)
+            }, TERMINAL_OUTPUT_COALESCE_MS)
+            entry.coalesceTimer.unref?.()
+            return
+          }
+          entry.coalesceChunks.push(data)
+          entry.coalesceChars += data.length
+          if (entry.coalesceChars >= TERMINAL_OUTPUT_COALESCE_CHARS) {
+            flushCoalescedOutput(entry)
+          }
           return
         }
         entry.pendingOutput = `${entry.pendingOutput}${data}`.slice(
@@ -383,6 +423,7 @@ export function createTerminalService(options: {
         if (terminals.get(id) !== entry) return
         entry.dataSubscription?.dispose()
         delete entry.dataSubscription
+        flushCoalescedOutput(entry)
         entry.exitEvent = {
           type: 'exit',
           terminalId: id,

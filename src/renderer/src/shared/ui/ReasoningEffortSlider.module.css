@@ -1,0 +1,387 @@
+/* 推理等级星云滑块：配合 Canvas 2D 星海粒子引擎呈现能量联动卡片氛围、无级拖动手感与无障碍降级。 */
+
+.card {
+  --effort-accent: #c084fc;
+  --effort-glow: #a855f7;
+  --effort-border: #a855f7;
+  --effort-energy: 0.5;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 10px 11px;
+  border: 1px solid color-mix(in srgb, var(--effort-border) 42%, var(--line));
+  border-radius: 12px;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      125% 110% at 96% 4%,
+      color-mix(in srgb, var(--effort-glow) calc(12% + var(--effort-energy) * 14%), transparent),
+      transparent 66%
+    ),
+    radial-gradient(
+      90% 90% at 8% 100%,
+      color-mix(in srgb, var(--effort-border) calc(6% + var(--effort-energy) * 8%), transparent),
+      transparent 62%
+    ),
+    color-mix(in srgb, var(--surface-raised) 88%, var(--surface));
+  box-shadow:
+    inset 0 1px color-mix(in srgb, var(--effort-accent) 16%, transparent),
+    0 0 calc(10px + var(--effort-energy) * 10px)
+      color-mix(in srgb, var(--effort-glow) calc(6% + var(--effort-energy) * 12%), transparent);
+  transition:
+    border-color 220ms ease,
+    box-shadow 240ms ease;
+}
+
+.card[data-max-effort='true'] {
+  border-color: color-mix(in srgb, var(--effort-border) 64%, var(--line));
+  box-shadow:
+    inset 0 1px color-mix(in srgb, var(--effort-accent) 30%, transparent),
+    0 0 22px color-mix(in srgb, var(--effort-glow) 26%, transparent);
+}
+
+.card[data-max-effort='true']::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    112deg,
+    transparent 24%,
+    color-mix(in srgb, var(--effort-accent) 14%, transparent) 48%,
+    transparent 72%
+  );
+  background-size: 220% 100%;
+  content: '';
+  pointer-events: none;
+  animation: max-card-shimmer 3.2s ease-in-out infinite;
+}
+
+@keyframes max-card-shimmer {
+  0% {
+    background-position: 140% 0;
+    opacity: 0.35;
+  }
+  50% {
+    background-position: 0% 0;
+    opacity: 0.9;
+  }
+  100% {
+    background-position: -140% 0;
+    opacity: 0.35;
+  }
+}
+
+:global(:is(:root[data-color-scheme='light'], [data-theme='light'])) .card {
+  border-color: color-mix(in srgb, var(--effort-border) 34%, var(--line));
+  background:
+    radial-gradient(
+      125% 110% at 96% 4%,
+      color-mix(in srgb, var(--effort-glow) calc(8% + var(--effort-energy) * 10%), transparent),
+      transparent 66%
+    ),
+    color-mix(in srgb, #f5f3ff 62%, var(--surface-raised));
+  box-shadow:
+    inset 0 1px rgb(255 255 255 / 0.78),
+    0 2px 10px color-mix(in srgb, var(--effort-glow) 12%, transparent);
+}
+
+@media (prefers-color-scheme: light) {
+  :global(:root:not([data-color-scheme='dark'])) .card {
+    border-color: color-mix(in srgb, var(--effort-border) 34%, var(--line));
+    background:
+      radial-gradient(
+        125% 110% at 96% 4%,
+        color-mix(in srgb, var(--effort-glow) calc(8% + var(--effort-energy) * 10%), transparent),
+        transparent 66%
+      ),
+      color-mix(in srgb, #f5f3ff 62%, var(--surface-raised));
+    box-shadow:
+      inset 0 1px rgb(255 255 255 / 0.78),
+      0 2px 10px color-mix(in srgb, var(--effort-glow) 12%, transparent);
+  }
+}
+
+.header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.title {
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+}
+
+.value {
+  max-width: 55%;
+  overflow: hidden;
+  color: var(--effort-accent);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 0 12px color-mix(in srgb, var(--effort-glow) 45%, transparent);
+  transition: color 180ms ease;
+}
+
+.value[data-tier-pulse='true'] {
+  animation: tier-label-pop 220ms cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+@keyframes tier-label-pop {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  45% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+:global(:is(:root[data-color-scheme='light'], [data-theme='light'])) .value {
+  text-shadow: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :global(:root:not([data-color-scheme='dark'])) .value {
+    text-shadow: none;
+  }
+}
+
+.sliderShell {
+  --effort-thumb-size: 22px;
+  --effort-track-height: 28px;
+  --effort-visual: 0;
+  --effort-thumb-sx: 1;
+  --effort-thumb-sy: 1;
+  --effort-bleed-x: 8px;
+  --effort-bleed-y: 10px;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  height: var(--effort-track-height);
+  align-items: center;
+  border-radius: 999px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.sliderShell[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.sliderShell[data-disabled='true'] {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.sliderShell:has(.input:focus-visible) .trackBackdrop {
+  outline: 2px solid color-mix(in srgb, var(--effort-border) 86%, white);
+  outline-offset: 2px;
+}
+
+.trackBackdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, #14122b 68%, var(--surface));
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.48),
+    inset 0 0 0 1px color-mix(in srgb, var(--effort-border) 24%, transparent);
+  pointer-events: none;
+}
+
+:global(:is(:root[data-color-scheme='light'], [data-theme='light'])) .trackBackdrop {
+  background: color-mix(in srgb, #312e81 18%, var(--surface-hover));
+  box-shadow:
+    inset 0 1px 2px rgb(49 46 129 / 0.16),
+    inset 0 0 0 1px color-mix(in srgb, var(--effort-border) 26%, transparent);
+}
+
+@media (prefers-color-scheme: light) {
+  :global(:root:not([data-color-scheme='dark'])) .trackBackdrop {
+    background: color-mix(in srgb, #312e81 18%, var(--surface-hover));
+    box-shadow:
+      inset 0 1px 2px rgb(49 46 129 / 0.16),
+      inset 0 0 0 1px color-mix(in srgb, var(--effort-border) 26%, transparent);
+  }
+}
+
+.fallbackFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(
+    var(--effort-thumb-size) + 6px + var(--effort-visual) * (100% - var(--effort-thumb-size) - 6px)
+  );
+  border-radius: 999px;
+  background: linear-gradient(90deg, #311068 0%, #6d28d9 48%, #a855f7 82%, #d8b4fe 100%);
+  pointer-events: none;
+}
+
+.sliderShell[data-canvas-active='true'] .fallbackFill {
+  opacity: 0;
+}
+
+.fxCanvas {
+  position: absolute;
+  inset: calc(var(--effort-bleed-y) * -1) calc(var(--effort-bleed-x) * -1);
+  z-index: 1;
+  width: calc(100% + var(--effort-bleed-x) * 2);
+  height: calc(100% + var(--effort-bleed-y) * 2);
+  pointer-events: none;
+}
+
+.stops {
+  position: absolute;
+  inset: 0 calc(var(--effort-thumb-size) / 2 + 3px);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.stopDot {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #e2e8f0 38%, transparent);
+  transition:
+    transform 160ms ease,
+    background-color 160ms ease;
+}
+
+.stopDot[data-passed='true'] {
+  background: rgb(255 255 255 / 0.34);
+}
+
+:global(:is(:root[data-color-scheme='light'], [data-theme='light'])) .stopDot {
+  background: color-mix(in srgb, #4c1d95 30%, transparent);
+}
+
+:global(:is(:root[data-color-scheme='light'], [data-theme='light'])) .stopDot[data-passed='true'] {
+  background: rgb(255 255 255 / 0.45);
+}
+
+@media (prefers-color-scheme: light) {
+  :global(:root:not([data-color-scheme='dark'])) .stopDot {
+    background: color-mix(in srgb, #4c1d95 30%, transparent);
+  }
+
+  :global(:root:not([data-color-scheme='dark'])) .stopDot[data-passed='true'] {
+    background: rgb(255 255 255 / 0.45);
+  }
+}
+
+.thumbRail {
+  position: absolute;
+  inset: 0 3px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.thumb {
+  position: absolute;
+  left: calc(var(--effort-visual) * (100% - var(--effort-thumb-size)));
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: 999px;
+  background: radial-gradient(circle at 36% 32%, #ffffff 0%, #f8fafc 72%, #e2e8f0 100%);
+  box-shadow:
+    0 1px 4px rgb(15 23 42 / 0.42),
+    0 0 0 1px rgb(255 255 255 / 0.78),
+    0 0 calc(8px + var(--effort-energy) * 10px)
+      color-mix(in srgb, var(--effort-glow) calc(38% + var(--effort-energy) * 34%), transparent);
+  transform: scaleX(var(--effort-thumb-sx)) scaleY(var(--effort-thumb-sy));
+  transition:
+    box-shadow 180ms ease,
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sliderShell:not([data-disabled='true']):hover .thumb {
+  transform: scale(1.07);
+}
+
+.sliderShell[data-dragging='true'] .thumb {
+  transform: scaleX(calc(var(--effort-thumb-sx) * 1.1)) scaleY(calc(var(--effort-thumb-sy) * 1.1));
+  transition: none;
+}
+
+.input {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+  appearance: none;
+}
+
+.description {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .value,
+  .thumb {
+    transition: none;
+  }
+  .card[data-max-effort='true']::after,
+  .value[data-tier-pulse='true'] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .card {
+    border-color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
+  .card[data-max-effort='true']::after,
+  .fxCanvas {
+    display: none;
+  }
+  .value {
+    color: Highlight;
+    text-shadow: none;
+  }
+  .trackBackdrop {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  .fallbackFill {
+    opacity: 1;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  .thumb {
+    background: HighlightText;
+    box-shadow: 0 0 0 1px CanvasText;
+  }
+}

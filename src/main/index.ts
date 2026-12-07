@@ -385,6 +385,7 @@ async function main(): Promise<void> {
   const state = createInitialSessionState()
   const session = assemblePrimarySession({
     win,
+    appIcon,
     targetUrl,
     startupUrl: STARTUP_URL,
     rendererPath: RENDERER_PATH,
@@ -446,6 +447,10 @@ if (!hasSingleInstanceLock) {
   app.on('second-instance', () => {
     if (verifyEnv.isVerifyBackground) return
     if (!focusPrimaryWindow(primaryWindow)) pendingSecondInstance = true
+  })
+  app.on('activate', () => {
+    if (verifyEnv.isVerifyBackground) return
+    focusPrimaryWindow(primaryWindow)
   })
   void main().catch((error: unknown) => {
     console.error(`${PRODUCT_NAME} 启动失败：`, error)

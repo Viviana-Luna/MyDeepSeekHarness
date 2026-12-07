@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * 测试内置浏览器面板地址栏交互与样式契约：覆盖前往、外部打开、提示语义及横向浮动胶囊布局。
+ * 测试内置浏览器面板地址栏交互与样式契约：覆盖前往、外部打开、提示语义及清理冗余胶囊避让后的工具栏布局。
  * 运行在 Vitest jsdom 环境；不依赖真实 Electron WebContentsView，清理测试创建的样式与桌面桥桩。
  */
 import { readFileSync } from 'node:fs'
@@ -62,7 +62,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('内置浏览器地址栏与浮动胶囊适配', () => {
+describe('内置浏览器地址栏与样式布局', () => {
   it('地址栏按钮提供清晰文案与原生悬停提示，并正确触发前往与系统浏览器打开动作', async () => {
     render(<BrowserPanel placement="main" visibility="foreground" selectionRevision={0} />)
 
@@ -127,7 +127,7 @@ describe('内置浏览器地址栏与浮动胶囊适配', () => {
     )
   })
 
-  it('终端与浏览器在浮动胶囊模式下仅由顶部工具栏预留横向胶囊轨道，不裁切内容视口宽度', () => {
+  it('终端与浏览器不再保留冗余浮动胶囊避让留白，内容视口保持全宽呈现', () => {
     const browserCss = readFileSync('src/renderer/src/features/browser/browser.css', 'utf8')
     const terminalCss = readFileSync(
       'src/renderer/src/features/terminal/TerminalView.module.css',
@@ -139,9 +139,9 @@ describe('内置浏览器地址栏与浮动胶囊适配', () => {
     )
 
     expect(browserCss).not.toMatch(/\.browser-panel\s*\{\s*padding-right:\s*56px/u)
-    expect(browserCss).toMatch(/\.browser-toolbar\s*\{\s*padding-right:\s*84px/u)
+    expect(browserCss).not.toMatch(/data-tab-actions-floating/u)
     expect(terminalCss).not.toMatch(/\.terminalHost\s*\{\s*padding-right:\s*56px/u)
-    expect(terminalCss).toMatch(/\.toolbar\s*\{\s*padding-right:\s*84px/u)
-    expect(tabsCss).toMatch(/\.floating-tab-actions\s*\{[^}]*height:\s*34px/u)
+    expect(terminalCss).not.toMatch(/data-tab-actions-floating/u)
+    expect(tabsCss).not.toMatch(/\.floating-tab-actions\b/u)
   })
 })

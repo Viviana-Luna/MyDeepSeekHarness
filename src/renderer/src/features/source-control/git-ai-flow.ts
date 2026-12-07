@@ -113,10 +113,12 @@ export class GitAiFlowController {
   release = async (exit: boolean) => {
     this.generation += 1
     clearTimeout(this.timer)
+    this.timer = undefined
     const id = this.request
     this.request = null
     this.set({
       analyzing: false,
+      running: false,
       analysis: null,
       completed: [],
       stale: false,
@@ -164,25 +166,30 @@ export class GitAiFlowController {
   }
   private async validate() {
     const analysis = this.state.analysis
-    if (!analysis) return
+    if (!analysis || this.state.phase !== 'review' || this.state.running) return
     const generation = this.generation
     try {
       const result = (await this.options.call('gitAiValidate', { id: analysis.id })) as {
         stale: boolean
         completed: GitAiExecution['completed']
       }
-      if (generation === this.generation)
+      if (generation === this.generation && this.state.phase === 'review' && !this.state.running)
         this.set({ stale: result.stale, completed: result.completed })
     } catch {
-      if (generation === this.generation) this.set({ stale: true })
+      if (generation === this.generation && this.state.phase === 'review' && !this.state.running)
+        this.set({ stale: true })
     }
-    if (generation === this.generation) this.scheduleValidation()
+    if (generation === this.generation && this.state.phase === 'review' && !this.state.running) {
+      this.scheduleValidation()
+    }
   }
 
   /** 明确确认后执行；重试仅发送未完成批次，后台再次校验基线。 */
   execute = async () => {
     const { analysis, running, stale, plan, completed, wholeFileIds } = this.state
     if (!analysis || running || stale) return
+    clearTimeout(this.timer)
+    this.timer = undefined
     const generation = this.generation
     this.set({ running: true, phase: 'result', error: null })
     try {

@@ -503,7 +503,10 @@ export class WorkspaceStore {
       loadingOlderHistory: this.pagingSessions.has(sessionId),
       historyError: this.historyErrors.get(sessionId) ?? null,
       sessionModels: prior?.sessionModels
-        ? sessionModelsWithSelection(prior.sessionModels, controls?.model ?? null)
+        ? sessionModelsWithSelection(
+            prior.sessionModels,
+            this.pendingEffortSelections.get(sessionId) ?? controls?.model ?? null,
+          )
         : null,
       sessionModelsError: prior?.sessionModelsError ?? null,
       sessionPermission: permissionSelectionFrom(
@@ -533,6 +536,9 @@ export class WorkspaceStore {
   private sessionsRefresh: Promise<void> | undefined
   private sessionsRefreshRequested = false
   private readonly sessionModelsRequests = new Map<string, number>()
+  private readonly sessionEffortGenerations = new Map<string, number>()
+  private readonly pendingEffortSelections = new Map<string, ModelSelection>()
+  private readonly confirmedEffortBaselines = new Map<string, ModelSelection>()
   private hostGeneration = 0
   private permissionCatalogGeneration = 0
   private hostFrameRevision = 0
@@ -735,6 +741,7 @@ export class WorkspaceStore {
         this.sessionHistories.delete(id)
         this.sessionViews.delete(id)
         this.sessionModelsRequests.delete(id)
+        this.clearPendingEffortState(id)
         this.scopedSnapshots.delete(id)
         this.conversationScrollPositions.delete(id)
       }
@@ -743,6 +750,7 @@ export class WorkspaceStore {
       if (!openedSessionIds.includes(id)) {
         this.sessionViews.delete(id)
         this.sessionModelsRequests.delete(id)
+        this.clearPendingEffortState(id)
         this.scopedSnapshots.delete(id)
       }
     }
@@ -830,6 +838,9 @@ export class WorkspaceStore {
     this.sessionsGeneration += 1
     this.sessionControlProjections.clear()
     this.sessionModelsRequests.clear()
+    this.sessionEffortGenerations.clear()
+    this.pendingEffortSelections.clear()
+    this.confirmedEffortBaselines.clear()
     for (const [id, view] of this.sessionViews)
       this.sessionViews.set(id, {
         ...view,
@@ -980,8 +991,18 @@ export class WorkspaceStore {
     })
   }
 
+  private clearPendingEffortState(sessionId: string): void {
+    this.sessionEffortGenerations.set(
+      sessionId,
+      (this.sessionEffortGenerations.get(sessionId) ?? 0) + 1,
+    )
+    this.pendingEffortSelections.delete(sessionId)
+    this.confirmedEffortBaselines.delete(sessionId)
+  }
+
   private deleteSessionTransientState(sessionId: string): Partial<WorkspaceSnapshot> {
     this.sessionControlProjections.delete(sessionId)
+    this.clearPendingEffortState(sessionId)
     this.sessionRightSelections.delete(sessionId)
     this.sessionRightSelectionRevisions.delete(sessionId)
     this.sessionIslandCollaborations.delete(sessionId)
@@ -1092,6 +1113,9 @@ export class WorkspaceStore {
     this.historyErrors.clear()
     this.sessionViews.clear()
     this.sessionModelsRequests.clear()
+    this.sessionEffortGenerations.clear()
+    this.pendingEffortSelections.clear()
+    this.confirmedEffortBaselines.clear()
     this.scopedSnapshots.clear()
     this.conversationScrollPositions.clear()
     for (const dispose of this.disposers.splice(0)) dispose()
@@ -1404,6 +1428,15 @@ export class WorkspaceStore {
     const startingNewSession = startNewSession && project?.source === 'workspace'
     this.projectSelectionRestored = true
     persistProjectId(this.storage, selectedProjectId)
+    if (this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp') {
+      // 在 ACP 模式下切换顶部项目筛选时留在 ACP 视图，不切回原生对话，也不触发原生历史会话恢复。
+      this.set({
+        selectedProjectId,
+        ...this.viewTransitionPatch('acp'),
+        error: null,
+      })
+      return
+    }
     if (!startingNewSession && selectedProjectId === this.snapshot.selectedProjectId) return
     const availableSessions =
       project === undefined
@@ -1511,7 +1544,7 @@ export class WorkspaceStore {
     if (
       this.snapshot.selectedSessionId !== sessionId ||
       (!closeFocused &&
-        ['files', 'terminal', 'browser', 'changes', 'connections'].includes(
+        ['files', 'terminal', 'browser', 'changes', 'connections', 'acp'].includes(
           this.snapshot.activeView,
         ))
     ) {
@@ -1734,7 +1767,8 @@ export class WorkspaceStore {
           applyModelSelection && this.snapshot.sessionModels !== null
             ? sessionModelsWithSelection(
                 this.snapshot.sessionModels,
-                this.sessionControls(session.sessionId).model,
+                this.pendingEffortSelections.get(session.sessionId) ??
+                  this.sessionControls(session.sessionId).model,
               )
             : this.snapshot.sessionModels,
         sessionPermission: this.projectedPermission(session.sessionId, history),
@@ -1928,13 +1962,15 @@ export class WorkspaceStore {
 
     if (frame.type === 'session/model-selection') {
       if (!this.adoptModelSelectionProjection(frame.sessionId, frame.value, frame.seq)) return
+      const effectiveSelection =
+        this.pendingEffortSelections.get(frame.sessionId) ?? frame.value.next
       this.set(
         frame.sessionId === this.snapshot.selectedSessionId
           ? {
               sessionModels:
                 this.snapshot.sessionModels === null
                   ? null
-                  : sessionModelsWithSelection(this.snapshot.sessionModels, frame.value.next),
+                  : sessionModelsWithSelection(this.snapshot.sessionModels, effectiveSelection),
             }
           : {},
       )
@@ -1991,14 +2027,23 @@ export class WorkspaceStore {
       return
     }
 
-    const sessions = this.snapshot.sessions.map(session =>
-      session.sessionId !== frame.sessionId
-        ? session
-        : {
-            ...session,
-            updatedAt: Math.max(session.updatedAt, frame.event.time),
-          },
-    )
+    const isChunk = frame.event.type === 'assistant/chunk'
+    const currentSession = this.snapshot.sessions.find(item => item.sessionId === frame.sessionId)
+    // 流式分片阶段按 2 秒节流刷新 updatedAt，避免 60Hz 克隆整份 sessions 触发侧栏与工作区上下文全量失效。
+    const shouldBumpUpdatedAt =
+      currentSession !== undefined &&
+      frame.event.time > currentSession.updatedAt &&
+      (!isChunk || frame.event.time - currentSession.updatedAt >= 2_000)
+    const sessions = shouldBumpUpdatedAt
+      ? this.snapshot.sessions.map(session =>
+          session.sessionId !== frame.sessionId
+            ? session
+            : {
+                ...session,
+                updatedAt: Math.max(session.updatedAt, frame.event.time),
+              },
+        )
+      : this.snapshot.sessions
     const pendingTurn = this.pendingPromptTurns.get(frame.sessionId)
     const turn = isRecord(frame.event.data) ? frame.event.data.turn : null
     if (
@@ -2030,33 +2075,70 @@ export class WorkspaceStore {
       controls.permissionSeq = frame.event.seq
     }
     if (frame.sessionId !== this.snapshot.selectedSessionId) {
+      let cachedUpdated = false
       const cached = this.sessionHistories.get(frame.sessionId)
-      if (
-        cached &&
-        !cached.liveEvents.some(event => event.seq === frame.event.seq) &&
-        !normalizeSessionEvents(cached.history).some(event => event.seq === frame.event.seq)
-      ) {
-        const settled =
-          frame.event.type === 'assistant/message' && isRecord(frame.event.data)
-            ? frame.event.data
+      if (cached) {
+        const lastCachedSeq = cached.liveEvents.at(-1)?.seq ?? -1
+        const duplicateInLive =
+          frame.event.seq <= lastCachedSeq &&
+          cached.liveEvents.some(event => event.seq === frame.event.seq)
+        const cachedHistoryEvents =
+          isRecord(cached.history) && Array.isArray(cached.history.events)
+            ? (cached.history.events as CanonicalSessionEvent[])
             : null
-        const liveEvents = cached.liveEvents.filter(
-          event =>
-            !(
-              settled &&
-              event.type === 'assistant/chunk' &&
-              isRecord(event.data) &&
-              event.data.turn === settled.turn &&
-              event.data.step === settled.step
-            ),
-        )
-        this.sessionHistories.set(frame.sessionId, {
-          ...cached,
-          liveEvents: [...liveEvents, frame.event].toSorted((a, b) => a.seq - b.seq),
-        })
+        const lastHistorySeq = cachedHistoryEvents?.at(-1)?.seq ?? -1
+        const duplicateInHistory =
+          cachedHistoryEvents !== null
+            ? frame.event.seq <= lastHistorySeq &&
+              cachedHistoryEvents.some(event => event.seq === frame.event.seq)
+            : normalizeSessionEvents(cached.history).some(event => event.seq === frame.event.seq)
+        if (!duplicateInLive && !duplicateInHistory) {
+          const settled =
+            frame.event.type === 'assistant/message' &&
+            isRecord(frame.event.data) &&
+            typeof frame.event.data.turn === 'number' &&
+            typeof frame.event.data.step === 'number'
+              ? frame.event.data
+              : null
+          const keep = (event: CanonicalSessionEvent): boolean =>
+            settled === null ||
+            event.type !== 'assistant/chunk' ||
+            !isRecord(event.data) ||
+            event.data.turn !== settled.turn ||
+            event.data.step !== settled.step
+          const liveEvents = settled === null ? cached.liveEvents : cached.liveEvents.filter(keep)
+          const retainedHistory =
+            settled !== null && cachedHistoryEvents !== null
+              ? cachedHistoryEvents.filter(keep)
+              : null
+          const history =
+            retainedHistory !== null &&
+            cachedHistoryEvents !== null &&
+            retainedHistory.length !== cachedHistoryEvents.length
+              ? { ...(cached.history as object), events: retainedHistory }
+              : cached.history
+          const appended = [...liveEvents, frame.event]
+          if ((liveEvents.at(-1)?.seq ?? -1) > frame.event.seq) {
+            appended.sort((a, b) => a.seq - b.seq)
+          }
+          this.sessionHistories.set(frame.sessionId, {
+            ...cached,
+            history,
+            liveEvents: appended,
+          })
+          cachedUpdated = true
+        }
       }
       this.acceptSessionCapabilityEvent(frame.sessionId, frame.event)
-      this.set({ sessions, awaitingResponseSessionIds }, frame.event.type === 'assistant/chunk')
+      // 分屏副窗格通过 sessionSnapshot(id) 订阅缓存事件；缓存或权限变更时必须推进快照引用，避免 2 秒节流或同时间戳事件导致副窗格冻结。
+      if (
+        cachedUpdated ||
+        preset !== null ||
+        sessions !== this.snapshot.sessions ||
+        awaitingResponseSessionIds !== this.snapshot.awaitingResponseSessionIds
+      ) {
+        this.set({ sessions, awaitingResponseSessionIds }, isChunk)
+      }
       return
     }
 
@@ -2064,12 +2146,21 @@ export class WorkspaceStore {
       isRecord(this.snapshot.history) && Array.isArray(this.snapshot.history.events)
         ? (this.snapshot.history.events as CanonicalSessionEvent[])
         : []
-    if (
-      this.snapshot.liveEvents.some(event => event.seq === frame.event.seq) ||
+    const lastLiveSeq = this.snapshot.liveEvents.at(-1)?.seq ?? -1
+    const lastHistorySeq = historyEvents.at(-1)?.seq ?? -1
+    const duplicateInLive =
+      frame.event.seq <= lastLiveSeq &&
+      this.snapshot.liveEvents.some(event => event.seq === frame.event.seq)
+    const duplicateInHistory =
+      frame.event.seq <= lastHistorySeq &&
       historyEvents.some(event => event.seq === frame.event.seq)
-    ) {
-      if (sessions !== this.snapshot.sessions)
-        this.set({ sessions, awaitingResponseSessionIds }, frame.event.type === 'assistant/chunk')
+    if (duplicateInLive || duplicateInHistory) {
+      if (
+        sessions !== this.snapshot.sessions ||
+        awaitingResponseSessionIds !== this.snapshot.awaitingResponseSessionIds
+      ) {
+        this.set({ sessions, awaitingResponseSessionIds }, isChunk)
+      }
       return
     }
     this.acceptSessionCapabilityEvent(frame.sessionId, frame.event)
@@ -2366,8 +2457,12 @@ export class WorkspaceStore {
       agentPreset === undefined && project?.source === 'workspace'
         ? sessionsForProject(this.snapshot.sessions, project).find(session => session.blank)
         : undefined
+    const nextProjectId =
+      this.snapshot.selectedProjectId === null
+        ? null
+        : (project?.id ?? this.snapshot.selectedProjectId)
     if (blankSession !== undefined) {
-      this.selectSession(blankSession.sessionId)
+      this.selectSessionWithConversation(blankSession, nextProjectId)
       return true
     }
     this.set({ creatingSession: true, error: null })
@@ -2390,7 +2485,12 @@ export class WorkspaceStore {
         (this.snapshot.selectedSessionId === selectedSessionId ||
           this.snapshot.selectedSessionId === sessionId)
       ) {
-        this.selectSession(sessionId)
+        const created = this.snapshot.sessions.find(item => item.sessionId === sessionId)
+        if (created !== undefined) {
+          this.selectSessionWithConversation(created, nextProjectId)
+        } else {
+          this.selectSession(sessionId)
+        }
       }
       return true
     } catch (error) {
@@ -2984,10 +3084,14 @@ export class WorkspaceStore {
     const generation = (this.sessionModelsRequests.get(sessionId) ?? 0) + 1
     const hostGeneration = this.hostGeneration
     this.sessionModelsRequests.set(sessionId, generation)
-    this.setSessionView(sessionId, { loadingSessionModels: true, sessionModelsError: null })
+    // 已有目录时改为后台静默刷新，避免保存默认模型触发 settings-updated 时把“正在读取模型列表…”顶进已展开的弹窗。
+    if (current.sessionModels === null) {
+      this.setSessionView(sessionId, { loadingSessionModels: true, sessionModelsError: null })
+    }
     try {
       const value = await this.bridge.host.call('getSessionModels', { sessionId })
-      const projected = this.sessionControls(sessionId).model
+      const projected =
+        this.pendingEffortSelections.get(sessionId) ?? this.sessionControls(sessionId).model
       const sessionModels = parseSessionModels(value, projected)
       if (sessionModels === null) throw new Error('运行核心返回了无效的模型目录')
       if (
@@ -3031,6 +3135,15 @@ export class WorkspaceStore {
       model?.reasoning?.efforts.some(effort => effort.id === selection.reasoningEffort) === true
     if (model === undefined || !effortValid) return false
 
+    const isSameModelEffortChange =
+      directory.current.provider === selection.provider &&
+      directory.current.model === selection.model &&
+      directory.current.reasoningEffort !== selection.reasoningEffort
+    if (isSameModelEffortChange) {
+      return this.selectSessionReasoningEffort(sessionId, directory, selection)
+    }
+
+    this.clearPendingEffortState(sessionId)
     const generation = this.hostGeneration
     this.setSessionView(sessionId, { selectingSessionModel: true, sessionModelsError: null })
     try {
@@ -3046,8 +3159,9 @@ export class WorkspaceStore {
       if (selected === null) throw new Error('运行核心返回了无效的模型选择结果')
       if (generation !== this.hostGeneration) return false
       this.sessionControls(sessionId).model = selected
+      const latestDirectory = this.sessionSnapshot(sessionId).sessionModels ?? directory
       this.setSessionView(sessionId, {
-        sessionModels: sessionModelsWithSelection(directory, selected),
+        sessionModels: sessionModelsWithSelection(latestDirectory, selected),
         selectingSessionModel: false,
         sessionModelsError: null,
       })
@@ -3056,6 +3170,69 @@ export class WorkspaceStore {
       if (generation !== this.hostGeneration) return false
       const message = errorMessage(error)
       this.setSessionView(sessionId, { selectingSessionModel: false, sessionModelsError: message })
+      return false
+    }
+  }
+
+  /**
+   * 同一模型内切换推理等级采用乐观更新与最新优先串行提交：
+   * 不切换 `selectingSessionModel`，避免弹窗整块置灰与触发器转圈抖动；失败时回滚到最后确认档位。
+   */
+  private async selectSessionReasoningEffort(
+    sessionId: string,
+    directory: SessionModels,
+    selection: ModelSelection,
+  ): Promise<boolean> {
+    const hostGeneration = this.hostGeneration
+    const effortGeneration = (this.sessionEffortGenerations.get(sessionId) ?? 0) + 1
+    this.sessionEffortGenerations.set(sessionId, effortGeneration)
+    if (!this.pendingEffortSelections.has(sessionId)) {
+      this.confirmedEffortBaselines.set(
+        sessionId,
+        this.sessionControls(sessionId).model ?? directory.current,
+      )
+    }
+    this.pendingEffortSelections.set(sessionId, selection)
+    this.setSessionView(sessionId, {
+      sessionModels: sessionModelsWithSelection(directory, selection),
+      sessionModelsError: null,
+    })
+    try {
+      const value = await this.bridge.host.call('selectSessionModel', {
+        sessionId,
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: selection.reasoningEffort }),
+      })
+      const selected = parseSelectedModelResponse(value)
+      if (selected === null) throw new Error('运行核心返回了无效的模型选择结果')
+      if (hostGeneration !== this.hostGeneration) return false
+      if (effortGeneration !== this.sessionEffortGenerations.get(sessionId)) return true
+      this.pendingEffortSelections.delete(sessionId)
+      this.confirmedEffortBaselines.delete(sessionId)
+      this.sessionControls(sessionId).model = selected
+      const latestDirectory = this.sessionSnapshot(sessionId).sessionModels ?? directory
+      this.setSessionView(sessionId, {
+        sessionModels: sessionModelsWithSelection(latestDirectory, selected),
+        sessionModelsError: null,
+      })
+      return true
+    } catch (error) {
+      if (hostGeneration !== this.hostGeneration) return false
+      if (effortGeneration !== this.sessionEffortGenerations.get(sessionId)) return false
+      const rollback =
+        this.sessionControls(sessionId).model ??
+        this.confirmedEffortBaselines.get(sessionId) ??
+        directory.current
+      this.pendingEffortSelections.delete(sessionId)
+      this.confirmedEffortBaselines.delete(sessionId)
+      const latestDirectory = this.sessionSnapshot(sessionId).sessionModels ?? directory
+      this.setSessionView(sessionId, {
+        sessionModels: sessionModelsWithSelection(latestDirectory, rollback),
+        sessionModelsError: errorMessage(error),
+      })
       return false
     }
   }
@@ -3112,9 +3289,39 @@ export class WorkspaceStore {
     })
   }
 
+  /**
+   * 仅更新内部草稿状态而不广播整份全局快照，供原生输入框打字期间避开 40+ 全局订阅者重渲染；
+   * 若存在待清除的错误提示或命令状态，则回退为正常广播以同步界面状态。
+   */
+  setSessionDraftQuiet(sessionId: string, text: string): void {
+    if (sessionId === '') return
+    const execution = this.commandExecutions.get(sessionId)
+    const needsClearExecution = execution?.phase === 'success' || execution?.phase === 'error'
+    const needsClearError =
+      this.snapshot.selectedSessionId === sessionId && this.snapshot.error !== null
+    if (needsClearExecution || needsClearError) {
+      this.setSessionDraft(sessionId, text)
+      return
+    }
+    const sessionDrafts = { ...this.snapshot.sessionDrafts }
+    if (text === '') delete sessionDrafts[sessionId]
+    else sessionDrafts[sessionId] = text
+    this.snapshot = { ...this.snapshot, sessionDrafts }
+  }
+
   setNewSessionDraft(text: string): void {
     if (this.snapshot.newSessionProjectId === null) return
     this.set({ newSessionDraft: text, error: null })
+  }
+
+  /** 无全局广播的新建会话草稿写入路径，降低空会话连续输入时的整树重渲染。 */
+  setNewSessionDraftQuiet(text: string): void {
+    if (this.snapshot.newSessionProjectId === null) return
+    if (this.snapshot.error !== null) {
+      this.setNewSessionDraft(text)
+      return
+    }
+    this.snapshot = { ...this.snapshot, newSessionDraft: text }
   }
 
   clearSessionDraft(sessionId: string, submittedText?: string): void {

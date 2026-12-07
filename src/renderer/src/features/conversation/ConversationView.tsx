@@ -16,6 +16,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -25,7 +26,7 @@ import {
   type ReactNode,
   type UIEventHandler,
 } from 'react'
-import { PluginToolResult } from '../../plugins/react.tsx'
+import { PluginToolResult, useHasPluginToolResult } from '../../plugins/react.tsx'
 import { MessageMarkdown, type MessageMarkdownProps } from './MessageMarkdown.tsx'
 import { writeClipboard } from './clipboard.ts'
 
@@ -57,9 +58,18 @@ import { SessionImage } from './SessionImage.tsx'
 import { PixelMatrix } from './PixelMatrix.tsx'
 import { useRotatingLoadingQuip } from './loading-quips.ts'
 import { AnimatedSummary } from './AnimatedSummary.tsx'
-import { formatToolSummary, stripMarkdownInline } from './tool-summary.ts'
-import { describeToolPatch, ToolPatchPreview } from './ToolPatchPreview.tsx'
+import { CrossfadeText } from './CrossfadeText.tsx'
+import { extractThinkingPreview } from './tool-summary.ts'
+import { ToolPatchPreview } from './ToolPatchPreview.tsx'
+import { ToolCardBody } from './tool-card/ToolCardBody.tsx'
+import toolCardStyles from './tool-card/ToolCard.module.css'
+import { buildNativeToolViewModel } from './tool-card/tool-view-model.ts'
 import { useConversationScroll, type ConversationScrollPosition } from './useConversationScroll.ts'
+import { useDynamicVirtualList, type VirtualItemDescriptor } from './useDynamicVirtualList.ts'
+import {
+  conversationItemKey,
+  useStableConversationProjection,
+} from './useStableConversationProjection.ts'
 import { ConversationNavigator } from './ConversationNavigator.tsx'
 import styles from './ConversationView.module.css'
 import { planFromTool, planSummary } from '../plan/plan-review.ts'
@@ -97,6 +107,7 @@ export interface ConversationViewProps {
   readonly projectCwd?: string | undefined
   readonly onOpenFile?: (relativePath: string, line?: number) => void | Promise<void>
   readonly onOpenFileInMain?: (relativePath: string, line?: number) => void | Promise<void>
+  readonly viewportHeightOverride?: number | undefined
 }
 
 const OLDER_HISTORY_PRELOAD_THRESHOLD = 160
@@ -108,13 +119,15 @@ interface MessageActionNotice {
   readonly text: string
 }
 
+const TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
 function formatTime(time: number): string {
   try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).format(time)
+    return TIME_FORMATTER.format(time)
   } catch {
     return '时间未知'
   }
@@ -128,13 +141,85 @@ function isoTime(time: number): string | undefined {
   }
 }
 
-function itemKey(item: ConversationProjectionItem): string {
-  if (item.type === 'assistant' && item.turn !== null && item.step !== null) {
-    return `assistant-${String(item.turn)}-${String(item.step)}`
+interface CompletedTurnInfo {
+  readonly firstSeq: number
+  readonly answerSeq: number
+  readonly label: string | null
+}
+
+type VisibleConversationRow =
+  | {
+      readonly kind: 'process-toggle'
+      readonly key: string
+      readonly turn: number
+      readonly seq: number
+      readonly label: string
+      readonly expanded: boolean
+    }
+  | {
+      readonly kind: 'item'
+      readonly key: string
+      readonly item: ConversationProjectionItem
+      readonly completedTurn: CompletedTurnInfo | undefined
+      readonly process: CompletedTurnInfo | undefined
+      readonly expanded: boolean
+    }
+
+function estimateNativeRowHeight(row: VisibleConversationRow): number {
+  if (row.kind === 'process-toggle') return 36
+  const { item } = row
+  if (item.type === 'user') {
+    const imageHeight = (item.images?.length ?? 0) > 0 ? 140 : 0
+    return 56 + Math.min(220, Math.ceil(item.text.length / 60) * 24) + imageHeight
   }
-  if (item.type === 'tool' && item.callId !== null) return `tool-${item.callId}`
-  if (item.type === 'command') return `command-${item.commandId}`
-  return `${item.type}-${String(item.seq)}`
+  if (item.type === 'assistant') {
+    return 64 + Math.min(480, Math.ceil(item.text.length / 70) * 24)
+  }
+  return 38
+}
+
+function buildVisibleConversationRows(
+  items: readonly ConversationProjectionItem[],
+  completed: ReadonlyMap<number, CompletedTurnInfo>,
+  expandedProcesses: ReadonlySet<number>,
+): VisibleConversationRow[] {
+  const rows: VisibleConversationRow[] = []
+  for (const item of items) {
+    const completedTurn = item.turn === null ? undefined : completed.get(item.turn)
+    const process = completedTurn?.label ? completedTurn : undefined
+    const expanded = item.turn !== null && expandedProcesses.has(item.turn)
+    if (process?.firstSeq === item.seq && item.turn !== null && process.label !== null) {
+      rows.push({
+        kind: 'process-toggle',
+        key: `process-${String(item.turn)}`,
+        turn: item.turn,
+        seq: item.seq,
+        label: process.label,
+        expanded,
+      })
+    }
+    if (
+      process !== undefined &&
+      !expanded &&
+      (item.type === 'tool' || item.type === 'assistant') &&
+      item.seq !== process.answerSeq
+    ) {
+      continue
+    }
+    rows.push({
+      kind: 'item',
+      key: conversationItemKey(item),
+      item,
+      completedTurn,
+      process,
+      expanded,
+    })
+  }
+  return rows
+}
+
+function itemKey(item: ConversationProjectionItem): string {
+  return conversationItemKey(item)
 }
 
 function itemRevision(item: ConversationProjectionItem): number {
@@ -170,24 +255,18 @@ function ReplyActivity({ waiting, retry }: { waiting: boolean; retry?: Conversat
     <span className={styles.replyActivity} role="status" aria-live="polite">
       <PixelMatrix />
       <span className="visually-hidden">{waiting ? '正在构思回复…' : '生成中'}</span>
-      <span key={quip} className={styles.replyText} data-loading-quip="true" aria-hidden="true">
-        {quip}
-      </span>
+      <CrossfadeText text={quip} className={styles.replyText} dataLoadingQuip />
     </span>
   )
 }
 
-function ThinkingDisclosure({
+const ThinkingDisclosure = memo(function ThinkingDisclosure({
   text,
   active,
   ...markdown
 }: { active: boolean } & MessageMarkdownProps) {
   const [open, setOpen] = useState(false)
-  const lines = text
-    .split(/\r?\n/u)
-    .map(line => line.trim())
-    .filter(Boolean)
-  const preview = stripMarkdownInline((active ? lines.at(-1) : lines[0]) ?? text.trim())
+  const preview = extractThinkingPreview(text, active)
 
   return (
     <details
@@ -223,7 +302,7 @@ function ThinkingDisclosure({
       )}
     </details>
   )
-}
+})
 
 const CONTEXT_TEXT_LIMIT = 20_000
 const CONTEXT_ENTRY_LIMIT = 200
@@ -282,14 +361,30 @@ function ContextBody({ item }: { item: ConversationContextItem }) {
   )
 }
 
-function ContextDisclosure({ item }: { item: ConversationContextItem }) {
+const ContextDisclosure = memo(function ContextDisclosure({
+  item,
+}: {
+  item: ConversationContextItem
+}) {
+  const [open, setOpen] = useState(false)
   const title = item.role === 'recall' ? '上下文回忆' : '上下文注入'
   return (
     <details
       className={`${styles.eventDisclosure} ${styles.contextDisclosure}`}
       data-context-disclosure="true"
+      onToggle={event => {
+        setOpen(event.currentTarget.open)
+      }}
     >
-      <summary title={item.sourceLabel ?? title}>
+      <summary
+        title={item.sourceLabel ?? title}
+        onClick={event => {
+          // <details> 的 toggle 事件按规范异步派发，点击 summary 时先同步更新，避免首帧闪烁与测试竞态。
+          const details = event.currentTarget.parentElement
+          if (!event.defaultPrevented && details instanceof HTMLDetailsElement)
+            setOpen(!details.open)
+        }}
+      >
         <span className={styles.disclosureLeading} aria-hidden="true">
           <BookOpen className={styles.disclosureIcon} size={14} />
           <ChevronRight className={styles.disclosureChevron} size={14} />
@@ -308,62 +403,49 @@ function ContextDisclosure({ item }: { item: ConversationContextItem }) {
           </>
         )}
       </summary>
-      <ContextBody item={item} />
+      {open && <ContextBody item={item} />}
     </details>
   )
+})
+
+function ToolIcon({
+  category,
+  status,
+}: {
+  readonly category: ReturnType<typeof buildNativeToolViewModel>['category']
+  readonly status: ConversationToolItem['status']
+}) {
+  if (status === 'running') {
+    return <PixelMatrix variant={category === 'search' || category === 'web' ? 'scan' : 'wave'} />
+  }
+  if (status === 'error' || status === 'interrupted') return <AlertCircle size={14} />
+  if (category === 'search') return <Search size={14} />
+  if (category === 'web') return <Globe size={14} />
+  if (category === 'read') return <FileText size={14} />
+  if (category === 'edit') return <FileCode2 size={14} />
+  if (category === 'terminal') return <TerminalSquare size={14} />
+  return <Wrench size={14} />
 }
 
-function toolTitle(name: string | null): string {
-  if (name === null) return '工具'
-  const normalized = name.toLowerCase()
-  if (normalized.includes('bash') || normalized.includes('shell')) return 'Bash'
-  if (normalized === 'read' || normalized.includes('read_file')) return 'Read'
-  if (normalized === 'write' || normalized.includes('write_file')) return 'Write'
-  if (normalized.includes('edit') || normalized.includes('replace')) return 'Edit'
-  if (normalized.includes('grep') || normalized.includes('glob') || normalized.includes('search'))
-    return 'Search'
-  if (normalized.includes('web') || normalized.includes('fetch')) return 'Web'
-  return name
-}
-
-function toolFallbackSummary(item: ConversationToolItem): string {
-  if (item.summary.length > 0) return item.summary
-  if (item.status === 'running') return '正在运行…'
-  if (item.status === 'interrupted') return '已中断'
-  if (item.status === 'error') return '调用失败'
-  return '已完成'
-}
-
-function ToolIcon({ item }: { item: ConversationToolItem }) {
-  const title = toolTitle(item.name)
-  if (item.status === 'running')
-    return <PixelMatrix variant={title === 'Search' || title === 'Web' ? 'scan' : 'wave'} />
-  const Icon =
-    item.status === 'error' || item.status === 'interrupted'
-      ? AlertCircle
-      : title === 'Search'
-        ? Search
-        : title === 'Web'
-          ? Globe
-          : title === 'Read'
-            ? FileText
-            : title === 'Write' || title === 'Edit' || /patch/iu.test(title)
-              ? FileCode2
-              : title === 'Bash'
-                ? TerminalSquare
-                : Wrench
-  return <Icon size={14} />
-}
-
-function ToolDisclosure({
+const ToolDisclosure = memo(function ToolDisclosure({
   item,
   sessionId,
+  projectCwd,
   onOpenPlan,
+  onOpenFile,
 }: {
   item: ConversationToolItem
   sessionId: string | null
+  projectCwd?: string | undefined
   onOpenPlan?: ConversationViewProps['onOpenPlan']
+  onOpenFile?: ConversationViewProps['onOpenFile']
 }) {
+  const [open, setOpen] = useState(false)
+  const hasPluginResult = useHasPluginToolResult(item.name)
+  const model = useMemo(
+    () => buildNativeToolViewModel(item, projectCwd, { includeDetails: open }),
+    [item, open, projectCwd],
+  )
   const plan = planFromTool(item)
   if (plan !== null && onOpenPlan !== undefined)
     return (
@@ -381,26 +463,57 @@ function ToolDisclosure({
         <ChevronRight size={14} aria-hidden="true" />
       </button>
     )
-  const summary =
-    describeToolPatch(item.name, item.argumentsText) ??
-    formatToolSummary(item.name, item.argumentsText, toolFallbackSummary(item))
-  const hasDetails = item.argumentsText !== null || item.resultText !== null
+  const hasLegacyDetails = item.argumentsText !== null || item.resultText !== null
+  const scopeKey = `${sessionId ?? 'no-session'}:${item.callId ?? String(item.seq)}`
+  const pluginResultNode =
+    item.resultText !== null && (hasPluginResult || model.outputText !== null) ? (
+      <PluginToolResult
+        item={item}
+        scopeKey={scopeKey}
+        fallback={model.outputText ?? item.resultText}
+      />
+    ) : undefined
   return (
     <details
       className={`${styles.eventDisclosure} ${styles.toolDisclosure}`}
       data-state={item.status}
       data-error={item.isError || undefined}
       data-tool-disclosure="true"
+      onToggle={event => {
+        setOpen(event.currentTarget.open)
+      }}
     >
-      <summary title={summary}>
+      <summary
+        title={model.summary}
+        onClick={event => {
+          // <details> 的 toggle 事件按规范异步派发，点击 summary 时先同步更新，避免展开首帧空白。
+          const details = event.currentTarget.parentElement
+          if (!event.defaultPrevented && details instanceof HTMLDetailsElement) {
+            setOpen(!details.open)
+          }
+        }}
+      >
         <span className={styles.disclosureLeading} aria-hidden="true">
-          <ToolIcon item={item} />
+          <ToolIcon category={model.category} status={item.status} />
         </span>
-        <span className={styles.disclosureTitle}>{toolTitle(item.name)}</span>
+        <span className={styles.disclosureTitle}>{model.label}</span>
         <span className={styles.disclosureSeparator} aria-hidden="true" />
         <span className={styles.disclosureSummary}>
-          <AnimatedSummary text={summary} active={item.status === 'running'} />
+          <AnimatedSummary text={model.summary} active={item.status === 'running'} />
         </span>
+        {model.badges.length > 0 && (
+          <span className={toolCardStyles.badges}>
+            {model.badges.map((badge, index) => (
+              <span
+                key={`${badge.text}:${String(index)}`}
+                className={toolCardStyles.badge}
+                data-tone={badge.tone}
+              >
+                {badge.text}
+              </span>
+            ))}
+          </span>
+        )}
         <ChevronRight className={styles.trailingChevron} size={13} aria-hidden="true" />
         {item.status === 'running' && (
           <span className="visually-hidden" role="status" aria-live="polite">
@@ -408,40 +521,51 @@ function ToolDisclosure({
           </span>
         )}
       </summary>
-      <ToolPatchPreview toolName={item.name} argumentsText={item.argumentsText} />
-      {hasDetails ? (
-        <dl className={styles.toolBody}>
-          {item.argumentsText !== null && (
-            <div>
-              <dt>输入</dt>
-              <dd>{item.argumentsText}</dd>
-            </div>
-          )}
-          {item.resultText !== null && (
-            <div>
-              <dt>输出</dt>
-              <dd
-                className={styles.toolResult}
-                data-tool-result="true"
-                data-error={item.isError || undefined}
-              >
-                <PluginToolResult
-                  item={item}
-                  scopeKey={`${sessionId ?? 'no-session'}:${item.callId ?? String(item.seq)}`}
-                  fallback={item.resultText}
-                />
-              </dd>
-            </div>
-          )}
-        </dl>
-      ) : (
-        <p className={styles.toolEmpty}>这个调用没有可展开的输入或输出。</p>
-      )}
+      {open &&
+        (model.preserveLegacyPatchPreview ? (
+          <>
+            <ToolPatchPreview toolName={item.name} argumentsText={item.argumentsText} />
+            {hasLegacyDetails ? (
+              <dl className={styles.toolBody}>
+                {item.argumentsText !== null && (
+                  <div>
+                    <dt>输入</dt>
+                    <dd>{item.argumentsText}</dd>
+                  </div>
+                )}
+                {item.resultText !== null && (
+                  <div>
+                    <dt>输出</dt>
+                    <dd
+                      className={styles.toolResult}
+                      data-tool-result="true"
+                      data-error={item.isError || undefined}
+                    >
+                      <PluginToolResult
+                        item={item}
+                        scopeKey={scopeKey}
+                        fallback={item.resultText}
+                      />
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            ) : (
+              <p className={styles.toolEmpty}>这个调用没有可展开的输入或输出。</p>
+            )}
+          </>
+        ) : (
+          <ToolCardBody model={model} onOpenFile={onOpenFile} pluginResult={pluginResultNode} />
+        ))}
     </details>
   )
-}
+})
 
-function CommandDisclosure({ item }: { item: ConversationCommandItem }) {
+const CommandDisclosure = memo(function CommandDisclosure({
+  item,
+}: {
+  item: ConversationCommandItem
+}) {
   const [open, setOpen] = useState(false)
   const summary =
     item.summary ??
@@ -487,7 +611,7 @@ function CommandDisclosure({ item }: { item: ConversationCommandItem }) {
       {open && item.details !== null && <pre className={styles.commandBody}>{item.details}</pre>}
     </div>
   )
-}
+})
 
 function assistantBlocks(
   item: Extract<ConversationProjectionItem, { readonly type: 'assistant' }>,
@@ -501,9 +625,12 @@ function assistantBlocks(
 }
 
 /** 正常结束后确定最终回答；中间回复没有消息操作，有过程内容时才提供折叠入口。 */
-function completedTurns(history: unknown, items: readonly ConversationProjectionItem[]) {
+function completedTurns(
+  normalizedEvents: ReturnType<typeof normalizeSessionEvents>,
+  items: readonly ConversationProjectionItem[],
+) {
   const completed = new Set<number>()
-  for (const event of normalizeSessionEvents(history)) {
+  for (const event of normalizedEvents) {
     const data = event.data as { turn?: number; reason?: { kind?: string } } | null
     if (
       event.type === 'turn/end' &&
@@ -675,12 +802,51 @@ export function ConversationView({
   projectCwd,
   onOpenFile,
   onOpenFileInMain,
+  viewportHeightOverride,
 }: ConversationViewProps) {
-  const items = useMemo(() => projectConversation(history, { running }), [history, running])
-  const completed = useMemo(() => completedTurns(history, items), [history, items])
+  const normalizedHistory = useMemo(() => normalizeSessionEvents(history), [history])
+  const projectedItems = useMemo(
+    () => projectConversation(normalizedHistory, { running }),
+    [normalizedHistory, running],
+  )
+  const items = useStableConversationProjection(projectedItems)
+  const completed = useMemo(
+    () => completedTurns(normalizedHistory, items),
+    [normalizedHistory, items],
+  )
   const [expandedProcesses, setExpandedProcesses] = useState<ReadonlySet<number>>(() => new Set())
+  const listRef = useRef<HTMLOListElement>(null)
+  const visibleRows = useMemo(
+    () => buildVisibleConversationRows(items, completed, expandedProcesses),
+    [completed, expandedProcesses, items],
+  )
+  const virtualDescriptors = useMemo<readonly VirtualItemDescriptor[]>(
+    () =>
+      visibleRows.map((row, index) => {
+        const nextRow = visibleRows[index + 1]
+        const currentIsEvent =
+          row.kind === 'process-toggle' ||
+          (row.item.type !== 'user' &&
+            row.item.type !== 'assistant' &&
+            row.item.type !== 'error' &&
+            row.item.type !== 'warning')
+        const nextIsEvent =
+          nextRow !== undefined &&
+          (nextRow.kind === 'process-toggle' ||
+            (nextRow.item.type !== 'user' &&
+              nextRow.item.type !== 'assistant' &&
+              nextRow.item.type !== 'error' &&
+              nextRow.item.type !== 'warning'))
+        return {
+          key: row.key,
+          estimatedHeight: estimateNativeRowHeight(row),
+          gapAfter: currentIsEvent && nextIsEvent ? 5 : 16,
+        }
+      }),
+    [visibleRows],
+  )
   const visibleQueue = queue.items.filter(item => item.placement !== 'context')
-  const headVersion = useMemo(() => normalizeSessionEvents(history)[0]?.seq ?? null, [history])
+  const headVersion = normalizedHistory[0]?.seq ?? null
   const latestRevision = items.reduce((latest, item) => Math.max(latest, itemRevision(item)), -1)
   const lastItem = items.at(-1)
   const latestUserSeq = items.findLast(item => item.type === 'user')?.seq ?? null
@@ -719,6 +885,28 @@ export function ConversationView({
     tailVersion,
     ...(scrollPositions === undefined ? {} : { positions: scrollPositions }),
   })
+  const virtual = useDynamicVirtualList({
+    containerRef: scroll.scrollRef,
+    listRef,
+    items: virtualDescriptors,
+    sessionKey: sessionId,
+    pinTail: scroll.isAtBottom,
+    viewportHeightOverride,
+    onPinBottom: scroll.pinToBottomIfFollowing,
+    onAdjustScroll: scroll.adjustScroll,
+    onRevealScroll: scroll.scrollToOffset,
+  })
+  const revealTurn = useCallback(
+    (turn: number) => {
+      const index = visibleRows.findIndex(row =>
+        row.kind === 'process-toggle' ? row.turn === turn : row.item.turn === turn,
+      )
+      if (index < 0) return false
+      virtual.revealIndex(index)
+      return true
+    },
+    [virtual, visibleRows],
+  )
   const loadingOlderRef = useRef(false)
   const paginationGenerationRef = useRef(0)
   const copiedTimeoutRef = useRef<number | null>(null)
@@ -1074,6 +1262,7 @@ export function ConversationView({
         className={`workspace-view ${styles.view}`}
         aria-label="会话对话"
         data-following-latest={String(scroll.isAtBottom)}
+        data-virtualized={virtual.virtualized ? 'true' : undefined}
         onScroll={onScroll}
       >
         {loadingOlder && (
@@ -1098,59 +1287,68 @@ export function ConversationView({
           </div>
         )}
         {(items.length > 0 || showPending) && (
-          <ol className={styles.list}>
-            {items.flatMap(item => {
-              const completedTurn = item.turn === null ? undefined : completed.get(item.turn)
-              const process = completedTurn?.label ? completedTurn : undefined
-              const expanded = item.turn !== null && expandedProcesses.has(item.turn)
-              const prefix: ReactNode[] = []
-              if (process?.firstSeq === item.seq) {
-                prefix.push(
+          <ol
+            ref={listRef}
+            className={styles.list}
+            data-virtualized={virtual.virtualized ? 'true' : undefined}
+            style={
+              virtual.virtualized
+                ? {
+                    paddingTop: `${String(virtual.paddingTop)}px`,
+                    paddingBottom: `${String(virtual.paddingBottom)}px`,
+                  }
+                : undefined
+            }
+          >
+            {(virtual.virtualized
+              ? visibleRows.slice(virtual.startIndex, virtual.endIndex)
+              : visibleRows
+            ).map(row => {
+              if (row.kind === 'process-toggle') {
+                return (
                   <li
-                    key={`process-${String(item.turn)}`}
+                    key={row.key}
                     className={styles.eventRow}
-                    data-conversation-turn={item.turn ?? undefined}
-                    data-conversation-seq={item.seq}
+                    data-virtual-key={row.key}
+                    data-conversation-turn={row.turn}
+                    data-conversation-seq={row.seq}
+                    data-row-status="settled"
                   >
                     <button
                       type="button"
                       className={styles.processToggle}
-                      aria-expanded={expanded}
-                      data-turn-process={item.turn}
+                      aria-expanded={row.expanded}
+                      data-turn-process={row.turn}
                       onClick={() => {
                         setExpandedProcesses(current => {
                           const next = new Set(current)
-                          if (next.has(item.turn!)) next.delete(item.turn!)
-                          else next.add(item.turn!)
+                          if (next.has(row.turn)) next.delete(row.turn)
+                          else next.add(row.turn)
                           return next
                         })
                       }}
                     >
-                      {process.label}
+                      {row.label}
                       <ChevronRight size={14} aria-hidden="true" />
                     </button>
-                  </li>,
+                  </li>
                 )
               }
-              if (
-                process !== undefined &&
-                !expanded &&
-                (item.type === 'tool' || item.type === 'assistant') &&
-                item.seq !== process.answerSeq
-              )
-                return prefix
+
+              const { item, completedTurn, process, expanded } = row
               if (item.type === 'context') {
-                return [
-                  ...prefix,
+                return (
                   <li
                     className={styles.eventRow}
-                    key={itemKey(item)}
+                    key={row.key}
+                    data-virtual-key={row.key}
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
+                    data-row-status="settled"
                   >
                     <ContextDisclosure item={item} />
-                  </li>,
-                ]
+                  </li>
+                )
               }
 
               if (item.type === 'user' || item.type === 'assistant') {
@@ -1172,7 +1370,7 @@ export function ConversationView({
                   streaming && lastBlock?.type === 'reasoning' && !lastBlock.complete
                     ? lastBlock.index
                     : null
-                const messageKey = itemKey(item)
+                const messageKey = row.key
                 const showActions =
                   item.type === 'user' ||
                   (item.status === 'settled' &&
@@ -1184,11 +1382,11 @@ export function ConversationView({
                   feedbackConfigured
                     ? { messageId: item.messageId }
                     : undefined
-                return [
-                  ...prefix,
+                return (
                   <li
                     className={`${styles.message} ${styles[item.type]}`}
-                    key={itemKey(item)}
+                    key={row.key}
+                    data-virtual-key={row.key}
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
                     data-message-status={item.status}
@@ -1283,30 +1481,31 @@ export function ConversationView({
                         onToggleFeedback={toggleFeedback}
                       />
                     )}
-                  </li>,
-                ]
+                  </li>
+                )
               }
 
               if (item.type === 'command')
-                return [
-                  ...prefix,
+                return (
                   <li
                     className={styles.eventRow}
-                    key={itemKey(item)}
+                    key={row.key}
+                    data-virtual-key={row.key}
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
+                    data-row-status={item.status === 'running' ? 'active' : 'settled'}
                   >
                     <CommandDisclosure item={item} />
-                  </li>,
-                ]
+                  </li>
+                )
 
               // 运行失败与输出截断留在对应轮次，避免被后续操作的瞬时提示覆盖。
               if (item.type !== 'tool') {
-                return [
-                  ...prefix,
+                return (
                   <li
                     className={styles.errorRow}
-                    key={itemKey(item)}
+                    key={row.key}
+                    data-virtual-key={row.key}
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
                     data-severity={item.type}
@@ -1322,21 +1521,28 @@ export function ConversationView({
                     {item.code !== undefined && (
                       <code className={styles.errorCode}>{item.code}</code>
                     )}
-                  </li>,
-                ]
+                  </li>
+                )
               }
 
-              return [
-                ...prefix,
+              return (
                 <li
                   className={styles.eventRow}
-                  key={itemKey(item)}
+                  key={row.key}
+                  data-virtual-key={row.key}
                   data-conversation-seq={item.seq}
                   data-conversation-turn={item.turn ?? undefined}
+                  data-row-status={item.status === 'running' ? 'active' : 'settled'}
                 >
-                  <ToolDisclosure item={item} sessionId={sessionId} onOpenPlan={onOpenPlan} />
-                </li>,
-              ]
+                  <ToolDisclosure
+                    item={item}
+                    sessionId={sessionId}
+                    projectCwd={projectCwd}
+                    onOpenPlan={onOpenPlan}
+                    onOpenFile={onOpenFile}
+                  />
+                </li>
+              )
             })}
             {showPending && (
               <li className={`${styles.message} ${styles.assistant}`}>
@@ -1355,6 +1561,7 @@ export function ConversationView({
       <ConversationNavigator
         key={sessionId}
         history={history}
+        normalizedEvents={normalizedHistory}
         items={items}
         outline={turnOutline}
         scrollRef={scroll.scrollRef}
@@ -1363,6 +1570,7 @@ export function ConversationView({
         loadingOlder={loadingOlder}
         onLoadOlder={loadOlder}
         onJump={scroll.scrollToElement}
+        onRevealTurn={revealTurn}
       />
     </div>
   )

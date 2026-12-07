@@ -476,6 +476,9 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--text-meta);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 /* 公共分组卡片与设置项行 */
@@ -663,11 +666,17 @@
   color: var(--negative);
   background: color-mix(in srgb, var(--negative) 7%, transparent);
   font-size: var(--text-control);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .settings-monospace {
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--text-meta);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 /* 通用设置配色选择栅格基础样式 */
@@ -1062,6 +1071,9 @@
   color: var(--faint);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 .chatgpt-model-badges {
   display: flex;

@@ -6,9 +6,21 @@
   margin-bottom: 24px;
 }
 
+.row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* 上下预留 10px 独立绘制缓冲（以负外边距抵消排版占位），使透镜鼓起和高光边缘不被裁切。 */
 .track {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 100%;
   margin-block: -7px;
   padding: 10px 4px;
@@ -17,6 +29,120 @@
   scrollbar-width: none;
   overscroll-behavior-x: contain;
   isolation: isolate;
+}
+
+/* 与左侧预设轨道视觉等高（34px / 圆角 17px）但物理独立的「ACP 智能体」选择胶囊。 */
+.acpTrigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  max-width: 196px;
+  padding: 0 13px;
+  border: 1px solid var(--mode-track-border);
+  border-radius: 17px;
+  background: var(--surface-raised);
+  box-shadow: var(--mode-track-shadow);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 120ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.acpTrigger:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.acpTrigger[data-active='true'] {
+  border-color: var(--mode-lens-border);
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+  color: var(--text);
+}
+
+.acpTrigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.acpTriggerLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acpChevron,
+.acpChevronOpen {
+  flex: none;
+  opacity: 0.72;
+  transition: transform 140ms ease;
+}
+
+.acpChevronOpen {
+  transform: rotate(180deg);
+}
+
+.acpSpinner {
+  flex: none;
+  animation: acpTriggerSpin 0.9s linear infinite;
+}
+
+.acpDot,
+.acpDotOk,
+.acpDotErr {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+}
+
+.acpDotOk {
+  background: var(--positive);
+}
+
+.acpDotErr {
+  background: var(--negative);
+}
+
+@keyframes acpTriggerSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.acpOptionMain {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.acpOptionMain strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.acpOptionMain small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.acpEmpty {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: var(--text-caption);
 }
 
 .options {
@@ -175,8 +301,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lens {
+  .lens,
+  .acpTrigger,
+  .acpChevron,
+  .acpChevronOpen {
     transition: none;
+  }
+  .acpSpinner {
+    animation: none;
   }
 }
 
@@ -184,28 +316,33 @@
   .material {
     filter: none !important;
   }
-  .material::before {
+  .material::before,
+  .acpTrigger {
     background: var(--surface);
   }
   .lens {
     display: none;
   }
-  .options[data-glass-ready] .pill[aria-pressed='true'] {
+  .options[data-glass-ready] .pill[aria-pressed='true'],
+  .acpTrigger[data-active='true'] {
     border-color: var(--line-strong);
     background: var(--surface-raised);
   }
 }
 
 @media (forced-colors: active) {
-  .material::before {
+  .material::before,
+  .acpTrigger {
     border-color: CanvasText;
     background: Canvas;
+    color: CanvasText;
     box-shadow: none;
   }
   .menu {
     border-color: CanvasText;
   }
   .pill[aria-pressed='true'],
+  .acpTrigger[data-active='true'],
   .menu button[aria-checked='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;

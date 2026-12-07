@@ -114,6 +114,14 @@ async function verifyEmptyTrajectoryAndSeedRecords(
   sessionId: string,
   emit: (frame: DesktopSessionFrame) => void,
 ): Promise<void> {
+  const toggleReady = await pollRenderer<boolean>(win, {
+    probe: `document.querySelector('.conversation-view-tabs [data-view="trajectory"]') !== null`,
+    condition: 'state === true',
+    timeoutMs: 2_000,
+  })
+  if (!toggleReady.ok) {
+    throw new Error('改名物化后的会话未显示轨迹切换按钮')
+  }
   await clickTrustedElement(win, '.conversation-view-tabs [data-view="trajectory"]')
   const emptyTrajectoryClean = await pollRenderer<boolean>(win, {
     probe: `Boolean(
@@ -229,6 +237,7 @@ export async function verifySessionLogExport(
     dialog.showSaveDialog = originalDialog
     await rm(directory, { recursive: true, force: true })
     if (!win.isDestroyed()) {
+      await clickTrustedElement(win, '.conversation-view-tabs [data-view="conversation"]')
       options.emit({
         type: 'session/snapshot',
         sessionId: options.sessionId,
@@ -236,7 +245,6 @@ export async function verifySessionLogExport(
         lastSeq: 0,
         hasMore: false,
       })
-      await clickTrustedElement(win, '.conversation-view-tabs [data-view="conversation"]')
     }
   }
 }

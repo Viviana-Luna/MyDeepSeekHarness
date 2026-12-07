@@ -129,6 +129,8 @@ export const MEDIUM_CANVAS_MATERIAL_PROBE = `(async () => {
       && tabs instanceof HTMLElement
       && Math.abs(Number(canvasAlpha) - 0.68) <= 0.001) {
       const islandStyle = getComputedStyle(island)
+      const mainIslandStyle = getComputedStyle(mainIsland)
+      const contentStyle = getComputedStyle(content)
       const backgroundStyle = getComputedStyle(background)
       const rail = tabs.closest('.mode-rail')
       const railStyle = getComputedStyle(rail)
@@ -156,7 +158,11 @@ export const MEDIUM_CANVAS_MATERIAL_PROBE = `(async () => {
         canvasOpacity: backgroundStyle.opacity,
         canvasBackgroundImage: backgroundStyle.backgroundImage,
         canvasImage: document.documentElement.style.getPropertyValue('--canvas-image').trim(),
-        contentBackground: getComputedStyle(content).backgroundImage,
+        contentBackground: contentStyle.backgroundColor,
+        contentOpaque:
+          !transparent(contentStyle.backgroundColor)
+          && contentStyle.backgroundColor === mainIslandStyle.backgroundColor
+          && contentStyle.backgroundImage === 'none',
         topControlsReadable: rail.contains(tabs)
           && !transparent(railStyle.backgroundColor)
           && railStyle.backdropFilter === 'none'
@@ -524,8 +530,8 @@ export const RIGHT_ISLAND_KEYBOARD_TABS_PROBE = `(async () => {
   const buttons = [...document.querySelectorAll('.right-island-tabs [role="tab"]:not([data-overflow])')]
   const allTabs = [...document.querySelectorAll('.right-island-tabs [role="tab"]')]
   const hiddenTabs = allTabs.filter(button => button.hasAttribute('data-overflow'))
-  if (allTabs.length !== 2 || buttons.length === 0 || buttons.length + hiddenTabs.length !== allTabs.length
-    || !['file-outline-tasks', 'git-history'].every(id => allTabs.some(button => button.dataset.tabId === id))
+  if (allTabs.length !== 3 || buttons.length === 0 || buttons.length + hiddenTabs.length !== allTabs.length
+    || !['session-info', 'file-outline-tasks', 'git-history'].every(id => allTabs.some(button => button.dataset.tabId === id))
     || (hiddenTabs.length > 0 && !document.querySelector('.right-island-more'))
     || buttons.some(button => button.textContent.trim() !== ''
     || !button.getAttribute('aria-label') || !button.querySelector('svg'))

@@ -233,9 +233,11 @@ describe('项目与会话树', () => {
     expect(reorderSession).toHaveBeenCalledWith('project-a', 'a-2', 'a-1')
     expect(firstSession.classList.contains('is-drop-before')).toBe(false)
 
+    document.documentElement.dataset.platform = 'win32'
     fireEvent.click(screen.getByRole('button', { name: '甲项目更多操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '在 Finder 中显示' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '在资源管理器中显示' }))
     expect(revealProject).toHaveBeenCalledWith('project-a')
+    delete document.documentElement.dataset.platform
   })
 
   it('没有当前会话时所有 Project 默认收起', () => {

@@ -70,11 +70,11 @@ export async function verifyPluginManager(
             if (!page) return { mounted: false }
             const bounds=page.getBoundingClientRect()
             const rows=[...page.querySelectorAll('.plugin-manager__row')], icons=rows.map(row=>row.querySelector('.plugin-manager__icon').getBoundingClientRect())
-            // 内置 5 个（含 ChatGPT 订阅）加验收插件 1 个；“扩展配置”分组的行数取决于已启用插件，不计入。
+            // 内置 6 个（含 ChatGPT 订阅与 ACP 外部代理）加验收插件 1 个；“扩展配置”分组的行数取决于已启用插件，不计入。
             const builtin=page.querySelector('[aria-label="内置插件"]'), cards=[...(builtin?.querySelectorAll('.plugin-manager__row') ?? [])]
             if (cards.length < 2) return { cardsMounted: false }
             const first=cards[0].getBoundingClientRect(), second=cards[1].getBoundingClientRect()
-            return { rows: rows.filter(row=>!row.closest('[aria-label="扩展配置"]')).length===6, grid: Math.abs(first.top-second.top)<1 && second.left>first.right && icons.every(icon=>Math.abs(icon.width-48)<1),
+            return { rows: rows.filter(row=>!row.closest('[aria-label="扩展配置"]')).length===7, grid: Math.abs(first.top-second.top)<1 && second.left>first.right && icons.every(icon=>Math.abs(icon.width-48)<1),
               visible: bounds.right<=innerWidth && bounds.bottom<=innerHeight && bounds.width>800,
               noOverflow: page.scrollWidth<=page.clientWidth+1 && document.documentElement.scrollWidth===innerWidth,
               navigation: document.querySelector('[data-view="plugins"]').getAttribute('aria-current')==='page',

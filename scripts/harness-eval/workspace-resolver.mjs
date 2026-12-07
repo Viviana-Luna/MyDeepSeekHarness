@@ -18,6 +18,7 @@ const MYDSH_PACKAGES = [
   ['@mydsh/browser-automation', 'packages/automation/browser'],
   ['@mydsh/computer-use', 'packages/automation/computer-use'],
   ['@mydsh/cli-bridge', 'packages/cli/cli-bridge'],
+  ['@mydsh/acp', 'packages/acp/client'],
 ]
 
 function buildPackageMap() {

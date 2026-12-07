@@ -14,6 +14,7 @@ import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspac
 import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { SessionRunningIndicator } from '../../shared/ui/SessionRunningIndicator.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
 import type { SourceControlState } from '../source-control/source-control-refresh.ts'
@@ -119,7 +120,7 @@ function WorkspaceMenuContent({
                 <strong>{entry.name}</strong>
                 <small>{entry.detail}</small>
               </span>
-              {entry.running && <LoaderCircle className="spin" size={13} aria-label="进行中" />}
+              {entry.running && <SessionRunningIndicator size={13} />}
               {entry.unreadCount > 0 && (
                 <span className={styles.unreadBadge} aria-label="有未读更新">
                   {entry.unreadCount}
@@ -438,9 +439,7 @@ export function ComposerWorkspaceBar() {
             <Folder size={13} aria-hidden="true" />
           )}
           <span className={styles.label}>{state.workspaceLabel}</span>
-          {state.otherRunning && (
-            <LoaderCircle className="spin" size={12} aria-label="其他工作区进行中" />
-          )}
+          {state.otherRunning && <SessionRunningIndicator size={12} label="其他工作区进行中" />}
           {state.otherUnread > 0 && (
             <span
               className={joinClasses('session-group-unread', styles.unreadBadge)}

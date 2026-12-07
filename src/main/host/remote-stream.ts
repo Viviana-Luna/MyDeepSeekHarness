@@ -1,10 +1,16 @@
 import { TextDecoder } from 'node:util'
 import type { RawData } from 'ws'
-import { boundedString, isRecord, type UnknownRecord } from '../../shared/validation.ts'
+import {
+  assertBoundedPayload,
+  boundedString,
+  isRecord,
+  type UnknownRecord,
+} from '../../shared/validation.ts'
 
 const REMOTE_STREAM_HANDSHAKE_TIMEOUT_MS = 5_000
 const REMOTE_STREAM_IDENTIFIER_MAX_LENGTH = 512
 const REMOTE_STREAM_ERROR_MAX_LENGTH = 64 * 1024
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 
 export type DshRemoteStreamResult =
   | {
@@ -27,7 +33,9 @@ export interface RemoteStreamSocketOptions {
 export interface RemoteStreamSocket {
   readonly readyState: 'connecting' | 'open' | 'closing' | 'closed'
   onOpen(listener: () => void): void
-  onMessage(listener: (data: RawData, isBinary: boolean) => void | Promise<void>): void
+  onMessage(
+    listener: (data: RawData | UnknownRecord, isBinary: boolean) => void | Promise<void>,
+  ): void
   onClose(listener: (code: number) => void): void
   onError(listener: (error?: Error) => void): void
   onUnexpectedResponse(listener: (statusCode: number) => void): void
@@ -77,27 +85,34 @@ function rawDataBuffer(data: RawData): Buffer {
 }
 
 function parseServerMessage(
-  data: RawData,
+  data: RawData | UnknownRecord,
   isBinary: boolean,
   maximumBytes: number,
   subject: string,
 ): UnknownRecord {
   if (isBinary) throw protocolError(subject, '收到二进制 WebSocket 帧')
-  const bytes = rawDataBuffer(data)
-  if (bytes.byteLength > maximumBytes) throw protocolError(subject, '单帧超过大小上限')
-
-  let text: string
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    throw protocolError(subject, 'WebSocket 帧不是有效 UTF-8')
-  }
-
   let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    throw protocolError(subject, 'WebSocket 帧不是有效 JSON')
+  if (isRecord(data) && !Buffer.isBuffer(data) && !(data instanceof ArrayBuffer)) {
+    try {
+      assertBoundedPayload(data, maximumBytes)
+    } catch {
+      throw protocolError(subject, '单帧超过大小上限')
+    }
+    value = data
+  } else {
+    const bytes = rawDataBuffer(data as RawData)
+    if (bytes.byteLength > maximumBytes) throw protocolError(subject, '单帧超过大小上限')
+    let text: string
+    try {
+      text = UTF8_DECODER.decode(bytes)
+    } catch {
+      throw protocolError(subject, 'WebSocket 帧不是有效 UTF-8')
+    }
+    try {
+      value = JSON.parse(text)
+    } catch {
+      throw protocolError(subject, 'WebSocket 帧不是有效 JSON')
+    }
   }
   if (
     !isRecord(value) ||
@@ -231,6 +246,10 @@ export async function followDshRemoteStreams(
               if (stream.endpoint !== endpoint) continue
               streamsById.delete(id)
               cancelledStreams.add(id)
+              if (cancelledStreams.size > 128) {
+                const oldest = cancelledStreams.values().next().value
+                if (oldest !== undefined) cancelledStreams.delete(oldest)
+              }
               socket.send(JSON.stringify({ type: 'cancel', streamId: id }))
             }
             if (replacement === null) return

@@ -1,0 +1,391 @@
+/**
+ * `@mydsh/acp` 公开跨进程契约类型：引擎配置、探测摘要、活动会话、时间轴项目、
+ * ACP 审批请求与 MyDSH 外围工具确认卡载荷；不包含任何密钥或进程句柄。
+ */
+
+/** 允许经 ACP MCP Bridge 向外部引擎按需开放的 MyDSH 工具域。 */
+export type AcpToolDomain = 'database' | 'ssh' | 'browser' | 'computer'
+
+/** 已保存的 ACP 引擎配置公开描述。 */
+export interface AcpEngineProfile {
+  id: string
+  revision: number
+  name: string
+  builtin: 'antigravity' | null
+  command: string
+  args: string[]
+  sandbox: boolean
+  defaultDomains: AcpToolDomain[]
+  disabled: boolean
+}
+
+/** 新增或更新 ACP 引擎配置的请求参数。 */
+export interface SaveAcpProfileRequest {
+  id: string | null
+  revision: number | null
+  name: string
+  command: string
+  args: string[]
+  sandbox: boolean
+  defaultDomains: AcpToolDomain[]
+  disabled: boolean
+}
+
+/** 外部 ACP 服务端声明的认证方式摘要。 */
+export interface AcpAuthMethod {
+  id: string
+  name: string
+  description: string | null
+}
+
+/** 对单个 ACP 引擎执行可执行文件定位与 `initialize` 握手的探测结果。 */
+export interface AcpProbeResult {
+  profileId: string
+  available: boolean
+  executablePath: string | null
+  agentName: string | null
+  agentVersion: string | null
+  protocolVersion: number | null
+  supportsLoad: boolean
+  supportsList: boolean
+  authMethods: AcpAuthMethod[]
+  availableModels?: AcpOptionItem[]
+  defaultModelId?: string | null
+  availableThoughtLevels?: AcpOptionItem[]
+  defaultThoughtLevelId?: string | null
+  availableModes?: AcpOptionItem[]
+  defaultModeId?: string | null
+  error: string | null
+  checkedAt: number
+}
+
+/** 单个 ACP 引擎缓存的模型、推理强度与权限模式目录（供新会话草稿阶段直接选择）。 */
+export interface AcpProfileCatalog {
+  profileId: string
+  availableModels: AcpOptionItem[]
+  defaultModelId: string | null
+  availableThoughtLevels?: AcpOptionItem[]
+  defaultThoughtLevelId?: string | null
+  availableModes: AcpOptionItem[]
+  defaultModeId: string | null
+  updatedAt: number
+}
+
+/** ACP 模型附带的剩余额度摘要（仅在外部 ACP 引擎主动上报时展示）。 */
+export interface AcpModelQuota {
+  remainingPercent: number | null
+  resetAt: string | null
+  label: string | null
+}
+
+/** ACP 会话实时上下文占用与累计 Token/费用读数（来自 `usage_update` 或 `session/prompt`）。 */
+export interface AcpSessionUsage {
+  contextUsed: number | null
+  contextSize: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedReadTokens: number | null
+  totalTokens: number | null
+  costAmount: number | null
+  costCurrency: string | null
+}
+
+/** ACP 会话可切换的模型、推理强度或模式候选项。 */
+export interface AcpOptionItem {
+  id: string
+  name: string
+  description: string | null
+  efforts?: AcpOptionItem[]
+  quota?: AcpModelQuota | null
+}
+
+/** 活动 ACP 会话的状态枚举。 */
+export type AcpSessionStatus = 'starting' | 'idle' | 'running' | 'closed' | 'error'
+
+/** 活动或历史 ACP 会话摘要。 */
+export interface AcpSessionSummary {
+  id: string
+  remoteSessionId: string | null
+  profileId: string
+  profileName: string
+  projectId: string
+  workspaceId: string | null
+  cwd: string
+  title: string
+  status: AcpSessionStatus
+  enabledDomains: AcpToolDomain[]
+  currentModelId: string | null
+  availableModels: AcpOptionItem[]
+  currentThoughtLevelId?: string | null
+  availableThoughtLevels?: AcpOptionItem[]
+  currentModeId: string | null
+  availableModes: AcpOptionItem[]
+  turbo: boolean
+  usage?: AcpSessionUsage | null
+  error: string | null
+  updatedAt: number
+}
+
+/** ACP 历史会话目录行（来自远端 `session/list` 或本地索引）。 */
+export interface AcpHistorySessionItem {
+  remoteSessionId: string
+  profileId: string
+  projectId: string
+  workspaceId: string | null
+  cwd: string
+  title: string
+  source: 'remote' | 'local'
+  updatedAt: number
+}
+
+/** ACP 工具调用中携带的内联代码差异块。 */
+export interface AcpToolDiff {
+  path: string
+  oldText: string | null
+  newText: string
+  patch?: string | null
+  additions?: number
+  deletions?: number
+  truncated?: boolean
+}
+
+/** ACP 计划列表中的单个条目。 */
+export interface AcpPlanEntry {
+  content: string
+  status: string
+  priority: string | null
+}
+
+/** 允许附带给 ACP 会话的图片媒体类型（与 MyDSH 原生附件白名单保持一致）。 */
+export type AcpImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+/** 发送给 ACP 引擎或在时间轴展示的单张图片附件（纯内存载荷，不含本机路径）。 */
+export interface AcpImageAttachment {
+  name: string
+  mediaType: AcpImageMediaType
+  base64: string
+  bytes: number
+}
+
+/** ACP 会话时间轴中的单条渲染记录。 */
+export type AcpTimelineItem =
+  | {
+      kind: 'user'
+      id: string
+      text: string
+      images?: AcpImageAttachment[]
+      createdAt: number
+    }
+  | {
+      kind: 'thought'
+      id: string
+      text: string
+      streaming?: boolean
+      createdAt: number
+    }
+  | {
+      kind: 'assistant'
+      id: string
+      text: string
+      streaming: boolean
+      createdAt: number
+    }
+  | {
+      kind: 'tool'
+      id: string
+      toolCallId: string
+      toolName?: string | null
+      title: string
+      toolKind: string | null
+      status: string
+      inputPreview: string | null
+      outputText: string | null
+      diffs: AcpToolDiff[]
+      updatedAt: number
+    }
+  | {
+      kind: 'plan'
+      id: string
+      entries: AcpPlanEntry[]
+      updatedAt: number
+    }
+  | {
+      kind: 'notice'
+      id: string
+      tone: 'info' | 'error'
+      text: string
+      createdAt: number
+    }
+
+/** ACP 服务端 `session/request_permission` 提供的单个审批选项。 */
+export interface AcpPermissionOption {
+  optionId: string
+  name: string
+  kind: string
+}
+
+/** 待用户确认的 ACP 引擎权限审批请求。 */
+export interface AcpPermissionRequest {
+  requestId: string
+  toolCallId: string | null
+  title: string
+  toolKind: string | null
+  inputPreview: string | null
+  options: AcpPermissionOption[]
+  createdAt: number
+}
+
+/** MyDSH 外围工具确认卡的单个可选项。 */
+export interface AcpInteractionOption {
+  label: string
+  description: string | null
+}
+
+/** MyDSH 外围工具确认卡的单条问题项。 */
+export interface AcpInteractionQuestion {
+  id: string
+  header: string
+  question: string
+  detail: string | null
+  multiSelect: boolean
+  options: AcpInteractionOption[]
+}
+
+/** 由数据库、SSH、浏览器或 Computer Use 触发并转发至 ACP 浮岛的确认卡请求。 */
+export interface AcpUserInteractionRequest {
+  interactionId: string
+  questions: AcpInteractionQuestion[]
+  createdAt: number
+}
+
+/** 用户对单条 MyDSH 确认卡问题的回答。 */
+export interface AcpInteractionAnswerItem {
+  id: string
+  selected: string[]
+  customText: string | null
+}
+
+/** ACP 桌面工作区总览快照。 */
+export interface AcpStatusSnapshot {
+  enabled: boolean
+  profiles: AcpEngineProfile[]
+  probes: AcpProbeResult[]
+  catalogs?: AcpProfileCatalog[]
+  history?: AcpHistorySessionItem[]
+  sessions: AcpSessionSummary[]
+}
+
+/** 创建新 ACP 会话的请求参数。 */
+export interface AcpCreateSessionRequest {
+  profileId: string
+  projectId: string
+  workspaceId: string | null
+  enabledDomains: AcpToolDomain[]
+}
+
+/** 恢复或打开历史 ACP 会话的请求参数。 */
+export interface AcpOpenSessionRequest {
+  profileId: string
+  remoteSessionId: string
+  projectId: string
+  workspaceId: string | null
+  title: string | null
+  enabledDomains: AcpToolDomain[]
+  updatedAt?: number | null
+}
+
+/** 查询历史 ACP 会话列表的请求参数。 */
+export interface AcpListSessionsRequest {
+  profileId: string
+  projectId: string
+  workspaceId: string | null
+}
+
+/** 删除活动或历史 ACP 会话的请求参数。 */
+export interface AcpDeleteSessionRequest {
+  profileId: string
+  sessionId: string | null
+  remoteSessionId: string | null
+}
+
+/** 答复 ACP 引擎权限审批的请求参数。 */
+export interface AcpRespondPermissionRequest {
+  sessionId: string
+  requestId: string
+  optionId: string | null
+}
+
+/** 待发送队列中的单条 ACP 消息摘要（不含图片原始 Base64，避免事件流重复传输大载荷）。 */
+export interface AcpQueuedPromptItem {
+  id: string
+  text: string
+  imageCount: number
+  editable: boolean
+  createdAt: number
+}
+
+/** 修改活动 ACP 会话待发队列单条项目的请求参数。 */
+export interface AcpUpdateQueueRequest {
+  sessionId: string
+  itemId: string
+  action: 'remove' | 'steer' | 'edit'
+  text?: string | null
+}
+
+/** 答复 MyDSH 外围工具确认卡的请求参数。 */
+export interface AcpRespondInteractionRequest {
+  sessionId: string
+  interactionId: string
+  cancelled: boolean
+  answers: AcpInteractionAnswerItem[]
+}
+
+/** 活动 ACP 会话的完整前端快照。 */
+export interface AcpSessionDetailSnapshot {
+  session: AcpSessionSummary
+  timeline: AcpTimelineItem[]
+  pendingPermissions: AcpPermissionRequest[]
+  pendingInteractions: AcpUserInteractionRequest[]
+  queuedPrompts?: AcpQueuedPromptItem[]
+}
+
+/** 单个 ACP 会话流式事件（首帧为完整快照，后续推送实时增量）。 */
+export type AcpSessionEvent =
+  | {
+      type: 'snapshot'
+      snapshot: AcpSessionDetailSnapshot
+    }
+  | {
+      type: 'session'
+      session: AcpSessionSummary
+    }
+  | {
+      type: 'item-upsert'
+      item: AcpTimelineItem
+    }
+  | {
+      type: 'item-delta'
+      id: string
+      kind: 'user' | 'thought' | 'assistant'
+      delta: string
+    }
+  | {
+      type: 'permission-added'
+      permission: AcpPermissionRequest
+    }
+  | {
+      type: 'permission-resolved'
+      requestId: string
+    }
+  | {
+      type: 'interaction-added'
+      interaction: AcpUserInteractionRequest
+    }
+  | {
+      type: 'interaction-resolved'
+      interactionId: string
+    }
+  | {
+      type: 'queue-updated'
+      queue: AcpQueuedPromptItem[]
+    }

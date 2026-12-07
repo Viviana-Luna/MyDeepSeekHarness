@@ -152,7 +152,7 @@ async function applyHostStateToWindow(
   options: HostStateOrchestratorOptions,
   state: DshHostState,
   loadStartup: (phase: string) => Promise<void>,
-  verifySessionSeededRef: { seeded: boolean },
+  verifySessionSeededRef: { seeded: boolean; recoveryAttempts: number },
 ): Promise<void> {
   const {
     win,
@@ -173,13 +173,36 @@ async function applyHostStateToWindow(
     win.webContents.send(HOST_CHANNELS.changed, publicHostState(state))
   }
   if (state.kind === 'ready') {
+    verifySessionSeededRef.recoveryAttempts = 0
     await handleReadyHostState(options, state, loadStartup, verifySessionSeededRef)
     return
   }
   void liveStreams.stop()
   setCurrentHost(undefined)
-  // Host 恢复不能销毁 renderer 中的文件修改、会话草稿和终端。
-  if (isWorkspaceOpened() && isTrustedRendererPage(win.webContents.getURL())) return
+  // Host 恢复不能销毁 renderer 中的文件修改、会话草稿和终端；运行期核心意外退出时按有界指数退避自动拉起。
+  if (isWorkspaceOpened() && isTrustedRendererPage(win.webContents.getURL())) {
+    if (
+      state.kind === 'unavailable' &&
+      state.reason === 'start-failed' &&
+      state.retryable &&
+      verifySessionSeededRef.recoveryAttempts < 3
+    ) {
+      const delayMs = 500 * 2 ** verifySessionSeededRef.recoveryAttempts
+      verifySessionSeededRef.recoveryAttempts += 1
+      const timer = setTimeout(() => {
+        if (
+          isQuitting() ||
+          win.isDestroyed() ||
+          options.supervisor.getState().kind !== 'unavailable'
+        ) {
+          return
+        }
+        void options.supervisor.retry().catch(() => {})
+      }, delayMs)
+      timer.unref?.()
+    }
+    return
+  }
   projectController.clearCache()
   if (state.kind === 'unavailable') {
     console.error('MyDSH 启动失败：', redactHostDiagnostic(state.message))
@@ -204,7 +227,7 @@ export function createHostStateOrchestrator(
   const { verifyEnv, isWorkspaceOpened, getVerificationStage, finishVerify, shutdown } = options
   let hostStateRender = Promise.resolve()
   let pendingHostState: DshHostState | undefined
-  const verifySessionSeededRef = { seeded: false }
+  const verifySessionSeededRef = { seeded: false, recoveryAttempts: 0 }
   const loadStartup = (phase: string): Promise<void> => loadStartupDocument(options, phase)
 
   const queueHostState = (state: DshHostState): void => {

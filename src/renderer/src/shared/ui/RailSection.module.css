@@ -1,0 +1,113 @@
+/* 右侧浮岛轻折叠分区：去卡片嵌套，以细分隔线和柔和悬停箭头呈现高信号分区。 */
+
+.section {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 10px 0;
+}
+
+.section + .section,
+:global(.info-island) .section + :global(section),
+:global(.info-island) :global(section) + .section {
+  border-top: 1px solid var(--line);
+}
+
+.header {
+  display: flex;
+  min-width: 0;
+  min-height: 24px;
+  align-items: center;
+  gap: 6px;
+}
+
+.toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+  margin-inline: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text);
+  font: var(--weight-semibold) var(--text-control)/1.35 var(--font-ui);
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.toggle:hover {
+  background: var(--surface-hover);
+}
+
+.toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, white);
+  outline-offset: -1px;
+}
+
+.title {
+  flex: none;
+  color: var(--text);
+}
+
+.chevron {
+  flex: none;
+  color: var(--faint);
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    transform 140ms ease;
+}
+
+.toggle[aria-expanded='false'] .chevron,
+.header:hover .chevron,
+.toggle:focus-visible .chevron {
+  opacity: 1;
+}
+
+.toggle[aria-expanded='true'] .chevron {
+  transform: rotate(90deg);
+}
+
+.summary {
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trailing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+@media (hover: none) {
+  .chevron {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .chevron {
+    transition: none;
+  }
+}

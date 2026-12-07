@@ -35,6 +35,8 @@ export interface NewTabMenuProps {
   readonly buttonClassName?: string | undefined
   /** 加号图标像素尺寸，默认 17px。 */
   readonly iconSize?: number | undefined
+  /** 弹出菜单相对触发按钮的水平对齐方向，默认右对齐。 */
+  readonly align?: 'start' | 'end' | undefined
   /** 是否使用 ElasticPress 包裹触发按钮，默认关闭。 */
   readonly elastic?: boolean | undefined
   /** 选中某项后的创建回调。 */
@@ -49,6 +51,7 @@ export function NewTabMenu({
   primaryKey,
   buttonClassName,
   iconSize = 17,
+  align = 'end',
   elastic = false,
   onSelect,
 }: NewTabMenuProps) {
@@ -106,7 +109,7 @@ export function NewTabMenu({
       <AnchoredMenu
         open={visible && open}
         anchorRef={buttonRef}
-        align="end"
+        align={align}
         side="bottom"
         motion="morph"
         focusOnOpen={focusOnOpen}

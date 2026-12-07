@@ -6,11 +6,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { parseDesktopWorkspaceCreateResult } from '../../../shared/workspace-capabilities.ts'
 import { focusPrimaryWindow } from '../../lifecycle/app-lifecycle.ts'
-import {
-  TRAFFIC_LIGHT_CENTER_Y,
-  TRAFFIC_LIGHT_LEFT,
-  readTrafficLightLayout,
-} from '../../window-controls.ts'
+import { TRAFFIC_LIGHT_LEFT, readTrafficLightLayout } from '../../window-controls.ts'
 import {
   ensureFrontendPluginFixture,
   isCompactTrafficLightRow,
@@ -18,12 +14,12 @@ import {
 } from '../host-verify-context.ts'
 import { verifyWorkspaceNavigation } from '../navigation-verifier.ts'
 import { verifyWindowControls } from '../window-verifier.ts'
+import { FRONTEND_PLUGIN_ENTRY_SOURCE, buildPluginLifecycleProbe } from './smoke-probes.ts'
 import {
-  FRONTEND_PLUGIN_ENTRY_SOURCE,
-  buildInitialWorkbenchProbe,
-  buildPluginLifecycleProbe,
-} from './smoke-probes.ts'
-import { assertSuiteInvariants, type LocalVerifyState } from './state.ts'
+  assertSuiteInvariants,
+  sampleInitialWorkbenchGeometry,
+  type LocalVerifyState,
+} from './state.ts'
 
 async function verifyNavigationSecurity(state: LocalVerifyState): Promise<void> {
   state.navigationStreams = state.bridge.getLiveStreamsController()
@@ -131,10 +127,7 @@ async function verifyFrontendPluginLifecycle(state: LocalVerifyState): Promise<v
 }
 
 async function verifyInitialWorkbenchGeometry(state: LocalVerifyState): Promise<void> {
-  state.initial = (await state.bridge.win.webContents.executeJavaScript(
-    buildInitialWorkbenchProbe(TRAFFIC_LIGHT_CENTER_Y),
-  )) as null | Record<string, unknown>
-  if (state.initial === null) throw new Error('自有 renderer 缺少核心工作台控件')
+  state.initial = await sampleInitialWorkbenchGeometry(state)
   if (process.platform === 'darwin') {
     if (state.bridge.win.getWindowButtonPosition()?.x !== TRAFFIC_LIGHT_LEFT) {
       throw new Error('原生红绿灯没有定位到模式浮岛内部')

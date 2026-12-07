@@ -15,6 +15,7 @@ import {
   allowedRequestFields,
   createIsolatedBrowserSession,
   createSandboxedBrowserView,
+  forwardBrowserGuestShortcut,
   guardNavigation,
   isAllowedSamePreviewNavigation,
   isValidBrowserTabId,
@@ -41,6 +42,8 @@ interface BrowserControllerOptions {
   assertSender(event: IpcMainInvokeEvent): void
   resolveProjectDirectory?(projectId: unknown): string
   onTabActivated?(tabId: string): void
+  onAltF4?(): void
+  onToggleFullScreen?(): void
   readonly browserSession: Electron.Session
   readonly previewProtocol: BrowserPreviewProtocolController
 }
@@ -171,27 +174,14 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
       if (!disposed) publish({ focused: true })
     })
     contents.on('before-input-event', (event, input) => {
-      if (
-        input.type !== 'keyDown' ||
-        !(input.meta || input.control) ||
-        input.alt ||
-        input.isAutoRepeat
-      )
-        return
-      const key = input.key.toLowerCase()
-      if (!input.shift && key === 'w') {
-        event.preventDefault()
-        hostContents.send('mydsh:workspace:tab-action', {
-          action: 'close',
-          browserId: tabId,
-        })
-      } else if (input.shift && key === 'o') {
-        event.preventDefault()
-        hostContents.send('mydsh:workspace:tab-action', {
-          action: 'overview',
-          browserId: tabId,
-        })
-      }
+      forwardBrowserGuestShortcut({
+        event,
+        input,
+        tabId,
+        hostContents,
+        onAltF4: options.onAltF4,
+        onToggleFullScreen: options.onToggleFullScreen,
+      })
     })
     const update = () => {
       if (view !== current || contents.isDestroyed()) return
@@ -501,6 +491,8 @@ export function installBrowserController(options: {
   window: BrowserWindow
   assertSender(event: IpcMainInvokeEvent): void
   resolveProjectDirectory?(projectId: unknown): string
+  onAltF4?(): void
+  onToggleFullScreen?(): void
 }): EmbeddedBrowserController {
   const hostContents = options.window.webContents
   const browserSession = createIsolatedBrowserSession()
@@ -519,6 +511,10 @@ export function installBrowserController(options: {
     onTabActivated: tabId => {
       activeTabId = tabId
     },
+    ...(options.onAltF4 === undefined ? {} : { onAltF4: options.onAltF4 }),
+    ...(options.onToggleFullScreen === undefined
+      ? {}
+      : { onToggleFullScreen: options.onToggleFullScreen }),
     ...(options.resolveProjectDirectory === undefined
       ? {}
       : { resolveProjectDirectory: options.resolveProjectDirectory }),

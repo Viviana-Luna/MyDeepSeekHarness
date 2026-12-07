@@ -308,7 +308,10 @@ async function verifyInformationAndComposerDividerDrag(state: LocalVerifyState):
     clickCount: 1,
   })
   state.composerResized = await state.waitForPanelGeometry(
-    geometry => geometry.composerHeight >= 147 && geometry.composerHeight <= 149,
+    geometry =>
+      geometry.composerHeight >= 147 &&
+      geometry.composerHeight <= 149 &&
+      geometry.composerOverlayReady,
   )
   await resetDividerByHomeKey(state, '.panel-divider--composer')
   state.composerReset = await state.waitForPanelGeometry(geometry =>

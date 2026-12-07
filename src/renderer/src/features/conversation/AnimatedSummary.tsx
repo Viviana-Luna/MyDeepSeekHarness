@@ -29,15 +29,15 @@ function Glyph({ text, animate, delay }: { text: string; animate: boolean; delay
   )
 }
 
-/** 只为实时新增或改变的字符播放动效，历史摘要直接显示。 */
+/** 只为实时新增或改变的字符播放动效，历史与已结束摘要直接显示纯文本以控制 DOM 节点规模。 */
 export function AnimatedSummary({ text, active }: { text: string; active: boolean }) {
   const previous = useRef<string | null>(null)
   const animate = previous.current === null ? active : previous.current !== text
   const previousText = previous.current
   useEffect(() => {
-    previous.current = text
-  }, [text])
-  if (previousText === null && !active) return <>{text}</>
+    previous.current = active ? text : null
+  }, [active, text])
+  if (!active) return <>{text}</>
   const { characters, remainder } = charactersAtStart(text)
   const old = charactersAtStart(previousText ?? '').characters
   let prefix = 0

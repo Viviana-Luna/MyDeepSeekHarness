@@ -9,12 +9,28 @@ export interface CliExecutionLease<TAgent extends object = object> {
   readonly id: string
   readonly secret: string
   readonly agent: TAgent | undefined
+  readonly allowedDomains?: ReadonlySet<string>
   readonly createdAt: number
   readonly expiresAt: number
 }
 
+/** 带显式吊销能力的受控会话租约句柄。 */
+export interface ScopedCliLeaseHandle {
+  readonly token: string
+  revoke(): void
+}
+
+/** 签发带域过滤的会话级租约参数。 */
+export interface IssueScopedLeaseOptions<TAgent extends object = object> {
+  readonly agent?: TAgent | undefined
+  readonly allowedDomains: readonly string[]
+  readonly ttlMs?: number | undefined
+}
+
 /** 默认单次 Shell 租约最长存活 30 分钟，兼顾后台长作业与人工审批等待。 */
 const DEFAULT_LEASE_TTL_MS = 30 * 60 * 1000
+/** 受控长会话（如 ACP）租约默认存活 12 小时，并随所属 Agent 释放立即吊销。 */
+const DEFAULT_SCOPED_LEASE_TTL_MS = 12 * 60 * 60 * 1000
 const MAX_ACTIVE_LEASES = 512
 
 function safeEqualHex(left: string, right: string): boolean {
@@ -37,9 +53,17 @@ export class CliLeaseStore<TAgent extends object = object> {
       if (lease.expiresAt <= now) this.leases.delete(id)
     }
     while (this.leases.size >= MAX_ACTIVE_LEASES) {
-      const oldestKey = this.leases.keys().next().value
-      if (oldestKey === undefined) break
-      this.leases.delete(oldestKey)
+      // 优先淘汰普通单次 Shell 短租约，防止高频命令冲掉活动 ACP 会话的会话级 MCP 租约。
+      let victimKey: string | undefined
+      for (const [id, lease] of this.leases.entries()) {
+        if (lease.allowedDomains === undefined) {
+          victimKey = id
+          break
+        }
+      }
+      victimKey ??= this.leases.keys().next().value
+      if (victimKey === undefined) break
+      this.leases.delete(victimKey)
     }
   }
 
@@ -71,6 +95,33 @@ export class CliLeaseStore<TAgent extends object = object> {
     })
     if (agent !== undefined) this.bindAgentDisposal(agent)
     return `${id}.${secret}`
+  }
+
+  /**
+   * 为受控长会话（例如外部 ACP 会话的 MCP Bridge）签发带能力域白名单的租约。
+   * 调用方在会话关闭时应显式调用 `revoke()`，同时绑定 Agent 释放作为兜底清理。
+   */
+  issueScoped(options: IssueScopedLeaseOptions<TAgent>): ScopedCliLeaseHandle {
+    const now = Date.now()
+    this.pruneExpired(now)
+    const id = randomBytes(8).toString('hex')
+    const secret = randomBytes(24).toString('hex')
+    const ttlMs = options.ttlMs ?? DEFAULT_SCOPED_LEASE_TTL_MS
+    this.leases.set(id, {
+      id,
+      secret,
+      agent: options.agent,
+      allowedDomains: new Set(options.allowedDomains),
+      createdAt: now,
+      expiresAt: now + ttlMs,
+    })
+    if (options.agent !== undefined) this.bindAgentDisposal(options.agent)
+    return {
+      token: `${id}.${secret}`,
+      revoke: () => {
+        this.leases.delete(id)
+      },
+    }
   }
 
   /**

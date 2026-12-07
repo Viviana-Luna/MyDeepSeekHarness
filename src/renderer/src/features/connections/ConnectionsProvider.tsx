@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorkspaceSnapshot } from '../../plugins/sdk.ts'
 
@@ -17,11 +17,8 @@ export function ConnectionsProvider({ children }: { children: ReactNode }) {
   const sidebarGroup: ConnectionGroup =
     (navigationView ?? activeView) === 'database' ? 'databases' : 'servers'
   const [host, setHost] = useState<HTMLDivElement | null>(null)
-  return (
-    <ConnectionsContext.Provider value={{ group, sidebarGroup, host, setHost }}>
-      {children}
-    </ConnectionsContext.Provider>
-  )
+  const value = useMemo(() => ({ group, sidebarGroup, host, setHost }), [group, host, sidebarGroup])
+  return <ConnectionsContext.Provider value={value}>{children}</ConnectionsContext.Provider>
 }
 export function useConnectionsNavigation() {
   const value = useContext(ConnectionsContext)

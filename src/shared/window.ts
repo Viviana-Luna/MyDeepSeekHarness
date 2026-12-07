@@ -11,7 +11,7 @@ export const DESKTOP_WINDOW_CHANNELS = Object.freeze({
 })
 
 /** 允许本地受信任 renderer 请求的窗口控制动作。 */
-export type DesktopWindowAction = 'minimize' | 'toggle-maximize' | 'close'
+export type DesktopWindowAction = 'minimize' | 'toggle-maximize' | 'toggle-fullscreen' | 'close'
 
 /** 窗口画布底层的系统合成材质类别。 */
 export type DesktopCanvasComposition = 'transparent' | 'mica' | 'acrylic' | 'opaque'
@@ -35,6 +35,7 @@ export interface DesktopWindowState {
   maximized: boolean
   maximizable: boolean
   minimizable: boolean
+  fullscreen?: boolean | undefined
   canvasComposition: DesktopCanvasComposition
   cornerRadius: number
   canvasClip?: DesktopCanvasClip | undefined

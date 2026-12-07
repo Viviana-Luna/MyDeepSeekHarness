@@ -1,10 +1,252 @@
 :root {
   --window-controls-height: 0px;
 }
-:root[data-platform='win32'] {
-  --window-controls-height: 32px;
+
+/* Windows 工作台左上角的开关式窗口控制按钮与苹果系统菜单风格圆角毛玻璃弹层。 */
+.window-menu-trigger {
+  position: relative;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 1px solid
+    light-dark(
+      color-mix(in srgb, var(--accent) 44%, var(--line-strong)),
+      color-mix(in srgb, var(--accent) 58%, rgb(255 255 255 / 0.24))
+    );
+  border-radius: 50%;
+  background: light-dark(
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--accent) 16%, #ffffff) 0%,
+      color-mix(in srgb, var(--accent) 26%, #e9effa) 100%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--accent) 36%, #272f40) 0%,
+      color-mix(in srgb, var(--accent) 24%, #1a202d) 100%
+    )
+  );
+  color: light-dark(
+    color-mix(in srgb, var(--accent) 88%, #111827),
+    color-mix(in srgb, var(--accent) 18%, #ffffff)
+  );
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.26)),
+    0 1px 4px
+      light-dark(color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.14)), rgb(0 0 0 / 0.44));
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease;
+  -webkit-app-region: no-drag;
 }
 
+.window-menu-trigger:is(:hover, [aria-expanded='true']) {
+  border-color: color-mix(in srgb, var(--accent) 76%, white);
+  background: var(--accent);
+  color: var(--accent-contrast, #ffffff);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.34),
+    0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent),
+    0 2px 10px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.window-menu-trigger:active {
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.3),
+    0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.window-menu-trigger:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+
+.window-menu-trigger__glyph {
+  width: 14px;
+  height: 14px;
+}
+
+/* 左侧栏收起后，开关式窗口菜单按钮置顶于窄模式栏顶部，保持醒目的圆形开关轮廓并对齐模式按钮。 */
+.window-menu-trigger.mode-window-menu {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+}
+
+.window-menu-trigger.mode-window-menu .window-menu-trigger__glyph {
+  width: 16px;
+  height: 16px;
+}
+
+.window-app-menu {
+  position: fixed;
+  z-index: 185;
+  display: grid;
+  gap: 2px;
+  min-width: 232px;
+  padding: 7px;
+  overflow: hidden;
+  border: 1px solid
+    light-dark(
+      color-mix(in srgb, var(--line-strong) 78%, rgb(255 255 255 / 0.7)),
+      color-mix(
+        in srgb,
+        var(--floating-glass-border, var(--line-strong)) 85%,
+        rgb(255 255 255 / 0.16)
+      )
+    );
+  border-radius: 15px;
+  background: light-dark(
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--surface) 88%, #ffffff) 0%,
+      color-mix(in srgb, var(--surface) 80%, #f3f6fb) 100%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--surface) 84%, #262c3a) 0%,
+      color-mix(in srgb, var(--surface) 78%, #141821) 100%
+    )
+  );
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.16)),
+    inset 0 0 0 0.5px light-dark(rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.05)),
+    0 20px 48px light-dark(rgb(15 23 42 / 0.18), rgb(0 0 0 / 0.52)),
+    0 4px 14px light-dark(rgb(15 23 42 / 0.08), rgb(0 0 0 / 0.28));
+  backdrop-filter: blur(24px) saturate(1.55);
+  -webkit-app-region: no-drag;
+}
+
+.window-app-menu > button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease;
+}
+
+.window-app-menu__shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 2px 6px;
+  border: 1px solid
+    light-dark(color-mix(in srgb, var(--line) 90%, transparent), rgb(255 255 255 / 0.1));
+  border-radius: 6px;
+  background: light-dark(
+    color-mix(in srgb, var(--surface-raised) 76%, transparent),
+    rgb(255 255 255 / 0.05)
+  );
+  color: var(--muted);
+  font: var(--weight-medium) 10.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.window-app-menu > button > svg {
+  justify-self: center;
+  color: var(--muted);
+  transition: color 140ms ease;
+}
+
+.window-app-menu > button:is(:hover, :focus-visible):not(:disabled) {
+  background: light-dark(
+    color-mix(in srgb, var(--accent) 11%, var(--surface-hover)),
+    color-mix(in srgb, var(--accent) 18%, rgb(255 255 255 / 0.07))
+  );
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.08));
+  color: var(--text);
+}
+
+.window-app-menu > button:is(:hover, :focus-visible):not(:disabled) > svg {
+  color: var(--accent);
+}
+
+.window-app-menu > button:is(:hover, :focus-visible):not(:disabled) > .window-app-menu__shortcut {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+
+.window-app-menu > button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.window-app-menu > hr {
+  width: calc(100% - 10px);
+  height: 1px;
+  margin: 4px 5px;
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--line) 12%,
+    var(--line) 88%,
+    transparent 100%
+  );
+}
+
+.window-app-menu > button.window-app-menu__danger {
+  color: var(--negative);
+}
+
+.window-app-menu > button.window-app-menu__danger > svg {
+  color: var(--negative);
+}
+
+.window-app-menu > button.window-app-menu__danger > .window-app-menu__shortcut {
+  border-color: color-mix(in srgb, var(--negative) 28%, transparent);
+  background: color-mix(in srgb, var(--negative) 8%, transparent);
+  color: color-mix(in srgb, var(--negative) 86%, var(--muted));
+}
+
+.window-app-menu > button.window-app-menu__danger:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--negative) 15%, var(--surface-hover));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--negative) 16%, transparent);
+  color: var(--negative);
+}
+
+.window-app-menu > button.window-app-menu__danger:is(:hover, :focus-visible):not(:disabled) > svg {
+  color: var(--negative);
+}
+
+.window-app-menu
+  > button.window-app-menu__danger:is(:hover, :focus-visible):not(:disabled)
+  > .window-app-menu__shortcut {
+  border-color: color-mix(in srgb, var(--negative) 42%, transparent);
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+
+/* 保留独立启动小窗（startup.html）右上角三键样式。 */
 .windows-chrome {
   position: relative;
   z-index: 9;
@@ -16,17 +258,7 @@
   justify-content: flex-end;
   -webkit-app-region: drag;
 }
-.info-island > .windows-chrome {
-  margin: -12px -12px 4px;
-}
-.session-chrome > .windows-chrome {
-  height: var(--session-chrome-height);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-control);
-  overflow: hidden;
-  background: var(--surface);
-}
+
 .launch-window + .windows-chrome {
   position: fixed;
   inset: 10px 10px auto auto;
@@ -38,6 +270,7 @@
   overflow: hidden;
   background: var(--surface);
 }
+
 .window-controls {
   display: flex;
   align-self: flex-start;
@@ -46,6 +279,7 @@
   overflow: hidden;
   -webkit-app-region: no-drag;
 }
+
 .window-controls button {
   display: grid;
   width: 44px;
@@ -60,6 +294,7 @@
   cursor: default;
   -webkit-app-region: no-drag;
 }
+
 .window-controls button svg {
   width: 12px;
   height: 12px;
@@ -67,40 +302,124 @@
   stroke: currentColor;
   stroke-width: 1;
 }
+
 .window-controls button:hover {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
+
 .window-controls button:active {
   background: color-mix(in srgb, currentColor 20%, transparent);
 }
+
 .window-controls button[data-window-action='close']:hover {
   color: white;
   background: #c42b1c;
 }
+
 .window-controls button[data-window-action='close']:active {
   color: white;
   background: #a82418;
 }
+
 .window-controls button:disabled {
   opacity: 0.35;
   background: transparent;
 }
+
 .window-controls button:focus-visible {
   outline: 2px solid var(--accent, currentColor);
   outline-offset: -3px;
 }
+
 .window-control-error {
-  position: absolute;
-  right: 140px;
-  top: 4px;
-  max-width: calc(100% - 148px);
+  position: fixed;
+  top: 42px;
+  left: 12px;
+  z-index: 190;
+  max-width: 240px;
+  padding: 4px 8px;
   overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+  color: var(--negative, var(--text, var(--ink)));
+}
+
+.launch-window + .windows-chrome .window-control-error {
+  position: absolute;
+  inset: 4px 140px auto auto;
+  max-width: calc(100% - 148px);
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text, var(--ink));
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .window-menu-trigger,
+  .window-app-menu > button,
+  .window-app-menu > button > svg,
+  .window-app-menu__shortcut {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .window-menu-trigger {
+    border-color: var(--accent);
+    background: var(--surface-raised);
+    color: var(--accent);
+    box-shadow: none;
+  }
+  .window-app-menu {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+    backdrop-filter: none;
+  }
+}
+
 @media (forced-colors: active) {
+  .window-menu-trigger {
+    border-color: ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+  }
+  .window-menu-trigger:hover {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .window-app-menu {
+    border-color: ButtonText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .window-app-menu__shortcut {
+    border-color: ButtonText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .window-app-menu > button:hover:not(:disabled),
+  .window-app-menu > button:focus-visible:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  .window-app-menu > button:hover:not(:disabled) > .window-app-menu__shortcut,
+  .window-app-menu > button:focus-visible:not(:disabled) > .window-app-menu__shortcut {
+    border-color: HighlightText;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .window-app-menu > hr {
+    background: CanvasText;
+  }
   .window-controls {
     background: ButtonFace;
     color: ButtonText;

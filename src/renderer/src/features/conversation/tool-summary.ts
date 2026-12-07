@@ -9,6 +9,45 @@ export function stripMarkdownInline(text: string): string {
     .trim()
 }
 
+function scanLastNonEmptyLine(text: string): string {
+  let end = text.length
+  while (end > 0) {
+    while (end > 0 && (text[end - 1] === '\n' || text[end - 1] === '\r')) end -= 1
+    if (end === 0) return ''
+    let start = end
+    while (start > 0 && text[start - 1] !== '\n' && text[start - 1] !== '\r') start -= 1
+    const line = text.slice(start, end).trim()
+    if (line.length > 0) return line
+    end = start
+  }
+  return ''
+}
+
+function scanFirstNonEmptyLine(text: string): string {
+  const len = text.length
+  let start = 0
+  while (start < len) {
+    while (start < len && (text[start] === '\n' || text[start] === '\r')) start += 1
+    if (start >= len) return ''
+    let end = start
+    while (end < len && text[end] !== '\n' && text[end] !== '\r') end += 1
+    const line = text.slice(start, end).trim()
+    if (line.length > 0) return line
+    start = end
+  }
+  return ''
+}
+
+/**
+ * 提取单行思考预览文本：思考中取最后一行非空文本，完成后取第一行非空文本。
+ * 采用按端扫描避免长思考流式追加时每帧对整段文本执行正则 split 与数组分配。
+ */
+export function extractThinkingPreview(text: string, active: boolean): string {
+  if (text.length === 0) return ''
+  const line = active ? scanLastNonEmptyLine(text) : scanFirstNonEmptyLine(text)
+  return stripMarkdownInline(line)
+}
+
 const textValue = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value.trim().replace(/\\"/gu, '"') : null
 

@@ -36,6 +36,24 @@ export interface SshTabGroup {
   render(id: string, visible: boolean, focused: boolean): ReactNode
 }
 
+/** 项目归属的 ACP 会话标签导航与呈现，由 AcpProvider 管理外部 ACP 进程与事件订阅。 */
+export interface AcpTabGroup {
+  readonly activeId: string | null
+  readonly busy: boolean
+  readonly tabs: readonly {
+    readonly id: string
+    readonly projectId: string
+    readonly title: string
+    readonly description: string
+    readonly running: boolean
+    readonly unread: boolean
+  }[]
+  select(id: string | null): void
+  close(id: string): void
+  create?(): void
+  render(id: string, visible: boolean, focused: boolean): ReactNode
+}
+
 export interface WorkSplitGroup {
   readonly tabs: readonly [string, string]
   readonly ratio: number
@@ -53,7 +71,7 @@ export interface BrowserTab {
 }
 export interface WorkTab {
   id: string
-  kind: 'session' | 'file' | 'terminal' | 'ssh' | 'browser' | 'diff'
+  kind: 'session' | 'file' | 'terminal' | 'ssh' | 'browser' | 'diff' | 'acp'
   projectId: string
   title: string
   description: string
@@ -110,6 +128,12 @@ interface WorkspaceTabsState {
   removeTerminalGroup(projectAccessId: string): void
   readonly sshGroup: SshTabGroup | null
   publishSshGroup(group: SshTabGroup | null): void
+  readonly acpGroup: AcpTabGroup | null
+  publishAcpGroup(group: AcpTabGroup | null): void
+  readonly overviewOpen: boolean
+  openOverview(): void
+  closeOverview(): void
+  toggleOverview(): void
 }
 
 const WorkspaceTabsContext = createContext<WorkspaceTabsState | null>(null)
@@ -230,6 +254,7 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
     [focus, removeTab, updateGroups],
   )
   const openBrowser = useCallback((projectId: string) => {
+    if (browserTabsRef.current.length >= 12) return
     const id = crypto.randomUUID()
     const next = [...browserTabsRef.current, { id, projectId, title: '新网页' }]
     browserTabsRef.current = next
@@ -392,6 +417,7 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
   terminalGroupsRef.current = terminalGroups
   const [activeTerminalProjectAccessId, selectTerminalProject] = useState<string | null>(null)
   const [sshGroup, publishSshGroup] = useState<SshTabGroup | null>(null)
+  const [acpGroup, publishAcpGroup] = useState<AcpTabGroup | null>(null)
   const publishTerminalGroup = useCallback((group: TerminalTabGroup) => {
     const next = [
       ...terminalGroupsRef.current.filter(item => item.projectAccessId !== group.projectAccessId),
@@ -419,6 +445,16 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
         : current,
     )
   }, [])
+  const [overviewOpen, setOverviewOpen] = useState(false)
+  const openOverview = useCallback(() => {
+    setOverviewOpen(true)
+  }, [])
+  const closeOverview = useCallback(() => {
+    setOverviewOpen(false)
+  }, [])
+  const toggleOverview = useCallback(() => {
+    setOverviewOpen(open => !open)
+  }, [])
   const value = useMemo(
     () => ({
       error,
@@ -430,6 +466,12 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       removeTerminalGroup,
       sshGroup,
       publishSshGroup,
+      acpGroup,
+      publishAcpGroup,
+      overviewOpen,
+      openOverview,
+      closeOverview,
+      toggleOverview,
       browserTabs,
       activeBrowserId,
       splitGroups,
@@ -459,6 +501,11 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       publishTerminalGroup,
       removeTerminalGroup,
       sshGroup,
+      acpGroup,
+      overviewOpen,
+      openOverview,
+      closeOverview,
+      toggleOverview,
       browserTabs,
       activeBrowserId,
       splitGroups,

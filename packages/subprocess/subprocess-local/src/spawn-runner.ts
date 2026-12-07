@@ -226,7 +226,7 @@ class WindowsJobRunner {
   private api: CurrentTokenProcessBindings | undefined
   private processHandle: NativePtr | undefined
   private jobHandle: NativePtr | undefined
-  private pollTimer: ReturnType<typeof setInterval> | undefined
+  private pollTimer: ReturnType<typeof setTimeout> | undefined
   private startSeen = false
   private terminateRequested = false
   private resultStarted = false
@@ -320,7 +320,8 @@ class WindowsJobRunner {
       for (const fileDescriptor of request.control === 'pipe' ? [4, 5, 6, SUBPROCESS_CONTROL_FD] : [4, 5, 6]) {
         this.internals.closeFileDescriptor(fileDescriptor)
       }
-      this.pollTimer = setInterval(() => { this.poll() }, 10)
+      this.startedAtMs = Date.now()
+      this.scheduleNextPoll()
     } catch (error) {
       if (this.jobHandle === undefined && error instanceof Win32Error && error.api === 'CreateProcessW') {
         await this.publishTerminalResult({
@@ -350,6 +351,20 @@ class WindowsJobRunner {
      * the guard above is the only reachable empty-owner state. */
     if (this.api === undefined) return
     this.internals.terminateJob(this.api, job, 1)
+  }
+
+  private startedAtMs = 0
+
+  private scheduleNextPoll(): void {
+    if (this.finished) return
+    const elapsed = Date.now() - this.startedAtMs
+    // 短命令保持 10ms 响应；长驻子进程逐步退避至 150ms，减少 15 倍 Win32 FFI 唤醒频率。
+    const delayMs = elapsed < 200 ? 10 : elapsed < 2000 ? 50 : 150
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = undefined
+      this.poll()
+      this.scheduleNextPoll()
+    }, delayMs)
   }
 
   private poll(): void {
@@ -411,7 +426,7 @@ class WindowsJobRunner {
   }
 
   private releaseOwnedJob(): void {
-    if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
+    if (this.pollTimer !== undefined) clearTimeout(this.pollTimer)
     this.pollTimer = undefined
     const api = this.api
     if (api === undefined) return
@@ -429,7 +444,7 @@ class WindowsJobRunner {
   private finish(exitCode: number, disconnect = true): void {
     if (this.finished) return
     this.finished = true
-    if (this.pollTimer !== undefined) clearInterval(this.pollTimer)
+    if (this.pollTimer !== undefined) clearTimeout(this.pollTimer)
     this.pollTimer = undefined
     this.host.off('message', this.onMessage)
     this.host.off('disconnect', this.onDisconnect)

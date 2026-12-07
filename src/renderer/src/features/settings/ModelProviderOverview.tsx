@@ -14,6 +14,7 @@ import {
   encodeModelKey,
   resolveProviderBrand,
 } from './model-provider-meta.ts'
+import { readProviderLocalMeta } from './model-vendor-presets.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
 import { SettingsSection, SettingsSelect, StatusDot } from './SettingsPrimitives.tsx'
 import {
@@ -213,6 +214,7 @@ export function ProviderOverviewCard({
 }) {
   const brand = resolveProviderBrand(provider.provider, provider.displayName, endpointHost)
   const credBadge = describeCredentialBadge(credential)
+  const localMeta = readProviderLocalMeta(provider.provider)
   const metaParts: readonly {
     readonly key: string
     readonly text: string
@@ -221,6 +223,7 @@ export function ProviderOverviewCard({
     { key: 'id', text: provider.provider, mono: true },
     { key: 'count', text: `${models.length} 个模型` },
     ...(endpointHost === null ? [] : [{ key: 'host', text: endpointHost }]),
+    ...(localMeta.note ? [{ key: 'note', text: localMeta.note }] : []),
   ]
   const metaTitle = metaParts.map(item => item.text).join(' · ')
 

@@ -32,3 +32,95 @@ export function asRecord(value: unknown): UnknownRecord | null {
 export function boundedString(value: unknown, maximum: number): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= maximum ? value : null
 }
+
+function exactUtf8ByteLength(text: string): number {
+  let bytes = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        index += 1
+      } else {
+        bytes += 3
+      }
+    } else {
+      bytes += 3
+    }
+  }
+  return bytes
+}
+
+function measureStringBytes(text: string): number {
+  return exactUtf8ByteLength(text) + 2
+}
+
+/**
+ * 无需构造整段 JSON 字符串即可校验对象可序列化且不超过字节上限，并在越界时立即短路。
+ * 保持纯 JS 实现，可供主进程、后台 Runtime 与 renderer 共用。
+ */
+export function assertBoundedPayload(
+  value: unknown,
+  limit: number,
+  message = '运行消息超过允许的大小或不是可序列化数据',
+): void {
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    throw new Error(message)
+  }
+  const seen = new WeakSet<object>()
+  let total = 0
+  const visit = (node: unknown): void => {
+    if (total > limit) throw new Error(message)
+    if (node === null || node === undefined) {
+      total += 4
+      return
+    }
+    const kind = typeof node
+    if (kind === 'string') {
+      total += measureStringBytes(node as string)
+      if (total > limit) throw new Error(message)
+      return
+    }
+    if (kind === 'number') {
+      total += Number.isFinite(node as number) ? String(node).length : 4
+      return
+    }
+    if (kind === 'boolean') {
+      total += node ? 4 : 5
+      return
+    }
+    if (kind === 'bigint') throw new Error(message)
+    if (kind !== 'object') return
+    if (node instanceof Uint8Array || ArrayBuffer.isView(node) || node instanceof ArrayBuffer) {
+      total += node.byteLength
+      if (total > limit) throw new Error(message)
+      return
+    }
+    if (node instanceof Map || node instanceof Set) throw new Error(message)
+    if (seen.has(node as object)) throw new Error(message)
+    seen.add(node as object)
+    try {
+      if (Array.isArray(node)) {
+        total += 2
+        for (const item of node) {
+          total += 1
+          visit(item)
+        }
+        return
+      }
+      total += 2
+      for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
+        if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue
+        total += measureStringBytes(key) + 2
+        visit(item)
+      }
+    } finally {
+      seen.delete(node as object)
+    }
+  }
+  visit(value)
+  if (total > limit) throw new Error(message)
+}

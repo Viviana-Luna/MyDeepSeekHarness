@@ -136,4 +136,40 @@ describe('浮岛面板分隔线', () => {
     expect(mocked.store.resizeInformation).toHaveBeenCalledWith(290)
     expect(mocked.store.resizeComposer).toHaveBeenCalledWith(142)
   })
+
+  it('拖动过程中仅在 app-shell 上实时更新 CSS 变量，不重复广播 Store 直至松手', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((cb: FrameRequestCallback) => {
+        frames.push(cb)
+        return frames.length
+      }),
+    )
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    const { container } = render(
+      <div className="app-shell">
+        <PanelDividers />
+      </div>,
+    )
+    const shell = container.querySelector<HTMLElement>('.app-shell')!
+    const divider = screen.getByRole('separator', { name: '调整项目面板宽度' })
+
+    fireEvent.pointerDown(divider, { button: 0, pointerId: 11, clientX: 260 })
+    expect(shell.dataset.panelResizing).toBe('true')
+    fireEvent.pointerMove(divider, { pointerId: 11, clientX: 280 })
+    fireEvent.pointerMove(divider, { pointerId: 11, clientX: 304 })
+    expect(mocked.store.resizeNavigation).not.toHaveBeenCalled()
+
+    for (const run of frames.splice(0)) run(16)
+    expect(shell.style.getPropertyValue('--navigation-drag-width')).toBe('304px')
+    expect(mocked.store.resizeNavigation).not.toHaveBeenCalled()
+
+    fireEvent.pointerUp(divider, { pointerId: 11, clientX: 304 })
+    expect(shell.dataset.panelResizing).toBeUndefined()
+    expect(shell.style.getPropertyValue('--navigation-drag-width')).toBe('')
+    expect(mocked.store.resizeNavigation).toHaveBeenCalledTimes(1)
+    expect(mocked.store.resizeNavigation).toHaveBeenCalledWith(304)
+  })
 })

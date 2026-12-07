@@ -19,6 +19,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react'
@@ -26,10 +27,33 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../../hooks/useWorkspace.ts'
 import { sessionsForProject, type ProjectSummary } from '../../../../../domain/project.ts'
 import { relativeTime, sessionTitle, type SessionSummary } from '../../../../../domain/session.ts'
+import {
+  useOptionalAcp,
+  useOptionalAcpLiveSessionsMeta,
+} from '../../../../../features/acp/AcpProvider.tsx'
+import type { AcpLiveSessionMeta } from '../../../../../features/acp/acp-session-store.ts'
+import type { AcpHistorySessionItem } from '../../../../../features/acp/acp-types.ts'
 import { useProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useWorkTabs } from '../../../../../features/workspace-tabs/useWorkTabs.ts'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
+import { SessionRunningIndicator } from '../../../../../shared/ui/SessionRunningIndicator.tsx'
+import {
+  AcpDeleteSessionDialog,
+  AcpSessionRow,
+  buildProjectAcpEntries,
+  mergeProjectConversationEntries,
+  type AcpDeleteTarget,
+  type MixedProjectEntry,
+} from './ChatLeftAcpItems.tsx'
+import {
+  applyManualProjectOrder,
+  mixedEntryOrderKey,
+  persistProjectSessionOrder,
+  readProjectSessionOrder,
+  reorderMixedEntryKeys,
+  resolveNextNativeSessionId,
+} from './project-session-order.ts'
 
 interface ProjectSessionNavigationProps {
   readonly projects: readonly ProjectSummary[]
@@ -59,6 +83,17 @@ interface ProjectSessionNavigationProps {
     sessionId: string,
     beforeSessionId?: string,
   ) => void
+  readonly acpEnabled?: boolean
+  readonly acpLiveSessions?: readonly AcpLiveSessionMeta[]
+  readonly acpHistory?: readonly AcpHistorySessionItem[]
+  readonly acpActiveSessionId?: string | null
+  readonly acpBusy?: boolean
+  readonly acpLoadingHistory?: boolean
+  readonly isAcpView?: boolean
+  readonly onSelectAcpLive?: (sessionId: string) => void
+  readonly onOpenAcpHistory?: (item: AcpHistorySessionItem) => void
+  readonly onDeleteAcpSession?: (target: AcpDeleteTarget) => Promise<boolean>
+  readonly onRefreshAcpHistory?: () => void
 }
 
 function projectForSession(
@@ -77,6 +112,12 @@ function projectForSession(
 
 function listId(projectId: string): string {
   return `project-sessions-${encodeURIComponent(projectId).replaceAll('%', '-')}`
+}
+
+function isWindowsPlatform(): boolean {
+  const explicit = document.documentElement.dataset.platform
+  if (explicit !== undefined) return explicit === 'win32'
+  return /win/iu.test(navigator.userAgent)
 }
 
 type ProjectDialogAction = 'rename' | 'remove'
@@ -236,10 +277,12 @@ function SessionRenameDialog({
   const [title, setTitle] = useState('')
   const [saving, setSaving] = useState(false)
 
+  const sessionId = session?.sessionId
+  const currentTitle = session === undefined ? '' : sessionTitle(session)
   useEffect(() => {
-    setTitle(session === undefined ? '' : sessionTitle(session))
+    setTitle(currentTitle)
     setSaving(false)
-  }, [session])
+  }, [sessionId, currentTitle])
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -442,10 +485,13 @@ function SessionNavigationRow({
           }}
         >
           <span className="session-row__title">
-            {pinned && (
-              <MessageCircle className="session-row__leading-icon" size={14} aria-hidden="true" />
+            {session.running ? (
+              <SessionRunningIndicator />
+            ) : (
+              pinned && (
+                <MessageCircle className="session-row__leading-icon" size={14} aria-hidden="true" />
+              )
             )}
-            {session.running && <i className="session-running-dot" aria-label="进行中" />}
             <strong>{title}</strong>
           </span>
           {!session.blank && (
@@ -573,6 +619,17 @@ export function ProjectSessionNavigation({
   onRenameSession = async () => false,
   onForkSession = async () => false,
   onReorderSession = () => undefined,
+  acpEnabled = false,
+  acpLiveSessions = [],
+  acpHistory = [],
+  acpActiveSessionId = null,
+  acpBusy = false,
+  acpLoadingHistory = false,
+  isAcpView = false,
+  onSelectAcpLive = () => undefined,
+  onOpenAcpHistory = () => undefined,
+  onDeleteAcpSession = async () => false,
+  onRefreshAcpHistory = () => undefined,
 }: ProjectSessionNavigationProps) {
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set())
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false)
@@ -582,10 +639,15 @@ export function ProjectSessionNavigation({
   const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null)
   const [draggedSession, setDraggedSession] = useState<{
     projectId: string
-    sessionId: string
+    entryKey: string
+    nativeSessionId: string | null
   } | null>(null)
+  const [manualSessionOrder, setManualSessionOrder] = useState<
+    Readonly<Record<string, readonly string[]>>
+  >(() => readProjectSessionOrder())
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null)
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null)
+  const [acpDeleteTarget, setAcpDeleteTarget] = useState<AcpDeleteTarget | null>(null)
   const sectionMenuAnchor = useRef<HTMLButtonElement>(null)
   const projectMenuAnchor = useRef<HTMLButtonElement>(null)
   const selectionBaselineReady = useRef(false)
@@ -623,6 +685,15 @@ export function ProjectSessionNavigation({
       : projects.length === 1 && projects[0]?.id === selectedProjectId
         ? projects[0]
         : undefined
+
+  useEffect(() => {
+    if (!isAcpView || !resolvedActiveProjectId) return
+    setExpandedProjects(current =>
+      current.has(resolvedActiveProjectId)
+        ? current
+        : new Set(current).add(resolvedActiveProjectId),
+    )
+  }, [isAcpView, resolvedActiveProjectId])
 
   useEffect(() => {
     const available = new Set(projects.map(project => project.id))
@@ -695,28 +766,31 @@ export function ProjectSessionNavigation({
   const dropSession = (
     event: DragEvent<HTMLDivElement>,
     project: ProjectSummary,
-    visibleSessions: readonly SessionSummary[],
-    targetSessionId: string,
+    orderedEntries: readonly MixedProjectEntry[],
+    targetEntryKey: string,
   ) => {
     event.preventDefault()
-    if (
-      project.source !== 'workspace' ||
-      draggedSession?.projectId !== project.id ||
-      draggedSession.sessionId === targetSessionId
-    ) {
-      setDropPreview(null)
-      return
-    }
-    const targetIndex = visibleSessions.findIndex(session => session.sessionId === targetSessionId)
-    if (targetIndex === -1) {
+    if (draggedSession?.projectId !== project.id || draggedSession.entryKey === targetEntryKey) {
       setDropPreview(null)
       return
     }
     const placement = dropPlacementFor(event)
-    const beforeSessionId =
-      placement === 'after' ? visibleSessions[targetIndex + 1]?.sessionId : targetSessionId
-    if (beforeSessionId !== draggedSession.sessionId) {
-      onReorderSession(project.id, draggedSession.sessionId, beforeSessionId)
+    const nextKeys = reorderMixedEntryKeys(
+      orderedEntries,
+      draggedSession.entryKey,
+      targetEntryKey,
+      placement,
+    )
+    if (nextKeys !== null) {
+      setManualSessionOrder(current => {
+        const updated = { ...current, [project.id]: nextKeys }
+        persistProjectSessionOrder(updated)
+        return updated
+      })
+      if (project.source === 'workspace' && draggedSession.nativeSessionId !== null) {
+        const beforeNativeId = resolveNextNativeSessionId(nextKeys, draggedSession.entryKey)
+        onReorderSession(project.id, draggedSession.nativeSessionId, beforeNativeId)
+      }
     }
     setDraggedSession(null)
     setDropPreview(null)
@@ -747,7 +821,7 @@ export function ProjectSessionNavigation({
                   key={session.sessionId}
                   session={session}
                   projectId={project?.id ?? 'project:ungrouped'}
-                  selected={session.sessionId === selectedSessionId}
+                  selected={!isAcpView && session.sessionId === selectedSessionId}
                   pinned
                   archiveCapability={archiveCapability}
                   archiving={archivingSessionIds.includes(session.sessionId)}
@@ -867,6 +941,24 @@ export function ProjectSessionNavigation({
           <ListCollapse size={15} aria-hidden="true" />
           全部收起
         </button>
+        {acpEnabled && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={acpLoadingHistory}
+            onClick={() => {
+              onRefreshAcpHistory()
+              setSectionMenuOpen(false)
+            }}
+          >
+            <RefreshCw
+              size={14}
+              className={acpLoadingHistory ? 'spin' : undefined}
+              aria-hidden="true"
+            />
+            刷新 ACP 历史
+          </button>
+        )}
       </AnchoredMenu>
       {projects.map(project => {
         const allProjectSessions = sessionsForProject(sessions, project)
@@ -874,6 +966,14 @@ export function ProjectSessionNavigation({
         const projectSessions = visibleProjectSessions.filter(
           session => !pinnedSessionIdSet.has(session.sessionId),
         )
+        const acpEntries = acpEnabled
+          ? buildProjectAcpEntries(project, acpLiveSessions, acpHistory)
+          : []
+        const mixedEntries = applyManualProjectOrder(
+          mergeProjectConversationEntries(projectSessions, acpEntries),
+          manualSessionOrder[project.id],
+        )
+        const totalProjectCount = visibleProjectSessions.length + acpEntries.length
         const expanded = expandedProjects.has(project.id)
         const isActiveWorkspace = resolvedActiveProjectId === project.id
         const sessionsId = listId(project.id)
@@ -947,7 +1047,7 @@ export function ProjectSessionNavigation({
                     <Folder className="project-group-folder" size={15} aria-hidden="true" />
                   )}
                   <strong>{project.name}</strong>
-                  <span>{visibleProjectSessions.length}</span>
+                  <span>{totalProjectCount}</span>
                   <ChevronRight className="project-group-chevron" size={13} aria-hidden="true" />
                 </button>
                 <div className="project-group-actions">
@@ -989,65 +1089,127 @@ export function ProjectSessionNavigation({
               aria-label={`${project.name}的会话`}
               hidden={focusedProject === undefined && !expanded}
             >
-              {projectSessions.map(session => (
-                <SessionNavigationRow
-                  key={session.sessionId}
-                  session={session}
-                  projectId={project.id}
-                  selected={session.sessionId === selectedSessionId}
-                  pinned={false}
-                  archiveCapability={archiveCapability}
-                  archiving={archivingSessionIds.includes(session.sessionId)}
-                  onSelectSession={onSelectSession}
-                  onTogglePinnedSession={onTogglePinnedSession}
-                  onArchiveSession={onArchiveSession}
-                  reorderable={project.source === 'workspace'}
-                  dragging={draggedSession?.sessionId === session.sessionId}
-                  dropPlacement={
-                    dropPreview?.kind === 'session' && dropPreview.targetId === session.sessionId
-                      ? dropPreview.placement
-                      : undefined
-                  }
-                  onRenameRequest={setRenameSessionId}
-                  onForkSession={sessionId => {
-                    void onForkSession(sessionId)
-                  }}
-                  onDragSession={(event, sessionId) => {
-                    event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/plain', sessionId)
-                    setDraggedProjectId(null)
-                    setDropPreview(null)
-                    setDraggedSession({ projectId: project.id, sessionId })
-                  }}
-                  onDragSessionOver={event => {
-                    if (draggedSession?.projectId !== project.id) {
+              {mixedEntries.map(item => {
+                const entryOrderKey = mixedEntryOrderKey(item)
+                const canReorderRow = mixedEntries.length > 1
+                const rowDropPlacement =
+                  dropPreview?.kind === 'session' && dropPreview.targetId === entryOrderKey
+                    ? dropPreview.placement
+                    : undefined
+                if (item.kind === 'acp') {
+                  return (
+                    <AcpSessionRow
+                      key={item.entry.key}
+                      entry={item.entry}
+                      entryOrderKey={entryOrderKey}
+                      projectId={project.id}
+                      selected={
+                        isAcpView &&
+                        item.entry.kind === 'live' &&
+                        item.entry.id === acpActiveSessionId
+                      }
+                      disabled={acpBusy}
+                      reorderable={canReorderRow}
+                      dragging={draggedSession?.entryKey === entryOrderKey}
+                      dropPlacement={rowDropPlacement}
+                      onSelectLive={onSelectAcpLive}
+                      onOpenHistory={onOpenAcpHistory}
+                      onRequestDelete={setAcpDeleteTarget}
+                      onDragEntry={(event, entryKey) => {
+                        event.dataTransfer.effectAllowed = 'move'
+                        event.dataTransfer.setData('text/plain', entryKey)
+                        setDraggedProjectId(null)
+                        setDropPreview(null)
+                        setDraggedSession({
+                          projectId: project.id,
+                          entryKey,
+                          nativeSessionId: null,
+                        })
+                      }}
+                      onDragEntryOver={event => {
+                        if (draggedSession?.projectId !== project.id) {
+                          setDropPreview(null)
+                          return
+                        }
+                        event.preventDefault()
+                        event.dataTransfer.dropEffect = 'move'
+                        if (draggedSession.entryKey !== entryOrderKey) {
+                          previewDrop({
+                            kind: 'session',
+                            targetId: entryOrderKey,
+                            placement: dropPlacementFor(event),
+                          })
+                        } else setDropPreview(null)
+                      }}
+                      onDropEntry={(event, entryKey) => {
+                        dropSession(event, project, mixedEntries, entryKey)
+                      }}
+                      onDragEntryEnd={() => {
+                        setDraggedSession(null)
+                        setDropPreview(null)
+                      }}
+                    />
+                  )
+                }
+                const { session } = item
+                return (
+                  <SessionNavigationRow
+                    key={session.sessionId}
+                    session={session}
+                    projectId={project.id}
+                    selected={!isAcpView && session.sessionId === selectedSessionId}
+                    pinned={false}
+                    archiveCapability={archiveCapability}
+                    archiving={archivingSessionIds.includes(session.sessionId)}
+                    onSelectSession={onSelectSession}
+                    onTogglePinnedSession={onTogglePinnedSession}
+                    onArchiveSession={onArchiveSession}
+                    reorderable={project.source === 'workspace' || canReorderRow}
+                    dragging={draggedSession?.entryKey === entryOrderKey}
+                    dropPlacement={rowDropPlacement}
+                    onRenameRequest={setRenameSessionId}
+                    onForkSession={sessionId => {
+                      void onForkSession(sessionId)
+                    }}
+                    onDragSession={(event, sessionId) => {
+                      event.dataTransfer.effectAllowed = 'move'
+                      event.dataTransfer.setData('text/plain', sessionId)
+                      setDraggedProjectId(null)
                       setDropPreview(null)
-                      return
-                    }
-                    event.preventDefault()
-                    event.dataTransfer.dropEffect = 'move'
-                    if (draggedSession.sessionId !== session.sessionId) {
-                      previewDrop({
-                        kind: 'session',
-                        targetId: session.sessionId,
-                        placement: dropPlacementFor(event),
+                      setDraggedSession({
+                        projectId: project.id,
+                        entryKey: entryOrderKey,
+                        nativeSessionId: sessionId,
                       })
-                    } else setDropPreview(null)
-                  }}
-                  onDropSession={(event, sessionId) => {
-                    dropSession(event, project, projectSessions, sessionId)
-                  }}
-                  onDragSessionEnd={() => {
-                    setDraggedSession(null)
-                    setDropPreview(null)
-                  }}
-                />
-              ))}
-              {projectSessions.length === 0 && (
+                    }}
+                    onDragSessionOver={event => {
+                      if (draggedSession?.projectId !== project.id) {
+                        setDropPreview(null)
+                        return
+                      }
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                      if (draggedSession.entryKey !== entryOrderKey) {
+                        previewDrop({
+                          kind: 'session',
+                          targetId: entryOrderKey,
+                          placement: dropPlacementFor(event),
+                        })
+                      } else setDropPreview(null)
+                    }}
+                    onDropSession={event => {
+                      dropSession(event, project, mixedEntries, entryOrderKey)
+                    }}
+                    onDragSessionEnd={() => {
+                      setDraggedSession(null)
+                      setDropPreview(null)
+                    }}
+                  />
+                )
+              })}
+              {mixedEntries.length === 0 && (
                 <span className="session-list__empty">
-                  {visibleProjectSessions.length === 0
-                    ? '这个项目还没有聊天'
-                    : '这个项目的聊天都已置顶'}
+                  {totalProjectCount === 0 ? '这个项目还没有聊天' : '这个项目的聊天都已置顶'}
                 </span>
               )}
             </div>
@@ -1105,14 +1267,17 @@ export function ProjectSessionNavigation({
               title={
                 activeMenuProject.projectAccessId === undefined
                   ? '当前项目尚未进入受信任的本地访问范围'
-                  : '在 Finder 中显示项目目录'
+                  : isWindowsPlatform()
+                    ? '在资源管理器中显示项目目录'
+                    : '在 Finder 中显示项目目录'
               }
               onClick={() => {
                 onRevealProject(activeMenuProject.id)
                 setProjectMenuId(null)
               }}
             >
-              <FolderOpen size={15} aria-hidden="true" />在 Finder 中显示
+              <FolderOpen size={15} aria-hidden="true" />
+              {isWindowsPlatform() ? '在资源管理器中显示' : '在 Finder 中显示'}
             </button>
             <hr />
             <button
@@ -1155,6 +1320,13 @@ export function ProjectSessionNavigation({
         }}
         onRename={onRenameSession}
       />
+      <AcpDeleteSessionDialog
+        target={acpDeleteTarget}
+        onClose={() => {
+          setAcpDeleteTarget(null)
+        }}
+        onConfirm={onDeleteAcpSession}
+      />
       {projects.length === 0 && (
         <div className="navigation-empty">
           <strong>还没有项目</strong>
@@ -1165,15 +1337,25 @@ export function ProjectSessionNavigation({
   )
 }
 
-/** 连接项目与会话状态，呈现当前专注范围内的聊天导航。 */
+/** 连接项目与会话状态，呈现当前专注范围内的聊天与 ACP 统一导航。 */
 export function ChatLeftPanel() {
   const store = useWorkspaceStore()
   const workspace = useProjectWorkspace()
   const snapshot = useWorkspaceSnapshot()
   const workTabs = useWorkTabs()
+  const acp = useOptionalAcp()
+  const acpLiveSessions = useOptionalAcpLiveSessionsMeta()
+  const acpEnabled = acp?.enabled === true
+  const isAcpView = snapshot.activeView === 'acp'
   const focusedProject = snapshot.projects.find(
     project => project.id === snapshot.selectedProjectId,
   )
+  const activeAcpSession = acp?.activeSessionId
+    ? acpLiveSessions.find(item => item.id === acp.activeSessionId)
+    : undefined
+  const activeAcpProjectId = isAcpView
+    ? (activeAcpSession?.projectId ?? acp?.draftProjectId ?? null)
+    : null
   const activeWorkTab = workTabs.find(tab => tab.active)
   const activeTabProjectId =
     activeWorkTab !== undefined &&
@@ -1183,7 +1365,10 @@ export function ChatLeftPanel() {
   const activeSessionProjectId =
     projectForSession(snapshot.projects, snapshot.sessions, snapshot.selectedSessionId)?.id ?? null
   const activeProjectId =
-    activeTabProjectId ?? store.selectedProject()?.id ?? activeSessionProjectId
+    activeAcpProjectId ??
+    activeTabProjectId ??
+    store.selectedProject()?.id ??
+    activeSessionProjectId
   const visibleProjects = focusedProject === undefined ? snapshot.projects : [focusedProject]
   return (
     <ProjectSessionNavigation
@@ -1221,6 +1406,47 @@ export function ChatLeftPanel() {
       onForkSession={sessionId => store.forkSession(sessionId)}
       onReorderSession={(projectId, sessionId, beforeSessionId) => {
         void store.reorderWorkspaceSession(projectId, sessionId, beforeSessionId)
+      }}
+      acpEnabled={acpEnabled}
+      acpLiveSessions={acpLiveSessions}
+      acpHistory={acp?.history ?? []}
+      acpActiveSessionId={acp?.activeSessionId ?? null}
+      acpBusy={acp?.busy ?? false}
+      acpLoadingHistory={acp?.loadingHistory ?? false}
+      isAcpView={isAcpView}
+      onSelectAcpLive={sessionId => {
+        const target = acpLiveSessions.find(item => item.id === sessionId)
+        const activate = () => {
+          acp?.selectSession(sessionId)
+          store.setView('acp')
+        }
+        if (target?.projectId && target.projectId !== 'unassigned') {
+          workspace.navigateProjectTab(target.projectId, activate)
+        } else {
+          activate()
+        }
+      }}
+      onOpenAcpHistory={item => {
+        const activate = () => {
+          void acp?.openHistorySession(item)
+        }
+        if (item.projectId && item.projectId !== 'unassigned') {
+          workspace.navigateProjectTab(item.projectId, activate)
+        } else {
+          activate()
+        }
+      }}
+      onDeleteAcpSession={target =>
+        acp
+          ? acp.deleteSession({
+              profileId: target.profileId,
+              sessionId: target.sessionId,
+              remoteSessionId: target.remoteSessionId,
+            })
+          : Promise.resolve(false)
+      }
+      onRefreshAcpHistory={() => {
+        void acp?.refreshHistory()
       }}
     />
   )

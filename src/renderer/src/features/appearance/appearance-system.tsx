@@ -77,7 +77,7 @@ function relativeLuminance(color: string): number {
   const red = Number.parseInt(color.slice(1, 3), 16)
   const green = Number.parseInt(color.slice(3, 5), 16)
   const blue = Number.parseInt(color.slice(5, 7), 16)
-  return 0.2126 * linearChannel(red) + 0.7152 * linearChannel(green) + 0.722 * linearChannel(blue)
+  return 0.2126 * linearChannel(red) + 0.7152 * linearChannel(green) + 0.0722 * linearChannel(blue)
 }
 
 function contrastRatio(first: string, second: string): number {
@@ -125,6 +125,8 @@ export function applyAppearance(
     root.style.setProperty(`--${layer}-image`, 'none')
   }
 }
+
+const ANT_BUTTON_CONFIG = { autoInsertSpace: false } as const
 
 /** 外观主题提供者：用唯一一份设置同时驱动工作台 CSS 变量与 Ant Design 弹层主题。 */
 export function AppearanceSystem({ children }: { children: ReactNode }) {
@@ -197,7 +199,7 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
   }, [settings, systemDark, reducedMotion])
 
   return (
-    <ConfigProvider locale={zhCN} theme={antTheme} button={{ autoInsertSpace: false }}>
+    <ConfigProvider locale={zhCN} theme={antTheme} button={ANT_BUTTON_CONFIG}>
       {children}
     </ConfigProvider>
   )

@@ -1,0 +1,347 @@
+/**
+ * 统一语义工具卡片展开主体：按工具大类（编辑/终端/读取/搜索/通用）呈现高可读结构化视图，
+ * 隐藏冗余的转义 JSON 与空 `{}` 输出，同时在角落保留「原始数据」切换以供完整排错。
+ * 运行在 renderer；仅维护复制反馈与原始视图切换状态，卸载时自动清理定时器。
+ */
+import { Check, Code2, Copy, FileText, FolderOpen, Search, TerminalSquare } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { writeClipboard } from '../clipboard.ts'
+import convStyles from '../ConversationView.module.css'
+import type { ToolCardField, ToolCardViewModel } from './tool-view-model.ts'
+import { ToolDiffView } from './ToolDiffView.tsx'
+import styles from './ToolCard.module.css'
+
+function useCopyAction() {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1_400)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  const copyText = async (text: string): Promise<void> => {
+    const ok = await writeClipboard(text)
+    if (ok) setCopied(true)
+  }
+  return { copied, copyText }
+}
+
+function OutputBlock({
+  text,
+  isError,
+  pluginResult,
+  label,
+}: {
+  readonly text: string | null
+  readonly isError: boolean
+  readonly pluginResult?: ReactNode
+  readonly label?: string | undefined
+}) {
+  if (pluginResult !== undefined) {
+    return (
+      <div className={styles.section}>
+        {label && <div className={styles.sectionLabel}>{label}</div>}
+        <div
+          className={`${styles.outputPre} ${convStyles.toolResult}`}
+          data-tool-result="true"
+          data-error={isError || undefined}
+        >
+          {pluginResult}
+        </div>
+      </div>
+    )
+  }
+  if (text === null) return null
+  return (
+    <div className={styles.section}>
+      {label && <div className={styles.sectionLabel}>{label}</div>}
+      <pre
+        className={`${styles.outputPre} ${convStyles.toolResult}`}
+        data-tool-result="true"
+        data-error={isError || undefined}
+      >
+        {text}
+      </pre>
+    </div>
+  )
+}
+
+function FieldsView({ fields }: { readonly fields: readonly ToolCardField[] }) {
+  if (fields.length === 0) return null
+  const compact = fields.filter(field => !field.multiline)
+  const multiline = fields.filter(field => field.multiline)
+  return (
+    <div className={styles.fieldsWrap}>
+      {compact.length > 0 && (
+        <dl className={styles.fieldGrid}>
+          {compact.map(field => (
+            <div key={field.key} className={styles.fieldRow}>
+              <dt>{field.key}</dt>
+              <dd>{field.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {multiline.map(field => (
+        <div key={field.key} className={styles.multilineField}>
+          <div className={styles.sectionLabel}>{field.key}</div>
+          <pre className={styles.multilinePre}>{field.value}</pre>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function RawPayloadView({
+  rawInput,
+  rawOutput,
+  isError,
+  pluginResult,
+}: {
+  readonly rawInput: string | null
+  readonly rawOutput: string | null
+  readonly isError: boolean
+  readonly pluginResult?: ReactNode
+}) {
+  return (
+    <dl className={convStyles.toolBody}>
+      {rawInput !== null && (
+        <div>
+          <dt>输入</dt>
+          <dd>{rawInput}</dd>
+        </div>
+      )}
+      {(rawOutput !== null || pluginResult !== undefined) && (
+        <div>
+          <dt>输出</dt>
+          <dd
+            className={convStyles.toolResult}
+            data-tool-result="true"
+            data-error={isError || undefined}
+          >
+            {pluginResult ?? rawOutput}
+          </dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
+function TerminalBody({
+  model,
+  pluginResult,
+}: {
+  readonly model: ToolCardViewModel
+  readonly pluginResult?: ReactNode
+}) {
+  const { copied, copyText } = useCopyAction()
+  return (
+    <>
+      {model.command !== undefined && (
+        <div className={styles.terminalCmdCard}>
+          <div className={styles.terminalCmdBar}>
+            <span className={styles.terminalCmdTitle}>
+              <TerminalSquare size={12} aria-hidden="true" />
+              <span>命令</span>
+              {model.commandCwd && <code className={styles.inlineMeta}>{model.commandCwd}</code>}
+            </span>
+            <button
+              type="button"
+              className={styles.miniButton}
+              aria-label={copied ? '已复制命令' : '复制命令'}
+              onClick={() => {
+                void copyText(model.command!)
+              }}
+            >
+              {copied ? (
+                <Check size={12} aria-hidden="true" />
+              ) : (
+                <Copy size={12} aria-hidden="true" />
+              )}
+              <span>{copied ? '已复制' : '复制'}</span>
+            </button>
+          </div>
+          <pre className={styles.terminalCmdPre}>
+            <span className={styles.terminalPrompt} aria-hidden="true">
+              ${' '}
+            </span>
+            {model.command}
+          </pre>
+        </div>
+      )}
+      <OutputBlock
+        text={model.outputText}
+        isError={model.isError}
+        pluginResult={pluginResult}
+        label={model.command !== undefined ? '输出' : undefined}
+      />
+      {model.outputText === null && pluginResult === undefined && !model.isRunning && (
+        <p className={styles.mutedHint}>命令执行完成，无标准输出。</p>
+      )}
+    </>
+  )
+}
+
+function ReadBody({
+  model,
+  onOpenFile,
+  pluginResult,
+}: {
+  readonly model: ToolCardViewModel
+  readonly onOpenFile?: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
+  readonly pluginResult?: ReactNode
+}) {
+  return (
+    <>
+      {model.targetDisplayPath && (
+        <div className={styles.metaBar}>
+          <FileText size={13} aria-hidden="true" />
+          {model.targetRelativePath !== undefined && onOpenFile !== undefined ? (
+            <button
+              type="button"
+              className={styles.diffPathButton}
+              onClick={() => {
+                void onOpenFile(model.targetRelativePath!)
+              }}
+            >
+              {model.targetDisplayPath}
+            </button>
+          ) : (
+            <span className={styles.diffPathText}>{model.targetDisplayPath}</span>
+          )}
+          {model.lineRange && <span className={styles.diffTagMuted}>{model.lineRange}</span>}
+        </div>
+      )}
+      <OutputBlock text={model.outputText} isError={model.isError} pluginResult={pluginResult} />
+    </>
+  )
+}
+
+function SearchBody({
+  model,
+  pluginResult,
+}: {
+  readonly model: ToolCardViewModel
+  readonly pluginResult?: ReactNode
+}) {
+  return (
+    <>
+      {(model.searchQuery || model.searchScope) && (
+        <div className={styles.metaBar}>
+          <Search size={13} aria-hidden="true" />
+          {model.searchQuery && <code className={styles.queryChip}>{model.searchQuery}</code>}
+          {model.searchScope && (
+            <span className={styles.scopeChip}>
+              <FolderOpen size={12} aria-hidden="true" />
+              {model.searchScope}
+            </span>
+          )}
+        </div>
+      )}
+      <OutputBlock text={model.outputText} isError={model.isError} pluginResult={pluginResult} />
+    </>
+  )
+}
+
+function renderStructuredBody(input: {
+  readonly model: ToolCardViewModel
+  readonly onOpenFile?: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
+  readonly pluginResult?: ReactNode
+}): ReactNode {
+  const { model, onOpenFile, pluginResult } = input
+  if (model.diffs.length > 0) {
+    return (
+      <>
+        <ToolDiffView diffs={model.diffs} onOpenFile={onOpenFile} />
+        <OutputBlock
+          text={model.outputText}
+          isError={model.isError}
+          pluginResult={pluginResult}
+          label={model.isError ? '错误输出' : '输出'}
+        />
+      </>
+    )
+  }
+  if (model.category === 'terminal') {
+    return <TerminalBody model={model} pluginResult={pluginResult} />
+  }
+  if (model.category === 'read') {
+    return <ReadBody model={model} onOpenFile={onOpenFile} pluginResult={pluginResult} />
+  }
+  if (model.category === 'search') {
+    return <SearchBody model={model} pluginResult={pluginResult} />
+  }
+  return (
+    <>
+      {model.fields.length > 0 ? (
+        <FieldsView fields={model.fields} />
+      ) : (
+        model.rawInput !== null && (
+          <div className={styles.section}>
+            <div className={styles.sectionLabel}>输入</div>
+            <pre className={styles.multilinePre}>{model.rawInput}</pre>
+          </div>
+        )
+      )}
+      <OutputBlock
+        text={model.outputText}
+        isError={model.isError}
+        pluginResult={pluginResult}
+        label={model.fields.length > 0 || model.rawInput !== null ? '输出' : undefined}
+      />
+    </>
+  )
+}
+
+/** 根据语义工具模型渲染展开后的结构化详情与可选的原始 JSON 切换视图。 */
+export function ToolCardBody({
+  model,
+  onOpenFile,
+  pluginResult,
+}: {
+  readonly model: ToolCardViewModel
+  readonly onOpenFile?: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
+  readonly pluginResult?: ReactNode
+}) {
+  const [showRaw, setShowRaw] = useState(false)
+  const hasRaw = model.rawInput !== null || model.rawOutput !== null
+  const hasStructuredContent =
+    model.diffs.length > 0 ||
+    model.command !== undefined ||
+    model.targetDisplayPath !== undefined ||
+    model.searchQuery !== undefined ||
+    model.fields.length > 0 ||
+    model.outputText !== null ||
+    pluginResult !== undefined
+
+  if (!hasStructuredContent && !hasRaw) {
+    return <p className={convStyles.toolEmpty}>这个调用没有可展开的输入或输出。</p>
+  }
+
+  return (
+    <div className={styles.cardBody} data-tool-category={model.category}>
+      {hasRaw && hasStructuredContent && (
+        <div className={styles.toolbar}>
+          <button
+            type="button"
+            className={styles.miniButton}
+            aria-pressed={showRaw}
+            onClick={() => setShowRaw(value => !value)}
+          >
+            <Code2 size={12} aria-hidden="true" />
+            <span>{showRaw ? '返回可读视图' : '原始 JSON'}</span>
+          </button>
+        </div>
+      )}
+      {showRaw || !hasStructuredContent ? (
+        <RawPayloadView
+          rawInput={model.rawInput}
+          rawOutput={model.rawOutput}
+          isError={model.isError}
+          pluginResult={pluginResult}
+        />
+      ) : (
+        renderStructuredBody({ model, onOpenFile, pluginResult })
+      )}
+    </div>
+  )
+}

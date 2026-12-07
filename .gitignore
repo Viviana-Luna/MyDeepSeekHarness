@@ -4,6 +4,7 @@
 !.env.example
 CLAUDE.local.md
 .claude/
+.openidea/
 .artifacts/
 .build/
 docs/plans/
