@@ -23,7 +23,7 @@
 }
 .app-shell[data-navigation-collapsed='true'] .session-chrome {
   grid-column: 1 / -1;
-  padding-left: 80px;
+  padding-left: 0;
 }
 .session-chrome[aria-hidden='true'] {
   visibility: hidden;

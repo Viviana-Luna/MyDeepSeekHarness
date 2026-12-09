@@ -1,5 +1,5 @@
 /**
- * Windows 左上角应用菜单式窗口控制验收：
+ * 工作台左上角应用菜单式窗口控制验收：
  * 后台验收校验左上角窗口菜单触发按钮的唯一性、展开/收起侧栏时的几何位置、无拖拽遮挡、无冗余浮动胶囊与顶部窗口拖拽条就位；
  * 前台验收通过真实鼠标点击菜单项完成最大化、还原与最小化闭环。
  */
@@ -158,7 +158,6 @@ export async function verifyWindowControls(
   win: BrowserWindow,
   foreground: boolean,
 ): Promise<boolean> {
-  if (process.platform !== 'win32') return true
   const inspect = async () =>
     (await win.webContents.executeJavaScript(WINDOW_MENU_LAYOUT_PROBE)) as { ready: boolean }
   let layout = await inspect()

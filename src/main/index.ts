@@ -32,7 +32,6 @@ import {
   prepareVerifyBackgroundFixtures,
   VERIFY_TOTAL_TIMEOUT_MS,
 } from './verification/verify-environment.ts'
-import { INITIAL_TRAFFIC_LIGHT_POSITION } from './window-controls.ts'
 import {
   assemblePrimarySession,
   bindDidFinishLoadHandler,
@@ -182,7 +181,6 @@ function createPrimaryBrowserWindow(
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { ...INITIAL_TRAFFIC_LIGHT_POSITION },
         }
       : { frame: false, thickFrame: false, autoHideMenuBar: true }),
     roundedCorners: true,
@@ -264,7 +262,6 @@ function createInitialSessionState(): MainSessionState {
     exitCode: 0,
     revealed: false,
     workspaceOpened: false,
-    trafficLightsInstalled: false,
     currentHost: undefined,
     unsubscribeHostState: undefined,
     verifyReported: false,

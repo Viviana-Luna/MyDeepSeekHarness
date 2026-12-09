@@ -260,8 +260,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && projectHeaderRect !== undefined && near(projectHeaderRect.top, windowEdge)
         && near(projectHeaderRect.left, sidebarRect.left) && near(projectHeaderRect.right, sidebarRect.right)
         && near(toolbarRect.top, projectHeaderRect.bottom) && near(navigationRect.top, projectHeaderRect.bottom)
-        && projectSelector.getBoundingClientRect().left - projectHeaderRect.left
-          >= (document.documentElement.dataset.platform === 'win32' ? 6 : 76)
+        && projectSelector.getBoundingClientRect().left - projectHeaderRect.left >= 6
         && near(projectSelector.getBoundingClientRect().top + projectSelector.getBoundingClientRect().height / 2, centerYLiteral)
         && projectSelector.getBoundingClientRect().top - projectHeaderRect.top >= 1
         && projectHeaderRect.bottom - projectSelector.getBoundingClientRect().bottom >= 1

@@ -561,7 +561,7 @@ export class AcpStorage {
     })
   }
 
-  /** 记录或更新一条本地 ACP 历史会话摘要，供不支持 `session/list` 的引擎续接。 */
+  /** 记录或更新一条由 MyDSH 创建的本地 ACP 历史会话摘要，作为历史列表与会话恢复的唯一归属索引。 */
   recordHistory(entry: AcpHistorySessionItem): Promise<void> {
     const trimmedTitle = entry.title.trim()
     if (!trimmedTitle || PLACEHOLDER_TITLES.has(trimmedTitle)) return Promise.resolve()

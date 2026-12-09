@@ -23,7 +23,7 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
     project => project.id === snapshot.selectedProjectId,
   )
   const railTabCount = modes.filter(
-    item => !['trajectory', 'terminal', 'browser'].includes(item.id),
+    item => !['trajectory', 'terminal', 'browser', 'acp'].includes(item.id),
   ).length
   return (
     <div

@@ -357,11 +357,42 @@ function useAcpOpenActions(deps: AcpActionDeps) {
   return { openNewDraft, startNewSession, openHistorySession }
 }
 
+const PLACEHOLDER_ACP_TITLES = new Set(['新 ACP 会话', '未命名 ACP 会话'])
+
+function toLocalHistoryEntry(summary: AcpSessionSummary): AcpHistorySessionItem | null {
+  const trimmedTitle = summary.title.trim()
+  if (!summary.remoteSessionId || !trimmedTitle || PLACEHOLDER_ACP_TITLES.has(trimmedTitle)) {
+    return null
+  }
+  return {
+    remoteSessionId: summary.remoteSessionId,
+    profileId: summary.profileId,
+    projectId: summary.projectId,
+    workspaceId: summary.workspaceId,
+    cwd: summary.cwd,
+    title: trimmedTitle,
+    source: 'local',
+    updatedAt: summary.updatedAt,
+  }
+}
+
+function upsertLocalHistoryEntry(
+  previous: readonly AcpHistorySessionItem[],
+  incoming: AcpHistorySessionItem,
+): readonly AcpHistorySessionItem[] {
+  const filtered = previous.filter(
+    item =>
+      !(item.profileId === incoming.profileId && item.remoteSessionId === incoming.remoteSessionId),
+  )
+  return [incoming, ...filtered].toSorted((left, right) => right.updatedAt - left.updatedAt)
+}
+
 function useAcpSelectCloseActions(deps: AcpActionDeps) {
   const {
     sessionOrderRef,
     sessionStore,
     setSessionOrder,
+    setHistory,
     setActiveSessionId,
     setBusy,
     setError,
@@ -384,8 +415,13 @@ function useAcpSelectCloseActions(deps: AcpActionDeps) {
       setBusy(true)
       try {
         const allBefore = sessionStore.getAll()
-        const closedProjectId = allBefore[sessionId]?.summary.projectId
+        const closedSummary = allBefore[sessionId]?.summary
+        const closedProjectId = closedSummary?.projectId
         await closeAcpSession(sessionId)
+        const historyItem = closedSummary ? toLocalHistoryEntry(closedSummary) : null
+        if (historyItem) {
+          setHistory(prev => upsertLocalHistoryEntry(prev, historyItem))
+        }
         const nextOrder = sessionOrderRef.current.filter(id => id !== sessionId)
         const sameProjectOrder = closedProjectId
           ? nextOrder.filter(id => allBefore[id]?.summary.projectId === closedProjectId)
@@ -411,6 +447,7 @@ function useAcpSelectCloseActions(deps: AcpActionDeps) {
       setActiveSessionId,
       setBusy,
       setError,
+      setHistory,
       setSessionOrder,
     ],
   )

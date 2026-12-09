@@ -51,20 +51,12 @@ export async function verifyWorkspaceTabs(
     )
   }
   const openOverview = async () => {
-    if (process.platform === 'win32') {
-      await click('[data-window-menu-trigger="true"]')
-      await chooseMenu('平铺选择标签')
-    } else {
-      win.webContents.send('mydsh:workspace:tab-action', { action: 'overview' })
-    }
+    await click('[data-window-menu-trigger="true"]')
+    await chooseMenu('平铺选择标签')
   }
   const createWorkTab = async (kind: 'terminal' | 'browser') => {
-    if (process.platform === 'win32') {
-      await click('[data-window-menu-trigger="true"]')
-      await chooseMenu(kind === 'terminal' ? '新终端' : '新浏览器')
-    } else {
-      win.webContents.send('mydsh:workspace:tab-action', { action: `new-${kind}` })
-    }
+    await click('[data-window-menu-trigger="true"]')
+    await chooseMenu(kind === 'terminal' ? '新终端' : '新浏览器')
   }
   await emulateVerificationMedia(win)
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {

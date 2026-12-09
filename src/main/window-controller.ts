@@ -101,6 +101,13 @@ function createWindowDisplayStateCoordinator(
       runTransition(() => {
         fullScreen = false
         win.setFullScreen(false)
+        if (platform === 'darwin') {
+          // macOS 退出原生全屏存在异步动画窗口，待退出事件落稳后再执行最大化避免被系统忽略。
+          win.once('leave-full-screen', () => {
+            if (!win.isDestroyed()) win.maximize()
+          })
+          return
+        }
         if (platform === 'win32' && savedBounds !== undefined) {
           restoreBoundsIfChanged(win, savedBounds)
         }

@@ -29,12 +29,7 @@ import { AcpEnginePool } from './engine-pool.ts'
 import { assertAcpPromptPayload } from './image-attachments.ts'
 import { assertAcpQueueUpdateRequest } from './prompt-queue.ts'
 import { getOptionalRuntimeService } from './mcp-injection.ts'
-import {
-  AcpRemoteSessionListCache,
-  deleteRemoteAcpSession,
-  fetchRemoteAcpSessions,
-  probeAcpProfile,
-} from './probe.ts'
+import { deleteRemoteAcpSession, probeAcpProfile } from './probe.ts'
 import {
   AcpStorage,
   assertProfileId,
@@ -48,7 +43,7 @@ import { clearExecutableProbeCache } from './process-runner.ts'
 import {
   AcpHistoryDebouncer,
   buildAcpCatalogSignature,
-  resolveResumedSessionUpdatedAt,
+  resolveOwnedAcpHistoryEntry,
   streamAcpSessionEvents,
 } from './session-events.ts'
 import {
@@ -79,7 +74,6 @@ export class AcpService extends TypertRemoteService {
   private readonly historyDebouncer: AcpHistoryDebouncer
   private readonly snapshotStore: AcpSnapshotStore
   private readonly snapshotDebouncer: AcpSnapshotDebouncer
-  private readonly remoteListCache = new AcpRemoteSessionListCache()
   private readonly enginePool = new AcpEnginePool()
   private readonly sessions = new Map<string, LiveAcpSessionClient>()
   private readonly openingSessions = new Map<string, Promise<AcpSessionSummary>>()
@@ -203,7 +197,6 @@ export class AcpService extends TypertRemoteService {
     this.sessions.clear()
     await Promise.allSettled(active.map(client => client.close()))
     await Promise.allSettled([this.historyDebouncer.flush(), this.snapshotDebouncer.flush()])
-    this.remoteListCache.clear()
     await this.enginePool.disposeAll()
   }
 
@@ -297,7 +290,6 @@ export class AcpService extends TypertRemoteService {
       const launchChanged = hasLaunchConfigChanged(before, saved)
       if (launchChanged || saved.disabled) {
         if (launchChanged) this.probeCache.delete(saved.id)
-        this.remoteListCache.invalidateProfile(saved.id)
         await this.closeSessionsForProfile(saved.id)
         await this.enginePool.disposeProfile(saved.id)
       }
@@ -318,12 +310,11 @@ export class AcpService extends TypertRemoteService {
       await this.enginePool.disposeProfile(id)
       await this.storage.removeProfile(id, revision)
       this.probeCache.delete(id)
-      this.remoteListCache.invalidateProfile(id)
       return true
     })
   }
 
-  /** 合并指定项目与引擎的远端 `session/list`（若支持）及本地历史索引。 */
+  /** 读取指定项目与引擎下由 MyDSH 自己记录的本地 ACP 历史会话，不拉取外部引擎的 `session/list`。 */
   @Remote
   async listSessions(
     windowToken: string,
@@ -331,34 +322,33 @@ export class AcpService extends TypertRemoteService {
     signal: AbortSignal,
   ): Promise<AcpHistorySessionItem[]> {
     this.authorize(windowToken)
+    signal.throwIfAborted()
     if (!(await this.storage.loadEnabled())) return []
     await this.historyDebouncer.flush()
     const profile = await this.findProfile(request.profileId)
     const cwd = await resolveTrustedAcpCwd(this.ctx, request.projectId, request.workspaceId)
-    const combined = AbortSignal.any([signal, this.lifetime.signal])
-    const [remoteItems, localAll, deletedKeys] = await Promise.all([
-      fetchRemoteAcpSessions({
-        profile,
-        projectId: request.projectId,
-        workspaceId: request.workspaceId,
-        cwd,
-        signal: combined,
-        pool: this.enginePool,
-        listCache: this.remoteListCache,
-      }),
+    const [localAll, deletedKeys] = await Promise.all([
       this.storage.loadHistory(),
       this.storage.loadDeletedKeys(),
     ])
     const normalizedCwd = normalizeComparableAcpPath(cwd)
-    const localItems = localAll.filter(
-      item =>
-        item.profileId === profile.id && normalizeComparableAcpPath(item.cwd) === normalizedCwd,
-    )
-    const merged = new Map<string, AcpHistorySessionItem>()
-    for (const item of localItems) merged.set(item.remoteSessionId, item)
-    for (const item of remoteItems) merged.set(item.remoteSessionId, item)
-    return [...merged.values()]
-      .filter(item => !deletedKeys.has(`${profile.id}:${item.remoteSessionId}`))
+    return localAll
+      .filter(
+        item =>
+          item.profileId === profile.id &&
+          normalizeComparableAcpPath(item.cwd) === normalizedCwd &&
+          !deletedKeys.has(`${profile.id}:${item.remoteSessionId}`),
+      )
+      .map(item => ({
+        remoteSessionId: item.remoteSessionId,
+        profileId: item.profileId,
+        projectId: request.projectId,
+        workspaceId: request.workspaceId,
+        cwd,
+        title: item.title,
+        source: 'local' as const,
+        updatedAt: item.updatedAt,
+      }))
       .toSorted((left, right) => right.updatedAt - left.updatedAt)
   }
 
@@ -423,12 +413,15 @@ export class AcpService extends TypertRemoteService {
       const cwd = await resolveTrustedAcpCwd(this.ctx, request.projectId, request.workspaceId)
       const enabledDomains = normalizeAcpDomains(request.enabledDomains)
       const combined = AbortSignal.any([signal, this.lifetime.signal])
-      const initialUpdatedAt = await resolveResumedSessionUpdatedAt(
-        this.storage,
-        request.profileId,
-        request.remoteSessionId,
-        request.updatedAt,
-      )
+      await this.historyDebouncer.flush(openKey)
+      // 仅允许恢复由 MyDSH 创建并登记在本地索引中的历史会话，阻断误加载外部工具会话。
+      const { record, updatedAt: initialUpdatedAt } = await resolveOwnedAcpHistoryEntry({
+        storage: this.storage,
+        profileId: request.profileId,
+        remoteSessionId: request.remoteSessionId,
+        cwd,
+        requestedUpdatedAt: request.updatedAt,
+      })
       return this.startSessionInternal({
         profile,
         projectId: request.projectId,
@@ -436,7 +429,7 @@ export class AcpService extends TypertRemoteService {
         cwd,
         enabledDomains,
         resumeRemoteSessionId: request.remoteSessionId,
-        initialTitle: request.title,
+        initialTitle: request.title ?? record.title,
         initialUpdatedAt,
         nonBlocking: true,
         signal: combined,
@@ -460,7 +453,6 @@ export class AcpService extends TypertRemoteService {
     const normalizedImages = assertAcpPromptPayload(text, images)
     const client = this.requireSession(sessionId)
     client.assertCanAcceptPrompt()
-    this.remoteListCache.invalidateProfile(client.getSummary().profileId)
     // 异步驱动或入队 prompt 轮次，流式输出与结算经 `mydshAcp/events` 推送，不阻塞单次 RPC 窗口。
     void client.prompt(text, normalizedImages, false).catch(() => undefined)
     return true
@@ -478,7 +470,6 @@ export class AcpService extends TypertRemoteService {
     const normalizedImages = assertAcpPromptPayload(text, images)
     const client = this.requireSession(sessionId)
     client.assertCanAcceptPrompt()
-    this.remoteListCache.invalidateProfile(client.getSummary().profileId)
     void client.prompt(text, normalizedImages, true).catch(() => undefined)
     return true
   }
@@ -616,17 +607,25 @@ export class AcpService extends TypertRemoteService {
       }),
     )
     if (resolvedRemoteId) {
-      this.historyDebouncer.cancel(request.profileId, resolvedRemoteId)
+      const hadPendingHistory = this.historyDebouncer.cancel(request.profileId, resolvedRemoteId)
       this.snapshotDebouncer.cancel(request.profileId, resolvedRemoteId)
-      this.remoteListCache.invalidateProfile(request.profileId)
+      const ownedByMydsh =
+        matchingLive.length > 0 ||
+        hadPendingHistory ||
+        (await this.storage.loadHistory()).some(
+          item => item.profileId === request.profileId && item.remoteSessionId === resolvedRemoteId,
+        )
       await Promise.all([
         this.storage.removeHistory(request.profileId, resolvedRemoteId),
         this.storage.recordDeleted(request.profileId, resolvedRemoteId),
         this.snapshotStore.remove(request.profileId, resolvedRemoteId),
       ])
-      const profiles = await this.storage.loadProfiles()
-      const profile = profiles.find(item => item.id === request.profileId)
-      if (profile) await deleteRemoteAcpSession(profile, resolvedRemoteId)
+      // 仅对确认归属 MyDSH 的会话执行远端清理，避免误删外部工具在同工作区产生的历史对话。
+      if (ownedByMydsh) {
+        const profiles = await this.storage.loadProfiles()
+        const profile = profiles.find(item => item.id === request.profileId)
+        if (profile) await deleteRemoteAcpSession(profile, resolvedRemoteId)
+      }
     }
     return true
   }

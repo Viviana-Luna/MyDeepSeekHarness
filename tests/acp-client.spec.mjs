@@ -87,8 +87,8 @@ describe('@mydsh/acp 后台服务与 MCP 桥接闭环', () => {
         { profileId: custom.id, projectId: 'ws-1', workspaceId: 'ws-1' },
         new AbortController().signal,
       )
-      // 必须严格过滤掉其他目录的远端历史会话，并兼容带前导 `/` 的 Windows URI 路径。
-      expect(history.map(item => item.remoteSessionId)).toEqual(['remote-hist-1'])
+      // 不得拉取外部引擎 `session/list` 中由其他客户端在同工作区产生的历史会话。
+      expect(history).toEqual([])
 
       const created = await service.createSession(
         TOKEN,
@@ -184,24 +184,25 @@ describe('@mydsh/acp 后台服务与 MCP 桥接闭环', () => {
         true,
       )
 
-      // 探测、查询历史、新建会话并关闭后再查询应全程复用同一个常驻子进程，不再重复冷启动。
-      await service.listSessions(
+      // 探测、新建会话并关闭后列举，应仅返回 MyDSH 自建会话且全程复用同一个常驻子进程。
+      const ownedHistory = await service.listSessions(
         TOKEN,
         { profileId: custom.id, projectId: 'ws-1', workspaceId: 'ws-1' },
         new AbortController().signal,
       )
+      expect(ownedHistory.map(item => item.remoteSessionId)).toEqual([created.remoteSessionId])
       const spawnedPids = (await readFile(spawnLogFile, 'utf8'))
         .trim()
         .split(/\r?\n/u)
         .filter(Boolean)
       expect(spawnedPids).toHaveLength(1)
 
-      // 删除历史会话后，后续 listSessions 必须永久过滤掉该会话不再回现。
+      // 删除 MyDSH 自有历史会话后，后续 listSessions 不再返回该会话。
       expect(
         await service.deleteSession(TOKEN, {
           profileId: custom.id,
           sessionId: null,
-          remoteSessionId: 'remote-hist-1',
+          remoteSessionId: created.remoteSessionId,
         }),
       ).toBe(true)
       const historyAfterDelete = await service.listSessions(
@@ -209,7 +210,7 @@ describe('@mydsh/acp 后台服务与 MCP 桥接闭环', () => {
         { profileId: custom.id, projectId: 'ws-1', workspaceId: 'ws-1' },
         new AbortController().signal,
       )
-      expect(historyAfterDelete.some(item => item.remoteSessionId === 'remote-hist-1')).toBe(false)
+      expect(historyAfterDelete).toEqual([])
 
       // 停用 ACP 开关时必须立即拒绝后续会话创建并持久反映在 status() 中，重新启用后恢复可用。
       expect((await service.status(TOKEN)).enabled).toBe(true)

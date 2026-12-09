@@ -509,7 +509,7 @@ describe('ACP 性能与滚动隔离回归测试', () => {
         workspaceId: PROJECT.id,
         cwd: PROJECT.cwd,
         title: '较新 ACP',
-        source: 'remote' as const,
+        source: 'local' as const,
         updatedAt: 3_000,
       },
       {
@@ -519,7 +519,7 @@ describe('ACP 性能与滚动隔离回归测试', () => {
         workspaceId: PROJECT.id,
         cwd: PROJECT.cwd,
         title: '较旧 ACP',
-        source: 'remote' as const,
+        source: 'local' as const,
         updatedAt: 1_000,
       },
     ]

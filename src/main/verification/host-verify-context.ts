@@ -14,11 +14,6 @@ import type {
 } from '../runtime/runtime-supervisor.ts'
 import type { DesktopSettingsController } from '../settings/controller.ts'
 import type { DesktopSettingsStore } from '../settings/desktop-settings.ts'
-import {
-  TRAFFIC_LIGHT_GAP,
-  readTrafficLightLayout,
-  resolveTrafficLightMetrics,
-} from '../window-controls.ts'
 import type { installWindowController } from '../window-controller.ts'
 import { clickTrustedElement, type VerifyReport, type VerifyStage } from './desktop-verifier.ts'
 
@@ -188,34 +183,6 @@ export function parseVerificationSuites(argv: readonly string[]): VerificationSu
 /** 判断面板几何尺寸是否落在 1px 容差内。 */
 export function nearPanelValue(value: number, expected: number): boolean {
   return Math.abs(value - expected) <= 1
-}
-
-/** 判断红绿灯是否处于标准对齐布局：三个按钮同行、间距 8px 且位于左栏安全区内。 */
-export function isCompactTrafficLightRow(
-  buttons: readonly Electron.Rectangle[],
-  islandGap = 8,
-): boolean {
-  if (buttons.length !== 3) return false
-  const { left } = resolveTrafficLightMetrics(islandGap)
-  return buttons.every((button, index) => {
-    const previous = buttons[index - 1]
-    const isSized = button.width > 0 && button.height > 0
-    const isInsideSafeArea = button.x >= left - 1 && button.x + button.width <= left + 60
-    const isEvenlySpaced =
-      previous === undefined || button.x - previous.x - previous.width === TRAFFIC_LIGHT_GAP
-    return isSized && isInsideSafeArea && isEvenlySpaced && button.y === buttons[0]!.y
-  })
-}
-
-/** 校验 macOS 红绿灯已随指定浮岛间隙同步到 32px 顶行中轴线。 */
-export function isTrafficLightAlignedForGap(win: BrowserWindow, islandGap: number): boolean {
-  if (process.platform !== 'darwin') return true
-  const buttons = readTrafficLightLayout(win)
-  const { centerY } = resolveTrafficLightMetrics(islandGap)
-  return (
-    isCompactTrafficLightRow(buttons, islandGap) &&
-    buttons.every(button => Math.abs(button.y + button.height / 2 - centerY) <= 1)
-  )
 }
 
 /** 在指定超时内按间隔轮询同步谓词。 */

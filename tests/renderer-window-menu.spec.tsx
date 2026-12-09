@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Windows 左上角应用菜单式窗口控制组件单元测试：
- * 校验非 Windows 隐藏、Windows 点击展开全屏/最大化/最小化/设置/关闭菜单项，以及窗口状态实时同步。
+ * 左上角应用菜单式窗口控制组件单元测试：
+ * 校验 macOS 与 Windows 均渲染开关菜单、按系统显示快捷键提示、点击展开菜单项及窗口状态实时同步。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,10 +28,35 @@ describe('WindowMenuButton', () => {
     vi.restoreAllMocks()
   })
 
-  it('在 macOS 平台上不渲染左上角窗口菜单按钮', () => {
+  it('在 macOS 平台上渲染左上角窗口菜单按钮并展示 macOS 快捷键提示', async () => {
     document.documentElement.dataset.platform = 'darwin'
-    render(<WindowMenuButton />)
-    expect(screen.queryByRole('button', { name: '窗口菜单' })).toBeNull()
+    const onCreateTab = vi.fn()
+    const onOpenOverview = vi.fn()
+    const onOpenSettings = vi.fn()
+    render(
+      <WindowMenuButton
+        tabActions={{
+          items: [
+            { key: 'session', label: '新聊天', disabled: false },
+            { key: 'terminal', label: '新终端', disabled: false },
+            { key: 'browser', label: '新浏览器', disabled: false },
+          ],
+          onCreateTab,
+          onOpenOverview,
+          overviewDisabled: false,
+        }}
+        onOpenSettings={onOpenSettings}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: '窗口菜单' })
+    fireEvent.click(trigger)
+    expect((await screen.findByRole('menuitem', { name: '新聊天' })).textContent).toContain('⌘T')
+    expect(screen.getByRole('menuitem', { name: '平铺选择标签' }).textContent).toContain('⌘⇧O')
+    expect(screen.getByRole('menuitem', { name: '进入全屏' }).textContent).toContain('⌃⌘F')
+    expect(screen.getByRole('menuitem', { name: '应用设置' }).textContent).toContain('⌘,')
+    expect(screen.getByRole('menuitem', { name: '关闭窗口' }).textContent).toContain('⌘⇧W')
+    fireEvent.click(screen.getByRole('menuitem', { name: '应用设置' }))
+    expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 
   it('在 Windows 平台展开应用菜单并派发全屏、最大化、最小化、设置与关闭动作', async () => {

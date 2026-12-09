@@ -126,7 +126,7 @@ export interface AcpSessionSummary {
   updatedAt: number
 }
 
-/** ACP 历史会话目录行（来自远端 `session/list` 或本地索引）。 */
+/** ACP 历史会话目录行（仅记录由 MyDSH 创建并持久化在本地索引中的对话）。 */
 export interface AcpHistorySessionItem {
   remoteSessionId: string
   profileId: string

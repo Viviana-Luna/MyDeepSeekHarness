@@ -1,11 +1,10 @@
 /**
- * ACP 协议载荷归一化器：解析 `initialize`、`session/new|load|list`、`session/update` 与
+ * ACP 协议载荷归一化器：解析 `initialize`、`session/new|load`、`session/update` 与
  * `session/request_permission`，兼容 camelCase 与 snake_case 变体并保持有界文本预览。
  * 无状态纯转换模块，可同时运行在后台 Runtime 与单元测试中。
  */
 import type {
   AcpAuthMethod,
-  AcpHistorySessionItem,
   AcpImageAttachment,
   AcpModelQuota,
   AcpOptionItem,
@@ -141,15 +140,6 @@ function pickArray(root: Record<string, unknown>, ...keys: string[]): unknown[] 
     if (Array.isArray(value)) return value
   }
   return []
-}
-
-function parseTimestamp(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value)
-    if (!Number.isNaN(parsed)) return parsed
-  }
-  return Date.now()
 }
 
 /** 解析 ACP `initialize` 返回包中的版本、名称、会话能力与认证方式。 */
@@ -569,38 +559,4 @@ export function normalizeComparableAcpPath(raw: string): string {
   const trimmed =
     unified.length > 1 && !/^[a-z]:\/$/iu.test(unified) ? unified.replace(/\/+$/u, '') : unified
   return /^[a-z]:/iu.test(trimmed) ? trimmed.toLowerCase() : trimmed
-}
-
-/** 解析远端 `session/list` 返回的历史会话摘要列表，并严格过滤掉属于其他工作目录的条目。 */
-export function parseRemoteSessionList(input: {
-  readonly raw: unknown
-  readonly profileId: string
-  readonly projectId: string
-  readonly workspaceId: string | null
-  readonly fallbackCwd: string
-}): AcpHistorySessionItem[] {
-  const root = isRecord(input.raw) ? input.raw : {}
-  const list = Array.isArray(root.sessions) ? root.sessions : []
-  const expectedCwd = normalizeComparableAcpPath(input.fallbackCwd)
-  const results: AcpHistorySessionItem[] = []
-  for (const item of list) {
-    if (!isRecord(item)) continue
-    const remoteSessionId = readString(item, 'sessionId', 'session_id', 'id')
-    if (!remoteSessionId) continue
-    const rawCwd = readString(item, 'cwd')
-    // 部分 ACP 服务端（如 agy acp）的 session/list 返回全量会话且不按 cwd 过滤，必须按归一化目录严格归属。
-    if (rawCwd && expectedCwd && normalizeComparableAcpPath(rawCwd) !== expectedCwd) continue
-    const updatedAt = parseTimestamp(item.updatedAt ?? item.updated_at)
-    results.push({
-      remoteSessionId,
-      profileId: input.profileId,
-      projectId: input.projectId,
-      workspaceId: input.workspaceId,
-      cwd: input.fallbackCwd,
-      title: readString(item, 'title') ?? '未命名 ACP 会话',
-      source: 'remote',
-      updatedAt,
-    })
-  }
-  return results
 }

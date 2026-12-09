@@ -128,158 +128,6 @@
   --session-chrome-reveal: 0;
 }
 
-/* macOS 左侧栏在全部四种「展开／收起 × 顶栏显隐」状态下统一由 --navigation-reveal 与 --session-chrome-reveal
-   双轴连续驱动：--sidebar-inset-progress = (1 - n) * (1 - c) 仅在「收起且无顶栏」时过渡到 1，
-   因此无论是收放侧栏还是双标签切单标签，侧栏都会沿着同一条 420ms 曲线在完整侧栏、贴边窄轨与内嵌 46px 液态玻璃胶囊间丝滑形变，
-   主浮岛与正文安全距同步推进且拖拽调宽保持零延迟。 */
-:root:not([data-platform='win32']) .app-shell {
-  --sidebar-inset-progress: calc(
-    (1 - var(--navigation-reveal)) * (1 - var(--session-chrome-reveal))
-  );
-  --collapsed-rail-top-offset: 34px;
-  --sidebar-width: calc(
-    (var(--sidebar-rail-width) + var(--navigation-width) + 2px) *
-      (1 - var(--sidebar-inset-progress))
-  );
-}
-:root:not([data-platform='win32'])
-  .app-shell:has(.main-island:not([hidden]) .work-tab-panel:not([hidden]) .diff-path-bar) {
-  --collapsed-rail-top-offset: 48px;
-}
-:root:not([data-platform='win32']) .app-shell .main-island {
-  margin-left: calc(var(--window-gap) * (1 - var(--sidebar-inset-progress)));
-}
-:root:not([data-platform='win32']) .app-shell .sidebar-island {
-  --collapsed-rail-height: calc(var(--mode-tab-count, 6) * 40px + 64px);
-  --sidebar-top: calc(
-    var(--window-edge) + (var(--session-chrome-height) + var(--window-gap)) *
-      (1 - var(--navigation-reveal)) * var(--session-chrome-reveal) +
-      var(--collapsed-rail-top-offset) * var(--sidebar-inset-progress)
-  );
-  position: absolute;
-  grid-column: auto;
-  grid-row: auto;
-  z-index: 11;
-  left: calc(var(--window-edge) + 9px * var(--sidebar-inset-progress));
-  top: var(--sidebar-top);
-  width: calc(
-    var(--sidebar-rail-width) + var(--navigation-width) + 2px - 6px * var(--sidebar-inset-progress)
-  );
-  height: calc(
-    var(--collapsed-rail-height) * var(--sidebar-inset-progress) +
-      (100% - var(--sidebar-top) - var(--window-edge)) * (1 - var(--sidebar-inset-progress))
-  );
-  grid-template-columns:
-    calc(var(--sidebar-rail-width) - 6px * var(--sidebar-inset-progress))
-    minmax(0, 1fr);
-  grid-template-rows: calc(31px * var(--navigation-reveal)) minmax(0, 1fr);
-  border-radius: calc(
-    var(--island-radius) + (23px - var(--island-radius)) * var(--sidebar-inset-progress)
-  );
-  isolation: isolate;
-  /* 仅在展开态或过渡过程中平滑切换底色/描边/阴影，禁止对大面积侧栏逐帧插值 backdrop-filter 模糊半径。 */
-  transition:
-    background-color var(--panel-motion-duration) var(--panel-motion-ease),
-    border-color var(--panel-motion-duration) var(--panel-motion-ease),
-    box-shadow var(--panel-motion-duration) var(--panel-motion-ease);
-}
-:root:not([data-platform='win32']) .app-shell .sidebar-island::before {
-  position: absolute;
-  inset: 0 10px auto;
-  z-index: 1;
-  height: 1px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--floating-glass-sheen) 50%, transparent);
-  opacity: var(--sidebar-inset-progress);
-  pointer-events: none;
-  content: '';
-}
-:root:not([data-platform='win32'])
-  .app-shell[data-navigation-collapsed='true'][data-session-tabs-visible='false']
-  .sidebar-island {
-  border-color: var(--floating-glass-border);
-  background: var(--floating-glass-bg);
-  box-shadow: var(--floating-glass-shadow);
-  backdrop-filter: blur(18px) saturate(1.45);
-  /* 收拢为 46px 紧凑胶囊落位后再开启单次毛玻璃采样，展开时立即关闭，避免 420ms 形变期整栏重绘模糊。 */
-  transition:
-    background-color var(--panel-motion-duration) var(--panel-motion-ease),
-    border-color var(--panel-motion-duration) var(--panel-motion-ease),
-    box-shadow var(--panel-motion-duration) var(--panel-motion-ease),
-    backdrop-filter 0s var(--panel-motion-duration);
-}
-:root:not([data-platform='win32']) .app-shell .sidebar-island > .project-focus {
-  display: flex;
-  min-height: 0;
-  height: calc(31px * var(--navigation-reveal));
-  opacity: var(--navigation-reveal);
-  overflow: hidden;
-}
-:root:not([data-platform='win32'])
-  .app-shell[data-navigation-collapsed='true']
-  .sidebar-island
-  > .project-focus {
-  visibility: hidden;
-  pointer-events: none;
-  transition: visibility 0s var(--panel-motion-duration);
-}
-:root:not([data-platform='win32']) .app-shell .mode-rail {
-  padding: calc(10px - 4px * var(--sidebar-inset-progress))
-    calc(4px - 2px * var(--sidebar-inset-progress)) 10px;
-  transition:
-    background-color var(--panel-motion-duration) var(--panel-motion-ease),
-    border-right-color var(--panel-motion-duration) var(--panel-motion-ease);
-}
-:root:not([data-platform='win32'])
-  .app-shell[data-navigation-collapsed='true'][data-session-tabs-visible='false']
-  .mode-rail {
-  border-right-color: transparent;
-  background: transparent;
-}
-:root:not([data-platform='win32']) .app-shell .mode-settings::before {
-  position: absolute;
-  top: -5px;
-  left: 7px;
-  right: 7px;
-  height: 1px;
-  border-radius: 999px;
-  background: var(--line-strong);
-  opacity: var(--sidebar-inset-progress);
-  pointer-events: none;
-  content: '';
-}
-:root:not([data-platform='win32']) .app-shell .panel-divider--navigation {
-  z-index: 13;
-}
-:root:not([data-platform='win32'])
-  .app-shell[data-navigation-collapsed='true'][data-session-tabs-visible='false']
-  .panel-divider--navigation
-  .panel-divider__capsule {
-  top: max(50%, 386px);
-}
-/* 贴左排版视图按同一 --sidebar-inset-progress 进度平滑让出左侧胶囊与左上角红绿灯安全距。 */
-:root:not([data-platform='win32']) .app-shell .main-island .code-editor,
-:root:not([data-platform='win32']) .app-shell .main-island .diff-content-shell,
-:root:not([data-platform='win32']) .app-shell .main-island .image-viewer__canvas {
-  padding-left: calc(62px * var(--sidebar-inset-progress));
-}
-:root:not([data-platform='win32']) .app-shell .main-island .diff-path-bar {
-  padding-left: calc(14px + 68px * var(--sidebar-inset-progress));
-}
-:root:not([data-platform='win32']) .app-shell .main-island .diff-toolbar.view-statusbar {
-  padding-left: calc(10px + 62px * var(--sidebar-inset-progress));
-}
-:root:not([data-platform='win32']) .app-shell .main-island .markdown-preview__article {
-  padding-inline: calc(36px + 30px * var(--sidebar-inset-progress));
-}
-:root:not([data-platform='win32'])
-  .app-shell
-  .main-island
-  .plugin-manager--standalone
-  .plugin-manager__body {
-  padding-inline: calc(34px + 34px * var(--sidebar-inset-progress));
-}
-
 .app-shell[data-pending-interaction='true'] {
   --composer-block-size: max(
     180px,
@@ -347,7 +195,7 @@
   gap: 4px;
   min-width: 0;
   min-height: 31px;
-  padding: 1px 6px 1px 76px;
+  padding: 1px 6px;
   -webkit-app-region: drag;
 }
 
@@ -911,9 +759,6 @@
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     column-gap: var(--window-gap);
   }
-  :root:not([data-platform='win32']) .app-shell {
-    column-gap: calc(var(--window-gap) * (1 - var(--sidebar-inset-progress)));
-  }
   .panel-divider--information,
   .panel-resize-corner {
     display: none;
@@ -923,7 +768,6 @@
     grid-column: 2;
     margin-left: 0;
   }
-  :root:not([data-platform='win32']) .app-shell .main-island,
   .window-main-drag-strip {
     margin-left: 0;
   }
@@ -943,14 +787,11 @@
     display: none;
   }
   .sidebar-island > .project-focus {
-    justify-content: center;
-    padding: 42px 0 0;
-    border-bottom: 0;
-  }
-  :root[data-platform='win32'] .sidebar-island > .project-focus {
     flex-direction: column;
+    justify-content: center;
     gap: 6px;
     padding: 8px 0 4px;
+    border-bottom: 0;
   }
   .panel-divider--navigation {
     cursor: default;
@@ -1066,12 +907,6 @@
     [data-canvas-composition='acrylic']
   ) {
   background-color: transparent;
-}
-:root[data-platform='win32'] .sidebar-island > .project-focus {
-  padding-left: 6px;
-}
-:root[data-platform='win32'] .app-shell[data-navigation-collapsed='true'] .session-chrome {
-  padding-left: 0;
 }
 
 /* 内容实例共享稳定网格；检查栏在双窗格时让出宽度，用户偏好保持原值。 */

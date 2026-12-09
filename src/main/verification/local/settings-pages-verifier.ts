@@ -4,11 +4,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { captureVerifiedPage, clickTrustedElement } from '../desktop-verifier.ts'
-import {
-  isTrafficLightAlignedForGap,
-  settleElementAnimations,
-  waitForColorScheme,
-} from '../host-verify-context.ts'
+import { settleElementAnimations, waitForColorScheme } from '../host-verify-context.ts'
 import {
   AGENT_PRESETS_SETTINGS_PAGE_PROBE,
   APPEARANCE_SETTINGS_PAGE_PROBE,
@@ -328,22 +324,16 @@ export async function verifyLegacyEditorAndIslandGapInvariants(
 
   state.bridge.settingsController.publish(state.bridge.settingsStore.update({ islandGap: 6 }))
   await settleElementAnimations(state.bridge.win, '.app-shell')
-  const compactGapIgnored =
-    isTrafficLightAlignedForGap(state.bridge.win, 8) &&
-    ((await state.bridge.win.webContents.executeJavaScript(
-      FIXED_ISLAND_GAP_GEOMETRY_PROBE,
-    )) as boolean)
+  const compactGapIgnored = (await state.bridge.win.webContents.executeJavaScript(
+    FIXED_ISLAND_GAP_GEOMETRY_PROBE,
+  )) as boolean
 
   state.bridge.settingsController.publish(state.bridge.settingsStore.update({ islandGap: 20 }))
   await settleElementAnimations(state.bridge.win, '.app-shell')
-  const wideGapIgnored =
-    isTrafficLightAlignedForGap(state.bridge.win, 8) && (await checkFixedCornerAndGap())
+  const wideGapIgnored = await checkFixedCornerAndGap()
 
   state.bridge.settingsController.publish(state.bridge.settingsStore.update({ islandGap: 8 }))
   await settleElementAnimations(state.bridge.win, '.app-shell')
   state.islandGapSettingReady =
-    compactGapIgnored &&
-    wideGapIgnored &&
-    isTrafficLightAlignedForGap(state.bridge.win, 8) &&
-    (await checkFixedCornerAndGap())
+    compactGapIgnored && wideGapIgnored && (await checkFixedCornerAndGap())
 }

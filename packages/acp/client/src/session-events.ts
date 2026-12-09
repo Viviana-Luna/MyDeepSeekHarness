@@ -10,6 +10,7 @@ import type {
 } from '../types.d.ts'
 import type { LiveAcpSessionClient } from './client.ts'
 import type { AcpStorage } from './profiles.ts'
+import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
 const noop = (): void => undefined
 
@@ -49,13 +50,14 @@ export class AcpHistoryDebouncer {
     this.pending.set(key, { timer, entry })
   }
 
-  /** 删除指定会话前取消其尚未落盘的防抖写入，避免删后复写。 */
-  cancel(profileId: string, remoteSessionId: string): void {
+  /** 删除指定会话前取消其尚未落盘的防抖写入，避免删后复写；返回此前是否存在待落盘条目。 */
+  cancel(profileId: string, remoteSessionId: string): boolean {
     const key = `${profileId}:${remoteSessionId}`
     const item = this.pending.get(key)
-    if (!item) return
+    if (!item) return false
     clearTimeout(item.timer)
     this.pending.delete(key)
+    return true
   }
 
   /** 立即冲刷全部或指定键的待写历史记录。 */
@@ -83,21 +85,37 @@ export function buildAcpCatalogSignature(catalog: AcpProfileCatalog): string {
   })
 }
 
-/** 解析恢复历史会话时应保留的原时间戳；请求未携带时回退查找本地历史索引。 */
-export async function resolveResumedSessionUpdatedAt(
-  storage: AcpStorage,
-  profileId: string,
-  remoteSessionId: string,
-  requested: number | null | undefined,
-): Promise<number | null> {
-  if (typeof requested === 'number' && Number.isFinite(requested) && requested > 0) {
-    return requested
+/** 校验并查找归属于 MyDSH 本地索引的 ACP 历史会话，阻断加载同工作区下外部工具产生的会话。 */
+export async function resolveOwnedAcpHistoryEntry(input: {
+  readonly storage: AcpStorage
+  readonly profileId: string
+  readonly remoteSessionId: string
+  readonly cwd: string
+  readonly requestedUpdatedAt?: number | null | undefined
+}): Promise<{ readonly record: AcpHistorySessionItem; readonly updatedAt: number | null }> {
+  const [stored, deletedKeys] = await Promise.all([
+    input.storage.loadHistory(),
+    input.storage.loadDeletedKeys(),
+  ])
+  const key = `${input.profileId}:${input.remoteSessionId}`
+  const matched = deletedKeys.has(key)
+    ? undefined
+    : stored.find(
+        item =>
+          item.profileId === input.profileId && item.remoteSessionId === input.remoteSessionId,
+      )
+  if (!matched) {
+    throw new Error('仅支持恢复由 MyDSH 创建的 ACP 历史会话')
   }
-  const stored = await storage.loadHistory()
-  const matched = stored.find(
-    item => item.profileId === profileId && item.remoteSessionId === remoteSessionId,
-  )
-  return matched && matched.updatedAt > 0 ? matched.updatedAt : null
+  if (normalizeComparableAcpPath(matched.cwd) !== normalizeComparableAcpPath(input.cwd)) {
+    throw new Error('该 ACP 历史会话不属于当前项目工作区')
+  }
+  let updatedAt: number | null = matched.updatedAt > 0 ? matched.updatedAt : null
+  const requested = input.requestedUpdatedAt
+  if (typeof requested === 'number' && Number.isFinite(requested) && requested > 0) {
+    updatedAt = requested
+  }
+  return { record: matched, updatedAt }
 }
 
 function coalesceEventInQueue(

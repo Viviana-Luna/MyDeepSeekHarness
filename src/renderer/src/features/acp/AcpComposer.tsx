@@ -6,6 +6,7 @@ import { ArrowUp, LoaderCircle, Paperclip, Square, X } from 'lucide-react'
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -424,7 +425,6 @@ function useAutoResizeAcpTextarea(input: {
   }, [textareaRef, attachmentCount, draft, composerHeight])
 }
 
-/** 渲染与原生聊天一致的底部输入区（作为 `ConversationFrame` 的直接 `.composer-dock` 子元素）。 */
 const acpDraftMemory = new Map<string, string>()
 
 function usePersistedAcpDraft(key: string): readonly [string, (next: string) => void] {
@@ -443,6 +443,7 @@ function usePersistedAcpDraft(key: string): readonly [string, (next: string) => 
   return [draft, setDraft] as const
 }
 
+/** 渲染与原生聊天一致的底部输入区（作为 `ConversationFrame` 的直接 `.composer-dock` 子元素）。 */
 export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
   const {
     sessionId,

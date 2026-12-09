@@ -6,12 +6,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { parseDesktopWorkspaceCreateResult } from '../../../shared/workspace-capabilities.ts'
 import { focusPrimaryWindow } from '../../lifecycle/app-lifecycle.ts'
-import { TRAFFIC_LIGHT_LEFT, readTrafficLightLayout } from '../../window-controls.ts'
-import {
-  ensureFrontendPluginFixture,
-  isCompactTrafficLightRow,
-  waitForCondition,
-} from '../host-verify-context.ts'
+import { ensureFrontendPluginFixture, waitForCondition } from '../host-verify-context.ts'
 import { verifyWorkspaceNavigation } from '../navigation-verifier.ts'
 import { verifyWindowControls } from '../window-verifier.ts'
 import { FRONTEND_PLUGIN_ENTRY_SOURCE, buildPluginLifecycleProbe } from './smoke-probes.ts'
@@ -128,26 +123,6 @@ async function verifyFrontendPluginLifecycle(state: LocalVerifyState): Promise<v
 
 async function verifyInitialWorkbenchGeometry(state: LocalVerifyState): Promise<void> {
   state.initial = await sampleInitialWorkbenchGeometry(state)
-  if (process.platform === 'darwin') {
-    if (state.bridge.win.getWindowButtonPosition()?.x !== TRAFFIC_LIGHT_LEFT) {
-      throw new Error('原生红绿灯没有定位到模式浮岛内部')
-    }
-    let buttons = readTrafficLightLayout(state.bridge.win)
-    await waitForCondition(() => {
-      buttons = readTrafficLightLayout(state.bridge.win)
-      return isCompactTrafficLightRow(buttons)
-    }, 2_000)
-    if (!isCompactTrafficLightRow(buttons)) {
-      throw new Error(`原生红绿灯间距或边界不正确：${JSON.stringify(buttons)}`)
-    }
-    const projectCenter = (await state.bridge.win.webContents.executeJavaScript(`(() => {
-      const rect = document.querySelector('.project-selector').getBoundingClientRect()
-      return rect.top + rect.height / 2
-    })()`)) as number
-    if (buttons.some(button => Math.abs(button.y + button.height / 2 - projectCenter) > 1)) {
-      throw new Error('项目名称没有与原生红绿灯垂直居中对齐')
-    }
-  }
   if (state.initial.verifyError !== undefined) {
     throw new Error(`读取自有 renderer 状态失败：${String(state.initial.verifyError)}`)
   }

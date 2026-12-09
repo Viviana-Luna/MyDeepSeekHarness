@@ -335,37 +335,33 @@ async function verifyNewTabMenuBehavior(
     `Promise.allSettled((document.querySelector('.app-shell')?.getAnimations({subtree:true}) ?? []).filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished))`,
   )
   const beforeTabs = await js<number>(`document.querySelectorAll('.session-tab').length`)
-  if (process.platform === 'win32') {
-    const triggerCenter = await js<{ x: number; y: number }>(
-      `(()=>{const rect=document.querySelector('[data-window-menu-trigger="true"]').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)}})()`,
-    )
-    win.webContents.sendInputEvent({ type: 'mouseMove', ...triggerCenter })
-    await js('new Promise(resolve => setTimeout(resolve, 350))')
-    if (
-      await js<boolean>(
-        `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.checkVisibility() === true`,
-      )
-    ) {
-      throw new Error('悬浮左上角开关按钮时错误展开了窗口菜单')
-    }
-    await click('[data-window-menu-trigger="true"]')
-    await wait(
+  const triggerCenter = await js<{ x: number; y: number }>(
+    `(()=>{const rect=document.querySelector('[data-window-menu-trigger="true"]').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)}})()`,
+  )
+  win.webContents.sendInputEvent({ type: 'mouseMove', ...triggerCenter })
+  await js('new Promise(resolve => setTimeout(resolve, 350))')
+  if (
+    await js<boolean>(
       `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.checkVisibility() === true`,
-      '点击左上角开关展开窗口菜单',
     )
-    const menuText = await js<string>(
-      `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.innerText ?? ''`,
-    )
-    for (const expectedItem of ['新聊天', '新终端', '新浏览器', '平铺选择标签']) {
-      if (!menuText.includes(expectedItem)) {
-        throw new Error(`左上角开关菜单缺少入口：${expectedItem}`)
-      }
-    }
-    await capture('verify-adjustments-new-tab-menu.png')
-    await click('[data-window-tab-action="new-session"]')
-  } else {
-    win.webContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
+  ) {
+    throw new Error('悬浮左上角开关按钮时错误展开了窗口菜单')
   }
+  await click('[data-window-menu-trigger="true"]')
+  await wait(
+    `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.checkVisibility() === true`,
+    '点击左上角开关展开窗口菜单',
+  )
+  const menuText = await js<string>(
+    `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.innerText ?? ''`,
+  )
+  for (const expectedItem of ['新聊天', '新终端', '新浏览器', '平铺选择标签']) {
+    if (!menuText.includes(expectedItem)) {
+      throw new Error(`左上角开关菜单缺少入口：${expectedItem}`)
+    }
+  }
+  await capture('verify-adjustments-new-tab-menu.png')
+  await click('[data-window-tab-action="new-session"]')
   await wait(
     `document.querySelectorAll('.session-tab').length === ${String(beforeTabs + 1)} && document.querySelector('[data-work-tab="session"][aria-selected="true"]') !== null`,
     '通过开关/应用菜单打开会话标签',

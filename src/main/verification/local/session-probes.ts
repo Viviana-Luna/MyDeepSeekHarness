@@ -536,9 +536,8 @@ export function buildSingleTabImmersionProbe(
       const dragStrip = document.querySelector('[data-window-drag-strip="true"]')
       const blur = main?.querySelector('[data-top-progressive-blur="true"]')
       const windowEdge = Number.parseFloat(getComputedStyle(shell).getPropertyValue('--window-edge'))
-      const dragStripReady = document.documentElement.dataset.platform !== 'win32'
-        || (dragStrip instanceof HTMLElement
-          && getComputedStyle(dragStrip).getPropertyValue('-webkit-app-region') === 'drag')
+      const dragStripReady = dragStrip instanceof HTMLElement
+        && getComputedStyle(dragStrip).getPropertyValue('-webkit-app-region') === 'drag'
       const ready = active?.getAttribute('data-session-tab') === ${JSON.stringify(originalSessionId)}
         && document.querySelector(${JSON.stringify(closedTabSelector)}) === null
         && document.querySelectorAll('.session-tab').length === 1

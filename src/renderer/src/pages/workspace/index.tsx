@@ -194,7 +194,7 @@ function DesktopWorkspace() {
       setHoldSessionTabsVisible(false)
     }
   }, [activeGroupTabs.length, holdSessionTabsVisible])
-  // 单标签沉浸态收起顶栏时，在顶部留白模式的主浮岛顶缘挂出透明拖拽条，保证 Windows 无边框窗口随时可拖动与双击最大化/还原。
+  // 单标签沉浸态收起顶栏时，在顶部留白模式的主浮岛顶缘挂出透明拖拽条，保证桌面无边框窗口随时可拖动与双击最大化/还原。
   // 数据库视图由自带顶栏（.connections-heading / .database-home__header）承接拖拽，避免浮层遮挡顶部操作按钮。
   const showMainDragStrip =
     !sessionTabsVisible &&

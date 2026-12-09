@@ -1,5 +1,5 @@
 /**
- * 工作台左上角统一开关菜单装配器：将工作标签新建/平铺动作、应用设置与 Windows 窗口控制收口至同一入口。
+ * 工作台左上角统一开关菜单装配器：在 macOS 与 Windows 上将工作标签新建/平铺动作、应用设置与窗口控制收口至同一入口。
  * 运行在 renderer；同时供左侧展开态顶行与收起态窄模式栏复用，避免双处重复拼装菜单项。
  */
 import { useTabCreateActions } from '../../../features/workspace-tabs/useTabCreateActions.ts'

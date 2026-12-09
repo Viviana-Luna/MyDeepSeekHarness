@@ -1,10 +1,10 @@
 /**
  * 本地工作台分套件验收的共享状态容器、前置自举辅助与套件级不变量断言。
  */
+import { DESKTOP_ISLAND_GAP_RANGE } from '../../../shared/appearance.ts'
 import { PRODUCT_NAME } from '../../../shared/product.ts'
 import { parseDesktopWorkspaceCreateResult } from '../../../shared/workspace-capabilities.ts'
 import { callDshHost } from '../../host/host-client.ts'
-import { TRAFFIC_LIGHT_CENTER_Y } from '../../window-controls.ts'
 import {
   ensureFrontendPluginFixture,
   type HostVerificationBridge,
@@ -12,6 +12,9 @@ import {
 } from '../host-verify-context.ts'
 import { pollRenderer } from '../verification-wait.ts'
 import { buildInitialWorkbenchProbe } from './smoke-probes.ts'
+
+/** 默认 8px 边距下顶行 32px 控制条的纵向中轴线（DIP），macOS 与 Windows 共用。 */
+const TOP_CHROME_CENTER_Y = DESKTOP_ISLAND_GAP_RANGE.default + 16
 
 /** 面板几何采样快照结构。 */
 export interface PanelGeometrySample {
@@ -120,7 +123,7 @@ export async function sampleInitialWorkbenchGeometry(
   let restoredHidden = true
   try {
     const initial = (await win.webContents.executeJavaScript(
-      buildInitialWorkbenchProbe(TRAFFIC_LIGHT_CENTER_Y),
+      buildInitialWorkbenchProbe(TOP_CHROME_CENTER_Y),
     )) as null | Record<string, unknown>
     if (initial === null) throw new Error('自有 renderer 缺少核心工作台控件')
     result = {

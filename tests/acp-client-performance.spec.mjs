@@ -5,7 +5,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AcpRemoteSessionListCache } from '../packages/acp/client/lib/probe.js'
+import { AcpStorage } from '../packages/acp/client/lib/profiles.js'
 import { JsonRpcStdioTransport } from '../packages/acp/client/lib/protocol.js'
 import { streamAcpSessionEvents } from '../packages/acp/client/lib/session-events.js'
 import { AcpSnapshotStore } from '../packages/acp/client/lib/session-snapshots.js'
@@ -198,7 +198,7 @@ describe('@mydsh/acp 后台事件合帧与载荷收紧', () => {
   })
 
   it('恢复历史 ACP 会话与切模型不改写原 updatedAt，仅真正发送新消息时推进时间', async () => {
-    const { ctx, service, mockScript } = await createAcpTestHarness(tempDirs)
+    const { ctx, service, mockScript, dataDir, projectDir } = await createAcpTestHarness(tempDirs)
     try {
       const custom = await service.saveProfile(TOKEN, {
         id: null,
@@ -211,6 +211,17 @@ describe('@mydsh/acp 后台事件合帧与载荷收紧', () => {
         disabled: false,
       })
       const historicalUpdatedAt = 1_700_000_000_000
+      const storage = new AcpStorage(join(dataDir, 'acp'))
+      await storage.recordHistory({
+        remoteSessionId: 'remote-hist-1',
+        profileId: custom.id,
+        projectId: 'ws-1',
+        workspaceId: 'ws-1',
+        cwd: projectDir,
+        title: '旧历史会话',
+        source: 'local',
+        updatedAt: historicalUpdatedAt,
+      })
       const opened = await service.openSession(
         TOKEN,
         {
@@ -253,36 +264,8 @@ describe('@mydsh/acp 后台事件合帧与载荷收紧', () => {
     }
   })
 
-  it('AcpRemoteSessionListCache 合并并发单飞查询并在失效后重新拉取', async () => {
-    const cache = new AcpRemoteSessionListCache()
-    let fetches = 0
-    const fetcher = async () => {
-      fetches += 1
-      await new Promise(resolve => setTimeout(resolve, 15))
-      return { sessions: [{ sessionId: `s-${String(fetches)}` }] }
-    }
-    const results = await Promise.all([
-      cache.getOrFetch('builtin-antigravity:*', fetcher),
-      cache.getOrFetch('builtin-antigravity:*', fetcher),
-      cache.getOrFetch('builtin-antigravity:*', fetcher),
-      cache.getOrFetch('builtin-antigravity:*', fetcher),
-      cache.getOrFetch('builtin-antigravity:*', fetcher),
-    ])
-    expect(fetches).toBe(1)
-    expect(results.every(item => item.sessions[0].sessionId === 's-1')).toBe(true)
-
-    const cachedAgain = await cache.getOrFetch('builtin-antigravity:*', fetcher)
-    expect(fetches).toBe(1)
-    expect(cachedAgain.sessions[0].sessionId).toBe('s-1')
-
-    cache.invalidateProfile('builtin-antigravity')
-    const afterInvalidate = await cache.getOrFetch('builtin-antigravity:*', fetcher)
-    expect(fetches).toBe(2)
-    expect(afterInvalidate.sessions[0].sessionId).toBe('s-2')
-  })
-
   it('命中新鲜本地快照时优先走 session/resume 秒开，远端更新后自动回退 session/load 并支持删除清理', async () => {
-    const { ctx, service, dataDir } = await createAcpTestHarness(tempDirs)
+    const { ctx, service, dataDir, projectDir } = await createAcpTestHarness(tempDirs)
     const rpcLogPath = join(dataDir, 'rpc-methods.log')
     const resumeMockScript = join(dataDir, 'resume-mock-acp.mjs')
     await writeFile(
@@ -375,6 +358,17 @@ process.stdin.on('data', chunk => {
         disabled: false,
       })
       const baseUpdatedAt = 1_750_000_000_000
+      const storage = new AcpStorage(join(dataDir, 'acp'))
+      await storage.recordHistory({
+        remoteSessionId: 'hist-fast-1',
+        profileId: profile.id,
+        projectId: 'ws-1',
+        workspaceId: 'ws-1',
+        cwd: projectDir,
+        title: '快速恢复测试',
+        source: 'local',
+        updatedAt: baseUpdatedAt,
+      })
       const waitReadySnapshot = async (sessionId, requireImmediate = false) => {
         const abort = new AbortController()
         let latest = null
@@ -460,7 +454,7 @@ process.stdin.on('data', chunk => {
         .filter(item => item === 'session/load' || item === 'session/resume')
       expect(methods).toEqual(['session/load', 'session/resume', 'session/load'])
 
-      // 4. 删除会话后必须同步删除磁盘快照
+      // 4. 删除会话后必须同步删除磁盘快照，且不得再次恢复
       const snapshotStore = new AcpSnapshotStore(join(dataDir, 'acp'))
       expect(await snapshotStore.load(profile.id, 'hist-fast-1')).not.toBeNull()
       await service.deleteSession(TOKEN, {
@@ -469,6 +463,87 @@ process.stdin.on('data', chunk => {
         remoteSessionId: 'hist-fast-1',
       })
       expect(await snapshotStore.load(profile.id, 'hist-fast-1')).toBeNull()
+      await expect(
+        service.openSession(
+          TOKEN,
+          {
+            profileId: profile.id,
+            remoteSessionId: 'hist-fast-1',
+            projectId: 'ws-1',
+            workspaceId: 'ws-1',
+            title: '快速恢复测试',
+            enabledDomains: [],
+          },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow('仅支持恢复由 MyDSH 创建的 ACP 历史会话')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('严格隔离外部引擎的历史会话，仅列举并允许恢复归属于 MyDSH 且匹配工作区的记录', async () => {
+    const { ctx, service, mockScript, dataDir } = await createAcpTestHarness(tempDirs)
+    try {
+      const custom = await service.saveProfile(TOKEN, {
+        id: null,
+        revision: null,
+        name: 'Isolated History ACP',
+        command: process.execPath,
+        args: [mockScript],
+        sandbox: false,
+        defaultDomains: [],
+        disabled: false,
+      })
+      // 即使远端 session/list 返回同工作区外部会话，MyDSH 列表与恢复接口都必须隔离阻断。
+      expect(
+        await service.listSessions(
+          TOKEN,
+          { profileId: custom.id, projectId: 'ws-1', workspaceId: 'ws-1' },
+          new AbortController().signal,
+        ),
+      ).toEqual([])
+      await expect(
+        service.openSession(
+          TOKEN,
+          {
+            profileId: custom.id,
+            remoteSessionId: 'remote-hist-1',
+            projectId: 'ws-1',
+            workspaceId: 'ws-1',
+            title: '外部工具历史会话',
+            enabledDomains: [],
+          },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow('仅支持恢复由 MyDSH 创建的 ACP 历史会话')
+
+      // 本地索引中属于其他工作目录的 MyDSH 会话也不能在当前工作区被恢复。
+      const storage = new AcpStorage(join(dataDir, 'acp'))
+      await storage.recordHistory({
+        remoteSessionId: 'other-ws-session',
+        profileId: custom.id,
+        projectId: 'ws-other',
+        workspaceId: 'ws-other',
+        cwd: join(dataDir, 'other-workspace'),
+        title: '其他工作区自建会话',
+        source: 'local',
+        updatedAt: 1_750_000_000_000,
+      })
+      await expect(
+        service.openSession(
+          TOKEN,
+          {
+            profileId: custom.id,
+            remoteSessionId: 'other-ws-session',
+            projectId: 'ws-1',
+            workspaceId: 'ws-1',
+            title: '其他工作区自建会话',
+            enabledDomains: [],
+          },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow('不属于当前项目工作区')
     } finally {
       await ctx.fiber.dispose()
     }

@@ -2,7 +2,7 @@
   --window-controls-height: 0px;
 }
 
-/* Windows 工作台左上角的开关式窗口控制按钮与苹果系统菜单风格圆角毛玻璃弹层。 */
+/* 工作台左上角的开关式窗口控制按钮与系统菜单风格圆角毛玻璃弹层。 */
 .window-menu-trigger {
   position: relative;
   display: grid;

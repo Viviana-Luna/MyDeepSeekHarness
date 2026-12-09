@@ -137,20 +137,16 @@ async function verifySoleSshTopbar(
     throw new Error(`清空既有项目标签后未进入仅剩 SSH 标签状态：${JSON.stringify(onlySshBefore)}`)
   }
   // 2. 在「全部项目」下新建 1 个无项目对话标签并切回 SSH，构造「无项目对话 + SSH」双标签状态。
-  if (process.platform === 'win32') {
-    await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
-    const newMenuReady = await pollRenderer<boolean>(win, {
-      probe: `[...document.querySelectorAll('[role="menuitem"]')].some(node => node.checkVisibility() && node.textContent.includes('新聊天'))`,
-      condition: 'state === true',
-      timeoutMs: 2_000,
-    })
-    if (!newMenuReady.ok) throw new Error('窗口开关菜单未显示「新聊天」入口')
-    await js(
-      `[...document.querySelectorAll('[role="menuitem"]')].find(node => node.checkVisibility() && node.textContent.includes('新聊天')).click()`,
-    )
-  } else {
-    win.webContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
-  }
+  await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
+  const newMenuReady = await pollRenderer<boolean>(win, {
+    probe: `[...document.querySelectorAll('[role="menuitem"]')].some(node => node.checkVisibility() && node.textContent.includes('新聊天'))`,
+    condition: 'state === true',
+    timeoutMs: 2_000,
+  })
+  if (!newMenuReady.ok) throw new Error('窗口开关菜单未显示「新聊天」入口')
+  await js(
+    `[...document.querySelectorAll('[role="menuitem"]')].find(node => node.checkVisibility() && node.textContent.includes('新聊天')).click()`,
+  )
   const twoTabsReady = await pollRenderer<Record<string, unknown>>(win, {
     probe: `(() => {
       const count = document.querySelectorAll('.session-chrome .session-tab').length

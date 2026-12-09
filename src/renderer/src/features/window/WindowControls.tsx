@@ -1,6 +1,6 @@
 /**
- * Windows 左上角应用菜单式窗口控制与窗口几何状态同步：
- * 提供常驻窗口状态订阅器、左上角一键展开的毛玻璃窗口菜单按钮，以及启动画面沿用的传统三键组件。
+ * 工作台左上角应用菜单式窗口控制与窗口几何状态同步：
+ * 提供常驻窗口状态订阅器、macOS 与 Windows 共用的左上角毛玻璃窗口菜单按钮，以及 Windows 启动画面沿用的传统三键组件。
  * 运行在 renderer；持有模块级受限 `window.dshDesktop.window` 监听，在所有订阅方卸载后自动释放。
  */
 import {
@@ -155,11 +155,15 @@ function renderCreatableTabIcon(kind: CreatableWorkTabKind) {
 
 function WindowMenuTabSection({
   tabActions,
+  isMac,
   onDismiss,
 }: {
   readonly tabActions: WindowMenuTabActions
+  readonly isMac: boolean
   readonly onDismiss: () => void
 }) {
+  const newSessionShortcut = isMac ? '⌘T' : 'Ctrl+T'
+  const overviewShortcut = isMac ? '⌘⇧O' : 'Ctrl+Shift+O'
   return (
     <>
       {tabActions.items.map(item => (
@@ -177,7 +181,9 @@ function WindowMenuTabSection({
         >
           {renderCreatableTabIcon(item.key)}
           <span>{item.label}</span>
-          {item.key === 'session' && <kbd className="window-app-menu__shortcut">Ctrl+T</kbd>}
+          {item.key === 'session' && (
+            <kbd className="window-app-menu__shortcut">{newSessionShortcut}</kbd>
+          )}
         </button>
       ))}
       {tabActions.onOpenOverview !== undefined && (
@@ -194,7 +200,7 @@ function WindowMenuTabSection({
         >
           <LayoutGrid size={15} aria-hidden="true" />
           <span>平铺选择标签</span>
-          <kbd className="window-app-menu__shortcut">Ctrl+Shift+O</kbd>
+          <kbd className="window-app-menu__shortcut">{overviewShortcut}</kbd>
         </button>
       )}
       <hr />
@@ -204,11 +210,13 @@ function WindowMenuTabSection({
 
 function WindowMenuSystemSection({
   state,
+  isMac,
   onRunAction,
   onOpenSettings,
   onDismiss,
 }: {
   readonly state: DesktopWindowState | null
+  readonly isMac: boolean
   readonly onRunAction: (action: DesktopWindowAction) => void
   readonly onOpenSettings?: (() => void) | undefined
   readonly onDismiss: () => void
@@ -217,6 +225,9 @@ function WindowMenuSystemSection({
   const isFullscreen = state?.fullscreen === true
   const maximizeLabel = isMaximized ? '还原窗口' : '最大化窗口'
   const fullscreenLabel = isFullscreen ? '退出全屏' : '进入全屏'
+  const fullscreenShortcut = isMac ? '⌃⌘F' : 'F11'
+  const settingsShortcut = isMac ? '⌘,' : 'Ctrl+,'
+  const closeShortcut = isMac ? '⌘⇧W' : 'Alt+F4'
   return (
     <>
       <button
@@ -234,7 +245,7 @@ function WindowMenuSystemSection({
           <Maximize2 size={15} aria-hidden="true" />
         )}
         <span>{fullscreenLabel}</span>
-        <kbd className="window-app-menu__shortcut">F11</kbd>
+        <kbd className="window-app-menu__shortcut">{fullscreenShortcut}</kbd>
       </button>
       <button
         type="button"
@@ -281,7 +292,7 @@ function WindowMenuSystemSection({
           >
             <Settings size={15} aria-hidden="true" />
             <span>应用设置</span>
-            <kbd className="window-app-menu__shortcut">Ctrl+,</kbd>
+            <kbd className="window-app-menu__shortcut">{settingsShortcut}</kbd>
           </button>
         </>
       )}
@@ -298,7 +309,7 @@ function WindowMenuSystemSection({
       >
         <Power size={15} aria-hidden="true" />
         <span>关闭窗口</span>
-        <kbd className="window-app-menu__shortcut">Alt+F4</kbd>
+        <kbd className="window-app-menu__shortcut">{closeShortcut}</kbd>
       </button>
     </>
   )
@@ -397,8 +408,8 @@ function useWindowMenuHover(params: {
 }
 
 /**
- * Windows 工作台左上角的开关式应用与窗口控制入口：
- * 支持悬停 1 秒自动展开或点击立即切换苹果系统菜单风格的圆角毛玻璃面板，集中提供新建工作标签、平铺选择标签、进入/退出全屏、最大化/还原、最小化、应用设置与关闭窗口；非 Windows 平台返回 null。
+ * macOS 与 Windows 共用的工作台左上角开关式应用与窗口控制入口：
+ * 支持悬停 1 秒自动展开或点击立即切换圆角毛玻璃面板，集中提供新建工作标签、平铺选择标签、进入/退出全屏、最大化/还原、最小化、应用设置与关闭窗口。
  */
 export function WindowMenuButton({ className, tabActions, onOpenSettings }: WindowMenuButtonProps) {
   const { state, readError } = useSharedWindowState()
@@ -424,8 +435,7 @@ export function WindowMenuButton({ className, tabActions, onOpenSettings }: Wind
     setOpen(false)
   }, [resetSource])
 
-  if (document.documentElement.dataset.platform !== 'win32') return null
-
+  const isMac = document.documentElement.dataset.platform === 'darwin'
   const error = actionError || readError
   const triggerClassName = className ? `window-menu-trigger ${className}` : 'window-menu-trigger'
 
@@ -483,10 +493,11 @@ export function WindowMenuButton({ className, tabActions, onOpenSettings }: Wind
         onDismiss={dismiss}
       >
         {tabActions !== undefined && (
-          <WindowMenuTabSection tabActions={tabActions} onDismiss={dismiss} />
+          <WindowMenuTabSection tabActions={tabActions} isMac={isMac} onDismiss={dismiss} />
         )}
         <WindowMenuSystemSection
           state={state}
+          isMac={isMac}
           onRunAction={runAction}
           onOpenSettings={onOpenSettings}
           onDismiss={dismiss}

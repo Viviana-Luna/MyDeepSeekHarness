@@ -167,7 +167,7 @@ export function createAcpWorkspaceRpcMock() {
               workspaceId: 'ws-2',
               cwd: '/E:/Projects/RainyView',
               title: 'RainyView 历史对话',
-              source: 'remote',
+              source: 'local',
               updatedAt: 1_500,
             },
           ]
@@ -179,7 +179,7 @@ export function createAcpWorkspaceRpcMock() {
               workspaceId: 'ws-1',
               cwd: '/E:/Projects/MyDeepSeekHarness',
               title: 'Greeting And Hello',
-              source: 'remote',
+              source: 'local',
               updatedAt: 1_000,
             },
           ]

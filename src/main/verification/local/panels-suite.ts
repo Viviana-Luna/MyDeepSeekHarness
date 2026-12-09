@@ -2,7 +2,6 @@
  * 左右侧栏折叠、分隔条拖拽缩放与非对话视图输入区显隐验收套件。
  */
 import { writeFileSync } from 'node:fs'
-import { readTrafficLightLayout } from '../../window-controls.ts'
 import {
   captureVerifiedPage,
   clickTrustedElement,
@@ -39,68 +38,26 @@ async function ensurePanelsComposerReadings(state: LocalVerifyState): Promise<vo
   })
 }
 
-function assertCollapsedSidebarBounds(
-  bounds: Record<string, any>,
-  trafficLights: ReturnType<typeof readTrafficLightLayout>,
-): void {
-  const maxTrafficLightBottom = trafficLights.reduce(
-    (max, button) => Math.max(max, button.y + button.height),
-    bounds.windowEdge,
-  )
-  const macInsetCollapsedRail = process.platform !== 'win32' && !bounds.sessionTabsVisible
-  let topClearanceValid: boolean
-  if (macInsetCollapsedRail) {
-    const trafficLightsInMain = trafficLights.every(
-      button => button.x >= bounds.mainLeft + 4 && button.y >= bounds.mainTop + 4,
-    )
-    topClearanceValid =
-      nearPanelValue(bounds.mainTop, bounds.windowEdge) &&
-      nearPanelValue(bounds.mainLeft, bounds.windowEdge) &&
-      trafficLightsInMain &&
-      bounds.sidebarLeft >= bounds.mainLeft + 6 &&
-      bounds.sidebarTop >= maxTrafficLightBottom + 6 &&
-      bounds.sidebarBottom <= bounds.mainBottom - 6 &&
-      bounds.viewTabsTop >= bounds.sidebarTop
-  } else if (!bounds.sessionTabsVisible) {
-    topClearanceValid =
-      nearPanelValue(bounds.sidebarTop, bounds.windowEdge) &&
+function assertCollapsedSidebarBounds(bounds: Record<string, any>): void {
+  const topClearanceValid = !bounds.sessionTabsVisible
+    ? nearPanelValue(bounds.sidebarTop, bounds.windowEdge) &&
       nearPanelValue(bounds.mainTop, bounds.windowEdge)
-  } else {
-    topClearanceValid =
-      bounds.sidebarTop > bounds.chromeBottom && bounds.mainTop > bounds.chromeBottom
-  }
-  const trafficLightsOutOfBounds = trafficLights.some(
-    button =>
-      button.y < bounds.chromeTop ||
-      button.y + button.height > bounds.chromeBottom ||
-      Math.abs(button.y + button.height / 2 - (bounds.chromeTop + bounds.chromeBottom) / 2) > 1,
-  )
-  const expectedRailWidth = macInsetCollapsedRail ? 44 : bounds.modeRailWidth
-  const railSurfaceVisible = macInsetCollapsedRail
-    ? bounds.sidebarBackground !== 'rgba(0, 0, 0, 0)' && bounds.sidebarBackground !== 'none'
-    : bounds.railBackground !== 'rgba(0, 0, 0, 0)'
+    : bounds.sidebarTop > bounds.chromeBottom && bounds.mainTop > bounds.chromeBottom
   if (
-    trafficLightsOutOfBounds ||
     !topClearanceValid ||
     !bounds.searchHidden ||
-    !nearPanelValue(bounds.railTop, bounds.sidebarTop + (macInsetCollapsedRail ? 1 : 0)) ||
-    !nearPanelValue(bounds.railBottom, bounds.sidebarBottom - (macInsetCollapsedRail ? 1 : 0)) ||
-    !nearPanelValue(bounds.railWidth, expectedRailWidth) ||
-    !railSurfaceVisible ||
+    !nearPanelValue(bounds.railTop, bounds.sidebarTop) ||
+    !nearPanelValue(bounds.railBottom, bounds.sidebarBottom) ||
+    !nearPanelValue(bounds.railWidth, bounds.modeRailWidth) ||
+    bounds.railBackground === 'rgba(0, 0, 0, 0)' ||
     !nearPanelValue(bounds.settingsBottom, bounds.railBottom - 10) ||
     !nearPanelValue(bounds.settingsLeft + bounds.settingsRight, bounds.railLeft + bounds.railRight)
   ) {
     throw new Error(
-      `收起侧栏后红绿灯、顶栏收放、搜索隐藏状态、菜单宽度、设置位置或栏位材质不正确：${JSON.stringify(
-        {
-          bounds,
-          trafficLights,
-          topClearanceValid,
-          trafficLightsOutOfBounds,
-          expectedRailWidth,
-          railSurfaceVisible,
-        },
-      )}`,
+      `收起侧栏后顶栏收放、搜索隐藏状态、菜单宽度、设置位置或栏位材质不正确：${JSON.stringify({
+        bounds,
+        topClearanceValid,
+      })}`,
     )
   }
 }
@@ -118,14 +75,14 @@ async function verifyCollapsedSidebarClearance(state: LocalVerifyState): Promise
     COLLAPSED_SIDEBAR_BOUNDS_PROBE,
   )) as Record<string, any>
   state.collapsedHeaderBounds = bounds
-  assertCollapsedSidebarBounds(bounds, readTrafficLightLayout(state.bridge.win))
+  assertCollapsedSidebarBounds(bounds)
   await verifyWindowControls(state.bridge.win, false)
   writeFileSync(
     state.bridge.artifactPath('verify-sidebar-collapsed.png'),
     (await captureVerifiedPage(state.bridge.win)).toPNG(),
   )
 
-  if (process.platform === 'win32' && !bounds.sessionTabsVisible) {
+  if (!bounds.sessionTabsVisible) {
     await clickTrustedElement(
       state.bridge.win,
       '.panel-divider--information .panel-divider__capsule',
@@ -145,11 +102,8 @@ async function verifyCollapsedSidebarClearance(state: LocalVerifyState): Promise
 }
 
 async function verifySidePanelCapsuleToggle(state: LocalVerifyState): Promise<void> {
-  const macInsetCollapsedRail =
-    process.platform !== 'win32' && state.collapsedHeaderBounds?.sessionTabsVisible === false
-  const expectedCollapsedMainLeft = macInsetCollapsedRail
-    ? state.initial.windowEdge
-    : state.initial.windowEdge + state.initial.modeRailWidth + 2 + state.initial.windowGap
+  const expectedCollapsedMainLeft =
+    state.initial.windowEdge + state.initial.modeRailWidth + 2 + state.initial.windowGap
   state.navigationCollapsedReady =
     state.navigationCollapsed !== null &&
     !state.navigationCollapsed.navigationVisible &&

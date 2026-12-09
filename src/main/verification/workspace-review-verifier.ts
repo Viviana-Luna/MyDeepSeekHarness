@@ -17,33 +17,20 @@ import {
 const settle = (win: BrowserWindow) =>
   win.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 250))')
 /**
- * 通过左上角开关菜单（Windows）或应用菜单动作（macOS）打开一个浏览器标签，返回浏览器请求使用的标签标识。
+ * 通过左上角开关菜单打开一个浏览器标签，返回浏览器请求使用的标签标识。
  * 顶部标签的 data-session-tab 形如 `browser:<标识>`，浏览器控制器只接收冒号后的部分。
  */
 async function openBrowserTab(win: BrowserWindow): Promise<string> {
-  if (process.platform === 'win32') {
-    await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
-    const tabId = (await win.webContents.executeJavaScript(`(async () => {
-      const wait = async predicate => { for (let i = 0; i < 80; i++) { const value = predicate(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 50)) } return null }
-      const item = await wait(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => node.checkVisibility() && node.textContent.includes('新浏览器')))
-      if (!item) return null
-      item.click()
-      const tab = await wait(() => document.querySelector('[data-work-tab="browser"]'))
-      return tab?.dataset.sessionTab?.replace(/^browser:/, '') ?? null
-    })()`)) as string | null
-    if (tabId === null) throw new Error('无法通过窗口开关菜单打开浏览器')
-    return tabId
-  }
-  win.webContents.send('mydsh:workspace:tab-action', { action: 'new-browser' })
+  await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
   const tabId = (await win.webContents.executeJavaScript(`(async () => {
-    for (let i = 0; i < 80; i++) {
-      const tab = document.querySelector('[data-work-tab="browser"]')
-      if (tab) return tab.dataset.sessionTab?.replace(/^browser:/, '') ?? null
-      await new Promise(resolve => setTimeout(resolve, 50))
-    }
-    return null
+    const wait = async predicate => { for (let i = 0; i < 80; i++) { const value = predicate(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 50)) } return null }
+    const item = await wait(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => node.checkVisibility() && node.textContent.includes('新浏览器')))
+    if (!item) return null
+    item.click()
+    const tab = await wait(() => document.querySelector('[data-work-tab="browser"]'))
+    return tab?.dataset.sessionTab?.replace(/^browser:/, '') ?? null
   })()`)) as string | null
-  if (tabId === null) throw new Error('无法通过应用菜单动作打开浏览器')
+  if (tabId === null) throw new Error('无法通过窗口开关菜单打开浏览器')
   return tabId
 }
 

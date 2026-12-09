@@ -52,7 +52,6 @@ import {
 import type { VerifyReport, VerifyStage } from '../verification/desktop-verifier.ts'
 import type { HostVerificationBridge } from '../verification/host-verify-context.ts'
 import type { VerifyEnvironment } from '../verification/verify-environment.ts'
-import { installTrafficLights, syncTrafficLights } from '../window-controls.ts'
 import { installWindowController } from '../window-controller.ts'
 import { installProjectIpcController, type ProjectIpcController } from './project-ipc-controller.ts'
 
@@ -62,7 +61,6 @@ export interface MainSessionState {
   exitCode: number
   revealed: boolean
   workspaceOpened: boolean
-  trafficLightsInstalled: boolean
   currentHost: Extract<DshHostState, { kind: 'ready' }> | undefined
   unsubscribeHostState: (() => void) | undefined
   verifyReported: boolean
@@ -187,9 +185,6 @@ function installWorkspaceControllers(
     store: settingsStore,
     assertSender,
     isTrustedRendererPage: options.sameRendererPage,
-    onPublished: () => {
-      if (options.state.trafficLightsInstalled) syncTrafficLights(win)
-    },
     ...(options.verifyBackgroundSource === undefined
       ? {}
       : { verificationBackgroundPath: options.verifyBackgroundSource }),
@@ -530,7 +525,7 @@ export function buildVerificationBridge(deps: {
   }
 }
 
-/** 绑定本地工作台页面加载完成后的红绿灯、聚焦、热刷新与自动验收触发器。 */
+/** 绑定本地工作台页面加载完成后的窗口按钮隐藏、聚焦、热刷新与自动验收触发器。 */
 export function bindDidFinishLoadHandler(options: {
   readonly win: BrowserWindow
   readonly verifyEnv: VerifyEnvironment
@@ -548,12 +543,10 @@ export function bindDidFinishLoadHandler(options: {
     }
     win.webContents.navigationHistory.clear()
     if (process.platform === 'darwin') {
-      win.setWindowButtonVisibility(true)
+      win.setWindowButtonVisibility(false)
       if (!state.workspaceOpened) {
-        installTrafficLights(win)
-        state.trafficLightsInstalled = true
         win.on('leave-full-screen', () => {
-          if (state.trafficLightsInstalled) syncTrafficLights(win)
+          if (!win.isDestroyed()) win.setWindowButtonVisibility(false)
         })
       }
     }

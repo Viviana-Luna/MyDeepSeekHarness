@@ -204,12 +204,8 @@ export async function verifyDiffReviewAndBounds(state: LocalVerifyState): Promis
 
 /** 验证真实用户终端工作标签创建、ANSI 转义、工作目录与多标签生命周期。 */
 export async function verifyUserTerminalWorkspace(state: LocalVerifyState): Promise<void> {
-  if (process.platform === 'win32') {
-    await clickTrustedElement(state.bridge.win, '[data-window-menu-trigger="true"]')
-    await state.bridge.win.webContents.executeJavaScript(CLICK_NEW_TERMINAL_MENU_ITEM_PROBE)
-  } else {
-    state.bridge.win.webContents.send('mydsh:workspace:tab-action', { action: 'new-terminal' })
-  }
+  await clickTrustedElement(state.bridge.win, '[data-window-menu-trigger="true"]')
+  await state.bridge.win.webContents.executeJavaScript(CLICK_NEW_TERMINAL_MENU_ITEM_PROBE)
   const terminalAudit = (await state.bridge.win.webContents.executeJavaScript(
     TERMINAL_TAB_READY_PROBE,
   )) as { ready: true; terminalId: string } | { ready: false; stage: string }
