@@ -559,7 +559,11 @@ describe('完整设置中心', () => {
     expect(deepseekEmblem?.querySelector('img.models-provider-emblem__img')).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: '添加提供商' }))
     const dialog = screen.getByRole('dialog', { name: '设置' })
-    expect(await within(dialog).findByRole('region', { name: '模型厂商' })).toBeTruthy()
+    const vendorRegion = await within(dialog).findByRole('region', { name: '模型厂商' })
+    expect(vendorRegion).toBeTruthy()
+    // 「添加自定义提供商」作为顶部独立按钮展示，不再混在模型厂商卡片网格中
+    expect(within(vendorRegion).queryByRole('button', { name: /自定义提供商/u })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: '添加自定义提供商' })).toBeTruthy()
     // 先点选预置厂商卡片验证自动预填与「更换」回到卡片库
     fireEvent.click(within(dialog).getByRole('button', { name: /BaiLing/u }))
     expect((await within(dialog).findByLabelText<HTMLInputElement>('提供商 ID')).value).toBe(
@@ -570,8 +574,12 @@ describe('完整设置中心', () => {
     )
     fireEvent.click(within(dialog).getByRole('button', { name: '更换' }))
 
-    // 切换至「自定义提供商」完成校验与提交
-    fireEvent.click(await within(dialog).findByRole('button', { name: /自定义提供商/u }))
+    // 即使厂商搜索无匹配，顶部「添加自定义提供商」按钮仍保持可见并可直达自定义表单
+    fireEvent.change(within(dialog).getByLabelText('搜索模型厂商'), {
+      target: { value: 'no-such-vendor' },
+    })
+    expect(within(dialog).getByText('未找到匹配的模型厂商')).toBeTruthy()
+    fireEvent.click(await within(dialog).findByRole('button', { name: '添加自定义提供商' }))
     fireEvent.click(await within(dialog).findByRole('button', { name: '创建提供商' }))
     expect(await within(dialog).findByText(/提供商 ID 必须/u)).toBeTruthy()
     expect(hostCall.mock.calls.some(([operation]) => operation === 'mutateSettings')).toBe(false)

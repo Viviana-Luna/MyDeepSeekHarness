@@ -1,11 +1,11 @@
 /**
  * 添加提供商页内流程：
- * 第一步展示双列「模型厂商」预设卡片库（支持关键词检索与内置/主流厂商直达）；
+ * 第一步顶部提供关键词检索与独立的「添加自定义提供商」按钮，下方展示双列「模型厂商」预设卡片库；
  * 第二步展示统一的「添加提供商」配置表单，顶部保留已选厂商卡片与「更换」入口。
  * 运行在 renderer；复用 useModelProviderForm 与 ModelProviderFormFields 保持前后端契约一致。
  */
 import { Button, Input, Select } from 'antd'
-import { ArrowLeft, Search } from 'lucide-react'
+import { ArrowLeft, Plus, Search } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import type { ModelProviderGroup } from '../../domain/session-controls.ts'
 import type { ModelDraft } from './ModelCatalogEditor.tsx'
@@ -50,14 +50,20 @@ interface GalleryEntry {
   readonly searchText: string
 }
 
-function buildGalleryEntries(
+interface AddProviderCatalog {
+  readonly vendorEntries: readonly GalleryEntry[]
+  readonly customEntry: GalleryEntry | null
+}
+
+function buildAddProviderCatalog(
   available: readonly HostModelProvider[],
   customNamespace: HostSettingsNamespace | undefined,
   taken: readonly string[],
-): GalleryEntry[] {
+): AddProviderCatalog {
   const availableMap = new Map(available.map(item => [item.provider.toLowerCase(), item] as const))
   const coveredBuiltins = new Set<string>()
-  const entries: GalleryEntry[] = []
+  const vendorEntries: GalleryEntry[] = []
+  let customEntry: GalleryEntry | null = null
 
   for (const preset of MODEL_VENDOR_PRESETS) {
     const matchedBuiltin =
@@ -74,7 +80,7 @@ function buildGalleryEntries(
       preset.builtinProviderId !== undefined &&
       matchedBuiltin === null &&
       taken.some(id => id.toLowerCase() === preset.builtinProviderId?.toLowerCase())
-    entries.push({
+    const entry: GalleryEntry = {
       key: preset.key,
       preset,
       builtin: matchedBuiltin,
@@ -82,7 +88,13 @@ function buildGalleryEntries(
       badge: alreadyConfigured ? '可添新配置' : undefined,
       searchText:
         `${preset.name} ${preset.key} ${preset.domain} ${preset.defaultRoute}`.toLowerCase(),
-    })
+    }
+    // 自定义提供商拆分为顶部独立入口，不再混排在几十个模型厂商卡片中间。
+    if (preset.custom === true) {
+      customEntry = entry
+    } else {
+      vendorEntries.push(entry)
+    }
   }
 
   for (const provider of available) {
@@ -107,7 +119,7 @@ function buildGalleryEntries(
         },
       ],
     }
-    entries.push({
+    vendorEntries.push({
       key: fallbackPreset.key,
       preset: fallbackPreset,
       builtin: provider,
@@ -116,7 +128,17 @@ function buildGalleryEntries(
     })
   }
 
-  return entries
+  return { vendorEntries, customEntry }
+}
+
+function findSelectedEntry(
+  selectedKey: string | null,
+  vendorEntries: readonly GalleryEntry[],
+  customEntry: GalleryEntry | null,
+): GalleryEntry | null {
+  if (selectedKey === null) return null
+  if (customEntry?.key === selectedKey) return customEntry
+  return vendorEntries.find(item => item.key === selectedKey) ?? null
 }
 
 function resolveInitialRoute(
@@ -356,7 +378,7 @@ function VendorGallerySection({
       {entries.length === 0 && (
         <div className="models-empty-card" role="status">
           <strong>未找到匹配的模型厂商</strong>
-          <small>可清空搜索词，或选择“自定义提供商”手动填写兼容接口地址。</small>
+          <small>可清空搜索词，或点击上方“添加自定义提供商”手动填写兼容接口地址。</small>
         </div>
       )}
     </section>
@@ -381,18 +403,17 @@ export function ModelProviderAddView({
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [variantIndex, setVariantIndex] = useState(0)
 
-  const entries = useMemo(
-    () => buildGalleryEntries(available, customNamespace, taken),
+  const { vendorEntries, customEntry } = useMemo(
+    () => buildAddProviderCatalog(available, customNamespace, taken),
     [available, customNamespace, taken],
   )
   const filteredEntries = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    if (!needle) return entries
-    return entries.filter(entry => entry.searchText.includes(needle))
-  }, [entries, query])
+    if (!needle) return vendorEntries
+    return vendorEntries.filter(entry => entry.searchText.includes(needle))
+  }, [vendorEntries, query])
 
-  const selectedEntry =
-    selectedKey === null ? null : (entries.find(item => item.key === selectedKey) ?? null)
+  const selectedEntry = findSelectedEntry(selectedKey, vendorEntries, customEntry)
   const visibleVariants =
     selectedEntry === null ? [] : resolveVisibleVariants(selectedEntry, customNamespace)
   const safeVariantIndex =
@@ -437,22 +458,38 @@ export function ModelProviderAddView({
             <h2 id="settings-model-add-title">添加提供商</h2>
             <p>
               {selectedEntry === null
-                ? '从常用模型厂商快速接入，或选择自定义提供商填写兼容网关。'
+                ? '从常用模型厂商快速接入，或添加自定义提供商填写兼容网关。'
                 : `配置 ${selectedEntry.preset.name} 的连接参数、API Key 与可用模型。`}
             </p>
           </div>
           {selectedEntry === null && (
-            <Input
-              allowClear
-              className="models-vendor-search"
-              aria-label="搜索模型厂商"
-              prefix={<Search size={14} aria-hidden="true" />}
-              placeholder="搜索厂商名称或域名…"
-              value={query}
-              onChange={event => {
-                setQuery(event.target.value)
-              }}
-            />
+            <div className="models-add-toolbar">
+              <Input
+                allowClear
+                className="models-vendor-search"
+                aria-label="搜索模型厂商"
+                prefix={<Search size={14} aria-hidden="true" />}
+                placeholder="搜索厂商名称或域名…"
+                value={query}
+                onChange={event => {
+                  setQuery(event.target.value)
+                }}
+              />
+              {customEntry !== null && (
+                <Button
+                  type="primary"
+                  className="models-add-custom-button"
+                  data-vendor-key={customEntry.key}
+                  icon={<Plus size={14} aria-hidden="true" />}
+                  onClick={() => {
+                    setSelectedKey(customEntry.key)
+                    setVariantIndex(0)
+                  }}
+                >
+                  添加自定义提供商
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </header>

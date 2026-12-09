@@ -1031,10 +1031,7 @@
 }
 
 .models-add-header__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
+  display: grid;
   gap: 12px;
 }
 
@@ -1050,8 +1047,20 @@
   font-size: var(--text-meta);
 }
 
+.models-add-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .models-vendor-search {
-  width: min(260px, 100%);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.models-add-custom-button {
+  flex: none;
 }
 
 .models-vendor-gallery {
