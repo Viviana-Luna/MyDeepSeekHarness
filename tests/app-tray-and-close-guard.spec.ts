@@ -401,4 +401,34 @@ describe('installWindowCloseGuard', () => {
     expect(onConfirmQuit).toHaveBeenCalledTimes(1)
     guard.dispose()
   })
+
+  it('外部系统退出或更新安装启用 setBypassTray(true) 后跳过托盘隐藏直接放行关闭', () => {
+    const { win } = createFakeWindow()
+    const guard = installWindowCloseGuard({
+      window: win as unknown as BrowserWindow,
+      assertSender: vi.fn(),
+      isTrustedRendererPage: url => url.endsWith('/renderer/index.html'),
+      isQuitting: () => false,
+      keepInTray: () => true,
+      platform: 'win32',
+      onDocumentEditedChanged: vi.fn(async () => undefined),
+      onConfirmQuit: vi.fn(),
+    })
+
+    const hiddenClose = win.close()
+    expect(hiddenClose.preventDefault).toHaveBeenCalledTimes(1)
+    expect(win.hide).toHaveBeenCalledTimes(1)
+
+    guard.setBypassTray(true)
+    const bypassClose = win.close()
+    expect(bypassClose.preventDefault).not.toHaveBeenCalled()
+    expect(win.hide).toHaveBeenCalledTimes(1)
+
+    // 安装失败恢复后可重新启用托盘隐藏保护。
+    guard.setBypassTray(false)
+    const restoredClose = win.close()
+    expect(restoredClose.preventDefault).toHaveBeenCalledTimes(1)
+    expect(win.hide).toHaveBeenCalledTimes(2)
+    guard.dispose()
+  })
 })

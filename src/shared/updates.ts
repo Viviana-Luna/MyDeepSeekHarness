@@ -22,7 +22,7 @@ export interface DesktopUpdateInfo {
   readonly downloadUrl: string
   readonly assetName: string
   readonly assetSize: number
-  readonly checksumUrl?: string
+  readonly checksumUrl: string
 }
 
 /** 安装包流式下载进度读数（单位：字节）。 */

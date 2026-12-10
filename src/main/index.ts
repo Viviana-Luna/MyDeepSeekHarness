@@ -231,6 +231,13 @@ function attachProcessAndWindowQuitSignals(options: {
     primaryWindow = undefined
     void shutdown(getExitCode())
   })
+  // Windows 系统注销、关机或外部会话结束通知到达时，绕过托盘隐藏直接走优雅退出释放核心句柄。
+  if (process.platform === 'win32') {
+    win.on('session-end', () => {
+      closeGuard.setBypassTray(true)
+      void shutdown(getExitCode())
+    })
+  }
   app.on('window-all-closed', () => void shutdown(getExitCode()))
   app.on('before-quit', event => {
     if (closeGuard.handleBeforeQuit(event)) return

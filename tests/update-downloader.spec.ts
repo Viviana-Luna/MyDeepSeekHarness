@@ -23,7 +23,7 @@ function sha256Hex(buffer: Uint8Array): string {
   return createHash('sha256').update(buffer).digest('hex')
 }
 
-function makeUpdate(payload: Uint8Array, withChecksum = true): AvailableProjectUpdate {
+function makeUpdate(payload: Uint8Array, checksumUrl?: string): AvailableProjectUpdate {
   const version = '0.2.0'
   const assetName = `mydsh-Windows-x64-${version}.exe`
   const baseUrl = `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/v${version}`
@@ -33,7 +33,7 @@ function makeUpdate(payload: Uint8Array, withChecksum = true): AvailableProjectU
     downloadUrl: `${baseUrl}/${assetName}`,
     assetName,
     assetSize: payload.byteLength,
-    ...(withChecksum ? { checksumUrl: `${baseUrl}/SHA256SUMS.txt` } : {}),
+    checksumUrl: checksumUrl ?? `${baseUrl}/SHA256SUMS.txt`,
   }
 }
 
@@ -106,7 +106,7 @@ describe('安装包流式下载与 SHA-256 校验', () => {
   it('拒绝跳转到非 GitHub 域名或 HTTP 降级地址', async () => {
     const dir = makeTempDirectory()
     const payload = new TextEncoder().encode('installer')
-    const update = makeUpdate(payload, false)
+    const update = makeUpdate(payload)
 
     const fetchUntrusted = vi.fn<typeof fetch>(
       async () =>
@@ -154,7 +154,7 @@ describe('安装包流式下载与 SHA-256 校验', () => {
   it('取消下载后自动清理未完成的 .part 文件', async () => {
     const dir = makeTempDirectory()
     const payload = new TextEncoder().encode('stream-chunk')
-    const update = makeUpdate(payload, false)
+    const update = makeUpdate(payload)
     const abortController = new AbortController()
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -195,5 +195,17 @@ describe('安装包流式下载与 SHA-256 校验', () => {
     const result = await downloadProjectUpdate({ update, destinationDirectory: dir, fetchImpl })
     expect(result.reusedCache).toBe(true)
     expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('缺少 SHA256SUMS.txt 地址时直接拒绝下载安装', async () => {
+    const dir = makeTempDirectory()
+    const payload = new TextEncoder().encode('unsigned-binary')
+    const update = makeUpdate(payload, '')
+    const fetchImpl = vi.fn<typeof fetch>()
+
+    await expect(
+      downloadProjectUpdate({ update, destinationDirectory: dir, fetchImpl }),
+    ).rejects.toThrow('缺少 SHA-256 校验文件')
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })

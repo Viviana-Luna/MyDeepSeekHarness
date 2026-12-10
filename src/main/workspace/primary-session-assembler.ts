@@ -360,6 +360,7 @@ function installMenuAndUpdates(options: {
   readonly onToggleFullScreen: () => void
   readonly refs: {
     closeGuard?: ReturnType<typeof installWindowCloseGuard>
+    liveStreams?: LiveStreamsCoordinator
     shutdown?: (code: number) => Promise<void>
   }
 }) {
@@ -370,6 +371,16 @@ function installMenuAndUpdates(options: {
     isVerifyMode: primary.verifyEnv.isVerifyMode,
     isQuitting: () => primary.state.quitting,
     isDocumentEdited: () => refs.closeGuard?.isDocumentEdited() ?? false,
+    prepareBeforeInstall: async () => {
+      refs.closeGuard?.setBypassTray(true)
+      await refs.liveStreams?.stop().catch(() => undefined)
+      await shutdownImportController(primary.supervisor).catch(() => undefined)
+      await primary.supervisor.stop()
+    },
+    recoverAfterInstallFailure: async () => {
+      refs.closeGuard?.setBypassTray(false)
+      if (!primary.state.quitting) void primary.supervisor.ensureReady()
+    },
     requestShutdown: () => refs.shutdown?.(0) ?? Promise.resolve(),
     assertSender,
     isTrustedRendererPage: primary.sameRendererPage,
@@ -392,6 +403,7 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
   const refs: {
     hostIpc?: HostIpcController
     closeGuard?: ReturnType<typeof installWindowCloseGuard>
+    liveStreams?: LiveStreamsCoordinator
     shutdown?: (code: number) => Promise<void>
   } = {}
   const workspaceControllers = installWorkspaceControllers(
@@ -424,6 +436,7 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     observeInteractionFrame: interactionBroker.observeFrame,
     clearPendingInteractions: interactionBroker.clear,
   })
+  refs.liveStreams = liveStreams
   const { appTray, closeGuard, hostIpc, devDesktopGuard, navigationGuards } =
     installSessionGuardsAndHostIpc({
       primary: options,

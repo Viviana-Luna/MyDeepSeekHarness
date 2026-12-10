@@ -75,12 +75,14 @@ function sampleUpdate(platform: 'win32' | 'darwin'): AvailableProjectUpdate {
   const version = '0.2.0'
   const assetName =
     platform === 'win32' ? `mydsh-Windows-x64-${version}.exe` : `mydsh-macOS-arm64-${version}.dmg`
+  const baseUrl = `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/v${version}`
   return {
     version,
     releaseNotes: '新增应用内更新。',
-    downloadUrl: `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/v${version}/${assetName}`,
+    downloadUrl: `${baseUrl}/${assetName}`,
     assetName,
     assetSize: 1024,
+    checksumUrl: `${baseUrl}/SHA256SUMS.txt`,
   }
 }
 
@@ -182,8 +184,16 @@ describe('主进程更新控制器', () => {
     const { win, trustedEvent } = createWindow()
     const update = sampleUpdate('win32')
     let documentEdited = true
-    const requestShutdown = vi.fn(async () => {})
-    const spawnInstaller = vi.fn(async () => {})
+    const events: string[] = []
+    const prepareBeforeInstall = vi.fn(async () => {
+      events.push('prepare')
+    })
+    const requestShutdown = vi.fn(async () => {
+      events.push('shutdown')
+    })
+    const spawnInstaller = vi.fn(async () => {
+      events.push('spawn')
+    })
     const installerPath = join(home, 'cache', 'updates', update.assetName)
 
     const controller = installUpdateController({
@@ -192,6 +202,7 @@ describe('主进程更新控制器', () => {
       isVerifyMode: false,
       isQuitting: () => false,
       isDocumentEdited: () => documentEdited,
+      prepareBeforeInstall,
       requestShutdown,
       assertSender: () => {},
       isTrustedRendererPage: () => true,
@@ -226,6 +237,7 @@ describe('主进程更新控制器', () => {
     await expect(invoke(DESKTOP_UPDATES_CHANNELS.install, trustedEvent)).rejects.toThrow(
       '存在未保存的文件更改',
     )
+    expect(prepareBeforeInstall).not.toHaveBeenCalled()
     expect(spawnInstaller).not.toHaveBeenCalled()
     expect(requestShutdown).not.toHaveBeenCalled()
 
@@ -235,15 +247,17 @@ describe('主进程更新控制器', () => {
     }
     expect(installing.status).toBe('installing')
     expect(spawnInstaller).toHaveBeenCalledWith(installerPath)
-    expect(requestShutdown).toHaveBeenCalledOnce()
+    expect(events).toEqual(['prepare', 'spawn', 'shutdown'])
     controller.dispose()
   })
 
-  it('Windows 启动安装程序失败时不退出应用并保留已下载版本', async () => {
+  it('Windows 启动安装程序失败时恢复核心、不退出应用并保留已下载版本', async () => {
     const home = makeTempHome()
     const { win, trustedEvent } = createWindow()
     const update = sampleUpdate('win32')
     const installerPath = join(home, 'cache', 'updates', update.assetName)
+    const prepareBeforeInstall = vi.fn(async () => {})
+    const recoverAfterInstallFailure = vi.fn(async () => {})
     const requestShutdown = vi.fn(async () => {})
 
     const controller = installUpdateController({
@@ -252,6 +266,8 @@ describe('主进程更新控制器', () => {
       isVerifyMode: false,
       isQuitting: () => false,
       isDocumentEdited: () => false,
+      prepareBeforeInstall,
+      recoverAfterInstallFailure,
       requestShutdown,
       assertSender: () => {},
       isTrustedRendererPage: () => true,
@@ -279,6 +295,8 @@ describe('主进程更新控制器', () => {
     await expect(invoke(DESKTOP_UPDATES_CHANNELS.install, trustedEvent)).rejects.toThrow(
       'spawn EACCES',
     )
+    expect(prepareBeforeInstall).toHaveBeenCalledOnce()
+    expect(recoverAfterInstallFailure).toHaveBeenCalledOnce()
     expect(requestShutdown).not.toHaveBeenCalled()
     expect(controller.read().status).toBe('error')
     expect(controller.read().available).toEqual(update)

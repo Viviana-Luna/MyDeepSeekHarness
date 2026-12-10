@@ -46,6 +46,8 @@ export interface UpdateControllerOptions {
   readonly isVerifyMode: boolean
   readonly isQuitting: () => boolean
   readonly isDocumentEdited: () => boolean
+  readonly prepareBeforeInstall?: () => Promise<void>
+  readonly recoverAfterInstallFailure?: () => Promise<void>
   readonly requestShutdown: () => Promise<void>
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly isTrustedRendererPage: (url: string) => boolean
@@ -405,14 +407,17 @@ async function installReadyUpdate(runtime: ControllerRuntime): Promise<DesktopUp
     state.error = null
     publishState(runtime)
     try {
+      // 先释放后台运行核心与 runtime.asar 文件句柄，再拉起 NSIS 安装程序，避免覆盖安装遇文件占用。
+      await options.prepareBeforeInstall?.()
       await runtime.spawnInstaller(installerPath)
     } catch (error) {
+      await options.recoverAfterInstallFailure?.().catch(() => undefined)
       state.status = 'error'
       state.error = errorMessageOf(error, '无法启动安装程序，请手动运行安装包或改用浏览器下载。')
       publishState(runtime)
       throw new Error(state.error, { cause: error })
     }
-    void options.requestShutdown()
+    await options.requestShutdown()
     return toPublicState(state)
   }
 

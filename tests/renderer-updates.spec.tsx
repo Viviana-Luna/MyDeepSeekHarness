@@ -69,6 +69,7 @@ const sampleAvailable = {
   downloadUrl: `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/v0.2.0/mydsh-Windows-x64-0.2.0.exe`,
   assetName: 'mydsh-Windows-x64-0.2.0.exe',
   assetSize: 10 * 1024 * 1024,
+  checksumUrl: `https://github.com/${PRODUCT_UPDATE_REPOSITORY}/releases/download/v0.2.0/SHA256SUMS.txt`,
 }
 
 afterEach(() => {

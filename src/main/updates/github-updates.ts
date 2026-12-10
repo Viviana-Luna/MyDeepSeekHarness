@@ -29,7 +29,7 @@ export interface AvailableProjectUpdate {
   downloadUrl: string
   assetName: string
   assetSize: number
-  checksumUrl?: string
+  checksumUrl: string
 }
 
 /** 发起项目更新检查时的输入选项；允许注入测试平台、架构与 fetch 实现。 */
@@ -248,15 +248,13 @@ async function probeCandidateAssets(options: {
     allowNotFound: true,
     actionLabel: '检查校验文件信息',
   })
-  let checksumUrl: string | undefined
-  if (checksumHead !== undefined) {
-    await parseHeadContentLength(
-      checksumHead,
-      MAX_CHECKSUM_BYTES,
-      `版本 ${versionText} 的校验文件信息无效。`,
-    )
-    checksumUrl = checksumCandidateUrl
-  }
+  // 强制要求同版本 SHA256SUMS.txt 存在，避免在资产上传窗口期或异常 404 下跳过完整性校验。
+  if (checksumHead === undefined) return undefined
+  await parseHeadContentLength(
+    checksumHead,
+    MAX_CHECKSUM_BYTES,
+    `版本 ${versionText} 的校验文件信息无效。`,
+  )
 
   return {
     version: versionText,
@@ -264,7 +262,7 @@ async function probeCandidateAssets(options: {
     downloadUrl,
     assetName,
     assetSize,
-    ...(checksumUrl === undefined ? {} : { checksumUrl }),
+    checksumUrl: checksumCandidateUrl,
   }
 }
 

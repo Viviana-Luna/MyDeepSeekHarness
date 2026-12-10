@@ -141,17 +141,21 @@ describe('GitHub 安装包更新检查（releases.atom + 受控 HEAD）', () => 
     ).rejects.toThrow('不受信任的更新源')
   })
 
-  it('Windows 缺失最高版安装包时跳过并回退到次高版本（不退回 DMG）', async () => {
-    const xml = atomFeed([atomEntry('0.3.0'), atomEntry('0.2.0')])
+  it('Windows 缺失安装包或 SHA256SUMS.txt 时跳过并回退到首个完整校验的次高版本', async () => {
+    const xml = atomFeed([atomEntry('0.4.0'), atomEntry('0.3.0'), atomEntry('0.2.0')])
+    const exe040 = `${REPO_BASE}/releases/download/v0.4.0/mydsh-Windows-x64-0.4.0.exe`
     const exe030 = `${REPO_BASE}/releases/download/v0.3.0/mydsh-Windows-x64-0.3.0.exe`
+    const sum030 = `${REPO_BASE}/releases/download/v0.3.0/SHA256SUMS.txt`
     const exe020 = `${REPO_BASE}/releases/download/v0.2.0/mydsh-Windows-x64-0.2.0.exe`
     const sum020 = `${REPO_BASE}/releases/download/v0.2.0/SHA256SUMS.txt`
 
     const fetchImpl = vi.fn<typeof fetch>(async url => {
       if (url === ATOM_URL) return new Response(xml, { status: 200 })
-      if (url === exe030) return headNotFound()
+      if (url === exe040) return headNotFound()
+      if (url === exe030) return headOk(999999)
+      if (url === sum030) return headNotFound()
       if (url === exe020) return headOk(987654)
-      if (url === sum020) return headNotFound()
+      if (url === sum020) return headOk(256)
       throw new Error(`未预期请求：${String(url)}`)
     })
 
@@ -167,6 +171,7 @@ describe('GitHub 安装包更新检查（releases.atom + 受控 HEAD）', () => 
       downloadUrl: exe020,
       assetName: 'mydsh-Windows-x64-0.2.0.exe',
       assetSize: 987654,
+      checksumUrl: sum020,
     })
     expect(
       await checkForProjectUpdate({

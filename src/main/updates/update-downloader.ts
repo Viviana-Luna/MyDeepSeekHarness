@@ -45,7 +45,8 @@ function assertSafeUpdateDescriptor(update: AvailableProjectUpdate): void {
   if (!update.downloadUrl.startsWith(expectedPrefix)) {
     throw new Error('安装包下载地址不受信任。')
   }
-  if (update.checksumUrl !== undefined && !update.checksumUrl.startsWith(expectedPrefix)) {
+  const checksumUrl = assertRequiredChecksumUrl(update)
+  if (!checksumUrl.startsWith(expectedPrefix)) {
     throw new Error('校验文件下载地址不受信任。')
   }
   if (!Number.isSafeInteger(update.assetSize) || update.assetSize <= 0) {
@@ -108,14 +109,22 @@ async function computeFileSha256(filePath: string): Promise<string> {
   return hash.digest('hex')
 }
 
+function assertRequiredChecksumUrl(update: AvailableProjectUpdate): string {
+  if (typeof update.checksumUrl !== 'string' || update.checksumUrl.trim() === '') {
+    throw new Error('更新清单缺少 SHA-256 校验文件，已拒绝下载安装。')
+  }
+  return update.checksumUrl
+}
+
 async function tryReuseCachedInstaller(options: {
   finalPath: string
   update: AvailableProjectUpdate
+  checksumUrl: string
   fetchImpl: typeof fetch
   signal?: AbortSignal | undefined
   onPhase?: ((phase: 'downloading' | 'verifying') => void) | undefined
 }): Promise<DownloadedProjectUpdate | undefined> {
-  const { finalPath, update, fetchImpl, signal, onPhase } = options
+  const { finalPath, update, checksumUrl, fetchImpl, signal, onPhase } = options
   let existingSize = -1
   try {
     const info = await stat(finalPath)
@@ -128,16 +137,14 @@ async function tryReuseCachedInstaller(options: {
     await rm(finalPath, { force: true }).catch(() => {})
     return undefined
   }
-  if (update.checksumUrl !== undefined) {
-    onPhase?.('verifying')
-    const [expected, actual] = await Promise.all([
-      fetchExpectedSha256(update.checksumUrl, update.assetName, fetchImpl, signal),
-      computeFileSha256(finalPath),
-    ])
-    if (actual !== expected) {
-      await rm(finalPath, { force: true }).catch(() => {})
-      return undefined
-    }
+  onPhase?.('verifying')
+  const [expected, actual] = await Promise.all([
+    fetchExpectedSha256(checksumUrl, update.assetName, fetchImpl, signal),
+    computeFileSha256(finalPath),
+  ])
+  if (actual !== expected) {
+    await rm(finalPath, { force: true }).catch(() => {})
+    return undefined
   }
   return {
     filePath: finalPath,
@@ -307,9 +314,11 @@ export async function downloadProjectUpdate(
   await mkdir(destinationDirectory, { recursive: true })
   const finalPath = join(destinationDirectory, update.assetName)
 
+  const checksumUrl = assertRequiredChecksumUrl(update)
   const cached = await tryReuseCachedInstaller({
     finalPath,
     update,
+    checksumUrl,
     fetchImpl,
     signal,
     onPhase,
@@ -332,17 +341,15 @@ export async function downloadProjectUpdate(
     if (receivedBytes !== update.assetSize) {
       throw new Error('下载的安装包大小与发行清单不一致，请重试。')
     }
-    if (update.checksumUrl !== undefined) {
-      onPhase?.('verifying')
-      const expectedSha256 = await fetchExpectedSha256(
-        update.checksumUrl,
-        update.assetName,
-        fetchImpl,
-        signal,
-      )
-      if (sha256 !== expectedSha256) {
-        throw new Error('安装包 SHA-256 校验未通过，文件可能已损坏。')
-      }
+    onPhase?.('verifying')
+    const expectedSha256 = await fetchExpectedSha256(
+      checksumUrl,
+      update.assetName,
+      fetchImpl,
+      signal,
+    )
+    if (sha256 !== expectedSha256) {
+      throw new Error('安装包 SHA-256 校验未通过，文件可能已损坏。')
     }
     await renameWithRetry(partPath, finalPath)
   } catch (error) {

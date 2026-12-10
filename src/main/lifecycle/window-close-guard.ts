@@ -46,6 +46,7 @@ export interface WindowCloseGuard {
   handleBeforeQuit(event: Event): boolean
   requestQuit(): void
   promptAltF4Exit(): void
+  setBypassTray(bypass: boolean): void
   dispose(): void
 }
 
@@ -88,6 +89,7 @@ interface CloseGuardState {
   closeRequestOutstanding: boolean
   pendingQuit: boolean
   allowWindowClose: boolean
+  bypassTray: boolean
   altF4PromptActive: boolean
   disposed: boolean
 }
@@ -107,6 +109,7 @@ function createCloseGuardFlow(params: {
   const { onConfirmQuit, state } = params
 
   const canHideToTray = (): boolean =>
+    !state.bypassTray &&
     keepInTray() &&
     !window.isDestroyed() &&
     !contents.isDestroyed() &&
@@ -237,6 +240,7 @@ export function installWindowCloseGuard(options: WindowCloseGuardOptions): Windo
     closeRequestOutstanding: false,
     pendingQuit: false,
     allowWindowClose: false,
+    bypassTray: false,
     altF4PromptActive: false,
     disposed: false,
   }
@@ -293,6 +297,9 @@ export function installWindowCloseGuard(options: WindowCloseGuardOptions): Windo
     },
     requestQuit: flow.requestQuit,
     promptAltF4Exit: flow.promptAltF4Exit,
+    setBypassTray(bypass: boolean) {
+      state.bypassTray = bypass
+    },
     dispose() {
       if (state.disposed) return
       state.disposed = true
