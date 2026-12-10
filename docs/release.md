@@ -5,8 +5,8 @@
 ## 用户更新
 
 1. 应用会在工作台首次就绪后于后台静默检查一次更新；也可以在菜单栏「检查更新…」或「通用设置 → 应用更新」中手动检查。
-2. 发现新版本时，界面右下角会提示版本信息（也可在「通用设置 → 应用更新」查看版本说明）；点击「下载更新」后，主进程在后台流式下载对应平台及架构的安装包到缓存目录，并依据同一 Release 中的 `SHA256SUMS.txt` 校验文件完整性（若内网或网络受限，也可点击「浏览器下载」改用系统浏览器）。
-3. 校验通过后：Windows 端点击「立即安装」（需先保存未保存文件）会安全关闭运行核心与主窗口并自动启动 NSIS 安装程序，完成覆盖升级并保留已有数据与配置；macOS 端点击「打开安装包」会打开已校验的 DMG，退出 MyDSH 后将应用拖入 Applications 替换旧版即可。
+2. 发现新版本时，界面右下角会提示版本信息（也可在「通用设置 → 应用更新」查看版本说明）；点击「下载更新」后，主进程在后台流式下载对应平台及架构的安装包到缓存目录，并强制依据同一 Release 中的 `SHA256SUMS.txt` 校验文件完整性（若内网或网络受限，也可点击「浏览器下载」改用系统浏览器）。
+3. 校验通过后：Windows 端点击「立即安装」（需先保存未保存文件）会先停止后台运行核心释放 `runtime.asar` 与原生模块句柄，再自动启动 NSIS 安装程序并退出主窗口，完成覆盖升级并保留已有数据与配置；macOS 端点击「打开安装包」会打开已校验的 DMG，退出 MyDSH 后将应用拖入 Applications 替换旧版即可。
 
 版本信息来自固定仓库 `Viviana-Luna/MyDeepSeekHarness` 的公开 `releases.atom` 与受控 HTTPS `HEAD` 探测，自动复用系统代理并避开共享代理出口 IP 的 GitHub REST API 限流；只使用该仓库对应版本下、匹配当前平台和架构的安装包地址与校验和文件，缺少对应安装包时不提示其他平台的版本。客户端按语义化版本比较最近 20 条公开 Release；预览版可以更新到较新的预览版或正式版，正式版只提示较新的正式版。
 
@@ -16,6 +16,7 @@
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm run build
 pnpm run check
 pnpm run make:mac
 pnpm run verify:package:made
@@ -38,7 +39,7 @@ out/make/mydsh-macOS-arm64-<package.json version>.dmg
 
 1. 将 `package.json` 版本改为新的语义化版本（例如 `0.1.0-preview.6` 或 `0.1.0`），提交并推送到 `main`。
 2. 推送与版本完全一致的标签（例如 `git tag v0.1.0-preview.6 && git push origin v0.1.0-preview.6`），或在 GitHub Actions 页面手动触发「发布安装包」工作流。
-3. 工作流先校验标签与 `package.json` 版本一致，再并行在 `macos-14` 与 `windows-2025` 完成构建、全量检查、打包与安装包验收；双端全部通过后，汇总上传 `mydsh-macOS-arm64-<version>.dmg`、`mydsh-Windows-x64-<version>.exe` 与 `SHA256SUMS.txt`（公开仓库额外生成构建来源证明），并按版本号是否含预览后缀自动标记 Pre-release。
+3. 工作流先校验标签与 `package.json` 版本一致，再并行在 `macos-15` 与 `windows-2025` 完成构建、全量检查、打包与安装包验收；双端全部通过后，汇总上传 `mydsh-macOS-arm64-<version>.dmg`、`mydsh-Windows-x64-<version>.exe` 与 `SHA256SUMS.txt`（公开仓库额外生成构建来源证明），并按版本号是否含预览后缀自动标记 Pre-release。
 4. 在 GitHub Releases 页面核对草稿产物、校验和与版本说明，确认无误后点击发布。
 
 如需本地手工发版，也可在对应平台自行运行 `make:mac` / `make:win` 及验收命令后，按上述精确文件名手动上传至对应标签的 Release（不生成或上传更新签名文件）。本地构建脚本本身不会创建仓库、推送 Git、上传产物或发布 Release，这些操作始终由维护者显式触发。
@@ -71,7 +72,7 @@ Windows 四边与四个可见圆弧必须显示对应的系统缩放光标，并
 
 Windows 原生圆角与缩放模块构建需要 Visual Studio C++ Build Tools 与 Windows SDK；稳定 Node-API 头文件是开发依赖，模块使用静态 CRT，不要求用户安装编译器或 Node。安装包验收需要开发机安装完整 7-Zip（`7z.exe`，Windows CI 镜像已提供），应用自身不依赖它。
 
-Windows 首版固定 x64，沿用 Electron 主进程、utilityProcess、Remote/Typert/Gateway 与独立用户目录。窗口使用右侧三个自定义按钮；Windows 11 22H2 起采用原生 DWM `DWMWCP_ROUND`（8 DIP）硬件圆角与系统级 `mica` 背景材质，不向 HWND 设置破坏 DirectComposition 硬件翻转的 `SetWindowRgn`，也不挂载整页 `body clip-path` 或自定义实时高斯模糊树，确保窗口化与最大化均维持满帧合成；系统减少透明、高对比度或合成不可用时降级为实色画布并继续保留非最大化原生圆角。macOS 继续使用原生按钮与透明窗口。后台验收检查画布 alpha、明暗主题、布局、降级与自定义关闭保护；`verify:window` 额外检查无自定义 `HRGN`、DWM 四角硬件裁切、8 向缩放热区与窗口销毁清理。
+Windows 首版固定 x64，沿用 Electron 主进程、utilityProcess、Remote/Typert/Gateway 与独立用户目录。Windows 与 macOS 统一隐藏左上角原生窗口按钮，改由左上角应用菜单入口提供窗口最小化、最大化／还原与关闭控制；Windows 11 22H2 起采用原生 DWM `DWMWCP_ROUND`（8 DIP）硬件圆角与系统级 `mica` 背景材质，不向 HWND 设置破坏 DirectComposition 硬件翻转的 `SetWindowRgn`，也不挂载整页 `body clip-path` 或自定义实时高斯模糊树，确保窗口化与最大化均维持满帧合成；系统减少透明、高对比度或合成不可用时降级为实色画布并继续保留非最大化原生圆角。macOS 保持原生透明窗口合成。后台验收检查画布 alpha、明暗主题、布局、降级与自定义关闭保护；`verify:window` 额外检查无自定义 `HRGN`、DWM 四角硬件裁切、8 向缩放热区与窗口销毁清理。
 
 ```sh
 pnpm install --frozen-lockfile

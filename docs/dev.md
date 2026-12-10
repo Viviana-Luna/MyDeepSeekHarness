@@ -16,7 +16,8 @@ MyDSH 的后台由应用自带的 Cordis 核心和业务插件组成。Electron 
 | `src/main/host` | 沿用的 Remote 参数校验、结果解析及 Session 投影；目录名不代表外部 Host 进程 |
 | `src/main/settings`、`src/preload` | 桌面偏好持久化及 sandbox 页面可用的最小系统能力 |
 | `packages/runtime/entry.mjs`、`roster.json` | 后台进程入口、Cordis 插件组合和运行时装配 |
-| `packages/runtime/credentials.mjs` | 把模型凭据请求交给主进程，不把明文存入后台普通配置 |
+| `packages/runtime/private-files.mjs`、`windows-private-directory.mjs` | 私有 `config/` 目录（凭据、设置与 ACP 引擎配置）的读写隔离与受保护 DACL |
+| `packages/acp/client`、`packages/cli/cli-bridge` | 外部 ACP 代理会话编排、引擎池与受控二级 `mydsh` CLI / MCP 本地桥接 |
 | `packages/runtime/directory-picker.mjs`、`src/main/runtime/directory-picker.ts` | 注册后台目录选择服务，通过主进程打开和取消原生目录框 |
 | `packages/runtime/plugin-resolution.mjs` | 用户扩展与宿主共享 Cordis 等运行依赖的解析 |
 | `packages/runtime/plugin-tools.mjs`、`plugin-typert.mjs` | Agent 转换工具注册及转换产物的 Typert 元数据生成 |
