@@ -464,10 +464,12 @@ export async function createAcpTestHarness(tempDirs) {
     '__SPAWN_LOG_FILE__',
     JSON.stringify(spawnLogFile),
   )
+  const configDir = join(root, 'config')
   await Promise.all([
     writeFile(mockScript, renderedScript, 'utf8'),
     mkdir(projectDir, { recursive: true }),
     mkdir(dataDir, { recursive: true }),
+    mkdir(configDir, { recursive: true }),
     mkdir(runtimeDir, { recursive: true }),
   ])
 
@@ -479,6 +481,7 @@ export async function createAcpTestHarness(tempDirs) {
     disposedAgentIds.push(agent.id)
   })
   ctx.provide('dshHomePath', (...parts) => join(dataDir, ...parts))
+  ctx.provide('mydshConfigPath', (...parts) => join(configDir, ...parts))
   ctx.provide('mydshConnectionSystem', { token: TEST_ACP_WINDOW_TOKEN })
   ctx.provide('workspaceRegistry', {
     get: id =>
@@ -546,6 +549,7 @@ export async function createAcpTestHarness(tempDirs) {
     spawnLogFile,
     projectDir,
     dataDir,
+    configDir,
     disposedAgentIds,
   }
 }

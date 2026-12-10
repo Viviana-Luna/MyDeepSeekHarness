@@ -16,6 +16,9 @@ import {
 } from '@deepseek-ai/dsh-user-questions'
 import type { AcpInteractionAnswerItem, AcpUserInteractionRequest } from '../types.d.ts'
 
+/** 标记外部 ACP 桥接 Agent，供截图类工具识别其视觉能力由外部多模态代理托管。 */
+export const ACP_BRIDGE_AGENT_MARKER = Symbol.for('mydsh.acpBridgeAgent')
+
 /** 桥接顶层 Agent 句柄：负责状态同步、确认卡转发与生命周期释放。 */
 export interface AcpBridgeAgentHandle {
   readonly agent: Agent
@@ -79,6 +82,8 @@ function buildMinimalMemorySession(id: SessionId, cwd: string): Session {
     firstLiveSeq: 0,
     seq: 0,
     inheritedEventCount: 0,
+    // 外部 ACP 会话不写入宿主路由头，显式返回 undefined 避免工具访问会话路由时抛出 TypeError。
+    requestHeader: () => undefined,
   }
   return session as unknown as Session
 }
@@ -99,6 +104,7 @@ function createMemoryBridgeAgentObject(
     splice: () => [],
   }
   return {
+    [ACP_BRIDGE_AGENT_MARKER]: true,
     id: brandedId,
     options: {},
     session: memorySession,

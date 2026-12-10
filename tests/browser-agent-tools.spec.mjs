@@ -14,6 +14,7 @@ import UserQuestions from '../packages/interaction/user-questions/lib/index.js'
 import * as Spill from '../packages/spill/spill-policy/lib/index.js'
 import { ConnectionAccess } from '../packages/connections/access/lib/index.js'
 import * as BrowserTools from '../packages/automation/browser/lib/tools.js'
+import { createAcpBridgeAgent } from '../packages/acp/client/lib/bridge-agent.js'
 
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -355,5 +356,25 @@ describe('@mydsh/browser-automation/tools 集成测试', () => {
     const badArgs = await fixture.runTool('browser_status', { unexpected_flag: true })
     expect(badArgs.isError).toBe(true)
     expect(badArgs.content[0].text).toContain('不支持未知参数')
+  })
+
+  it('外部 ACP 桥接 Agent 调用 browser_screenshot 跳过宿主视觉模型校验并成功返回图片附件', async () => {
+    // 即便宿主 llm 未配置视觉模型，外部 ACP 桥接 Agent 仍可通过 MCP 协议消费截图图像块。
+    const fixture = await createBrowserToolFixture({ visionModel: false })
+    const bridge = createAcpBridgeAgent({
+      ctx: fixture.ctx,
+      sessionId: `acp-browser-${randomUUID()}`,
+      cwd: process.cwd(),
+      onInteractionAdded: () => undefined,
+      onInteractionResolved: () => undefined,
+    })
+    cleanups.push(() => bridge.dispose())
+    await bridge.agent.ctx.plugin(BrowserTools).await()
+
+    const shot = await fixture.runTool('browser_screenshot', {}, bridge.agent)
+    expect(shot.isError).toBeFalsy()
+    expect(shot.content).toHaveLength(2)
+    expect(shot.content[1].type).toBe('image')
+    expect(shot.content[1].attachment.attachmentId).toBe('att_1')
   })
 })

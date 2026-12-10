@@ -305,7 +305,7 @@ describe('@mydsh/acp 后台服务与 MCP 桥接闭环', () => {
   })
 
   it('启动失败与停用引擎时自动释放桥接 Agent，并支持手改短标识与并发存储串行化', async () => {
-    const { ctx, service, mockScript, projectDir, dataDir, disposedAgentIds } =
+    const { ctx, service, mockScript, projectDir, dataDir, configDir, disposedAgentIds } =
       await createAcpTestHarness(tempDirs)
     try {
       const broken = await service.saveProfile(TOKEN, {
@@ -368,9 +368,9 @@ describe('@mydsh/acp 后台服务与 MCP 桥接闭环', () => {
       expect(disposedAgentIds).toContain(`acp-bridge:${live.id}`)
 
       const acpDir = join(dataDir, 'acp')
-      await mkdir(acpDir, { recursive: true })
+      await mkdir(configDir, { recursive: true })
       await writeFile(
-        join(acpDir, 'profiles.json'),
+        join(configDir, 'acp-profiles.json'),
         JSON.stringify({
           version: 1,
           enabled: true,

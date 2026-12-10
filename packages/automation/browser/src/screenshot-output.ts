@@ -78,12 +78,22 @@ export function assertAttachmentsAvailableForBrowser(ctx: Context): AttachmentSt
   return attachments
 }
 
+const ACP_BRIDGE_AGENT_MARKER = Symbol.for('mydsh.acpBridgeAgent')
+
+function isExternalAcpBridgeAgent(agent: ToolRunContext['agent']): boolean {
+  return Boolean(
+    agent && (agent as unknown as Record<PropertyKey, unknown>)[ACP_BRIDGE_AGENT_MARKER] === true,
+  )
+}
+
 /** 校验当前会话路由的模型是否声明支持 `image` 输入模态；非多模态模型引导改用 `browser_snapshot`。 */
 export async function assertVisionModelForBrowser(
   ctx: Context,
   exec: ToolRunContext,
 ): Promise<void> {
-  const routed = exec.agent?.session.requestHeader()?.config
+  // 外部 ACP 引擎不归宿主 llm 注册表路由，截图经 MCP image 块原样回传给外部多模态代理。
+  if (isExternalAcpBridgeAgent(exec.agent)) return
+  const routed = exec.agent?.session.requestHeader?.()?.config
   const provider = routed?.provider ?? exec.agent?.options.provider
   const model = routed?.model ?? exec.agent?.options.model
   const llm = ctx.get('llm') as LlmRuntime | undefined

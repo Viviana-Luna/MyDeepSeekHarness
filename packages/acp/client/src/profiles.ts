@@ -1,9 +1,10 @@
 /**
  * ACP 引擎配置与本地会话索引持久化：管理内置 Antigravity 预设与用户自定义 ACP CLI 配置。
- * 运行在后台 Runtime；读写 `~/.mydsh/data/acp/` 下的私有 JSON 文件，不包含任何外部凭据。
+ * 运行在后台 Runtime；引擎配置存放于受保护的 `~/.mydsh/config/acp-profiles.json`（POSIX 0600），
+ * 本地会话索引与目录缓存位于 `~/.mydsh/data/acp/`，不包含任何外部凭据。
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type {
   AcpEngineProfile,
@@ -179,11 +180,15 @@ export function catalogFromProbeResult(result: AcpProbeResult): AcpProfileCatalo
   }
 }
 
-async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
+async function atomicWriteJson(filePath: string, data: unknown, mode?: number): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true })
   const tempPath = `${filePath}.${randomUUID().slice(0, 8)}.tmp`
   try {
-    await writeFile(tempPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+    const content = `${JSON.stringify(data, null, 2)}\n`
+    await writeFile(tempPath, content, mode === undefined ? 'utf8' : { encoding: 'utf8', mode })
+    if (mode !== undefined && process.platform !== 'win32') {
+      await chmod(tempPath, mode)
+    }
     await rename(tempPath, filePath)
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => undefined)
@@ -364,9 +369,16 @@ function mergeCatalogWithPrevious(
   }
 }
 
+/** 构造 `AcpStorage` 时的受保护引擎配置文件路径与历史位置迁移选项。 */
+export interface AcpStorageOptions {
+  readonly profilesFile?: string
+  readonly legacyProfilesFile?: string
+}
+
 /** 负责读写 ACP 引擎配置列表、目录缓存、已删过滤表与本地历史会话索引的存储门面。 */
 export class AcpStorage {
   private readonly profilesFile: string
+  private readonly legacyProfilesFile: string | undefined
   private readonly historyFile: string
   private readonly deletedFile: string
   private readonly catalogsFile: string
@@ -375,13 +387,40 @@ export class AcpStorage {
     string,
     { readonly stamp: string; readonly value: unknown }
   >()
+  private legacyMigrationPromise: Promise<void> | undefined
 
   /** @param baseDir ACP 私有数据根目录（例如 `~/.mydsh/data/acp`）。 */
-  constructor(baseDir: string) {
-    this.profilesFile = join(baseDir, 'profiles.json')
+  constructor(baseDir: string, options?: AcpStorageOptions) {
+    this.profilesFile = options?.profilesFile ?? join(baseDir, 'profiles.json')
+    const legacy = options?.legacyProfilesFile
+    this.legacyProfilesFile = legacy && legacy !== this.profilesFile ? legacy : undefined
     this.historyFile = join(baseDir, 'sessions.json')
     this.deletedFile = join(baseDir, 'deleted-sessions.json')
     this.catalogsFile = join(baseDir, 'catalogs.json')
+  }
+
+  /** 将旧版 `~/.mydsh/data/acp/profiles.json` 单次平滑迁入受保护配置目录，迁移后清理旧文件。 */
+  private migrateLegacyProfilesIfNeeded(): Promise<void> {
+    if (!this.legacyProfilesFile) return Promise.resolve()
+    if (this.legacyMigrationPromise) return this.legacyMigrationPromise
+    const legacyPath = this.legacyProfilesFile
+    this.legacyMigrationPromise = (async () => {
+      const targetExists = await stat(this.profilesFile).then(
+        info => info.isFile(),
+        () => false,
+      )
+      if (targetExists) return
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(await readFile(legacyPath, 'utf8')) as unknown
+      } catch {
+        return
+      }
+      if (!isRecord(parsed)) return
+      await this.writeCachedJson(this.profilesFile, parsed)
+      await rm(legacyPath, { force: true }).catch(() => undefined)
+    })()
+    return this.legacyMigrationPromise
   }
 
   /** 对同一目标文件的读改写操作做串行排队，避免并发回写覆盖彼此的更新。 */
@@ -417,7 +456,8 @@ export class AcpStorage {
 
   private async writeCachedJson(filePath: string, data: unknown): Promise<void> {
     this.jsonCache.delete(filePath)
-    await atomicWriteJson(filePath, data)
+    // 引擎配置文件包含外部可执行路径，统一收紧为仅当前用户可读写（POSIX 0600）。
+    await atomicWriteJson(filePath, data, filePath === this.profilesFile ? 0o600 : undefined)
     try {
       const info = await stat(filePath)
       this.jsonCache.set(filePath, { stamp: `${info.mtimeMs}:${info.size}`, value: data })
@@ -427,6 +467,7 @@ export class AcpStorage {
   }
 
   private async readProfilesDocument(): Promise<{ enabled: boolean; rawItems: unknown[] }> {
+    await this.migrateLegacyProfilesIfNeeded()
     const parsed = (await this.readCachedJson(this.profilesFile)) as {
       enabled?: unknown
       profiles?: unknown

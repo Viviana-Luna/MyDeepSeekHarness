@@ -14,6 +14,7 @@ import UserQuestions from '../packages/interaction/user-questions/lib/index.js'
 import * as Spill from '../packages/spill/spill-policy/lib/index.js'
 import { ConnectionAccess } from '../packages/connections/access/lib/index.js'
 import * as ComputerTools from '../packages/automation/computer-use/lib/tools.js'
+import { createAcpBridgeAgent } from '../packages/acp/client/lib/bridge-agent.js'
 
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
@@ -318,5 +319,41 @@ describe('@mydsh/computer-use/tools 集成测试', () => {
     const unknownArg = await fixture.runTool('computer_status', { bad_field: 1 })
     expect(unknownArg.isError).toBe(true)
     expect(unknownArg.content[0].text).toContain('不支持未知参数')
+  })
+
+  it('外部 ACP 桥接 Agent 调用 computer_screenshot 与后续 computer_click 完整可用', async () => {
+    const fixture = await createComputerFixture({ visionModel: false, confirmEveryAction: false })
+    let pendingInteractionId = null
+    const bridge = createAcpBridgeAgent({
+      ctx: fixture.ctx,
+      sessionId: `acp-cu-${randomUUID()}`,
+      cwd: process.cwd(),
+      onInteractionAdded: interaction => {
+        pendingInteractionId = interaction.interactionId
+        const question = interaction.questions[0]
+        const allowSession = question.options.find(opt => opt.label.includes('本次会话'))
+        bridge.respondInteraction(interaction.interactionId, false, [
+          { id: question.id, selected: [allowSession.label], customText: null },
+        ])
+      },
+      onInteractionResolved: () => undefined,
+    })
+    cleanups.push(() => bridge.dispose())
+    await bridge.agent.ctx.plugin(ComputerTools).await()
+
+    const shot = await fixture.runTool('computer_screenshot', { window_id: 10 }, bridge.agent)
+    expect(pendingInteractionId).not.toBeNull()
+    expect(shot.isError).toBeFalsy()
+    expect(shot.content).toHaveLength(2)
+    expect(shot.content[1].type).toBe('image')
+    expect(shot.content[1].attachment.attachmentId).toBe('cu_att_1')
+
+    const clickRes = await fixture.runTool(
+      'computer_click',
+      { capture_id: 'cap_10', x: 50, y: 40 },
+      bridge.agent,
+    )
+    expect(clickRes.isError).toBeFalsy()
+    expect(parseJson(clickRes).authorization).toBe('session-reused')
   })
 })

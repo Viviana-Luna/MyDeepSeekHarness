@@ -4,7 +4,7 @@
  * 运行在后台 Runtime；由 `ctx.effect()` 持有所有子进程、租约与桥接 Agent 的最终释放责任。
  */
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
@@ -63,7 +63,16 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     mydshAcp: AcpService
     dshHomePath?: (...parts: string[]) => string
+    mydshConfigPath?: (...parts: string[]) => string
   }
+}
+
+function resolveProfilesFile(ctx: Context): string {
+  if (typeof ctx.mydshConfigPath === 'function') return ctx.mydshConfigPath('acp-profiles.json')
+  if (typeof ctx.dshHomePath === 'function') {
+    return join(dirname(ctx.dshHomePath()), 'config', 'acp-profiles.json')
+  }
+  return join(homedir(), '.mydsh/config/acp-profiles.json')
 }
 
 /** 面向桌面端的通用 ACP 会话编排与引擎配置服务。 */
@@ -90,7 +99,10 @@ export class AcpService extends TypertRemoteService {
       typeof ctx.dshHomePath === 'function'
         ? ctx.dshHomePath('acp')
         : join(homedir(), '.mydsh/data/acp')
-    this.storage = new AcpStorage(dataRoot)
+    this.storage = new AcpStorage(dataRoot, {
+      profilesFile: resolveProfilesFile(ctx),
+      legacyProfilesFile: join(dataRoot, 'profiles.json'),
+    })
     this.historyDebouncer = new AcpHistoryDebouncer(this.storage)
     this.snapshotStore = new AcpSnapshotStore(dataRoot)
     this.snapshotDebouncer = new AcpSnapshotDebouncer(this.snapshotStore)

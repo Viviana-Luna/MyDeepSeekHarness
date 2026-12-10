@@ -391,6 +391,8 @@ async function initialize() {
   hooks = installPluginResolution(directory, home)
   ctx.baseUrl = pathToFileURL(directory + '/').href
   ctx.provide('dshHomePath', (...parts) => join(home, 'data', ...parts))
+  // 供受信任后台服务存放含可执行命令等敏感配置，落入受保护的 config 目录边界。
+  ctx.provide('mydshConfigPath', (...parts) => join(home, 'config', ...parts))
   ctx.logger.exporter({
     levels: { default: 2 },
     export: entry =>

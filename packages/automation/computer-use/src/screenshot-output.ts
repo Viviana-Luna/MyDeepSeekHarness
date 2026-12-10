@@ -100,12 +100,22 @@ export function assertAttachmentsAvailableForComputerUse(ctx: Context): Attachme
   return attachments
 }
 
+const ACP_BRIDGE_AGENT_MARKER = Symbol.for('mydsh.acpBridgeAgent')
+
+function isExternalAcpBridgeAgent(agent: ToolRunContext['agent']): boolean {
+  return Boolean(
+    agent && (agent as unknown as Record<PropertyKey, unknown>)[ACP_BRIDGE_AGENT_MARKER] === true,
+  )
+}
+
 /** 校验当前模型是否支持图像输入；纯文本模型明确报错并引导切换视觉模型。 */
 export async function assertVisionModelForComputerUse(
   ctx: Context,
   exec: ToolRunContext,
 ): Promise<void> {
-  const routed = exec.agent?.session.requestHeader()?.config
+  // 外部 ACP 引擎不归宿主 llm 注册表路由，截图经 MCP image 块原样回传给外部多模态代理。
+  if (isExternalAcpBridgeAgent(exec.agent)) return
+  const routed = exec.agent?.session.requestHeader?.()?.config
   const provider = routed?.provider ?? exec.agent?.options.provider
   const model = routed?.model ?? exec.agent?.options.model
   const llm = ctx.get('llm') as LlmRuntime | undefined
