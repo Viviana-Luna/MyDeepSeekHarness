@@ -79,7 +79,11 @@ interface ProjectWorkspaceState {
   clearError(): void
   refresh(): Promise<void>
   toggleDirectory(relativePath: string): Promise<void>
-  openFile(relativePath: string, line?: number): Promise<void>
+  openFile(
+    relativePath: string,
+    line?: number,
+    options?: { readonly projectId?: string },
+  ): Promise<void>
   openFileFromConversation(relativePath: string, line?: number): Promise<boolean>
   openPinnedFile(relativePath: string): Promise<void>
   ensureFileLoaded(relativePath: string): Promise<void>
@@ -173,6 +177,11 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const fileRequestGeneration = useRef(0)
   const contentSearchRequestGeneration = useRef(0)
   const navigationTokenRef = useRef(0)
+  const pendingProjectOpenRef = useRef<{
+    readonly projectId: string
+    readonly relativePath: string
+    readonly line?: number
+  } | null>(null)
   const savingPathsRef = useRef(new Map<string, Promise<boolean>>())
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
@@ -744,12 +753,21 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         if (active && projectAccessId === null) setWorkspaceRestored(true)
         return
       }
+      const consumePendingOpen = async (): Promise<boolean> => {
+        const pending = pendingProjectOpenRef.current
+        if (!active || pending === null || pending.projectId !== projectId) return false
+        pendingProjectOpenRef.current = null
+        await performOpenFile(pending.relativePath, pending.line, { activateView: true })
+        return true
+      }
       if (fileWorkspaceApi === undefined) {
-        setWorkspaceRestored(true)
+        await consumePendingOpen()
+        if (active) setWorkspaceRestored(true)
         return
       }
       const restored = parseFileWorkspaceState(await fileWorkspaceApi.read(projectAccessId))
       if (!active || restored === null || restored.projectId !== projectAccessId) {
+        await consumePendingOpen()
         if (active) setWorkspaceRestored(true)
         return
       }
@@ -813,7 +831,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       setRecentFiles(restored.recentFiles.filter(validFile).slice(0, 100))
       setTreeScrollLeft(restored.treeScrollLeft)
       setTreeScrollTop(restored.treeScrollTop)
-      if (activeFile !== undefined) {
+      const openedPending = await consumePendingOpen()
+      if (!openedPending && activeFile !== undefined) {
         const opened = await performOpenFile(activeFile, restored.activeLine, {
           preserveTabs: true,
           skipHistory: true,
@@ -1203,7 +1222,40 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   }, [hasDirtyDocuments, performWorkspaceRefresh, queueUnsavedAction])
 
   const openFile = useCallback(
-    async (relativePath: string, line?: number) => {
+    async (relativePath: string, line?: number, options?: { readonly projectId?: string }) => {
+      const targetProjectId = options?.projectId
+      const currentSnapshot = store.getSnapshot()
+      if (
+        targetProjectId &&
+        currentSnapshot.projects.some(project => project.id === targetProjectId)
+      ) {
+        if (targetProjectId !== projectIdRef.current) {
+          // 跨项目打开文件先登记待办并完成项目切换，等目标项目工作区就绪后再加载文件，避免被世代切换取消。
+          const switchAndQueueOpen = () => {
+            pendingProjectOpenRef.current = {
+              projectId: targetProjectId,
+              relativePath,
+              ...(line === undefined ? {} : { line }),
+            }
+            store.selectProject(targetProjectId)
+          }
+          if (!hasDirtyDocuments) {
+            switchAndQueueOpen()
+            return
+          }
+          queueUnsavedAction({
+            kind: 'navigation',
+            reason: '切换到其他项目并打开文件',
+            run: switchAndQueueOpen,
+          })
+          return
+        }
+        if (currentSnapshot.selectedProjectId === null) {
+          // 全部项目模式下从 ACP 视图直接打开同归属项目文件时，先将筛选固定到目标项目，
+          // 避免切换到 files 视图后项目归属回落到原原生会话所在项目。
+          store.selectProject(targetProjectId)
+        }
+      }
       if (selectedFile?.relativePath === relativePath) {
         const target = createNavigationTarget(line)
         if (target !== null) {
@@ -1221,7 +1273,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     },
     [
       createNavigationTarget,
+      hasDirtyDocuments,
       performOpenFile,
+      queueUnsavedAction,
       selectedFile?.relativePath,
       store,
       syncDocument,

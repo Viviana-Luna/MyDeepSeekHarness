@@ -36,19 +36,26 @@ export interface WorkspaceProjectSnapshot {
   readonly selectedProjectId: string | null
   readonly selectedSessionId: string | null
   readonly newSessionProjectId?: string | null
+  readonly activeView?: string
+  readonly activeAcpProjectId?: string | null
   readonly projects: readonly ProjectSummary[]
   readonly sessions: readonly SessionSummary[]
 }
 
 /**
  * 解析当前工作台对应的项目摘要，与 WorkspaceStore.selectedProject 保持一致：
- * 优先使用专注项目，其次按当前会话归属匹配，空会话草稿时回退至 newSessionProjectId。
+ * 优先使用专注项目；全部项目下处于 ACP 视图时按活动 ACP 会话归属匹配，
+ * 其余视图按当前原生会话归属匹配，空会话草稿时回退至 newSessionProjectId。
  */
 export function resolveWorkspaceProject(
   snapshot: WorkspaceProjectSnapshot,
 ): ProjectSummary | undefined {
   if (snapshot.selectedProjectId !== null) {
     return snapshot.projects.find(project => project.id === snapshot.selectedProjectId)
+  }
+  if (snapshot.activeView === 'acp' && snapshot.activeAcpProjectId) {
+    const acpOwner = snapshot.projects.find(project => project.id === snapshot.activeAcpProjectId)
+    if (acpOwner !== undefined) return acpOwner
   }
   const session = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
   if (session === undefined) {

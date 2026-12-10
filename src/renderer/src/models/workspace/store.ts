@@ -181,6 +181,7 @@ export interface WorkspaceSnapshot {
   openedSessionIds: readonly string[]
   unreadSessionIds: readonly string[]
   newSessionProjectId: string | null
+  activeAcpProjectId: string | null
   newSessionDraft: string
   activeView: WorkspaceView
   navigationView: WorkspaceView
@@ -603,6 +604,7 @@ export class WorkspaceStore {
       openedSessionIds: [],
       unreadSessionIds: [],
       newSessionProjectId: null,
+      activeAcpProjectId: null,
       newSessionDraft: '',
       activeView: 'conversation',
       navigationView: 'conversation',
@@ -4327,9 +4329,22 @@ export class WorkspaceStore {
     }
   }
 
+  /** 同步当前活动 ACP 会话（或草稿）所属项目标识，供全项目筛选下右侧栏与文件工作区对齐归属。 */
+  setActiveAcpProjectId(projectId: string | null): void {
+    const normalized = projectId && projectId !== 'unassigned' ? projectId : null
+    if (this.snapshot.activeAcpProjectId === normalized) return
+    this.set({ activeAcpProjectId: normalized })
+  }
+
   selectedProject(): ProjectSummary | undefined {
     const focusedProject = this.focusedProject()
     if (this.snapshot.selectedProjectId !== null) return focusedProject
+    if (this.snapshot.activeView === 'acp' && this.snapshot.activeAcpProjectId !== null) {
+      const acpOwner = this.snapshot.projects.find(
+        project => project.id === this.snapshot.activeAcpProjectId,
+      )
+      if (acpOwner !== undefined) return acpOwner
+    }
     const session = this.selectedSession()
     if (session === undefined) {
       return this.snapshot.newSessionProjectId === null

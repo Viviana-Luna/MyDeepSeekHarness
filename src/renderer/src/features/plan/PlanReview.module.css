@@ -130,6 +130,12 @@
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
 }
+.previewHeaderCompact {
+  -webkit-app-region: drag;
+}
+.previewHeaderCompact button {
+  -webkit-app-region: no-drag;
+}
 .previewHeader strong {
   flex: 1;
   min-width: 0;

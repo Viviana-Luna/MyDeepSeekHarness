@@ -113,5 +113,13 @@ describe('原生窗口缩放生命周期', () => {
     const dragStripIndex = workspaceSource.indexOf('className="window-main-drag-strip"')
     expect(mainPanelIndex).toBeGreaterThan(-1)
     expect(dragStripIndex).toBeGreaterThan(mainPanelIndex)
+    // 插件管理页与窄屏计划预览由各自顶栏承接拖拽，避免悬浮拖拽条遮挡返回与操作按钮。
+    expect(workspaceSource).toContain('!showingCompactPlan')
+    expect(workspaceSource).not.toContain("['conversation', 'acp', 'plugins']")
+
+    const layoutCss = readFileSync(resolve('src/renderer/src/styles/layout.css'), 'utf8')
+    expect(layoutCss).toMatch(
+      /:root\[data-window-fullscreen='true'\]\s+\.window-main-drag-strip\s*\{[^}]*display:\s*none;[^}]*pointer-events:\s*none;/u,
+    )
   })
 })

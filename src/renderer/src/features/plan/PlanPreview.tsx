@@ -18,7 +18,12 @@ export function PlanPreview({ compact = false }: { compact?: boolean }) {
   }
   return (
     <section className={styles.preview} aria-label="计划全文" data-plan-id={preview.id}>
-      <header className={styles.previewHeader}>
+      <header
+        className={
+          compact ? `${styles.previewHeader} ${styles.previewHeaderCompact}` : styles.previewHeader
+        }
+        data-plan-preview-header={compact ? 'true' : undefined}
+      >
         <FileText size={16} aria-hidden="true" />
         <strong title={planSummary(preview.text).title}>{planSummary(preview.text).title}</strong>
         <button

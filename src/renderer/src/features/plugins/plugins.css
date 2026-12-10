@@ -23,6 +23,15 @@
   gap: 24px;
   margin-bottom: 28px;
 }
+.plugin-manager--standalone .plugin-manager__header {
+  -webkit-app-region: drag;
+}
+.plugin-manager--standalone .plugin-manager__header button,
+.plugin-manager--standalone .plugin-manager__header input,
+.plugin-manager--standalone .plugin-manager__header a,
+.plugin-manager--standalone .plugin-manager__header [role='button'] {
+  -webkit-app-region: no-drag;
+}
 .plugin-manager__header h2 {
   margin: 0;
   font-size: 21px;

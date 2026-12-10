@@ -3,6 +3,7 @@
 /** 验证 ACP 模式下切换顶部项目筛选时留在 ACP 视图，不会跳回原生对话或误触发原生会话恢复。 */
 import { describe, expect, it, vi } from 'vitest'
 import { projectIdForCwd } from '../src/renderer/src/domain/project.ts'
+import { resolveWorkspaceProject } from '../src/renderer/src/features/project-workspace/workspace-project.ts'
 import { WorkspaceStore } from '../src/renderer/src/models/workspace/store.ts'
 import type { DesktopBridge } from '../src/renderer/src/platform/contracts.ts'
 
@@ -16,10 +17,25 @@ function createAcpStoreFixture() {
         hostCalls.push(operation)
         if (operation === 'listWorkspaces') {
           return {
-            workspaces: [
-              { id: 'ws-dsh', path: '/work/MyDSH', title: 'MyDSH' },
-              { id: 'ws-rainy', path: '/work/RainyView', title: 'RainyView' },
+            items: [
+              {
+                workspaceId: 'ws-dsh',
+                path: '/work/MyDSH',
+                title: 'MyDSH',
+                createdAt: '2026-12-01T00:00:00.000Z',
+                updatedAt: '2026-12-01T00:00:00.000Z',
+                sessionIds: [],
+              },
+              {
+                workspaceId: 'ws-rainy',
+                path: '/work/RainyView',
+                title: 'RainyView',
+                createdAt: '2026-12-01T00:00:00.000Z',
+                updatedAt: '2026-12-01T00:00:00.000Z',
+                sessionIds: ['native-rainy-broken'],
+              },
             ],
+            archivedSessionIds: [],
           }
         }
         if (operation === 'listSessions') {
@@ -76,6 +92,32 @@ describe('ACP 模式顶部项目切换隔离', () => {
       expect(snap.activeView).toBe('acp')
       expect(snap.navigationView).toBe('acp')
       expect(hostCalls.slice(callsBefore)).toEqual([])
+    } finally {
+      store.dispose()
+    }
+  })
+
+  it('全部项目模式下处于 ACP 视图时，selectedProject 与 resolveWorkspaceProject 对齐活动 ACP 会话所属项目', async () => {
+    const { store } = createAcpStoreFixture()
+    try {
+      await store.initialize()
+      const dshProjectId = projectIdForCwd('/work/MyDSH')
+      const rainyProjectId = projectIdForCwd('/work/RainyView')
+
+      // 全部项目筛选下原生对话当前落在 RainyView。
+      store.selectProject(null)
+      expect(store.selectedProject()?.id).toBe(rainyProjectId)
+
+      // 切到 ACP 视图并同步当前活动 ACP 会话为 MyDSH 后，主状态与文件工作区项目归属同步切至 MyDSH。
+      store.setView('acp')
+      store.setActiveAcpProjectId(dshProjectId)
+      expect(store.selectedProject()?.id).toBe(dshProjectId)
+      expect(resolveWorkspaceProject(store.getSnapshot())?.id).toBe(dshProjectId)
+
+      // 切回原生对话视图后立即恢复原生会话的项目归属，不发生串台。
+      store.setView('conversation')
+      expect(store.selectedProject()?.id).toBe(rainyProjectId)
+      expect(resolveWorkspaceProject(store.getSnapshot())?.id).toBe(rainyProjectId)
     } finally {
       store.dispose()
     }

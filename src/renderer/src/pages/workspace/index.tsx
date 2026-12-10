@@ -19,7 +19,9 @@ import {
   useState,
   type CSSProperties,
   type RefObject,
+  type WheelEvent,
 } from 'react'
+import { useCompactInformation } from '../../hooks/useCompactInformation.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { AppearanceSystem } from '../../features/appearance/appearance-system.tsx'
@@ -125,18 +127,34 @@ function useVerticalViewSlide(
   }, [selector, shellRef, view])
 }
 
-/**
- * 工作台总布局：顶部会话标签、左侧导航、中央内容、右侧信息和面板分隔条。
- * WorkspaceStore 提供显隐与尺寸状态，styles/layout.css 根据 data 属性和 CSS 变量安排布局。
- * 四个区域入口按当前模式组合业务面板，共享状态仍由页面级 Provider 持有。
- */
-function DesktopWorkspace() {
-  const snapshot = useWorkspaceSelector(
+function forwardDragStripWheel(
+  shell: HTMLDivElement | null,
+  event: WheelEvent<HTMLDivElement>,
+): void {
+  if (shell === null || (event.deltaX === 0 && event.deltaY === 0)) return
+  const mainIsland = shell.querySelector<HTMLElement>('.main-island')
+  if (mainIsland === null) return
+  const candidates = mainIsland.querySelectorAll<HTMLElement>('*')
+  for (const node of candidates) {
+    if (node.clientHeight <= 0 || node.scrollHeight <= node.clientHeight + 1) continue
+    const overflowY = window.getComputedStyle(node).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      node.scrollBy({ left: event.deltaX, top: event.deltaY })
+      return
+    }
+  }
+}
+
+function useDesktopWorkspaceSnapshot() {
+  return useWorkspaceSelector(
     state => ({
       activeView: state.activeView,
       navigationView: state.navigationView,
       projects: state.projects,
       selectedProjectId: state.selectedProjectId,
+      selectedSessionId: state.selectedSessionId,
+      activeRightIslandId: state.activeRightIslandId,
+      planPreviewSessionId: state.planPreview?.sessionId ?? null,
       navigationCollapsed: state.navigationCollapsed,
       informationCollapsed: state.informationCollapsed,
       navigationWidth: state.navigationWidth,
@@ -147,6 +165,16 @@ function DesktopWorkspace() {
     }),
     shallowEqual,
   )
+}
+
+/**
+ * 工作台总布局：顶部会话标签、左侧导航、中央内容、右侧信息和面板分隔条。
+ * WorkspaceStore 提供显隐与尺寸状态，styles/layout.css 根据 data 属性和 CSS 变量安排布局。
+ * 四个区域入口按当前模式组合业务面板，共享状态仍由页面级 Provider 持有。
+ */
+function DesktopWorkspace() {
+  const snapshot = useDesktopWorkspaceSnapshot()
+  const compactInformation = useCompactInformation()
   const store = useWorkspaceStore()
   const modes = useModes()
   const islands = useIslands()
@@ -194,12 +222,24 @@ function DesktopWorkspace() {
       setHoldSessionTabsVisible(false)
     }
   }, [activeGroupTabs.length, holdSessionTabsVisible])
+  // 窄屏计划预览与插件管理页由各自顶栏空白承接拖拽，避免悬浮拖拽带遮挡返回、刷新与操作按钮。
+  const showingCompactPlan =
+    compactInformation &&
+    snapshot.activeView === 'conversation' &&
+    snapshot.activeRightIslandId === 'plan-preview' &&
+    snapshot.planPreviewSessionId !== null &&
+    snapshot.planPreviewSessionId === snapshot.selectedSessionId &&
+    !snapshot.informationCollapsed
   // 单标签沉浸态收起顶栏时，在顶部留白模式的主浮岛顶缘挂出透明拖拽条，保证桌面无边框窗口随时可拖动与双击最大化/还原。
   // 数据库视图由自带顶栏（.connections-heading / .database-home__header）承接拖拽，避免浮层遮挡顶部操作按钮。
   const showMainDragStrip =
     !sessionTabsVisible &&
     displayedSplit === undefined &&
-    ['conversation', 'acp', 'plugins'].includes(snapshot.activeView)
+    !showingCompactPlan &&
+    ['conversation', 'acp'].includes(snapshot.activeView)
+  const handleDragStripWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
+    forwardDragStripWheel(shellRef.current, event)
+  }, [])
 
   const searchTrigger = (
     <button
@@ -257,6 +297,7 @@ function DesktopWorkspace() {
             className="window-main-drag-strip"
             data-window-drag-strip="true"
             aria-hidden="true"
+            onWheel={handleDragStripWheel}
           />
         )}
         <PanelDividers />

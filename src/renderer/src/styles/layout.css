@@ -155,14 +155,19 @@
   grid-row: var(--workspace-row);
   align-self: start;
   z-index: 5;
-  height: 32px;
+  height: 28px;
   margin: 0 56px 0 var(--window-gap);
   -webkit-app-region: drag;
 }
 
+/* 全屏态彻底移除主区顶部透明拖拽遮罩，避免拦住顶部交互按钮与鼠标滚轮事件。 */
+:root[data-window-fullscreen='true'] .window-main-drag-strip {
+  display: none;
+  pointer-events: none;
+}
+
 /* 全屏期间关闭拖拽热区，避免无厚边框窗口被误拖离屏幕原点或触发系统最大化冲突。 */
 :root[data-window-fullscreen='true'] .window-drag-region,
-:root[data-window-fullscreen='true'] .window-main-drag-strip,
 :root[data-window-fullscreen='true'] .session-chrome,
 :root[data-window-fullscreen='true'] .session-tabs,
 :root[data-window-fullscreen='true'] .sidebar-island > .project-focus,
@@ -174,7 +179,9 @@
 :root[data-window-fullscreen='true'] .file-breadcrumb,
 :root[data-window-fullscreen='true'] .diff-path-bar,
 :root[data-window-fullscreen='true'] .connections-heading,
-:root[data-window-fullscreen='true'] .database-home__header {
+:root[data-window-fullscreen='true'] .database-home__header,
+:root[data-window-fullscreen='true'] .plugin-manager--standalone .plugin-manager__header,
+:root[data-window-fullscreen='true'] [data-plan-preview-header='true'] {
   -webkit-app-region: no-drag;
 }
 

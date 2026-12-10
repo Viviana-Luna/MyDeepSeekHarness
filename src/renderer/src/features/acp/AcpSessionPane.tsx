@@ -35,31 +35,17 @@ export const AcpSessionPane = memo(function AcpSessionPane({
     [store],
   )
   const openFile = projectWorkspace?.openFile
-  const navigateProjectTab = projectWorkspace?.navigateProjectTab
   const targetProjectId = live?.summary.projectId
   const handleOpenFile = useCallback(
     (relativePath: string, line?: number) => {
       if (!openFile) return
-      const currentProjectId = store.selectedProject()?.id
-      if (
-        targetProjectId &&
-        targetProjectId !== 'unassigned' &&
-        currentProjectId !== targetProjectId
-      ) {
-        const switchAndOpen = () => {
-          store.selectProject(targetProjectId)
-          void openFile(relativePath, line)
-        }
-        if (navigateProjectTab) {
-          navigateProjectTab(targetProjectId, switchAndOpen)
-        } else {
-          switchAndOpen()
-        }
+      if (targetProjectId && targetProjectId !== 'unassigned') {
+        void openFile(relativePath, line, { projectId: targetProjectId })
         return
       }
       void openFile(relativePath, line)
     },
-    [navigateProjectTab, openFile, store, targetProjectId],
+    [openFile, targetProjectId],
   )
 
   if (!live) {

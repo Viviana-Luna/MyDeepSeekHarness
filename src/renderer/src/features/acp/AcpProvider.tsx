@@ -422,6 +422,28 @@ function useAcpProviderValue(): {
     sessionStore.setOrder(state.sessionOrder)
   }, [sessionStore, state.sessionOrder])
 
+  // 全部项目模式下将当前活动 ACP 会话（或草稿）的项目归属同步到工作台主状态，避免右侧栏串台到原生会话所属项目。
+  useEffect(() => {
+    const syncActiveAcpProject = (): void => {
+      const activeSummary = state.activeSessionId
+        ? sessionStore.getSession(state.activeSessionId)?.summary
+        : undefined
+      const projectId =
+        activeSummary?.projectId && activeSummary.projectId !== 'unassigned'
+          ? activeSummary.projectId
+          : state.draftProjectId
+      store.setActiveAcpProjectId?.(projectId ?? null)
+    }
+    syncActiveAcpProject()
+    return sessionStore.subscribeMeta(syncActiveAcpProject)
+  }, [sessionStore, state.activeSessionId, state.draftProjectId, store])
+
+  useEffect(() => {
+    return () => {
+      store.setActiveAcpProjectId?.(null)
+    }
+  }, [store])
+
   useAcpSessionSubscriptions({
     sessionOrder: state.sessionOrder,
     activeSessionIdRef,
