@@ -84,9 +84,12 @@ function Invoke-MydshInspect([string]$HwndText, [double]$LogicalWidth) {
   $taskMidX=$taskRect.Left+[int]($taskWidth/2); $taskTopY=$taskRect.Top+2
   $taskLeftHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskMidY -shl 16) -bor ($taskLeftX -band 65535))).ToInt32()
   $taskTopHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskTopY -shl 16) -bor ($taskMidX -band 65535))).ToInt32()
-  $taskInset=[int][Math]::Ceiling(6*$taskWidth/$LogicalWidth); $taskResizeHits=@()
+  $taskScale=$taskWidth/$LogicalWidth
+  $taskEdgeInset=[Math]::Max(1,[int][Math]::Floor(1.5*$taskScale))
+  $taskCornerInset=[int][Math]::Ceiling(3*$taskScale)
+  $taskResizeHits=@()
   $taskChild=[MydshShapeAudit]::RendererWindow($taskWindow)
-  foreach($taskPoint in @(@('左上',$taskInset,$taskInset,13),@('右上',($taskWidth-1-$taskInset),$taskInset,14),@('左下',$taskInset,($taskHeight-1-$taskInset),16),@('右下',($taskWidth-1-$taskInset),($taskHeight-1-$taskInset),17),@('左',$taskInset,[int]($taskHeight/2),10),@('右',($taskWidth-1-$taskInset),[int]($taskHeight/2),11),@('上',[int]($taskWidth/2),$taskInset,12),@('下',[int]($taskWidth/2),($taskHeight-1-$taskInset),15))) {
+  foreach($taskPoint in @(@('左上',$taskCornerInset,$taskCornerInset,13),@('右上',($taskWidth-1-$taskCornerInset),$taskCornerInset,14),@('左下',$taskCornerInset,($taskHeight-1-$taskCornerInset),16),@('右下',($taskWidth-1-$taskCornerInset),($taskHeight-1-$taskCornerInset),17),@('左',$taskEdgeInset,[int]($taskHeight/2),10),@('右',($taskWidth-1-$taskEdgeInset),[int]($taskHeight/2),11),@('上',[int]($taskWidth/2),$taskEdgeInset,12),@('下',[int]($taskWidth/2),($taskHeight-1-$taskEdgeInset),15))) {
    $taskX=$taskRect.Left+$taskPoint[1]; $taskY=$taskRect.Top+$taskPoint[2]
    $taskHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskY -shl 16) -bor ($taskX -band 65535))).ToInt32()
    $taskChildHit=0
