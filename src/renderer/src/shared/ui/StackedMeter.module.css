@@ -71,13 +71,18 @@
 
 .readout {
   display: flex;
-  min-height: 16px;
+  height: 16px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   color: var(--muted);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
+}
+
+/* 悬停读数固定占位，防止悬停/移出时动态增删节点引发下方明细行往复跳动。 */
+.readout[data-empty='true'] {
+  visibility: hidden;
 }
 
 .readoutLabel {

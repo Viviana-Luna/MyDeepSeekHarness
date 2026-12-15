@@ -107,6 +107,8 @@ dialog,
 .ant-dropdown,
 .ant-picker-dropdown,
 .ant-popover,
+[data-glass-host],
+[data-glass-popup],
 [role='option'],
 [role='menuitem'] {
   -webkit-app-region: no-drag;
@@ -160,7 +162,7 @@ dialog,
     transparent
   );
   stroke-width: 1px;
-  filter: drop-shadow(0 16px 32px rgb(0 0 0 / 0.24));
+  filter: drop-shadow(0 12px 24px rgb(0 0 0 / calc(var(--morph-stroke-opacity, 1) * 0.22)));
 }
 
 @media (forced-colors: active) {

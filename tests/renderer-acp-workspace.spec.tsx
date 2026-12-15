@@ -313,7 +313,7 @@ describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读�
     expect(screen.getByText('82%')).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Gemini Flash' }))
     fireEvent.click(modelTrigger)
-    fireEvent.change(screen.getByRole('slider', { name: '推理等级' }), { target: { value: '0' } })
+    fireEvent.keyDown(screen.getByRole('slider', { name: '推理等级' }), { key: 'Home' })
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(modelTrigger.textContent).toContain('Gemini Flash')
     expect(modelTrigger.textContent).toContain('低')

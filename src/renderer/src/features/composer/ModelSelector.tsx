@@ -3,6 +3,7 @@
  * 运行在 renderer；不持有持久化资源，关闭或卸载时自动清理弹窗状态。
  */
 import { Check, ChevronUp, LoaderCircle, RefreshCw } from 'lucide-react'
+import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type {
   ModelCatalogModel,
@@ -11,12 +12,10 @@ import type {
 } from '../../domain/session-controls.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
-import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
-import {
-  ReasoningEffortSlider,
-  type ReasoningEffortChoice,
-} from '../../shared/ui/ReasoningEffortSlider.tsx'
+import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
+import type { ReasoningEffortChoice } from '../../shared/ui/ReasoningEffortSlider.tsx'
 import { ProviderBrandIcon } from '../settings/ProviderBrandIcon.tsx'
+import { GlassModelReasoningCard } from './GlassModelReasoningCard.tsx'
 import styles from './ComposerControls.module.css'
 
 function isCurrent(
@@ -269,27 +268,34 @@ function ModelTriggerButton({
   readonly onClick: () => void
 }) {
   return (
-    <ElasticPress>
-      <button
-        ref={triggerRef}
-        className={`${styles.trigger} ${styles.modelTrigger}`}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-busy={busy}
-        aria-label={`模型：${label}`}
-        disabled={disabled}
-        title={`模型：${label}`}
-        onClick={onClick}
-      >
-        {busy && <LoaderCircle className="spin" size={15} aria-hidden="true" />}
-        <span>
-          {modelLabel}
-          {effort !== undefined && <span className={styles.triggerEffort}> · {effort}</span>}
-        </span>
-        <ChevronUp className={open ? styles.chevronOpen : undefined} size={13} aria-hidden="true" />
-      </button>
-    </ElasticPress>
+    <button
+      ref={triggerRef}
+      data-glass-host=""
+      className={`${styles.trigger} ${styles.modelTrigger} ${styles.glassModelTrigger}`}
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-busy={busy}
+      aria-label={`模型：${label}`}
+      disabled={disabled}
+      title={`模型：${label}`}
+      onClick={onClick}
+    >
+      <GlassControlLayer disabled={disabled} active={open} />
+      {busy && <LoaderCircle className="spin" size={15} aria-hidden="true" />}
+      <span className={styles.glassTriggerLabel}>
+        <GlassTextSwap text={modelLabel} className={styles.glassTriggerSwap ?? ''} />
+        {effort !== undefined && (
+          <>
+            <span className={styles.triggerDot} aria-hidden="true">
+              ·
+            </span>
+            <span className={styles.triggerEffort}>{effort}</span>
+          </>
+        )}
+      </span>
+      <ChevronUp className={open ? styles.chevronOpen : undefined} size={13} aria-hidden="true" />
+    </button>
   )
 }
 
@@ -400,7 +406,7 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
         />
         {directory && <ModelRows directory={directory} blocked={blocked} onSelect={selectModel} />}
         {directory && model && effortChoices.length > 0 && (
-          <ReasoningEffortSlider
+          <GlassModelReasoningCard
             choices={effortChoices}
             selectedId={effectiveEffort}
             disabled={blocked}

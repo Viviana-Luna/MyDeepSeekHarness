@@ -25,6 +25,7 @@ import {
   resolveEffortChoiceIndex,
 } from '../src/renderer/src/shared/ui/ReasoningEffortSlider.tsx'
 import { allocateStackedMeterWidths } from '../src/renderer/src/shared/ui/stacked-meter.ts'
+import { StackedMeter } from '../src/renderer/src/shared/ui/StackedMeter.tsx'
 
 beforeEach(() => {
   resetDeltaFadeGlobalState()
@@ -105,6 +106,32 @@ describe('多色分段条像素预算分配器与轻折叠分区', () => {
     expect(tiny?.widthPx).toBeGreaterThanOrEqual(4)
     const totalPixels = allocated.reduce((sum, entry) => sum + entry.widthPx, 0) + 2
     expect(totalPixels).toBeLessThanOrEqual(100.5)
+  })
+
+  it('StackedMeter 开启 showReadout 时始终保留固定高度读数槽，悬停切换不触发布局跳动', () => {
+    const view = render(
+      <StackedMeter
+        segments={[{ id: 'used', kind: 'used', label: '已用上下文', value: 47_000, detail: '47K' }]}
+        capacity={1_000_000}
+        activeId={null}
+        showReadout
+      />,
+    )
+    const status = screen.getByRole('status')
+    expect(status.dataset.empty).toBe('true')
+
+    view.rerender(
+      <StackedMeter
+        segments={[{ id: 'used', kind: 'used', label: '已用上下文', value: 47_000, detail: '47K' }]}
+        capacity={1_000_000}
+        activeId="used"
+        showReadout
+      />,
+    )
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status.dataset.empty).toBeUndefined()
+    expect(status.textContent).toContain('已用上下文')
+    expect(status.textContent).toContain('47K')
   })
 
   it('RailSection 收起后展示单行摘要，再次点击展开正文', () => {

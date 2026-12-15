@@ -502,10 +502,10 @@ describe('Composer 会话控制', () => {
     const pro = within(root).getByRole('menuitemradio', { name: 'Pro' })
     expect(pro.textContent).toContain('低')
 
-    // 底部内嵌推理等级滑块留在主菜单内，不再弹出侧拉二级菜单
-    const slider = within(root).getByRole<HTMLInputElement>('slider', { name: '推理等级' })
+    // 底部内嵌液态玻璃星芒推理等级滑块留在主菜单内，不再弹出侧拉二级菜单
+    const slider = within(root).getByRole('slider', { name: '推理等级' })
     expect(slider.getAttribute('aria-valuetext')).toBe('高')
-    fireEvent.change(slider, { target: { value: '1' } })
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
     await waitFor(() =>
       expect(mocked.store.selectSessionModel).toHaveBeenCalledWith(
         { provider: '提供方', model: 'flash', reasoningEffort: 'max' },

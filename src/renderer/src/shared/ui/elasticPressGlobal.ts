@@ -20,6 +20,8 @@ const CANDIDATE_SELECTOR = 'button, [role="button"], .ant-btn'
 
 const EXCLUDED_ANCESTOR_SELECTOR = [
   '[data-no-elastic-press]',
+  '[data-glass-host]',
+  '[data-glass-popup]',
   '.window-controls',
   '.session-tab',
   '.panel-divider',

@@ -318,7 +318,6 @@ export function ContextSection({
         fallbackPercent={percent}
         activeId={activeId}
         onActiveIdChange={setActiveId}
-        showReadout
         title="上下文占比构成"
       />
       {(percent ?? 0) > 100 && (

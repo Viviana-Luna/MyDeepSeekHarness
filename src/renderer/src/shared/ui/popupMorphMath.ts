@@ -8,8 +8,8 @@ import { stepSpring, type SpringConfig } from './elasticPressMath.ts'
 /** 展开形变总时长（秒），对应 prism_ui `_openDuration`。 */
 export const POPUP_OPEN_DURATION_S = 0.45
 
-/** 缩回锚点总时长（秒），对应 prism_ui `_dismissDuration`。 */
-export const POPUP_DISMISS_DURATION_S = 0.5
+/** 缩回锚点总时长（秒），保持干脆平滑且无下沉回弹。 */
+export const POPUP_DISMISS_DURATION_S = 0.28
 
 /** 展开主弹簧（stiffness: 400, dampingRatio: 0.754）。 */
 export const POPUP_OPEN_SPRING: SpringConfig = { stiffness: 400, dampingRatio: 0.754 }
@@ -17,8 +17,8 @@ export const POPUP_OPEN_SPRING: SpringConfig = { stiffness: 400, dampingRatio: 0
 /** 圆角收方弹簧（stiffness: 324, dampingRatio: 0.75），延迟 70ms 启动。 */
 export const POPUP_CORNERS_SPRING: SpringConfig = { stiffness: 324, dampingRatio: 0.75 }
 
-/** 收回液滴回吸弹簧（stiffness: 165, dampingRatio: 0.8）。 */
-export const POPUP_DROPLET_SPRING: SpringConfig = { stiffness: 165, dampingRatio: 0.8 }
+/** 收回临界阻尼弹簧（stiffness: 360, dampingRatio: 1），确保单调贴合锚点不过冲。 */
+export const POPUP_DROPLET_SPRING: SpringConfig = { stiffness: 360, dampingRatio: 1 }
 
 const CORNERS_DELAY_S = 0.07
 const CORNERS_REACH_PER_WIDTH = 0.48
@@ -137,7 +137,7 @@ export function computeOpeningMorphFrame(input: {
   }
 }
 
-/** 计算收回阶段第 `timeSeconds` 秒的液滴回吸帧（默认 `0.50s`）。 */
+/** 计算收回阶段第 `timeSeconds` 秒的液滴回吸帧（默认 `0.28s`，单调贴合锚点且无越界回弹）。 */
 export function computeClosingMorphFrame(input: {
   readonly timeSeconds: number
   readonly totalDurationSeconds: number
@@ -162,39 +162,21 @@ export function computeClosingMorphFrame(input: {
       anchor.width * DROPLET_SHARE,
       anchor.height * DROPLET_SHARE,
     )
-  const ringing = 1 - easeInQuad(clamp01((flTime - 0.4) / 0.1))
-  const progress = 1 + (evaluateSpring(POPUP_DROPLET_SPRING, flTime) - 1) * ringing
-  const toCardY = fromCenter.y - anchorCenter.y
-  const away = Math.sign(toCardY)
-  const dip = Math.min(0.21 * Math.abs(toCardY), 22) * riseAndFall(flTime, 0.072, 2.4)
-  const lift = Math.min(0.25 * Math.abs(toCardY), 19) * riseAndFall(flTime, 0.176, 4.9)
-  const anchorShortest = Math.max(1, Math.min(anchor.width, anchor.height))
-  const scale = lerp(
-    1,
-    (PLATTER_IN_CONTROL * anchorShortest) / Math.max(1, Math.max(from.width, from.height)),
-    progress,
+  // 使用临界阻尼弹簧并归一化至终点 1，保证托盘与液滴严格单调收拢进触发胶囊，不越过锚点下沿。
+  const springEnd = Math.max(0.001, evaluateSpring(POPUP_DROPLET_SPRING, POPUP_DISMISS_DURATION_S))
+  const progress = clamp01(evaluateSpring(POPUP_DROPLET_SPRING, flTime) / springEnd)
+  const platter = lerpRect(from, anchor, progress)
+  const anchorPillRadius = Math.min(anchor.width, anchor.height) / 2
+  const platterRadius = clampRadius(
+    lerp(fromRadius, anchorPillRadius, easeOutQuad(progress)),
+    platter,
   )
-  const beyondW = Math.max(0, anchor.width - anchor.height) * clamp01(progress)
-  const beyondH = Math.max(0, anchor.height - anchor.width) * clamp01(progress)
-  const platter = rectFromCenter(
-    lerp(fromCenter.x, anchorCenter.x, progress),
-    lerp(fromCenter.y, anchorCenter.y, progress) + away * dip * ringing,
-    Math.max(2, from.width * scale + beyondW),
-    Math.max(2, lerp(from.height, from.width, progress) * scale + beyondH),
-  )
-  const platterRadius = clampRadius(lerp(fromRadius, from.width / 2, progress) * scale, platter)
-  const fromDropletCenter = rectCenter(fromDroplet)
-  const droplet = rectFromCenter(
-    lerp(fromDropletCenter.x, anchorCenter.x, progress),
-    lerp(fromDropletCenter.y, anchorCenter.y, progress) - away * lift * ringing,
-    Math.max(2, lerp(fromDroplet.width, anchor.width, progress)),
-    Math.max(2, lerp(fromDroplet.height, anchor.height, progress)),
-  )
-  const absorbed = easeInOutQuad(clamp01((unit - 0.6) / 0.3))
-  const blend = DROPLET_BLEND * Math.min(1, flTime / 0.05) * (1 - absorbed)
+  const droplet = lerpRect(fromDroplet, anchor, progress)
+  const absorbed = easeInOutQuad(clamp01((unit - 0.42) / 0.32))
+  const blend = DROPLET_BLEND * 0.65 * Math.min(1, unit / 0.14) * (1 - absorbed)
   const contentReveal =
     (start ? clamp01(start.progress) : 1) *
-    (1 - easeOutQuad(clamp01(flTime / DROPLET_CONTENT_OUT_S)))
+    (1 - easeOutQuad(clamp01(timeSeconds / DROPLET_CONTENT_OUT_S)))
 
   return {
     platter,
@@ -203,8 +185,9 @@ export function computeClosingMorphFrame(input: {
     progress,
     blend,
     svgPath: gooPairSvgPath(platter, platterRadius, droplet, blend),
-    surfaceOpacity: clamp01(1 - easeInQuad(clamp01((unit - 0.78) / 0.22))),
-    strokeOpacity: clamp01(1 - unit * 1.1),
+    surfaceOpacity: clamp01(1 - easeInQuad(clamp01((unit - 0.52) / 0.48))),
+    // 描边与投影在抵达锚点前提前淡出，避免缩回尾声在触发胶囊下方残留垂影。
+    strokeOpacity: clamp01(1 - easeOutQuad(clamp01(unit / 0.55))),
     contentOpacity: contentReveal,
     contentBlur: MAX_CONTENT_BLUR * (1 - contentReveal),
     contentScale: platter.width / Math.max(1, card.width),
@@ -564,6 +547,14 @@ function rectCenter(rect: MorphRect): Point2D {
 
 function rectFromCenter(cx: number, cy: number, width: number, height: number): MorphRect {
   return { left: cx - width / 2, top: cy - height / 2, width, height }
+}
+
+function lerpRect(from: MorphRect, to: MorphRect, factor: number): MorphRect {
+  const left = lerp(from.left, to.left, factor)
+  const top = lerp(from.top, to.top, factor)
+  const right = lerp(from.left + from.width, to.left + to.width, factor)
+  const bottom = lerp(from.top + from.height, to.top + to.height, factor)
+  return { left, top, width: Math.max(2, right - left), height: Math.max(2, bottom - top) }
 }
 
 function clampRadius(radius: number, rect: MorphRect): number {

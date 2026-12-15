@@ -15,9 +15,10 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react'
+import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
-import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import styles from '../composer/ComposerControls.module.css'
 import barStyles from '../composer/ComposerWorkspaceBar.module.css'
 import { useAcp } from './AcpProvider.tsx'
@@ -97,37 +98,39 @@ export function AcpComposerBar(props: {
       role="group"
       aria-label="当前 ACP 引擎"
     >
-      <ElasticPress>
-        <button
-          ref={triggerRef}
-          type="button"
-          className={joinClasses(barStyles.pill, 'acp-engine-pill')}
-          aria-label="选择 ACP 引擎"
-          title={probeSummaryText(activeProbe, isProbing)}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          disabled={disabled}
-          onClick={() => setOpen(value => !value)}
-        >
-          {isProbing ? (
-            <LoaderCircle className="spin" size={13} aria-hidden="true" />
-          ) : (
-            <Bot size={13} aria-hidden="true" />
-          )}
-          <span className={barStyles.label}>{engineLabel}</span>
-          {!isProbing && activeProbe && (
-            <i
-              className={activeProbe.available ? 'acp-dot acp-dot--ok' : 'acp-dot acp-dot--err'}
-              aria-hidden="true"
-            />
-          )}
-          <ChevronDown
-            size={12}
-            className={joinClasses(barStyles.chevron, open && barStyles.chevronOpen)}
+      <button
+        ref={triggerRef}
+        data-glass-host=""
+        type="button"
+        className={joinClasses(barStyles.pill, 'acp-engine-pill')}
+        aria-label="选择 ACP 引擎"
+        title={probeSummaryText(activeProbe, isProbing)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen(value => !value)}
+      >
+        <GlassControlLayer disabled={disabled} active={open} />
+        {isProbing ? (
+          <LoaderCircle className="spin" size={13} aria-hidden="true" />
+        ) : (
+          <Bot size={13} aria-hidden="true" />
+        )}
+        <span className={barStyles.label}>
+          <GlassTextSwap text={engineLabel} />
+        </span>
+        {!isProbing && activeProbe && (
+          <i
+            className={activeProbe.available ? 'acp-dot acp-dot--ok' : 'acp-dot acp-dot--err'}
             aria-hidden="true"
           />
-        </button>
-      </ElasticPress>
+        )}
+        <ChevronDown
+          size={12}
+          className={joinClasses(barStyles.chevron, open && barStyles.chevronOpen)}
+          aria-hidden="true"
+        />
+      </button>
       <AnchoredMenu
         open={open}
         anchorRef={triggerRef}
@@ -346,32 +349,34 @@ export function AcpModeSelector(props: {
 
   return (
     <div className={styles.control}>
-      <ElasticPress>
-        <button
-          ref={triggerRef}
-          type="button"
-          className={joinClasses(styles.trigger, turbo && 'acp-turbo-trigger')}
-          aria-label="切换 ACP 权限模式"
-          title={triggerTitle}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          data-acp-turbo={turbo ? 'true' : 'false'}
-          disabled={disabled}
-          onClick={() => setOpen(value => !value)}
-        >
-          {turbo ? (
-            <Zap size={14} aria-hidden="true" />
-          ) : (
-            <ShieldCheck size={14} aria-hidden="true" />
-          )}
-          <span>{triggerLabel}</span>
-          <ChevronUp
-            size={12}
-            className={open ? styles.chevronOpen : undefined}
-            aria-hidden="true"
-          />
-        </button>
-      </ElasticPress>
+      <button
+        ref={triggerRef}
+        data-glass-host=""
+        type="button"
+        className={joinClasses(
+          styles.trigger,
+          styles.glassModelTrigger,
+          turbo && 'acp-turbo-trigger',
+        )}
+        aria-label="切换 ACP 权限模式"
+        title={triggerTitle}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-acp-turbo={turbo ? 'true' : 'false'}
+        disabled={disabled}
+        onClick={() => setOpen(value => !value)}
+      >
+        <GlassControlLayer disabled={disabled} active={open || turbo} />
+        {turbo ? (
+          <Zap size={14} aria-hidden="true" />
+        ) : (
+          <ShieldCheck size={14} aria-hidden="true" />
+        )}
+        <span>
+          <GlassTextSwap text={triggerLabel} />
+        </span>
+        <ChevronUp size={12} className={open ? styles.chevronOpen : undefined} aria-hidden="true" />
+      </button>
       <AnchoredMenu
         open={open}
         anchorRef={triggerRef}

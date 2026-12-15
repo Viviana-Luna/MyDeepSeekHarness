@@ -218,6 +218,40 @@ describe('液态弹出菜单动效与组件交互', () => {
     expect(bridged.endsWith('Z')).toBe(true)
   })
 
+  it('底部触发菜单收回全程单调收敛进锚点，不向锚点下方过冲且提前淡出投影', () => {
+    const anchor = { left: 120, top: 250, width: 160, height: 30 }
+    const card = { left: 0, top: 0, width: 290, height: 240 }
+    const anchorBottom = anchor.top + anchor.height
+    let previousProgress = -1
+
+    for (let step = 0; step <= 20; step += 1) {
+      const timeSeconds = (POPUP_DISMISS_DURATION_S * step) / 20
+      const frame = computeClosingMorphFrame({
+        timeSeconds,
+        totalDurationSeconds: POPUP_DISMISS_DURATION_S,
+        start: null,
+        anchor,
+        card,
+        cardRadius: 16,
+      })
+      expect(frame.progress).toBeGreaterThanOrEqual(previousProgress)
+      expect(frame.progress).toBeLessThanOrEqual(1)
+      expect(frame.platter.top + frame.platter.height).toBeLessThanOrEqual(anchorBottom + 0.01)
+      expect(frame.droplet.top + frame.droplet.height).toBeLessThanOrEqual(anchorBottom + 0.01)
+      previousProgress = frame.progress
+    }
+
+    const late = computeClosingMorphFrame({
+      timeSeconds: POPUP_DISMISS_DURATION_S * 0.65,
+      totalDurationSeconds: POPUP_DISMISS_DURATION_S,
+      start: null,
+      anchor,
+      card,
+      cardRadius: 16,
+    })
+    expect(late.strokeOpacity).toBe(0)
+  })
+
   it('开启 motion=morph 时渲染独立 SVG 轮廓层，并在收回结束或减少动态时完整卸载', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }))
     const rectSpy = vi

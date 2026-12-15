@@ -120,19 +120,30 @@ export function StackedMeter({
               )
             })}
       </div>
-      {showReadout && activeEntry !== undefined && (
-        <div className={styles.readout} role="status" aria-live="polite">
-          <span className={styles.readoutLabel}>
-            <i
-              className={styles.readoutSwatch}
-              data-kind={activeEntry.segment.kind ?? activeEntry.segment.id}
-              aria-hidden="true"
-            />
-            {activeEntry.segment.label}
-          </span>
-          <span>
-            {activeEntry.segment.detail ?? `${String(Math.round(activeEntry.ratio * 100))}%`}
-          </span>
+      {showReadout && (
+        <div
+          className={styles.readout}
+          data-empty={activeEntry === undefined ? 'true' : undefined}
+          role="status"
+          aria-live="polite"
+        >
+          {activeEntry !== undefined ? (
+            <>
+              <span className={styles.readoutLabel}>
+                <i
+                  className={styles.readoutSwatch}
+                  data-kind={activeEntry.segment.kind ?? activeEntry.segment.id}
+                  aria-hidden="true"
+                />
+                {activeEntry.segment.label}
+              </span>
+              <span>
+                {activeEntry.segment.detail ?? `${String(Math.round(activeEntry.ratio * 100))}%`}
+              </span>
+            </>
+          ) : (
+            <span aria-hidden="true">{'\u00A0'}</span>
+          )}
         </div>
       )}
     </div>

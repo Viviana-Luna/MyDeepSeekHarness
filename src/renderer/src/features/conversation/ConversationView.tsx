@@ -27,6 +27,7 @@ import {
   type UIEventHandler,
 } from 'react'
 import { PluginToolResult, useHasPluginToolResult } from '../../plugins/react.tsx'
+import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { MessageMarkdown, type MessageMarkdownProps } from './MessageMarkdown.tsx'
 import { writeClipboard } from './clipboard.ts'
 
@@ -61,7 +62,11 @@ import { AnimatedSummary } from './AnimatedSummary.tsx'
 import { CrossfadeText } from './CrossfadeText.tsx'
 import { extractThinkingPreview } from './tool-summary.ts'
 import { ToolPatchPreview } from './ToolPatchPreview.tsx'
-import { ToolCardBody } from './tool-card/ToolCardBody.tsx'
+import {
+  shouldHideExpandedToolSummary,
+  ToolCardBody,
+  ToolCardHeaderActions,
+} from './tool-card/ToolCardBody.tsx'
 import toolCardStyles from './tool-card/ToolCard.module.css'
 import { buildNativeToolViewModel } from './tool-card/tool-view-model.ts'
 import { useConversationScroll, type ConversationScrollPosition } from './useConversationScroll.ts'
@@ -441,6 +446,7 @@ const ToolDisclosure = memo(function ToolDisclosure({
   onOpenFile?: ConversationViewProps['onOpenFile']
 }) {
   const [open, setOpen] = useState(false)
+  const [showRaw, setShowRaw] = useState(false)
   const hasPluginResult = useHasPluginToolResult(item.name)
   const model = useMemo(
     () => buildNativeToolViewModel(item, projectCwd, { includeDetails: open }),
@@ -473,6 +479,8 @@ const ToolDisclosure = memo(function ToolDisclosure({
         fallback={model.outputText ?? item.resultText}
       />
     ) : undefined
+  const hideSummary =
+    open && !model.preserveLegacyPatchPreview && shouldHideExpandedToolSummary(model)
   return (
     <details
       className={`${styles.eventDisclosure} ${styles.toolDisclosure}`}
@@ -486,9 +494,10 @@ const ToolDisclosure = memo(function ToolDisclosure({
       <summary
         title={model.summary}
         onClick={event => {
+          if (event.defaultPrevented) return
           // <details> 的 toggle 事件按规范异步派发，点击 summary 时先同步更新，避免展开首帧空白。
           const details = event.currentTarget.parentElement
-          if (!event.defaultPrevented && details instanceof HTMLDetailsElement) {
+          if (details instanceof HTMLDetailsElement) {
             setOpen(!details.open)
           }
         }}
@@ -497,10 +506,16 @@ const ToolDisclosure = memo(function ToolDisclosure({
           <ToolIcon category={model.category} status={item.status} />
         </span>
         <span className={styles.disclosureTitle}>{model.label}</span>
-        <span className={styles.disclosureSeparator} aria-hidden="true" />
-        <span className={styles.disclosureSummary}>
-          <AnimatedSummary text={model.summary} active={item.status === 'running'} />
-        </span>
+        {hideSummary ? (
+          <span className={toolCardStyles.headerSpacer} aria-hidden="true" />
+        ) : (
+          <>
+            <span className={styles.disclosureSeparator} aria-hidden="true" />
+            <span className={styles.disclosureSummary}>
+              <AnimatedSummary text={model.summary} active={item.status === 'running'} />
+            </span>
+          </>
+        )}
         {model.badges.length > 0 && (
           <span className={toolCardStyles.badges}>
             {model.badges.map((badge, index) => (
@@ -513,6 +528,14 @@ const ToolDisclosure = memo(function ToolDisclosure({
               </span>
             ))}
           </span>
+        )}
+        {open && !model.preserveLegacyPatchPreview && (
+          <ToolCardHeaderActions
+            model={model}
+            showRaw={showRaw}
+            onToggleRaw={() => setShowRaw(value => !value)}
+            hasPluginResult={pluginResultNode !== undefined}
+          />
         )}
         <ChevronRight className={styles.trailingChevron} size={13} aria-hidden="true" />
         {item.status === 'running' && (
@@ -555,7 +578,14 @@ const ToolDisclosure = memo(function ToolDisclosure({
             )}
           </>
         ) : (
-          <ToolCardBody model={model} onOpenFile={onOpenFile} pluginResult={pluginResultNode} />
+          <ToolCardBody
+            model={model}
+            onOpenFile={onOpenFile}
+            pluginResult={pluginResultNode}
+            showRaw={showRaw}
+            onToggleRaw={() => setShowRaw(value => !value)}
+            headerActionsInSummary
+          />
         ))}
     </details>
   )
@@ -1402,7 +1432,11 @@ export function ConversationView({
                         {...(item.type === 'assistant' && item.retry ? { retry: item.retry } : {})}
                       />
                     ) : (
-                      <div className={styles.messageBody}>
+                      <div
+                        className={styles.messageBody}
+                        data-glass-host={item.type === 'user' ? '' : undefined}
+                      >
+                        {item.type === 'user' && <GlassBubbleLayer />}
                         {item.type === 'user' &&
                           sessionId &&
                           item.images?.map(image => (

@@ -49,14 +49,17 @@ export const MODEL_SUBMENU_GEOMETRY_PROBE = `(async () => {
   for (let attempt = 0; attempt < 120; attempt += 1) {
     const menu = document.querySelector(selector)
     const sliderCard = menu?.querySelector('[data-reasoning-slider="true"]')
-    const range = sliderCard?.querySelector('input[type="range"]')
+    const slider = sliderCard?.querySelector('input[type="range"], [role="slider"]')
     if (menu instanceof HTMLElement
       && menu.dataset.menuMotion === 'open'
       && menu.dataset.menuMorph !== 'active') {
       const rect = menu.getBoundingClientRect()
-      const hasSlider = sliderCard instanceof HTMLElement && range instanceof HTMLInputElement
+      const hasSlider = sliderCard instanceof HTMLElement && slider instanceof HTMLElement
       const sliderRect = hasSlider ? sliderCard.getBoundingClientRect() : null
-      const sliderChoices = hasSlider ? Number.parseInt(range.max || '0', 10) + 1 : 0
+      const sliderMax = slider instanceof HTMLInputElement
+        ? slider.max
+        : (slider?.getAttribute('aria-valuemax') ?? '')
+      const sliderChoices = hasSlider && sliderMax !== '' ? Number.parseInt(sliderMax, 10) + 1 : 0
       const hasModels = menu.querySelectorAll('[role="menuitemradio"]').length > 0
       if (hasModels) {
         return {

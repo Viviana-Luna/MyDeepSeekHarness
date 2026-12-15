@@ -126,41 +126,137 @@ function RawPayloadView({
   )
 }
 
+/** 判断展开态主体是否已直接展示命令、搜索词或文件路径，避免与标题行摘要重复。 */
+export function shouldHideExpandedToolSummary(model: ToolCardViewModel): boolean {
+  return (
+    model.command !== undefined ||
+    model.searchQuery !== undefined ||
+    model.targetDisplayPath !== undefined ||
+    model.diffs.length > 0
+  )
+}
+
+/** 判断工具卡片是否同时拥有结构化视图与原始载荷，用于决定是否展示「原始 JSON」切换。 */
+export function hasToolCardRawToggle(model: ToolCardViewModel, hasPluginResult = false): boolean {
+  const hasRaw = model.rawInput !== null || model.rawOutput !== null
+  const hasStructuredContent =
+    model.diffs.length > 0 ||
+    model.command !== undefined ||
+    model.targetDisplayPath !== undefined ||
+    model.searchQuery !== undefined ||
+    model.fields.length > 0 ||
+    model.outputText !== null ||
+    hasPluginResult
+  return hasRaw && hasStructuredContent
+}
+
+/** 展开态收进 `<summary>` 右侧的水平操作组：将复制命令与原始 JSON 切换并排对齐。 */
+export function ToolCardHeaderActions({
+  model,
+  showRaw,
+  onToggleRaw,
+  hasPluginResult = false,
+}: {
+  readonly model: ToolCardViewModel
+  readonly showRaw: boolean
+  readonly onToggleRaw: () => void
+  readonly hasPluginResult?: boolean | undefined
+}) {
+  const { copied, copyText } = useCopyAction()
+  const showCopy = !showRaw && model.command !== undefined
+  const showRawToggle = hasToolCardRawToggle(model, hasPluginResult)
+  if (!showCopy && !showRawToggle) return null
+
+  return (
+    <span
+      className={styles.headerActions}
+      onClick={event => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
+      onMouseDown={event => {
+        event.stopPropagation()
+      }}
+    >
+      {showCopy && (
+        <button
+          type="button"
+          className={styles.miniButton}
+          aria-label={copied ? '已复制命令' : '复制命令'}
+          onClick={() => {
+            void copyText(model.command!)
+          }}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copied ? '已复制' : '复制'}</span>
+        </button>
+      )}
+      {showRawToggle && (
+        <button
+          type="button"
+          className={styles.miniButton}
+          aria-pressed={showRaw}
+          onClick={onToggleRaw}
+        >
+          <Code2 size={12} aria-hidden="true" />
+          <span>{showRaw ? '返回可读视图' : '原始 JSON'}</span>
+        </button>
+      )}
+    </span>
+  )
+}
+
 function TerminalBody({
   model,
   pluginResult,
+  headerActionsInSummary = false,
 }: {
   readonly model: ToolCardViewModel
   readonly pluginResult?: ReactNode
+  readonly headerActionsInSummary?: boolean | undefined
 }) {
   const { copied, copyText } = useCopyAction()
   return (
     <>
       {model.command !== undefined && (
         <div className={styles.terminalCmdCard}>
-          <div className={styles.terminalCmdBar}>
-            <span className={styles.terminalCmdTitle}>
-              <TerminalSquare size={12} aria-hidden="true" />
-              <span>命令</span>
-              {model.commandCwd && <code className={styles.inlineMeta}>{model.commandCwd}</code>}
-            </span>
-            <button
-              type="button"
-              className={styles.miniButton}
-              aria-label={copied ? '已复制命令' : '复制命令'}
-              onClick={() => {
-                void copyText(model.command!)
-              }}
-            >
-              {copied ? (
-                <Check size={12} aria-hidden="true" />
-              ) : (
-                <Copy size={12} aria-hidden="true" />
-              )}
-              <span>{copied ? '已复制' : '复制'}</span>
-            </button>
-          </div>
-          <pre className={styles.terminalCmdPre}>
+          {!headerActionsInSummary ? (
+            <div className={styles.terminalCmdBar}>
+              <span className={styles.terminalCmdTitle}>
+                <TerminalSquare size={12} aria-hidden="true" />
+                <span>命令</span>
+                {model.commandCwd && <code className={styles.inlineMeta}>{model.commandCwd}</code>}
+              </span>
+              <button
+                type="button"
+                className={styles.miniButton}
+                aria-label={copied ? '已复制命令' : '复制命令'}
+                onClick={() => {
+                  void copyText(model.command!)
+                }}
+              >
+                {copied ? (
+                  <Check size={12} aria-hidden="true" />
+                ) : (
+                  <Copy size={12} aria-hidden="true" />
+                )}
+                <span>{copied ? '已复制' : '复制'}</span>
+              </button>
+            </div>
+          ) : (
+            model.commandCwd && (
+              <div className={styles.terminalCwdLine}>
+                <code className={styles.inlineMeta}>{model.commandCwd}</code>
+              </div>
+            )
+          )}
+          <pre
+            className={
+              headerActionsInSummary
+                ? `${styles.terminalCmdPre} ${styles.terminalCmdPreCompact}`
+                : styles.terminalCmdPre
+            }
+          >
             <span className={styles.terminalPrompt} aria-hidden="true">
               ${' '}
             </span>
@@ -246,8 +342,9 @@ function renderStructuredBody(input: {
   readonly model: ToolCardViewModel
   readonly onOpenFile?: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
   readonly pluginResult?: ReactNode
+  readonly headerActionsInSummary?: boolean | undefined
 }): ReactNode {
-  const { model, onOpenFile, pluginResult } = input
+  const { model, onOpenFile, pluginResult, headerActionsInSummary } = input
   if (model.diffs.length > 0) {
     return (
       <>
@@ -262,7 +359,13 @@ function renderStructuredBody(input: {
     )
   }
   if (model.category === 'terminal') {
-    return <TerminalBody model={model} pluginResult={pluginResult} />
+    return (
+      <TerminalBody
+        model={model}
+        pluginResult={pluginResult}
+        headerActionsInSummary={headerActionsInSummary}
+      />
+    )
   }
   if (model.category === 'read') {
     return <ReadBody model={model} onOpenFile={onOpenFile} pluginResult={pluginResult} />
@@ -297,12 +400,20 @@ export function ToolCardBody({
   model,
   onOpenFile,
   pluginResult,
+  showRaw: controlledShowRaw,
+  onToggleRaw,
+  headerActionsInSummary = false,
 }: {
   readonly model: ToolCardViewModel
   readonly onOpenFile?: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
   readonly pluginResult?: ReactNode
+  readonly showRaw?: boolean | undefined
+  readonly onToggleRaw?: (() => void) | undefined
+  readonly headerActionsInSummary?: boolean | undefined
 }) {
-  const [showRaw, setShowRaw] = useState(false)
+  const [internalShowRaw, setInternalShowRaw] = useState(false)
+  const showRaw = controlledShowRaw ?? internalShowRaw
+  const toggleRaw = onToggleRaw ?? (() => setInternalShowRaw(value => !value))
   const hasRaw = model.rawInput !== null || model.rawOutput !== null
   const hasStructuredContent =
     model.diffs.length > 0 ||
@@ -319,13 +430,13 @@ export function ToolCardBody({
 
   return (
     <div className={styles.cardBody} data-tool-category={model.category}>
-      {hasRaw && hasStructuredContent && (
+      {!headerActionsInSummary && hasRaw && hasStructuredContent && (
         <div className={styles.toolbar}>
           <button
             type="button"
             className={styles.miniButton}
             aria-pressed={showRaw}
-            onClick={() => setShowRaw(value => !value)}
+            onClick={toggleRaw}
           >
             <Code2 size={12} aria-hidden="true" />
             <span>{showRaw ? '返回可读视图' : '原始 JSON'}</span>
@@ -340,7 +451,7 @@ export function ToolCardBody({
           pluginResult={pluginResult}
         />
       ) : (
-        renderStructuredBody({ model, onOpenFile, pluginResult })
+        renderStructuredBody({ model, onOpenFile, pluginResult, headerActionsInSummary })
       )}
     </div>
   )

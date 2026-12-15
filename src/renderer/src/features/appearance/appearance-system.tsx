@@ -4,7 +4,8 @@
  */
 import { ConfigProvider, theme, type ThemeConfig } from 'antd'
 import zhCN from 'antd/es/locale/zh_CN.js'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { GlassProvider } from 'my-liquid-glass-ui'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { DESKTOP_FONT_SIZE_RANGE, DESKTOP_ISLAND_GAP_RANGE } from '../../../../shared/appearance.ts'
 import { useWorkspaceSnapshot } from '../../hooks/useWorkspace.ts'
@@ -128,6 +129,9 @@ export function applyAppearance(
 
 const ANT_BUTTON_CONFIG = { autoInsertSpace: false } as const
 
+/** 透传布局盒，确保外层 GlassProvider 容器不影响 #root 与浮岛外壳的视口贴合定位。 */
+const GLASS_PROVIDER_STYLE: CSSProperties = { display: 'contents' }
+
 /** 外观主题提供者：用唯一一份设置同时驱动工作台 CSS 变量与 Ant Design 弹层主题。 */
 export function AppearanceSystem({ children }: { children: ReactNode }) {
   const settings = useWorkspaceSnapshot().settings
@@ -152,19 +156,26 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
       motion.removeEventListener('change', update)
     }
   }, [])
+  const isDark =
+    settings?.colorScheme === 'dark' ||
+    ((settings?.colorScheme ?? 'system') === 'system' && systemDark)
+  const accentColor = settings?.accentColor ?? ACCENT_PRESETS[0].value
+
   useEffect(() => {
     applyAppearance(settings)
   }, [settings])
 
+  useEffect(() => {
+    // 仅同步液态玻璃专属主题属性与强调色，保留 applyAppearance 对 root.style.colorScheme 的单一所有权。
+    document.documentElement.dataset.mlgTheme = isDark ? 'dark' : 'light'
+    document.documentElement.style.setProperty('--mlg-accent', accentColor)
+  }, [accentColor, isDark])
+
   const antTheme = useMemo<ThemeConfig>(() => {
-    const dark =
-      settings?.colorScheme === 'dark' ||
-      ((settings?.colorScheme ?? 'system') === 'system' && systemDark)
-    const accentColor = settings?.accentColor ?? ACCENT_PRESETS[0].value
     const baseFontSize = settings?.fontSize ?? DESKTOP_FONT_SIZE_RANGE.default
     const smallFontSize = Math.max(11, baseFontSize - 1)
     return {
-      algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+      algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
       token: {
         colorPrimary: accentColor,
         fontFamily: FONT_PRESETS[settings?.fontFamily ?? 'system'].cssValue,
@@ -196,11 +207,19 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
         },
       },
     }
-  }, [settings, systemDark, reducedMotion])
+  }, [accentColor, isDark, reducedMotion, settings])
 
   return (
     <ConfigProvider locale={zhCN} theme={antTheme} button={ANT_BUTTON_CONFIG}>
-      {children}
+      <GlassProvider
+        theme={isDark ? 'dark' : 'light'}
+        tempo={reducedMotion ? 'quick' : 'default'}
+        accentColor={accentColor}
+        syncDocumentRoot={false}
+        style={GLASS_PROVIDER_STYLE}
+      >
+        {children}
+      </GlassProvider>
     </ConfigProvider>
   )
 }

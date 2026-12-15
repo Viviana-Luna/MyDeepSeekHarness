@@ -4,6 +4,7 @@
  * 运行在 renderer；仅持有菜单展开状态，不创建额外订阅或后台资源。
  */
 import { Check, ChevronDown, Folder, FolderPlus, GitBranch, LoaderCircle, X } from 'lucide-react'
+import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   resolveDraftProject,
@@ -13,7 +14,7 @@ import {
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
-import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { SessionRunningIndicator } from '../../shared/ui/SessionRunningIndicator.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
@@ -419,44 +420,47 @@ export function ComposerWorkspaceBar() {
       role="group"
       aria-label="当前工作区"
     >
-      <ElasticPress>
-        <button
-          ref={state.triggerRef}
-          type="button"
-          className={joinClasses('composer-workspace-trigger', styles.pill)}
-          aria-label={state.workspaceAriaLabel}
-          aria-haspopup="menu"
-          aria-expanded={state.isOpen}
-          title={state.workspaceTitle}
-          disabled={!state.canSwitch}
-          onClick={() => {
-            state.setIsOpen(value => !value)
-          }}
-        >
-          {state.creatingSession ? (
-            <LoaderCircle className="spin" size={13} aria-hidden="true" />
-          ) : (
-            <Folder size={13} aria-hidden="true" />
-          )}
-          <span className={styles.label}>{state.workspaceLabel}</span>
-          {state.otherRunning && <SessionRunningIndicator size={12} label="其他工作区进行中" />}
-          {state.otherUnread > 0 && (
-            <span
-              className={joinClasses('session-group-unread', styles.unreadBadge)}
-              data-workspace-unread="true"
-            >
-              {state.otherUnread}
-            </span>
-          )}
-          <ChevronDown
-            size={12}
-            className={joinClasses(styles.chevron, state.isOpen && styles.chevronOpen)}
-            aria-hidden="true"
-          />
-        </button>
-      </ElasticPress>
+      <button
+        ref={state.triggerRef}
+        data-glass-host=""
+        type="button"
+        className={joinClasses('composer-workspace-trigger', styles.pill)}
+        aria-label={state.workspaceAriaLabel}
+        aria-haspopup="menu"
+        aria-expanded={state.isOpen}
+        title={state.workspaceTitle}
+        disabled={!state.canSwitch}
+        onClick={() => {
+          state.setIsOpen(value => !value)
+        }}
+      >
+        <GlassControlLayer disabled={!state.canSwitch} active={state.isOpen} />
+        {state.creatingSession ? (
+          <LoaderCircle className="spin" size={13} aria-hidden="true" />
+        ) : (
+          <Folder size={13} aria-hidden="true" />
+        )}
+        <span className={styles.label}>
+          <GlassTextSwap text={state.workspaceLabel} />
+        </span>
+        {state.otherRunning && <SessionRunningIndicator size={12} label="其他工作区进行中" />}
+        {state.otherUnread > 0 && (
+          <span
+            className={joinClasses('session-group-unread', styles.unreadBadge)}
+            data-workspace-unread="true"
+          >
+            {state.otherUnread}
+          </span>
+        )}
+        <ChevronDown
+          size={12}
+          className={joinClasses(styles.chevron, state.isOpen && styles.chevronOpen)}
+          aria-hidden="true"
+        />
+      </button>
       {state.activeBranch !== null && state.activeBranch.branch !== null && (
         <span
+          data-glass-host=""
           className={joinClasses(styles.pill, styles.branchPill)}
           data-composer-workspace-branch="true"
           title={formatBranchTitle(
@@ -465,8 +469,11 @@ export function ComposerWorkspaceBar() {
             state.activeBranch.behind,
           )}
         >
+          <GlassControlLayer />
           <GitBranch size={13} aria-hidden="true" />
-          <span className={styles.label}>{state.activeBranch.branch}</span>
+          <span className={styles.label}>
+            <GlassTextSwap text={state.activeBranch.branch} />
+          </span>
         </span>
       )}
       <AnchoredMenu

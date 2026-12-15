@@ -498,7 +498,7 @@
 .thinking,
 .toolDisclosure {
   overflow: hidden;
-  border-radius: 9px;
+  border-radius: 12px;
   background: transparent;
   box-shadow: none;
   outline: 1px solid transparent;
@@ -519,9 +519,13 @@
 .thinking[data-active='true'],
 .toolDisclosure[data-state='running'],
 .toolDisclosure[data-error] {
-  background: transparent;
-  box-shadow: var(--relief-recessed);
-  outline-color: color-mix(in srgb, var(--text) 9%, transparent);
+  background: light-dark(rgb(255 255 255 / 0.72), rgb(31 32 37 / 0.62));
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.65), rgb(255 255 255 / 0.08));
+  outline-color: light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.13));
+}
+
+.toolDisclosure[data-error] {
+  outline-color: color-mix(in srgb, var(--negative) 34%, transparent);
 }
 
 .thinking[data-active='true'] {
@@ -727,8 +731,8 @@
 }
 
 .thinkingBody {
-  padding-block: 4px;
-  padding-inline-start: var(--conversation-icon-gutter);
+  padding: 8px 12px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
 .thinkingBody .messageText {
@@ -819,15 +823,15 @@
 
 .toolBody {
   display: flex;
-  width: calc(100% - 20px);
+  width: 100%;
   max-height: 260px;
   flex-direction: column;
-  margin: 4px 10px 10px;
+  margin: 0;
   overflow: auto;
-  border: 1px solid var(--line, #34363e);
-  border-radius: 10px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
-  box-shadow: var(--relief-recessed, none);
+  box-shadow: none;
   font: 400 var(--text-caption)/1.55 var(--font-mono);
 }
 
@@ -835,11 +839,11 @@
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 14px;
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 
 .toolBody > div + div {
-  border-top: 1px solid var(--line, #34363e);
+  border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
 .toolBody dt {
@@ -989,15 +993,18 @@
 }
 
 .user .messageBody {
-  /* 气泡按正文收缩，不随下方复制按钮与时间戳的宽度拉伸。 */
+  position: relative;
+  isolation: isolate;
+  /* 气泡按正文收缩，不随下方复制按钮与时间戳的宽度拉伸；材质与圆角对齐 GlassMessageBubble。 */
   width: fit-content;
   margin-inline-start: auto;
-  padding: 12px 14px;
-  border: 1px solid transparent;
-  border-radius: 16px 16px 4px 16px;
-  /* 露出气泡下的对话背景，壁纸也能与周围连续。 */
-  background: transparent;
-  box-shadow: var(--conversation-surface-shadow);
+  padding: 10px 14px;
+  border: 1px solid light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.22));
+  border-radius: 18px 18px 6px 18px;
+  background: light-dark(rgb(255 255 255 / 0.82), rgb(38 39 44 / 0.66));
+  backdrop-filter: blur(6px) saturate(145%);
+  -webkit-backdrop-filter: blur(6px) saturate(145%);
+  box-shadow: light-dark(0 4px 16px rgb(0 0 0 / 0.055), 0 6px 20px rgb(0 0 0 / 0.26));
 }
 
 @media (prefers-contrast: more) {
@@ -1303,6 +1310,11 @@
   );
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .user .messageBody {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
   .latestButton {
     background: var(--surface);
     backdrop-filter: none;
@@ -1361,6 +1373,10 @@
 }
 
 @media (forced-colors: active) {
+  .user .messageBody {
+    border-color: CanvasText;
+    box-shadow: none;
+  }
   .topProgressiveBlur {
     display: none;
   }

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react'
+import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import {
@@ -20,7 +21,7 @@ import {
   type PermissionPresetOption,
 } from '../../domain/session-controls.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
-import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import styles from './ComposerControls.module.css'
 
 /** 模式切换使用运行时现有命令，正文草稿和附件不参与提交。 */
@@ -71,54 +72,56 @@ export function ModeSelector({ disabled = false }: { readonly disabled?: boolean
   return (
     <div className={styles.control}>
       {selected ? (
-        <ElasticPress>
-          <button
-            ref={triggerRef}
-            type="button"
-            className={styles.planChip}
-            aria-label="退出 Plan 模式"
-            title={pending ? 'Plan 模式将在下一步生效，点击退出' : '退出 Plan 模式'}
-            disabled={disabled || executing || !available}
-            data-plan-active="true"
-            onClick={() => {
-              void select(false)
-            }}
-          >
-            <span>Plan</span>
-            <X size={12} aria-hidden="true" />
-          </button>
-        </ElasticPress>
+        <button
+          ref={triggerRef}
+          data-glass-host=""
+          type="button"
+          className={`${styles.planChip} ${styles.glassModelTrigger}`}
+          aria-label="退出 Plan 模式"
+          title={pending ? 'Plan 模式将在下一步生效，点击退出' : '退出 Plan 模式'}
+          disabled={disabled || executing || !available}
+          data-plan-active="true"
+          onClick={() => {
+            void select(false)
+          }}
+        >
+          <GlassControlLayer disabled={disabled || executing || !available} active />
+          <span>Plan</span>
+          <X size={12} aria-hidden="true" />
+        </button>
       ) : (
-        <ElasticPress>
-          <button
-            ref={triggerRef}
-            type="button"
-            className={styles.trigger}
-            aria-label="切换工作模式"
-            title={
-              pending
-                ? `${selected ? 'Plan' : '普通模式'}将在下一步生效`
-                : selected
-                  ? 'Plan 模式'
-                  : '普通模式'
-            }
-            aria-haspopup="menu"
-            aria-expanded={open}
-            disabled={disabled}
-            data-plan-active={selected}
-            onClick={() => {
-              setOpen(value => !value)
-            }}
-          >
-            {executing && snapshot.sessionCommandExecution?.name === 'plan' ? (
-              <LoaderCircle className="spin" size={16} aria-hidden="true" />
-            ) : (
-              <ListChecks size={16} aria-hidden="true" />
-            )}
-            <span>{selected ? 'Plan' : '普通'}</span>
-            <ChevronUp size={12} aria-hidden="true" />
-          </button>
-        </ElasticPress>
+        <button
+          ref={triggerRef}
+          data-glass-host=""
+          type="button"
+          className={`${styles.trigger} ${styles.glassModelTrigger}`}
+          aria-label="切换工作模式"
+          title={
+            pending
+              ? `${selected ? 'Plan' : '普通模式'}将在下一步生效`
+              : selected
+                ? 'Plan 模式'
+                : '普通模式'
+          }
+          aria-haspopup="menu"
+          aria-expanded={open}
+          disabled={disabled}
+          data-plan-active={selected}
+          onClick={() => {
+            setOpen(value => !value)
+          }}
+        >
+          <GlassControlLayer disabled={disabled} active={open} />
+          {executing && snapshot.sessionCommandExecution?.name === 'plan' ? (
+            <LoaderCircle className="spin" size={16} aria-hidden="true" />
+          ) : (
+            <ListChecks size={16} aria-hidden="true" />
+          )}
+          <span>
+            <GlassTextSwap text={selected ? 'Plan' : '普通'} />
+          </span>
+          <ChevronUp size={12} aria-hidden="true" />
+        </button>
       )}
       <AnchoredMenu
         open={open}
@@ -227,29 +230,29 @@ export function PermissionSelector({ disabled = false }: { readonly disabled?: b
     if (failed === null || !snapshot.selectedSessionId) return null
     return (
       <div className={styles.control}>
-        <ElasticPress>
-          <button
-            ref={triggerRef}
-            className={styles.trigger}
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-label="权限不可用"
-            title={failed}
-            disabled={disabled}
-            onClick={() => {
-              setOpen(value => !value)
-            }}
-          >
-            <ShieldAlert size={15} aria-hidden="true" />
-            <span>权限不可用</span>
-            <ChevronUp
-              className={open ? styles.chevronOpen : undefined}
-              size={13}
-              aria-hidden="true"
-            />
-          </button>
-        </ElasticPress>
+        <button
+          ref={triggerRef}
+          data-glass-host=""
+          className={`${styles.trigger} ${styles.glassModelTrigger}`}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label="权限不可用"
+          title={failed}
+          disabled={disabled}
+          onClick={() => {
+            setOpen(value => !value)
+          }}
+        >
+          <GlassControlLayer disabled={disabled} active={open} />
+          <ShieldAlert size={15} aria-hidden="true" />
+          <span>权限不可用</span>
+          <ChevronUp
+            className={open ? styles.chevronOpen : undefined}
+            size={13}
+            aria-hidden="true"
+          />
+        </button>
         <AnchoredMenu
           open={open}
           anchorRef={triggerRef}
@@ -321,33 +324,34 @@ export function PermissionSelector({ disabled = false }: { readonly disabled?: b
 
   return (
     <div className={styles.control}>
-      <ElasticPress>
-        <button
-          ref={triggerRef}
-          className={styles.trigger}
-          type="button"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={`访问模式，当前：${currentLabel}`}
-          title={currentTitle === undefined ? currentLabel : `${currentLabel}：${currentTitle}`}
+      <button
+        ref={triggerRef}
+        data-glass-host=""
+        className={`${styles.trigger} ${styles.glassModelTrigger}`}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`访问模式，当前：${currentLabel}`}
+        title={currentTitle === undefined ? currentLabel : `${currentLabel}：${currentTitle}`}
+        disabled={disabled || snapshot.switchingPermissionPreset}
+        onClick={() => {
+          setOpen(value => !value)
+        }}
+      >
+        <GlassControlLayer
           disabled={disabled || snapshot.switchingPermissionPreset}
-          onClick={() => {
-            setOpen(value => !value)
-          }}
-        >
-          {snapshot.switchingPermissionPreset ? (
-            <LoaderCircle className="spin" size={15} aria-hidden="true" />
-          ) : (
-            permissionGlyph(currentValue)
-          )}
-          <span>{currentLabel}</span>
-          <ChevronUp
-            className={open ? styles.chevronOpen : undefined}
-            size={13}
-            aria-hidden="true"
-          />
-        </button>
-      </ElasticPress>
+          active={open}
+        />
+        {snapshot.switchingPermissionPreset ? (
+          <LoaderCircle className="spin" size={15} aria-hidden="true" />
+        ) : (
+          permissionGlyph(currentValue)
+        )}
+        <span>
+          <GlassTextSwap text={currentLabel} />
+        </span>
+        <ChevronUp className={open ? styles.chevronOpen : undefined} size={13} aria-hidden="true" />
+      </button>
       <AnchoredMenu
         open={open}
         anchorRef={triggerRef}

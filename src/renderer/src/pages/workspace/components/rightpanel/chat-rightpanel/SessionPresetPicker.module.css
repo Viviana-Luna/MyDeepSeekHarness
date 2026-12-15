@@ -33,6 +33,9 @@
 
 /* 与左侧预设轨道视觉等高（34px / 圆角 17px）但物理独立的「ACP 智能体」选择胶囊。 */
 .acpTrigger {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -53,6 +56,11 @@
     border-color 140ms ease,
     background-color 140ms ease,
     box-shadow 140ms ease;
+}
+
+.acpTrigger > :not(canvas) {
+  position: relative;
+  z-index: 1;
 }
 
 .acpTrigger:hover:not(:disabled) {
@@ -244,12 +252,14 @@
   overflow: auto;
   gap: 2px;
   padding: 5px;
-  border: 1px solid var(--line-strong);
-  border-radius: 15px;
-  background: var(--surface);
+  border: 1px solid light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.15));
+  border-radius: 16px;
+  background: light-dark(rgb(255 255 255 / 0.86), rgb(26 27 32 / 0.84));
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
   box-shadow:
-    inset 0 1px var(--island-rim),
-    var(--island-shadow);
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.1)),
+    0 18px 48px light-dark(rgb(15 23 42 / 0.14), rgb(0 0 0 / 0.42));
 }
 
 .menu button {
@@ -317,8 +327,11 @@
     filter: none !important;
   }
   .material::before,
-  .acpTrigger {
+  .acpTrigger,
+  .menu {
     background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .lens {
     display: none;

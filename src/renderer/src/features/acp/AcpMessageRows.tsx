@@ -18,13 +18,18 @@ import {
   Wrench,
 } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { AnimatedSummary } from '../conversation/AnimatedSummary.tsx'
 import { CrossfadeText } from '../conversation/CrossfadeText.tsx'
 import convStyles from '../conversation/ConversationView.module.css'
 import { useRotatingLoadingQuip } from '../conversation/loading-quips.ts'
 import { MessageMarkdown } from '../conversation/MessageMarkdown.tsx'
 import { PixelMatrix } from '../conversation/PixelMatrix.tsx'
-import { ToolCardBody } from '../conversation/tool-card/ToolCardBody.tsx'
+import {
+  shouldHideExpandedToolSummary,
+  ToolCardBody,
+  ToolCardHeaderActions,
+} from '../conversation/tool-card/ToolCardBody.tsx'
 import toolCardStyles from '../conversation/tool-card/ToolCard.module.css'
 import {
   buildAcpToolViewModel,
@@ -226,11 +231,13 @@ const AcpToolDisclosure = memo(function AcpToolDisclosure({
 }) {
   // 默认折叠工具详情与代码变更，避免连续改文件时自动展开多层嵌套滚动容器导致滚轮卡顿。
   const [open, setOpen] = useState(false)
+  const [showRaw, setShowRaw] = useState(false)
   const model = useMemo(
     () => buildAcpToolViewModel(item, projectCwd, { includeDetails: open }),
     [item, open, projectCwd],
   )
   const state = resolveToolState(model.isRunning, model.isError)
+  const hideSummary = open && shouldHideExpandedToolSummary(model)
 
   return (
     <li
@@ -265,10 +272,16 @@ const AcpToolDisclosure = memo(function AcpToolDisclosure({
             />
           </span>
           <span className={convStyles.disclosureTitle}>{model.label}</span>
-          <span className={convStyles.disclosureSeparator} aria-hidden="true" />
-          <span className={convStyles.disclosureSummary}>
-            <AnimatedSummary text={model.summary} active={model.isRunning} />
-          </span>
+          {hideSummary ? (
+            <span className={toolCardStyles.headerSpacer} aria-hidden="true" />
+          ) : (
+            <>
+              <span className={convStyles.disclosureSeparator} aria-hidden="true" />
+              <span className={convStyles.disclosureSummary}>
+                <AnimatedSummary text={model.summary} active={model.isRunning} />
+              </span>
+            </>
+          )}
           {model.badges.length > 0 && (
             <span className={toolCardStyles.badges}>
               {model.badges.map((badge, index) => (
@@ -282,9 +295,24 @@ const AcpToolDisclosure = memo(function AcpToolDisclosure({
               ))}
             </span>
           )}
+          {open && (
+            <ToolCardHeaderActions
+              model={model}
+              showRaw={showRaw}
+              onToggleRaw={() => setShowRaw(value => !value)}
+            />
+          )}
           <ChevronRight className={convStyles.trailingChevron} size={13} aria-hidden="true" />
         </summary>
-        {open && <ToolCardBody model={model} onOpenFile={onOpenFile} />}
+        {open && (
+          <ToolCardBody
+            model={model}
+            onOpenFile={onOpenFile}
+            showRaw={showRaw}
+            onToggleRaw={() => setShowRaw(value => !value)}
+            headerActionsInSummary
+          />
+        )}
       </details>
     </li>
   )
@@ -347,7 +375,8 @@ const AcpUserRow = memo(function AcpUserRow({
   const images = item.images ?? []
   return (
     <li className={`${convStyles.message} ${convStyles.user}`} data-virtual-key={virtualKey}>
-      <div className={convStyles.messageBody}>
+      <div className={convStyles.messageBody} data-glass-host="">
+        <GlassBubbleLayer />
         {images.length > 0 && (
           <div
             className={`acp-user-images${images.length > 1 ? ' acp-user-images--grid' : ''}`}

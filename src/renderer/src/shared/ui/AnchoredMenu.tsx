@@ -434,6 +434,7 @@ export function AnchoredMenu({
         aria-label={open ? label : undefined}
         tabIndex={-1}
         inert={!open}
+        data-glass-popup=""
         data-anchored-menu={open ? 'true' : undefined}
         data-menu-motion={open && position.visibility === 'visible' ? 'open' : 'closing'}
         data-menu-morph={isMorph ? 'settled' : undefined}
@@ -452,6 +453,7 @@ export function AnchoredMenu({
           role="menu"
           aria-label={submenu.label}
           tabIndex={-1}
+          data-glass-popup=""
           data-anchored-menu="true"
           data-menu-motion={submenuPosition.visibility === 'visible' ? 'open' : 'closing'}
           onKeyDown={moveFocus}

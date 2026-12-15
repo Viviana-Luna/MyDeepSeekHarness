@@ -76,6 +76,69 @@
 .modelTrigger {
   max-width: min(280px, 100%);
 }
+.glassModelTrigger {
+  position: relative;
+  isolation: isolate;
+  /* 裁剪 WebGL2 玻璃画布外溢留白，防止撑高 30px 紧凑输入底栏的 scrollHeight。 */
+  overflow: clip;
+}
+.glassModelTrigger > :not(canvas) {
+  position: relative;
+  z-index: 1;
+}
+.glassTriggerLabel {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.glassTriggerSwap {
+  max-width: 100%;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.006em;
+}
+.triggerDot {
+  flex: none;
+  color: var(--faint);
+  opacity: 0.65;
+}
+.glassReasoningWrap {
+  margin-top: 6px;
+  padding: 9px 10px 6px;
+  border-top: 1px solid light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.08));
+}
+.glassReasoningHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.glassReasoningTitle {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.01em;
+}
+.glassReasoningValue {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.005em;
+}
+.glassReasoningTrack {
+  width: 100%;
+}
+.glassReasoningDescription {
+  margin: 7px 2px 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
 .modelTrigger > svg {
   flex: none;
 }
@@ -93,12 +156,14 @@
   position: fixed;
   z-index: 120;
   overflow: hidden auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 15px;
-  background: var(--surface);
+  border: 1px solid light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.15));
+  border-radius: 16px;
+  background: light-dark(rgb(255 255 255 / 0.86), rgb(26 27 32 / 0.84));
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
   box-shadow:
-    inset 0 1px var(--island-rim),
-    0 18px 56px rgb(0 0 0 / 0.34);
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.1)),
+    0 18px 48px light-dark(rgb(15 23 42 / 0.14), rgb(0 0 0 / 0.42));
   color: var(--text);
 }
 
@@ -114,15 +179,12 @@
 .modelMenu {
   display: flex;
   width: max-content;
-  min-width: min(296px, calc(100vw - 32px));
-  max-width: min(420px, calc(100vw - 32px));
+  min-width: min(284px, calc(100vw - 32px));
+  max-width: min(400px, calc(100vw - 32px));
   flex-direction: column;
   overflow: hidden;
   padding: 6px;
-  border-radius: 15px;
-  box-shadow:
-    inset 0 1px var(--island-rim),
-    0 18px 56px rgb(0 0 0 / 0.34);
+  border-radius: 16px;
 }
 
 .permissionOption > button {
@@ -138,6 +200,11 @@
   color: var(--text);
   text-align: left;
   transition: background-color 120ms ease;
+}
+
+.permissionOption > button:focus-visible {
+  outline: 1.5px solid light-dark(rgb(15 23 42 / 0.24), rgb(255 255 255 / 0.28));
+  outline-offset: -1.5px;
 }
 
 .permissionOption > button:is(:hover, :focus-visible):not(:disabled) {
@@ -250,7 +317,10 @@
 }
 
 .triggerEffort {
-  color: var(--faint);
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-regular);
 }
 .modelList {
   min-height: 0;
@@ -259,20 +329,23 @@
   overscroll-behavior: contain;
 }
 .modelGroup + .modelGroup {
-  margin-top: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid light-dark(rgb(15 23 42 / 0.07), rgb(255 255 255 / 0.07));
 }
 .modelGroup h3 {
-  position: sticky;
-  z-index: 1;
-  top: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0;
-  padding: 5px 8px 3px;
-  background: var(--surface);
+  margin: 0 0 2px;
+  padding: 3px 10px 4px;
+  background: transparent;
   color: var(--muted);
-  font: var(--weight-medium) var(--text-meta)/1.5 var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+  letter-spacing: 0.02em;
 }
 .providerGroupName {
   min-width: 0;
@@ -288,16 +361,22 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 34px;
+  min-height: 32px;
   align-items: center;
   gap: 8px;
-  padding: 5px 9px;
+  padding: 5px 10px;
   cursor: pointer;
-  border-radius: 9px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text);
   text-align: left;
-  font-size: var(--text-control);
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+  letter-spacing: -0.006em;
+  transition: background-color 120ms ease;
+}
+.modelOption[aria-checked='true'] {
+  font-weight: var(--weight-medium);
 }
 .modelName {
   flex: 1 1 auto;
@@ -312,12 +391,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #f5a524;
-  font-size: var(--text-meta);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: light-dark(rgb(15 23 42 / 0.055), rgb(255 255 255 / 0.07));
+  color: var(--muted);
+  font-size: 11px;
   font-weight: var(--weight-medium);
+  line-height: 1.5;
+  letter-spacing: 0.01em;
 }
-:global([data-theme='light']) .rowEffort {
-  color: #b45309;
+.modelOption[aria-checked='true'] .rowEffort {
+  background: light-dark(rgb(15 23 42 / 0.09), rgb(255 255 255 / 0.13));
+  color: var(--text);
 }
 .modelOption > svg {
   flex: none;
@@ -325,14 +410,23 @@
 }
 .selectedCheck {
   color: var(--text);
+  opacity: 0.88;
 }
 .hiddenCheck {
   visibility: hidden;
 }
-.modelOption:is(:hover, :focus-visible, [aria-expanded='true'], [aria-checked='true']):not(
-    :disabled
-  ) {
-  background: var(--surface-hover);
+.modelOption:focus-visible {
+  outline: 1.5px solid light-dark(rgb(15 23 42 / 0.24), rgb(255 255 255 / 0.28));
+  outline-offset: -1.5px;
+}
+.modelOption:is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) {
+  background: light-dark(rgb(15 23 42 / 0.05), rgb(255 255 255 / 0.07));
+}
+.modelOption[aria-checked='true']:not(:disabled) {
+  background: light-dark(rgb(15 23 42 / 0.075), rgb(255 255 255 / 0.1));
+}
+.modelOption[aria-checked='true']:is(:hover, :focus-visible):not(:disabled) {
+  background: light-dark(rgb(15 23 42 / 0.095), rgb(255 255 255 / 0.13));
 }
 .modelOption:disabled {
   cursor: default;
@@ -392,6 +486,7 @@
 }
 
 @container composer (max-width: 400px) {
+  .triggerDot,
   .triggerEffort,
   .modelTrigger > svg:last-child {
     display: none;
@@ -411,8 +506,17 @@
 
 @media (prefers-reduced-motion: reduce) {
   .trigger > svg:last-child,
-  .permissionOption > button {
+  .permissionOption > button,
+  .modelOption {
     transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .menu {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 
@@ -431,5 +535,13 @@
   .permissionOption > button[aria-checked='true'],
   .modelOption[aria-checked='true'] {
     border: 1px solid CanvasText;
+  }
+  .glassReasoningWrap {
+    border-top-color: CanvasText;
+  }
+  .glassReasoningTitle,
+  .glassReasoningValue,
+  .rowEffort {
+    color: CanvasText;
   }
 }

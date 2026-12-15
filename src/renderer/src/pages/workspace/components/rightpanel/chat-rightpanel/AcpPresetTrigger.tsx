@@ -4,11 +4,12 @@
  * 运行在 renderer；仅依赖可选 `useOptionalAcp()` 上下文，脱离 `AcpProvider` 时安全静默隐藏。
  */
 import { Bot, Check, ChevronDown, LoaderCircle } from 'lucide-react'
+import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useId, useRef, useState } from 'react'
 import { useOptionalAcp } from '../../../../../features/acp/AcpProvider.tsx'
 import type { AcpEngineProfile, AcpProbeResult } from '../../../../../features/acp/acp-types.ts'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
-import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
+import { GlassControlLayer } from '../../../../../shared/ui/GlassControlSurface.tsx'
 import styles from './SessionPresetPicker.module.css'
 
 function probeSummaryText(probe: AcpProbeResult | undefined, probing: boolean): string {
@@ -70,45 +71,47 @@ export function AcpPresetTrigger({
 
   return (
     <>
-      <ElasticPress>
-        <button
-          ref={triggerRef}
-          type="button"
-          className={styles.acpTrigger}
-          data-acp-preset-trigger="true"
-          data-active={active ? 'true' : undefined}
-          aria-label="ACP 智能体"
-          aria-pressed={active}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-controls={open ? menuId : undefined}
-          disabled={triggerDisabled}
-          title={
-            active
-              ? `当前 ACP 智能体：${triggerLabel}（${probeSummaryText(activeProbe, isProbing)}）`
-              : '选择 ACP 智能体开始对话'
-          }
-          onClick={handleToggle}
-        >
-          {isProbing ? (
-            <LoaderCircle className={styles.acpSpinner} size={14} aria-hidden="true" />
-          ) : (
-            <Bot size={14} aria-hidden="true" />
-          )}
-          <span className={styles.acpTriggerLabel}>{triggerLabel}</span>
-          {active && !isProbing && activeProbe && (
-            <i
-              className={activeProbe.available ? styles.acpDotOk : styles.acpDotErr}
-              aria-hidden="true"
-            />
-          )}
-          <ChevronDown
-            size={12}
-            className={open ? styles.acpChevronOpen : styles.acpChevron}
+      <button
+        ref={triggerRef}
+        data-glass-host=""
+        type="button"
+        className={styles.acpTrigger}
+        data-acp-preset-trigger="true"
+        data-active={active ? 'true' : undefined}
+        aria-label="ACP 智能体"
+        aria-pressed={active}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        disabled={triggerDisabled}
+        title={
+          active
+            ? `当前 ACP 智能体：${triggerLabel}（${probeSummaryText(activeProbe, isProbing)}）`
+            : '选择 ACP 智能体开始对话'
+        }
+        onClick={handleToggle}
+      >
+        <GlassControlLayer disabled={triggerDisabled} active={active || open} />
+        {isProbing ? (
+          <LoaderCircle className={styles.acpSpinner} size={14} aria-hidden="true" />
+        ) : (
+          <Bot size={14} aria-hidden="true" />
+        )}
+        <span className={styles.acpTriggerLabel}>
+          <GlassTextSwap text={triggerLabel} />
+        </span>
+        {active && !isProbing && activeProbe && (
+          <i
+            className={activeProbe.available ? styles.acpDotOk : styles.acpDotErr}
             aria-hidden="true"
           />
-        </button>
-      </ElasticPress>
+        )}
+        <ChevronDown
+          size={12}
+          className={open ? styles.acpChevronOpen : styles.acpChevron}
+          aria-hidden="true"
+        />
+      </button>
       <AnchoredMenu
         id={menuId}
         open={open && !triggerDisabled}

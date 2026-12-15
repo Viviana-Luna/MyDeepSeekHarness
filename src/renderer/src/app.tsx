@@ -2,6 +2,7 @@
  * renderer 应用根入口：设置桌面平台属性、防止浮层滚动偏移、挂载全局弹性按压与错误边界。
  * 运行在 Electron renderer；为所有内置界面与动态插件控件提供统一的全局按压体验。
  */
+import 'my-liquid-glass-ui/style.css'
 import { useEffect, type ReactNode } from 'react'
 
 import { DESKTOP_WINDOW_CORNER_RADIUS } from '../../shared/window.ts'

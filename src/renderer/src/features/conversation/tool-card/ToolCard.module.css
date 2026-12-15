@@ -1,12 +1,17 @@
-/* 统一语义工具卡片样式：覆盖 Diff、终端命令、文件读取、搜索与结构化参数表，支持明暗主题与无障碍降级。 */
+/* 统一语义工具卡片样式：单层外框 + 1px 极细水平分割线，零内嵌套框，支持明暗主题与无障碍降级。 */
 
 .cardBody {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-width: 0;
-  margin: 2px 10px 10px;
+  margin: 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
   color: var(--text-secondary, var(--muted, #989ba4));
+}
+
+.cardBody > * + * {
+  border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
 .toolbar {
@@ -14,6 +19,21 @@
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
+  padding: 4px 10px;
+  background: color-mix(in srgb, var(--surface-raised) 32%, transparent);
+}
+
+.headerSpacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.headerActions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
 }
 
 .miniButton {
@@ -22,13 +42,16 @@
   gap: 4px;
   height: 22px;
   padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--text-tertiary, var(--faint, #676b75));
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .miniButton:hover {
@@ -37,7 +60,6 @@
 }
 
 .miniButton[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
@@ -78,7 +100,7 @@
 .diffList {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-width: 0;
 }
 
@@ -87,9 +109,13 @@
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.diffCard + .diffCard {
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
 }
 
 .diffHeader {
@@ -97,9 +123,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 36%, transparent);
   font-size: var(--text-caption);
 }
 
@@ -186,9 +212,9 @@
 }
 
 .diffHunkRow {
-  padding: 3px 10px;
-  border-block: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface-raised));
+  padding: 3px 12px;
+  border-block: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
   color: var(--text-tertiary, var(--faint));
   font-size: 11px;
   user-select: none;
@@ -202,15 +228,15 @@
   display: grid;
   grid-template-columns: 38px 38px 16px minmax(0, 1fr);
   align-items: baseline;
-  padding-inline-end: 10px;
+  padding-inline-end: 12px;
 }
 
 .diffLine[data-diff-kind='addition'] {
-  background: color-mix(in srgb, var(--positive) 11%, transparent);
+  background: color-mix(in srgb, var(--positive) 10%, transparent);
 }
 
 .diffLine[data-diff-kind='deletion'] {
-  background: color-mix(in srgb, var(--negative) 11%, transparent);
+  background: color-mix(in srgb, var(--negative) 10%, transparent);
 }
 
 .diffLineNum {
@@ -248,36 +274,36 @@
 
 .diffLine[data-diff-kind='addition'] .diffInlineChange {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--positive) 26%, transparent);
+  background: color-mix(in srgb, var(--positive) 24%, transparent);
 }
 
 .diffLine[data-diff-kind='deletion'] .diffInlineChange {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--negative) 26%, transparent);
+  background: color-mix(in srgb, var(--negative) 24%, transparent);
 }
 
 .diffEmpty,
 .diffTruncated,
 .mutedHint {
   margin: 0;
-  padding: 6px 10px;
+  padding: 8px 12px;
   color: var(--text-tertiary, var(--faint));
   font-size: 11.5px;
 }
 
 .diffTruncated {
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-raised) 50%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 30%, transparent);
 }
 
+/* 命令分区直接平铺在外层玻璃卡内，去掉重复内框。 */
 .terminalCmdCard {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--text) 2%, transparent);
 }
 
 .terminalCmdBar {
@@ -285,9 +311,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px 5px 10px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-raised) 68%, transparent);
+  padding: 7px 10px 2px 12px;
+  border-bottom: 0;
+  background: transparent;
 }
 
 .terminalCmdTitle {
@@ -295,8 +321,9 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  color: var(--muted);
-  font-size: 11.5px;
+  color: var(--text-tertiary, var(--faint));
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .inlineMeta {
@@ -306,11 +333,18 @@
   color: var(--text-tertiary, var(--faint));
   font-family: var(--font-mono);
   font-size: 11px;
+  opacity: 0.82;
+}
+
+.terminalCwdLine {
+  display: flex;
+  align-items: center;
+  padding: 7px 12px 0;
 }
 
 .terminalCmdPre {
   margin: 0;
-  padding: 8px 10px;
+  padding: 2px 12px 9px;
   max-height: 160px;
   overflow: auto;
   color: var(--text);
@@ -322,31 +356,36 @@
   cursor: text;
 }
 
+.terminalCmdPreCompact {
+  padding-top: 8px;
+}
+
 .terminalPrompt {
   color: var(--accent);
   user-select: none;
 }
 
+/* 搜索词与文件路径条平铺展示，不再层层套框。 */
 .metaBar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: 12px;
 }
 
 .queryChip {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
@@ -369,6 +408,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  padding: 8px 12px;
 }
 
 .sectionLabel {
@@ -380,12 +420,12 @@
 .outputPre,
 .multilinePre {
   margin: 0;
-  padding: 8px 10px;
+  padding: 0;
   max-height: 280px;
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-secondary, var(--muted));
   font: 400 12px/1.55 var(--font-mono);
   white-space: pre-wrap;
@@ -396,36 +436,43 @@
 }
 
 .outputPre[data-error='true'] {
-  border-color: color-mix(in srgb, var(--negative) 45%, var(--line));
   color: var(--danger, var(--negative));
+}
+
+.section:has(.outputPre[data-error='true']) {
+  background: color-mix(in srgb, var(--negative) 4.5%, transparent);
 }
 
 .fieldsWrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-width: 0;
+}
+
+.fieldsWrap > * + * {
+  border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
 .fieldGrid {
   display: flex;
   flex-direction: column;
   margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font: 400 12px/1.5 var(--font-mono);
 }
 
 .fieldRow {
   display: grid;
-  grid-template-columns: minmax(72px, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(76px, max-content) minmax(0, 1fr);
   gap: 12px;
-  padding: 6px 10px;
+  padding: 6px 12px;
 }
 
 .fieldRow + .fieldRow {
-  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 
 .fieldRow dt {
@@ -448,16 +495,19 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  padding: 8px 12px;
 }
 
 @media (forced-colors: active) {
-  .diffCard,
-  .terminalCmdCard,
-  .metaBar,
-  .outputPre,
-  .multilinePre,
-  .fieldGrid,
-  .miniButton {
+  .cardBody,
+  .cardBody > * + *,
+  .diffCard + .diffCard,
+  .diffHeader,
+  .fieldsWrap > * + *,
+  .fieldRow + .fieldRow {
     border-color: CanvasText;
+  }
+  .miniButton {
+    border: 1px solid CanvasText;
   }
 }

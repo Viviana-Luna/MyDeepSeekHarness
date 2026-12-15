@@ -4,6 +4,8 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
+  /* 为内部悬停高亮的 -4px 外扩留出安全槽位，避免在右侧浮岛底部撑出水平滚动条。 */
+  padding-inline: 4px;
 }
 
 .envList {
@@ -71,14 +73,14 @@
 
 .envEffort {
   flex: none;
-  color: #f5a524;
-  font-size: var(--text-caption);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: light-dark(rgb(15 23 42 / 0.055), rgb(255 255 255 / 0.07));
+  color: var(--muted);
+  font-size: 11px;
   font-weight: var(--weight-medium);
+  line-height: 1.4;
   white-space: nowrap;
-}
-
-:global([data-theme='light']) .envEffort {
-  color: #b45309;
 }
 
 .runningDot {
@@ -221,7 +223,7 @@
 
 .subToggle {
   display: flex;
-  width: 100%;
+  width: calc(100% + 8px);
   min-width: 0;
   min-height: 24px;
   align-items: center;
