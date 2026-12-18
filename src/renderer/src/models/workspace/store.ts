@@ -59,10 +59,12 @@ import {
   type DesktopWorkspaceView,
 } from '../../../../shared/workspace-capabilities.ts'
 import type {
+  DesktopDroppedDirectoriesResult,
   DesktopManagedProject,
   DesktopProjectDeleteResult,
   DesktopProjectDeleteSessionAction,
 } from '../../../../shared/projects.ts'
+import { MAX_PROJECT_PATHS } from '../../../../shared/projects.ts'
 import {
   WORK_PROJECT_ID,
   deriveProjects,
@@ -3044,6 +3046,87 @@ export class WorkspaceStore {
     if (path === null) return null
     if (typeof path !== 'string' || path === '') throw new Error('运行核心返回了无效的项目目录')
     return path
+  }
+
+  /** 通过受限 preload 与主进程校验拖入的本机文件对象，仅返回真实存在的规范目录路径。 */
+  async resolveDroppedDirectories(
+    files: readonly File[],
+  ): Promise<DesktopDroppedDirectoriesResult | null> {
+    const resolver = this.bridge.projects?.resolveDroppedDirectories
+    if (resolver === undefined || files.length === 0) return null
+    return resolver(files)
+  }
+
+  /**
+   * 打开拖入的一个或多个本地目录：
+   * - 若存在尚未归属的新目录，自动创建（单路径或多路径）项目并立即打开；
+   * - 若全部目录已属于既有项目或内置 Work，直接切换到对应项目并激活该路径。
+   */
+  async openDroppedDirectories(directories: readonly string[]): Promise<boolean> {
+    if (this.snapshot.workspaceCapability !== 'available') {
+      throw new Error('等待运行核心连接就绪后再拖入项目文件夹')
+    }
+    const uniqueDirs: string[] = []
+    const seenKeys = new Set<string>()
+    for (const dir of directories) {
+      const key = normalizeProjectPath(dir)
+      if (key === '' || seenKeys.has(key)) continue
+      seenKeys.add(key)
+      uniqueDirs.push(dir)
+    }
+    if (uniqueDirs.length === 0) return false
+
+    const findExistingOwner = (dir: string): ProjectSummary | undefined => {
+      if (
+        this.snapshot.workProject !== null &&
+        projectContainsPath(this.snapshot.workProject, dir)
+      ) {
+        return this.snapshot.workProject
+      }
+      return this.snapshot.projects.find(project => projectContainsPath(project, dir))
+    }
+
+    const openOwner = (owner: ProjectSummary, dir: string): boolean => {
+      if (isWorkProject(owner)) {
+        this.selectProject(WORK_PROJECT_ID)
+      } else {
+        this.selectProjectPath(owner.id, dir)
+        this.selectProject(owner.id)
+      }
+      this.closeSettings()
+      return true
+    }
+
+    const newPaths = uniqueDirs.filter(dir => findExistingOwner(dir) === undefined)
+    if (newPaths.length === 0) {
+      const first = uniqueDirs[0]!
+      const owner = findExistingOwner(first)
+      return owner === undefined ? false : openOwner(owner, first)
+    }
+
+    const capped = newPaths.slice(0, MAX_PROJECT_PATHS)
+    if (this.managedProjectsSupported) {
+      try {
+        const created = await this.createManagedProject({ paths: capped })
+        if (created === null) return false
+        this.closeSettings()
+        return true
+      } catch (error) {
+        // 本地快照落后于后台时刷新一次，若该目录已归属既有项目则直接打开而不是报错。
+        await this.refreshSessions()
+        const existing = findExistingOwner(capped[0]!)
+        if (existing !== undefined) return openOwner(existing, capped[0]!)
+        throw error
+      }
+    }
+
+    const result = parseDesktopWorkspaceCreateResult(
+      await this.bridge.host.call('createWorkspace', { path: capped[0]! }),
+    )
+    await this.refreshSessions()
+    this.selectProject(projectIdForCwd(result.workspace.path), true)
+    this.closeSettings()
+    return true
   }
 
   async createManagedProject(input: {

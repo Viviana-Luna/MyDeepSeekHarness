@@ -62,6 +62,12 @@ export interface DesktopProjectDeleteResult {
   readonly archivedSessionIds: readonly string[]
 }
 
+/** 从操作系统拖入的文件对象中解析出的合法本机目录列表。 */
+export interface DesktopDroppedDirectoriesResult {
+  readonly directories: readonly string[]
+  readonly skippedCount: number
+}
+
 /** 判断值是否为合法的删除会话处理策略。 */
 export function isDesktopProjectDeleteSessionAction(
   value: unknown,

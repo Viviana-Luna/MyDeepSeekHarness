@@ -21,6 +21,7 @@ import {
   type DesktopDroppedImage,
 } from '../../../../shared/image-attachments.ts'
 import { getDesktopBridge } from '../../services/desktop.ts'
+import { isPureDirectoryDrop } from '../projects/folder-drop.ts'
 import { formatAcpError, type AcpImageAttachment } from './acp-types.ts'
 
 const SUPPORTED_EXT_PATTERN = /\.(?:gif|jpe?g|png|webp)$/iu
@@ -191,15 +192,19 @@ function useAcpImageDrop(input: {
       setDragging(false)
     }
     const onDragEnter = (event: DragEvent) => {
-      if (!containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) return
+      if (!canAttach || !containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) {
+        return
+      }
       event.preventDefault()
       dragDepthRef.current += 1
-      if (canAttach) setDragging(true)
+      setDragging(true)
     }
     const onDragOver = (event: DragEvent) => {
-      if (!containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) return
+      if (!canAttach || !containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) {
+        return
+      }
       event.preventDefault()
-      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none'
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy'
     }
     const onDragLeave = (event: DragEvent) => {
       if (!containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) return
@@ -208,9 +213,11 @@ function useAcpImageDrop(input: {
       if (dragDepthRef.current === 0) setDragging(false)
     }
     const onDrop = (event: DragEvent) => {
-      if (!containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) return
-      event.preventDefault()
+      if (!containsDraggedFiles(event)) return
       resetDrag()
+      if (!canAttach || isPureDirectoryDrop(event.dataTransfer)) return
+      if (!isEventInsideComposer(event, cardRef)) return
+      event.preventDefault()
       dispatchDroppedFiles(event, canAttach, onDropImages, onError)
     }
     document.addEventListener('dragenter', onDragEnter)

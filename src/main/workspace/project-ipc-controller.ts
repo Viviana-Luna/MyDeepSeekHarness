@@ -5,17 +5,26 @@
  * 真实文件读写与 Git 状态全部委托给后台 Runtime，窗口退出时由 `dispose()` 移除全部 IPC 处理器。
  */
 
+import { realpath as fsRealpath } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { promisify } from 'node:util'
 import { ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { PROJECT_OPERATIONS, type DesktopProject } from '../../runtime/workspace/project-service.ts'
 import { DESKTOP_FILE_REFERENCE_CHANNELS } from '../../shared/file-references.ts'
 import { isGitAiOperation } from '../../shared/git-ai-validation.ts'
+import { MAX_PROJECT_PATHS, type DesktopDroppedDirectoriesResult } from '../../shared/projects.ts'
 import { asRecord } from '../../shared/validation.ts'
 import { createGitAiController } from '../runtime/git-ai-controller.ts'
+
+const realpath = promisify(fsRealpath.native)
+const MAX_DROPPED_DIRECTORY_CANDIDATES = 64
 
 /** 项目工作区 IPC 通道名。 */
 export const PROJECT_CHANNELS = Object.freeze({
   list: 'dsh-desktop:project:list',
   call: 'dsh-desktop:project:call',
+  resolveDroppedDirectories: 'dsh-desktop:project:resolve-dropped-directories',
 })
 
 /** 安装项目工作区 IPC 控制器的输入依赖。 */
@@ -119,6 +128,57 @@ async function resolveDroppedFilesRequest(
   })
 }
 
+async function resolveSingleDroppedDirectory(candidate: unknown): Promise<string | null> {
+  if (
+    typeof candidate !== 'string' ||
+    candidate.trim() === '' ||
+    candidate.length > 4_096 ||
+    candidate.includes('\0') ||
+    !isAbsolute(candidate)
+  ) {
+    return null
+  }
+  try {
+    const canonical = await realpath(candidate)
+    return (await stat(canonical)).isDirectory() ? canonical : null
+  } catch {
+    return null
+  }
+}
+
+/** 校验并提取拖入本机路径中的有效目录，过滤普通文件、无效路径与重复项。 */
+export async function resolveDroppedDirectoriesRequest(
+  request: unknown,
+): Promise<DesktopDroppedDirectoriesResult> {
+  const value = asRecord(request)
+  if (!value || !Array.isArray(value.absolutePaths)) {
+    throw new Error('拖入目录解析请求无效')
+  }
+  const bounded = value.absolutePaths.slice(0, MAX_DROPPED_DIRECTORY_CANDIDATES)
+  const resolved = await Promise.all(bounded.map(resolveSingleDroppedDirectory))
+  const seen = new Set<string>()
+  const directories: string[] = []
+  let skippedCount = Math.max(0, value.absolutePaths.length - bounded.length)
+  for (const canonical of resolved) {
+    if (canonical === null) {
+      skippedCount += 1
+      continue
+    }
+    const key =
+      process.platform === 'win32' || process.platform === 'darwin'
+        ? canonical.toLowerCase()
+        : canonical
+    if (seen.has(key)) continue
+    if (directories.length >= MAX_PROJECT_PATHS) {
+      skippedCount += 1
+      continue
+    }
+    seen.add(key)
+    directories.push(canonical)
+  }
+  return { directories, skippedCount }
+}
+
 function registerProjectIpcHandlers(params: {
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly getProjects: () => readonly DesktopProject[]
@@ -140,6 +200,10 @@ function registerProjectIpcHandlers(params: {
       callGitAi,
       runtimeCall,
     })
+  })
+  ipcMain.handle(PROJECT_CHANNELS.resolveDroppedDirectories, async (event, request: unknown) => {
+    assertSender(event)
+    return resolveDroppedDirectoriesRequest(request)
   })
   ipcMain.handle(
     DESKTOP_FILE_REFERENCE_CHANNELS.resolveDroppedFiles,
@@ -221,6 +285,7 @@ export function installProjectIpcController(
     dispose() {
       ipcMain.removeHandler(PROJECT_CHANNELS.list)
       ipcMain.removeHandler(PROJECT_CHANNELS.call)
+      ipcMain.removeHandler(PROJECT_CHANNELS.resolveDroppedDirectories)
       ipcMain.removeHandler(DESKTOP_FILE_REFERENCE_CHANNELS.resolveDroppedFiles)
     },
   }

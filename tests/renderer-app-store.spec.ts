@@ -3223,6 +3223,92 @@ it('停止请求去重，失败后允许重试且不移除排队消息', async (
   store.dispose()
 })
 
+it('拖入新文件夹自动创建并打开项目，拖入已有路径直接切换对应项目与活动路径', async () => {
+  const managed = [
+    {
+      id: 'proj-existing',
+      name: 'MyHoney',
+      paths: ['/work/MyHoney-web', '/work/MyHoney-api'],
+      sessionIds: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ]
+  const workspaces = [
+    {
+      workspaceId: 'ws-web',
+      path: '/work/MyHoney-web',
+      title: 'MyHoney',
+      sessionIds: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      workspaceId: 'ws-api',
+      path: '/work/MyHoney-api',
+      title: 'MyHoney-api',
+      sessionIds: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      workspaceId: 'ws-work',
+      path: '/work/builtin-work',
+      title: 'Work',
+      sessionIds: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ]
+  const harness = createHarness(async (operation, payload) => {
+    if (operation === 'listSessions') return { items: [] }
+    if (operation === 'listWorkspaces') return { items: workspaces, archivedSessionIds: [] }
+    if (operation === 'mydshWork.info') return { path: '/work/builtin-work' }
+    if (operation === 'listManagedProjects') return [...managed]
+    if (operation === 'createManagedProject') {
+      const paths = payload.paths as string[]
+      const created = {
+        id: 'proj-dropped',
+        name: 'NewApp',
+        paths,
+        sessionIds: [],
+        createdAt: '2026-01-02T00:00:00.000Z',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      }
+      managed.unshift(created)
+      workspaces.unshift({
+        workspaceId: 'ws-dropped',
+        path: paths[0]!,
+        title: 'NewApp',
+        sessionIds: [],
+        createdAt: created.createdAt,
+        updatedAt: created.updatedAt,
+      })
+      return created
+    }
+    throw new Error(`测试未处理 Host 操作：${operation}`)
+  })
+  const store = new WorkspaceStore(harness.bridge, harness.storage)
+  await store.initialize()
+
+  // 1. 拖入全新目录 -> 自动创建项目并切换打开。
+  expect(await store.openDroppedDirectories(['/work/NewApp'])).toBe(true)
+  expect(store.getSnapshot().selectedProjectId).toBe('proj-dropped')
+
+  // 2. 拖入已有项目的次级路径 -> 不重复创建，直接切回该项目并激活该路径。
+  expect(await store.openDroppedDirectories(['/work/MyHoney-api'])).toBe(true)
+  expect(store.getSnapshot().selectedProjectId).toBe('proj-existing')
+  expect(store.selectedProject()?.cwd).toBe('/work/MyHoney-api')
+  expect(
+    harness.hostCall.mock.calls.filter(([operation]) => operation === 'createManagedProject'),
+  ).toHaveLength(1)
+
+  // 3. 拖入内置 Work 目录 -> 直接进入 Work 空间。
+  expect(await store.openDroppedDirectories(['/work/builtin-work'])).toBe(true)
+  expect(store.getSnapshot().selectedProjectId).toBe('project:work')
+  store.dispose()
+})
+
 function eventRecord(type: string, seq: number, time: number, data: unknown) {
   return { type, seq, time, data }
 }

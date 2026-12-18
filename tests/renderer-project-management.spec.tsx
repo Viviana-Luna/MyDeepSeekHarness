@@ -11,6 +11,7 @@ import { groupArchivedSessionsByProject } from '../src/renderer/src/domain/archi
 import { deriveWorkspaceSpaces, type ProjectSummary } from '../src/renderer/src/domain/project.ts'
 import type { SessionSummary } from '../src/renderer/src/domain/session.ts'
 import { ProjectEditorModal } from '../src/renderer/src/features/projects/ProjectEditorModal.tsx'
+import { ProjectFolderDropZone } from '../src/renderer/src/features/projects/ProjectFolderDropZone.tsx'
 import { ArchivedSessionsSettings } from '../src/renderer/src/features/settings/ArchivedSessionsSettings.tsx'
 import { ProjectsSettings } from '../src/renderer/src/features/settings/ProjectsSettings.tsx'
 import { ProjectPathSwitcher } from '../src/renderer/src/shared/ui/ProjectPathSwitcher.tsx'
@@ -47,6 +48,11 @@ const mockState = vi.hoisted(() => ({
     clearSettingsTarget: vi.fn(),
     clearError: vi.fn(),
     pickProjectDirectory: vi.fn(async () => null as string | null),
+    resolveDroppedDirectories: vi.fn(
+      async () =>
+        null as { readonly directories: readonly string[]; readonly skippedCount: number } | null,
+    ),
+    openDroppedDirectories: vi.fn(async () => true),
     createManagedProject: vi.fn(async () => null),
     updateManagedProject: vi.fn(async () => null),
     deleteManagedProject: vi.fn(async () => null),
@@ -60,9 +66,18 @@ const mockState = vi.hoisted(() => ({
   },
 }))
 
+const mockWorkspace = vi.hoisted(() => ({
+  openDroppedDirectories: vi.fn(),
+}))
+
 vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
   useWorkspaceSnapshot: () => mockState.snapshot,
   useWorkspaceStore: () => mockState.store,
+}))
+
+vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider.tsx', () => ({
+  useProjectWorkspace: () => mockWorkspace,
+  useOptionalProjectWorkspace: () => null,
 }))
 
 const MULTI_PATH_PROJECT: ProjectSummary = {
@@ -316,5 +331,111 @@ describe('项目管理与按项目分组归档界面', () => {
       />,
     )
     expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('MyHoney 编辑中')
+  })
+
+  it('向窗口拖入文件夹自动解析并打开项目，纯文件夹即便落在输入区也会转交项目管理', async () => {
+    mockState.store.resolveDroppedDirectories.mockResolvedValueOnce({
+      directories: ['/Users/luna/project/NewRepo'],
+      skippedCount: 0,
+    })
+    render(
+      <div>
+        <div className="navigation-island" data-testid="sidebar-area" />
+        <section className="composer-card" data-session-id="sess-1" data-testid="composer-area" />
+        <ProjectFolderDropZone />
+      </div>,
+    )
+
+    const fakeFolder = new File([], 'NewRepo', { type: '' })
+    const dirTransfer = {
+      types: ['Files'],
+      files: [fakeFolder],
+      items: [
+        {
+          kind: 'file',
+          webkitGetAsEntry: () => ({ isDirectory: true, isFile: false }),
+        },
+      ],
+      dropEffect: 'none',
+    }
+
+    // 拖到侧栏区域时展示引导浮层，松手后调用 openDroppedDirectories 打开项目。
+    fireEvent.dragEnter(screen.getByTestId('sidebar-area'), { dataTransfer: dirTransfer })
+    expect(screen.getByText('松开以创建并打开项目')).toBeTruthy()
+    fireEvent.drop(screen.getByTestId('sidebar-area'), { dataTransfer: dirTransfer })
+
+    await waitFor(() => {
+      expect(mockWorkspace.openDroppedDirectories).toHaveBeenCalledWith([
+        '/Users/luna/project/NewRepo',
+      ])
+    })
+
+    // 即使直接把纯文件夹拖到输入区，也会被识别为目录拖放并交由项目管理打开。
+    mockState.store.resolveDroppedDirectories.mockResolvedValueOnce({
+      directories: ['/Users/luna/project/SecondRepo'],
+      skippedCount: 0,
+    })
+    fireEvent.drop(screen.getByTestId('composer-area'), { dataTransfer: dirTransfer })
+    await waitFor(() => {
+      expect(mockWorkspace.openDroppedDirectories).toHaveBeenCalledWith([
+        '/Users/luna/project/SecondRepo',
+      ])
+    })
+  })
+
+  it('在新建项目弹窗中直接拖入文件夹会自动追加路径并填入默认项目名', async () => {
+    const onResolveDroppedDirectories = vi.fn(async () => ({
+      directories: ['/Users/luna/project/DroppedApp'],
+      skippedCount: 0,
+    }))
+    render(
+      <ProjectEditorModal
+        mode="create"
+        project={null}
+        onPickDirectory={vi.fn(async () => null)}
+        onResolveDroppedDirectories={onResolveDroppedDirectories}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn(async () => undefined)}
+      />,
+    )
+    const modalBody = document.querySelector('.project-editor-modal')
+    expect(modalBody).not.toBeNull()
+    const fakeFolder = new File([], 'DroppedApp', { type: '' })
+    fireEvent.drop(modalBody!, {
+      dataTransfer: { types: ['Files'], files: [fakeFolder], dropEffect: 'none' },
+    })
+
+    expect(await screen.findByText('DroppedApp')).toBeTruthy()
+    expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('DroppedApp')
+  })
+
+  it('ACP 可附加对话区不误抢占普通图片拖放，禁用态输入区允许全窗拖入文件夹建项目', () => {
+    render(
+      <div>
+        <div className="acp-pane" data-testid="acp-area">
+          <section className="composer-card" data-acp-composer="acp-1" data-can-attach="true" />
+        </div>
+        <div className="conversation-frame" data-testid="disabled-chat">
+          <section className="composer-card" data-acp-composer="draft" data-can-attach="false" />
+        </div>
+        <ProjectFolderDropZone />
+      </div>,
+    )
+
+    const fakeImage = new File(['png'], 'shot.png', { type: 'image/png' })
+    const fileTransfer = {
+      types: ['Files'],
+      files: [fakeImage],
+      items: [{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: false, isFile: true }) }],
+      dropEffect: 'none',
+    }
+    fireEvent.dragEnter(screen.getByTestId('acp-area'), { dataTransfer: fileTransfer })
+    expect(screen.queryByText('松开以创建并打开项目')).toBeNull()
+    fireEvent.drop(screen.getByTestId('acp-area'), { dataTransfer: fileTransfer })
+    expect(mockState.store.resolveDroppedDirectories).not.toHaveBeenCalled()
+
+    // 未选项目导致输入区不可附加附件时，直接在对话主区拖入即可显示项目拖放引导。
+    fireEvent.dragEnter(screen.getByTestId('disabled-chat'), { dataTransfer: fileTransfer })
+    expect(screen.getByText('松开以创建并打开项目')).toBeTruthy()
   })
 })

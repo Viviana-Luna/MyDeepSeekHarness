@@ -6,6 +6,13 @@ import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
+  shell: { showItemInFolder: vi.fn() },
+}))
+
+import { resolveDroppedDirectoriesRequest } from '../src/main/workspace/project-ipc-controller.ts'
 import {
   ManagedProjectRegistry,
   type ProjectRegistrySessionHeaderView,
@@ -431,5 +438,28 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     })
     expect(deleted.affectedSessionIds).toEqual(['sess-primary-1', 'sess-subagent-1'])
     expect(hosts.deletedSessionIds).toEqual(['sess-primary-1', 'sess-subagent-1'])
+  })
+
+  it('resolveDroppedDirectoriesRequest 仅保留真实存在的规范目录，过滤普通文件、相对路径与重复符号链接', async () => {
+    const plainFile = join(rootDir, 'readme.txt')
+    await writeFile(plainFile, 'hello', 'utf8')
+    const linkDir = join(rootDir, 'web-link')
+    await symlink(repoFrontend, linkDir)
+
+    const result = await resolveDroppedDirectoriesRequest({
+      absolutePaths: [
+        repoFrontend,
+        linkDir,
+        plainFile,
+        'relative/path',
+        join(rootDir, 'not-exists'),
+        repoBackend,
+      ],
+    })
+    expect(result.directories).toEqual([repoFrontend, repoBackend])
+    expect(result.skippedCount).toBe(3)
+    await expect(resolveDroppedDirectoriesRequest({ invalid: true })).rejects.toThrow(
+      '拖入目录解析请求无效',
+    )
   })
 })

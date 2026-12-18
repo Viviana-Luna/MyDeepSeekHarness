@@ -13,6 +13,7 @@ import type {
   DesktopImageAttachment,
 } from '../../../shared/image-attachments.ts'
 import type { DesktopFileReferenceCandidate } from '../../../shared/file-references.ts'
+import type { DesktopDroppedDirectoriesResult } from '../../../shared/projects.ts'
 import type { DesktopProjectEvent } from '../../../shared/project-events.ts'
 import type {
   DesktopInteractionReceipt,
@@ -213,6 +214,7 @@ export type DesktopProjectOperation =
 export interface DesktopProjectsApi {
   list(): Promise<unknown>
   call(operation: DesktopProjectOperation, payload: Record<string, unknown>): Promise<unknown>
+  resolveDroppedDirectories?(files: readonly File[]): Promise<DesktopDroppedDirectoriesResult>
   onEvent?(listener: (event: DesktopProjectEvent) => void): () => void
 }
 

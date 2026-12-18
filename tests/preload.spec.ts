@@ -117,7 +117,12 @@ describe('sandbox preload 能力白名单', () => {
     expect(Object.isFrozen(bridge.interactions)).toBe(true)
     expect(Object.keys(bridge.commands).toSorted()).toEqual(['execute', 'list', 'listSkills'])
     expect(Object.isFrozen(bridge.commands)).toBe(true)
-    expect(Object.keys(bridge.projects).toSorted()).toEqual(['call', 'list', 'onEvent'])
+    expect(Object.keys(bridge.projects).toSorted()).toEqual([
+      'call',
+      'list',
+      'onEvent',
+      'resolveDroppedDirectories',
+    ])
     expect(Object.isFrozen(bridge.projects)).toBe(true)
     expect(Object.keys(bridge.automation).toSorted()).toEqual([
       'checkPermissions',
@@ -204,6 +209,7 @@ describe('sandbox preload 能力白名单', () => {
     await bridge.commands.execute?.({ sessionId: '会话-1', line: '/compact' })
     await bridge.projects.list?.()
     await bridge.projects.call?.('readFile', { projectId: 'project', relativePath: 'README.md' })
+    await bridge.projects.resolveDroppedDirectories?.(droppedFiles)
     const terminalCreate = { projectId: 'project', columns: 80, rows: 24 }
     await bridge.terminal.create?.(terminalCreate)
     await bridge.terminal.ready?.('终端-1')
@@ -278,6 +284,7 @@ describe('sandbox preload 能力白名单', () => {
       ['dsh-desktop:commands:execute', { sessionId: '会话-1', line: '/compact' }],
       ['dsh-desktop:project:list'],
       ['dsh-desktop:project:call', 'readFile', { projectId: 'project', relativePath: 'README.md' }],
+      ['dsh-desktop:project:resolve-dropped-directories', { absolutePaths: ['/项目/README.md'] }],
       ['dsh-desktop:terminal:create', terminalCreate],
       ['dsh-desktop:terminal:ready', '终端-1'],
       ['dsh-desktop:terminal:write', '终端-1', 'printf 你好\r'],

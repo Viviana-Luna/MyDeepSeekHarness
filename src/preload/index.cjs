@@ -35,6 +35,7 @@ const CHANNELS = Object.freeze({
   commandExecute: 'dsh-desktop:commands:execute',
   projectList: 'dsh-desktop:project:list',
   projectCall: 'dsh-desktop:project:call',
+  projectResolveDroppedDirectories: 'dsh-desktop:project:resolve-dropped-directories',
   projectEvent: 'dsh-desktop:project:event',
   terminalCreate: 'dsh-desktop:terminal:create',
   terminalReady: 'dsh-desktop:terminal:ready',
@@ -185,6 +186,16 @@ contextBridge.exposeInMainWorld(
     projects: Object.freeze({
       list: () => ipcRenderer.invoke(CHANNELS.projectList),
       call: (operation, payload) => ipcRenderer.invoke(CHANNELS.projectCall, operation, payload),
+      resolveDroppedDirectories: files =>
+        ipcRenderer.invoke(CHANNELS.projectResolveDroppedDirectories, {
+          absolutePaths: Array.from(files, file => {
+            try {
+              return webUtils.getPathForFile(file)
+            } catch {
+              return ''
+            }
+          }),
+        }),
       onEvent: listener => listen(CHANNELS.projectEvent, listener, '项目事件'),
     }),
     terminal: Object.freeze({

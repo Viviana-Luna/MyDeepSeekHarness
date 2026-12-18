@@ -218,6 +218,7 @@ export function ProjectsSettings() {
         mode={editorMode}
         project={editingProject}
         onPickDirectory={() => store.pickProjectDirectory()}
+        onResolveDroppedDirectories={files => store.resolveDroppedDirectories(files)}
         onRequestDelete={
           editingProject === null
             ? undefined

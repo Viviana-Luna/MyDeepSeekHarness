@@ -4,8 +4,12 @@
  */
 import { Modal } from 'antd'
 import { ArrowDown, ArrowUp, FolderPlus, Star, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { MAX_PROJECT_NAME_LENGTH, MAX_PROJECT_PATHS } from '../../../../shared/projects.ts'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import {
+  MAX_PROJECT_NAME_LENGTH,
+  MAX_PROJECT_PATHS,
+  type DesktopDroppedDirectoriesResult,
+} from '../../../../shared/projects.ts'
 import {
   formatProjectDisplayPath,
   normalizeProjectPath,
@@ -107,6 +111,29 @@ function ProjectEditorPathList({
   )
 }
 
+function appendUniquePaths(
+  current: readonly string[],
+  incoming: readonly string[],
+): { readonly next: string[]; readonly added: string[]; readonly duplicated: boolean } {
+  const seen = new Set(current.map(normalizeProjectPath))
+  const next = [...current]
+  const added: string[] = []
+  let duplicated = false
+  for (const path of incoming) {
+    const key = normalizeProjectPath(path)
+    if (key === '') continue
+    if (seen.has(key)) {
+      duplicated = true
+      continue
+    }
+    if (next.length >= MAX_PROJECT_PATHS) break
+    seen.add(key)
+    next.push(path)
+    added.push(path)
+  }
+  return { next, added, duplicated }
+}
+
 function ProjectEditorFormBody({
   name,
   paths,
@@ -117,6 +144,7 @@ function ProjectEditorFormBody({
   onAddPath,
   onMovePath,
   onRemovePath,
+  onDropFiles,
 }: {
   readonly name: string
   readonly paths: readonly string[]
@@ -127,9 +155,39 @@ function ProjectEditorFormBody({
   readonly onAddPath: () => void
   readonly onMovePath: (index: number, targetIndex: number) => void
   readonly onRemovePath: (index: number) => void
+  readonly onDropFiles?: ((files: readonly File[]) => void) | undefined
 }) {
+  const [dragging, setDragging] = useState(false)
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (onDropFiles === undefined || saving) return
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    if (!dragging) setDragging(true)
+  }
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    setDragging(false)
+  }
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    setDragging(false)
+    if (onDropFiles === undefined || saving) return
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const files = Array.from(event.dataTransfer.files)
+    if (files.length > 0) onDropFiles(files)
+  }
+
   return (
-    <div className="project-editor-modal">
+    <div
+      className="project-editor-modal"
+      data-dragging={dragging ? 'true' : undefined}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="project-editor-modal__field">
         <label htmlFor="project-editor-name">项目名称</label>
         <SettingsInput
@@ -222,6 +280,8 @@ interface ProjectEditorModalProps {
   readonly mode: 'create' | 'edit' | null
   readonly project: ProjectSummary | null
   readonly onPickDirectory: () => Promise<string | null>
+  readonly onResolveDroppedDirectories?:
+    ((files: readonly File[]) => Promise<DesktopDroppedDirectoriesResult | null>) | undefined
   readonly onRequestDelete?: (() => void) | undefined
   readonly onCancel: () => void
   readonly onSubmit: (payload: {
@@ -231,12 +291,11 @@ interface ProjectEditorModalProps {
   }) => Promise<void>
 }
 
-/** 创建或编辑多路径项目的模态对话框。 */
-export function ProjectEditorModal({
+function useProjectEditorForm({
   mode,
   project,
   onPickDirectory,
-  onRequestDelete,
+  onResolveDroppedDirectories,
   onCancel,
   onSubmit,
 }: ProjectEditorModalProps) {
@@ -270,7 +329,19 @@ export function ProjectEditorModal({
     setError(null)
   }, [mode, editingProjectId])
 
-  const open = mode !== null && (mode === 'create' || project !== null)
+  const commitAddedDirectories = (incoming: readonly string[]) => {
+    const merged = appendUniquePaths(pathsRef.current, incoming)
+    if (merged.added.length === 0) {
+      if (merged.duplicated) setError('该目录已在当前项目的路径列表中')
+      return
+    }
+    const wasEmpty = pathsRef.current.length === 0
+    pathsRef.current = merged.next
+    setPaths(merged.next)
+    if (mode === 'create' && wasEmpty) {
+      setName(prev => (prev.trim() === '' ? basenameOf(merged.added[0]!) : prev))
+    }
+  }
 
   const handleAddPath = async () => {
     if (picking || saving || paths.length >= MAX_PROJECT_PATHS) return
@@ -280,24 +351,32 @@ export function ProjectEditorModal({
     try {
       const picked = await onPickDirectory()
       if (picked === null || operationRef.current !== op) return
-      const pickedKey = normalizeProjectPath(picked)
-      const currentPaths = pathsRef.current
-      if (currentPaths.some(existing => normalizeProjectPath(existing) === pickedKey)) {
-        setError('该目录已在当前项目的路径列表中')
-        return
-      }
-      const nextPaths = [...currentPaths, picked]
-      pathsRef.current = nextPaths
-      setPaths(nextPaths)
-      if (mode === 'create' && currentPaths.length === 0) {
-        setName(prev => (prev.trim() === '' ? basenameOf(picked) : prev))
-      }
+      commitAddedDirectories([picked])
     } catch (caught) {
       if (operationRef.current === op) {
         setError(caught instanceof Error ? caught.message : '选择目录失败，请重试')
       }
     } finally {
       if (operationRef.current === op) setPicking(false)
+    }
+  }
+
+  const handleDropFiles = async (files: readonly File[]) => {
+    if (onResolveDroppedDirectories === undefined || picking || saving) return
+    const op = operationRef.current
+    setError(null)
+    try {
+      const resolved = await onResolveDroppedDirectories(files)
+      if (resolved === null || operationRef.current !== op) return
+      if (resolved.directories.length === 0) {
+        setError('请拖入文件夹作为项目路径')
+        return
+      }
+      commitAddedDirectories(resolved.directories)
+    } catch (caught) {
+      if (operationRef.current === op) {
+        setError(caught instanceof Error ? caught.message : '无法解析拖入的文件夹')
+      }
     }
   }
 
@@ -334,6 +413,27 @@ export function ProjectEditorModal({
     }
   }
 
+  return {
+    name,
+    setName,
+    paths,
+    picking,
+    saving,
+    error,
+    handleAddPath,
+    handleDropFiles,
+    movePath,
+    removePath,
+    handleSave,
+  }
+}
+
+/** 创建或编辑多路径项目的模态对话框。 */
+export function ProjectEditorModal(props: ProjectEditorModalProps) {
+  const { mode, project, onResolveDroppedDirectories, onRequestDelete, onCancel } = props
+  const form = useProjectEditorForm(props)
+  const open = mode !== null && (mode === 'create' || project !== null)
+
   return (
     <Modal
       classNames={{
@@ -345,38 +445,45 @@ export function ProjectEditorModal({
       centered
       destroyOnHidden
       width={560}
-      mask={{ closable: !saving }}
-      keyboard={!saving}
+      mask={{ closable: !form.saving }}
+      keyboard={!form.saving}
       onCancel={() => {
-        if (!saving) onCancel()
+        if (!form.saving) onCancel()
       }}
       footer={
         <ProjectEditorFooter
           mode={mode}
-          saving={saving}
-          saveDisabled={paths.length === 0 || (mode === 'edit' && name.trim() === '')}
+          saving={form.saving}
+          saveDisabled={form.paths.length === 0 || (mode === 'edit' && form.name.trim() === '')}
           onRequestDelete={onRequestDelete}
           onCancel={() => {
-            if (!saving) onCancel()
+            if (!form.saving) onCancel()
           }}
           onSave={() => {
-            void handleSave()
+            void form.handleSave()
           }}
         />
       }
     >
       <ProjectEditorFormBody
-        name={name}
-        paths={paths}
-        picking={picking}
-        saving={saving}
-        error={error}
-        onNameChange={setName}
+        name={form.name}
+        paths={form.paths}
+        picking={form.picking}
+        saving={form.saving}
+        error={form.error}
+        onNameChange={form.setName}
         onAddPath={() => {
-          void handleAddPath()
+          void form.handleAddPath()
         }}
-        onMovePath={movePath}
-        onRemovePath={removePath}
+        onMovePath={form.movePath}
+        onRemovePath={form.removePath}
+        onDropFiles={
+          onResolveDroppedDirectories === undefined
+            ? undefined
+            : files => {
+                void form.handleDropFiles(files)
+              }
+        }
       />
     </Modal>
   )

@@ -122,6 +122,7 @@ interface ProjectWorkspaceState {
     },
   ): void
   createWorkspace(): void
+  openDroppedDirectories(directories: readonly string[]): void
   buildFileIndex(force?: boolean): Promise<void>
   queryFiles(query: string): Promise<FileIndexQueryResult>
   searchContent(query: string, caseSensitive: boolean): Promise<ContentSearchResult>
@@ -1656,6 +1657,33 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     })
   }, [queueUnsavedAction, store])
 
+  const openDroppedDirectories = useCallback(
+    (droppedDirs: readonly string[]) => {
+      const run = async () => {
+        setError(null)
+        try {
+          await store.openDroppedDirectories(droppedDirs)
+        } catch (caught) {
+          setError(message(caught))
+        }
+      }
+      const sameSinglePath =
+        droppedDirs.length === 1 &&
+        workspaceProject?.cwd !== undefined &&
+        normalizeProjectPath(workspaceProject.cwd) === normalizeProjectPath(droppedDirs[0])
+      if (!hasDirtyDocuments || sameSinglePath) {
+        void run()
+        return
+      }
+      queueUnsavedAction({
+        kind: 'navigation',
+        reason: '拖入文件夹并打开项目',
+        run,
+      })
+    },
+    [hasDirtyDocuments, queueUnsavedAction, store, workspaceProject?.cwd],
+  )
+
   useEffect(() => {
     const lifecycle = window.dshDesktop?.lifecycle
     if (lifecycle === undefined) return
@@ -1841,6 +1869,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       createSession,
       switchDraftWorkspace,
       createWorkspace,
+      openDroppedDirectories,
       buildFileIndex,
       queryFiles,
       searchContent,
@@ -1909,6 +1938,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       createSession,
       switchDraftWorkspace,
       createWorkspace,
+      openDroppedDirectories,
       buildFileIndex,
       queryFiles,
       searchContent,

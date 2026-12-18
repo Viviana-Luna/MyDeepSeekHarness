@@ -1,4 +1,5 @@
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
+import { isPureDirectoryDrop } from '../projects/folder-drop.ts'
 import { PluginActions } from '../../plugins/react.tsx'
 import { ArrowUp, FileText, LoaderCircle, Paperclip, Square, Terminal, X } from 'lucide-react'
 import {
@@ -626,6 +627,12 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       }
     }
     const targetsThisComposer = (event: DragEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.navigation-island, .window-topbar, .info-island') !== null
+      ) {
+        return false
+      }
       const panel =
         event.target instanceof Element
           ? event.target.closest<HTMLElement>('[data-work-panel]')
@@ -633,15 +640,15 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       return panel ? panel.dataset.workPanel === sessionId : composerFocused
     }
     const onDragEnter = (event: DragEvent) => {
-      if (!containsFiles(event) || !targetsThisComposer(event)) return
+      if (!canAttach || !containsFiles(event) || !targetsThisComposer(event)) return
       event.preventDefault()
       dragDepth.current += 1
-      if (canAttach) setDraggingFiles(true)
+      setDraggingFiles(true)
     }
     const onDragOver = (event: DragEvent) => {
-      if (!containsFiles(event) || !targetsThisComposer(event)) return
+      if (!canAttach || !containsFiles(event) || !targetsThisComposer(event)) return
       event.preventDefault()
-      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none'
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy'
     }
     const onDragLeave = (event: DragEvent) => {
       if (!containsFiles(event) || !targetsThisComposer(event)) return
@@ -650,11 +657,13 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       if (dragDepth.current === 0) setDraggingFiles(false)
     }
     const onDrop = (event: DragEvent) => {
-      if (!containsFiles(event) || !targetsThisComposer(event)) return
-      event.preventDefault()
+      if (!containsFiles(event)) return
       dragDepth.current = 0
       setDraggingFiles(false)
-      if (!canAttach || sessionId === undefined || event.dataTransfer === null) {
+      if (!canAttach || isPureDirectoryDrop(event.dataTransfer)) return
+      if (!targetsThisComposer(event)) return
+      event.preventDefault()
+      if (sessionId === undefined || event.dataTransfer === null) {
         setDropError('当前不能附加文件，请先选择会话并等待运行核心就绪')
         return
       }
@@ -679,6 +688,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         className={`composer-card${draggingFiles ? ' is-dragging-files' : ''}`}
         aria-label="消息输入"
         data-session-id={sessionId}
+        data-can-attach={canAttach ? 'true' : 'false'}
       >
         {draggingFiles &&
           createPortal(
