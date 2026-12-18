@@ -17,6 +17,7 @@ import {
   type ProjectSummary,
 } from '../../domain/project.ts'
 import { CapabilityNotice, SettingsButton, SettingsInput } from '../settings/SettingsPrimitives.tsx'
+import { hasKnownNonDirectoryFile } from './folder-drop.ts'
 import './projects.css'
 
 function basenameOf(path: string): string {
@@ -161,6 +162,10 @@ function ProjectEditorFormBody({
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
     if (onDropFiles === undefined || saving) return
     if (!Array.from(event.dataTransfer.types).includes('Files')) return
+    if (hasKnownNonDirectoryFile(event.dataTransfer)) {
+      if (dragging) setDragging(false)
+      return
+    }
     event.preventDefault()
     event.stopPropagation()
     event.dataTransfer.dropEffect = 'copy'

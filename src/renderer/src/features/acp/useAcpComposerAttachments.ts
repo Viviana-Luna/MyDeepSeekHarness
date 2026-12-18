@@ -96,7 +96,9 @@ function containsDraggedFiles(event: DragEvent): boolean {
 function isEventInsideComposer(event: DragEvent, cardRef: RefObject<HTMLElement | null>): boolean {
   const card = cardRef.current
   if (!card) return false
-  const scope = card.closest<HTMLElement>('.acp-pane, .conversation-frame') ?? card
+  const scope =
+    card.closest<HTMLElement>('.acp-pane, [data-conversation-frame="true"], .conversation-frame') ??
+    card
   return event.target instanceof Node && scope.contains(event.target)
 }
 
@@ -200,7 +202,9 @@ function useAcpImageDrop(input: {
       setDragging(true)
     }
     const onDragOver = (event: DragEvent) => {
-      if (!canAttach || !containsDraggedFiles(event) || !isEventInsideComposer(event, cardRef)) {
+      if (!containsDraggedFiles(event)) return
+      if (!canAttach || !isEventInsideComposer(event, cardRef)) {
+        if (dragDepthRef.current > 0) resetDrag()
         return
       }
       event.preventDefault()

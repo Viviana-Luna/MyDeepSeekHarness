@@ -1,31 +1,93 @@
 /**
- * 工作台全局文件夹拖放监听与悬浮引导层：运行在 renderer。
- * 允许用户从系统文件管理器直接将一个或多个文件夹拖入窗口，自动创建项目并立即打开（已存在则直接切换）；
- * 普通文件/图片拖入对话区仍由输入区处理，二者互不冲突，退出时完整移除全部窗口监听。
+ * 工作台项目文件夹拖放监听与局部半透明高亮层：运行在 renderer。
+ * 严格按区域（左侧项目栏、无项目空主区、侧栏收起时的顶栏）与内容（仅操作系统文件夹）触发，
+ * 普通文件/图片拖入对话区完全留给输入区附件处理，且高亮层仅覆盖目标浮岛，不遮挡整窗。
  */
 import { FolderPlus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import {
   containsDraggedFiles,
   hasBlockingModalOpen,
-  isEventOverAttachableComposer,
+  hasKnownNonDirectoryFile,
+  inspectDroppedEntries,
+  isInsideConversationArea,
   isPureDirectoryDrop,
+  resolveProjectDropZone,
+  type ProjectDropZoneTarget,
 } from './folder-drop.ts'
 import './projects.css'
 
-/** 挂载在工作台根部的无界面监听组件：拖入文件夹时呈现浮层并自动创建或切换到对应项目。 */
-export function ProjectFolderDropZone() {
+interface DropOverlayState {
+  readonly kind: ProjectDropZoneTarget['kind']
+  readonly top: number
+  readonly left: number
+  readonly width: number
+  readonly height: number
+}
+
+function measureZoneOverlay(zone: ProjectDropZoneTarget): DropOverlayState {
+  const rect = zone.element.getBoundingClientRect()
+  return {
+    kind: zone.kind,
+    top: Math.round(rect.top),
+    left: Math.round(rect.left),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  }
+}
+
+function sameOverlay(left: DropOverlayState | null, right: DropOverlayState | null): boolean {
+  if (left === right) return true
+  if (left === null || right === null) return false
+  return (
+    left.kind === right.kind &&
+    left.top === right.top &&
+    left.left === right.left &&
+    left.width === right.width &&
+    left.height === right.height
+  )
+}
+
+function overlayStyle(overlay: DropOverlayState): CSSProperties {
+  if (overlay.width <= 0 || overlay.height <= 0) return { inset: 10 }
+  return {
+    top: `${String(overlay.top)}px`,
+    left: `${String(overlay.left)}px`,
+    width: `${String(overlay.width)}px`,
+    height: `${String(overlay.height)}px`,
+  }
+}
+
+function resolveOverlayCopy(kind: ProjectDropZoneTarget['kind']): {
+  readonly title: string
+  readonly subtitle: string | null
+} {
+  if (kind === 'sidebar') {
+    return { title: '松开以添加并打开项目', subtitle: '支持单个或多个文件夹' }
+  }
+  if (kind === 'topbar') {
+    return { title: '松开以添加并打开项目', subtitle: null }
+  }
+  return {
+    title: '松开以创建并打开项目',
+    subtitle: '支持单个或多个本地文件夹；若已存在则直接切换',
+  }
+}
+
+function useProjectFolderDrop(): {
+  readonly overlay: DropOverlayState | null
+  readonly notice: string | null
+} {
   const store = useWorkspaceStore()
   const workspace = useProjectWorkspace()
-  const [draggingOverlay, setDraggingOverlay] = useState(false)
+  const [overlay, setOverlay] = useState<DropOverlayState | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const dragDepthRef = useRef(0)
+  const activeOverlayRef = useRef<DropOverlayState | null>(null)
   const inFlightRef = useRef(false)
   const noticeTimerRef = useRef<number | null>(null)
-
   const workspaceRef = useRef(workspace)
   workspaceRef.current = workspace
 
@@ -49,15 +111,28 @@ export function ProjectFolderDropZone() {
       }, 4_500)
     }
 
-    const resetDrag = () => {
-      dragDepthRef.current = 0
-      setDraggingOverlay(false)
+    const updateOverlay = (next: DropOverlayState | null) => {
+      if (sameOverlay(activeOverlayRef.current, next)) return
+      activeOverlayRef.current = next
+      setOverlay(next)
     }
 
-    const handleDroppedDirectories = async (
-      files: readonly File[],
-      droppedOverComposer: boolean,
-    ) => {
+    const clearOverlay = () => {
+      updateOverlay(null)
+    }
+
+    const resolveZoneForTarget = (target: EventTarget | null) => {
+      const snapshot = store.getSnapshot()
+      return resolveProjectDropZone(target, {
+        hasOpenProjectOrSession:
+          Boolean(snapshot.selectedProjectId) ||
+          Boolean(snapshot.selectedSessionId) ||
+          Boolean(snapshot.newSessionProjectId),
+        navigationCollapsed: snapshot.navigationCollapsed === true,
+      })
+    }
+
+    const handleDroppedDirectories = async (files: readonly File[]) => {
       if (inFlightRef.current || files.length === 0) return
       inFlightRef.current = true
       try {
@@ -67,9 +142,7 @@ export function ProjectFolderDropZone() {
           workspaceRef.current.openDroppedDirectories(result.directories)
           return
         }
-        if (!droppedOverComposer) {
-          showNotice('请拖入文件夹以创建或打开项目；如需附加文件请拖入对话输入区')
-        }
+        showNotice('仅支持拖入文件夹以创建或打开项目；如需附加文件请拖入对话输入区')
       } catch (caught) {
         showNotice(caught instanceof Error ? caught.message : '无法解析拖入的文件夹')
       } finally {
@@ -77,72 +150,90 @@ export function ProjectFolderDropZone() {
       }
     }
 
-    const onDragEnter = (event: DragEvent) => {
-      if (!containsDraggedFiles(event) || hasBlockingModalOpen()) return
-      dragDepthRef.current += 1
-      const overComposer = isEventOverAttachableComposer(event.target)
-      if (!overComposer) {
-        event.preventDefault()
-        setDraggingOverlay(true)
-      } else {
-        setDraggingOverlay(false)
+    const handleDragMove = (event: DragEvent) => {
+      if (!containsDraggedFiles(event) || hasBlockingModalOpen()) {
+        clearOverlay()
+        return
       }
-    }
-
-    const onDragOver = (event: DragEvent) => {
-      if (!containsDraggedFiles(event) || hasBlockingModalOpen()) return
-      const overComposer = isEventOverAttachableComposer(event.target)
-      if (!overComposer) {
-        event.preventDefault()
-        if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy'
-        setDraggingOverlay(true)
-      } else {
-        setDraggingOverlay(false)
+      if (hasKnownNonDirectoryFile(event.dataTransfer)) {
+        clearOverlay()
+        return
       }
+      const zone = resolveZoneForTarget(event.target)
+      if (zone === null) {
+        clearOverlay()
+        return
+      }
+      event.preventDefault()
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy'
+      updateOverlay(measureZoneOverlay(zone))
     }
 
     const onDragLeave = (event: DragEvent) => {
-      if (!containsDraggedFiles(event)) return
-      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
-      if (dragDepthRef.current === 0) setDraggingOverlay(false)
+      if (event.relatedTarget === null) clearOverlay()
     }
 
     const onDrop = (event: DragEvent) => {
-      if (!containsDraggedFiles(event)) return
-      resetDrag()
-      if (hasBlockingModalOpen()) return
-      const overComposer = isEventOverAttachableComposer(event.target)
-      const pureDirectoryDrop = isPureDirectoryDrop(event.dataTransfer)
-      if (overComposer && !pureDirectoryDrop) return
+      clearOverlay()
+      if (!containsDraggedFiles(event) || hasBlockingModalOpen()) return
+      if (hasKnownNonDirectoryFile(event.dataTransfer)) return
+      const zone = resolveZoneForTarget(event.target)
+      if (zone === null) {
+        if (isInsideConversationArea(event.target) && isPureDirectoryDrop(event.dataTransfer)) {
+          event.preventDefault()
+          showNotice('对话区仅支持附加文件或图片；如需创建或打开项目，请将文件夹拖到左侧项目栏')
+        }
+        return
+      }
       event.preventDefault()
+      const entries = inspectDroppedEntries(event.dataTransfer)
+      if (entries.entryCount > 0 && !entries.hasDirectory) {
+        showNotice('仅支持拖入文件夹以创建或打开项目；如需附加文件请拖入对话输入区')
+        return
+      }
       const files = event.dataTransfer === null ? [] : Array.from(event.dataTransfer.files)
-      void handleDroppedDirectories(files, overComposer)
+      void handleDroppedDirectories(files)
     }
 
-    window.addEventListener('dragenter', onDragEnter)
-    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragenter', handleDragMove)
+    window.addEventListener('dragover', handleDragMove)
     window.addEventListener('dragleave', onDragLeave)
     window.addEventListener('drop', onDrop)
-    window.addEventListener('blur', resetDrag)
+    window.addEventListener('dragend', clearOverlay)
+    window.addEventListener('blur', clearOverlay)
     return () => {
-      window.removeEventListener('dragenter', onDragEnter)
-      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragenter', handleDragMove)
+      window.removeEventListener('dragover', handleDragMove)
       window.removeEventListener('dragleave', onDragLeave)
       window.removeEventListener('drop', onDrop)
-      window.removeEventListener('blur', resetDrag)
+      window.removeEventListener('dragend', clearOverlay)
+      window.removeEventListener('blur', clearOverlay)
     }
   }, [store])
 
-  if (!draggingOverlay && notice === null) return null
+  return { overlay, notice }
+}
+
+/** 挂载在工作台根部的无界面监听组件：在项目区域拖入文件夹时呈现局部半透明引导并自动打开项目。 */
+export function ProjectFolderDropZone() {
+  const { overlay, notice } = useProjectFolderDrop()
+  if (overlay === null && notice === null) return null
+  const copy = overlay === null ? null : resolveOverlayCopy(overlay.kind)
 
   return createPortal(
     <>
-      {draggingOverlay && (
-        <div className="project-drop-overlay" role="status" aria-live="polite">
+      {overlay !== null && copy !== null && (
+        <div
+          className="project-drop-overlay"
+          data-drop-zone={overlay.kind}
+          style={overlayStyle(overlay)}
+          role="status"
+          aria-live="polite"
+        >
           <div className="project-drop-overlay__card">
-            <FolderPlus size={24} aria-hidden="true" />
-            <strong>松开以创建并打开项目</strong>
-            <span>支持单个或多个本地文件夹；若已存在则直接切换</span>
+            <FolderPlus size={overlay.kind === 'topbar' ? 16 : 22} aria-hidden="true" />
+            <strong>{copy.title}</strong>
+            {copy.subtitle !== null && <span>{copy.subtitle}</span>}
           </div>
         </div>
       )}

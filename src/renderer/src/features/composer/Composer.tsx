@@ -639,6 +639,10 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
           : null
       return panel ? panel.dataset.workPanel === sessionId : composerFocused
     }
+    const resetDrag = () => {
+      dragDepth.current = 0
+      setDraggingFiles(false)
+    }
     const onDragEnter = (event: DragEvent) => {
       if (!canAttach || !containsFiles(event) || !targetsThisComposer(event)) return
       event.preventDefault()
@@ -646,7 +650,11 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       setDraggingFiles(true)
     }
     const onDragOver = (event: DragEvent) => {
-      if (!canAttach || !containsFiles(event) || !targetsThisComposer(event)) return
+      if (!containsFiles(event)) return
+      if (!canAttach || !targetsThisComposer(event)) {
+        if (dragDepth.current > 0) resetDrag()
+        return
+      }
       event.preventDefault()
       if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy'
     }
@@ -658,8 +666,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     }
     const onDrop = (event: DragEvent) => {
       if (!containsFiles(event)) return
-      dragDepth.current = 0
-      setDraggingFiles(false)
+      resetDrag()
       if (!canAttach || isPureDirectoryDrop(event.dataTransfer)) return
       if (!targetsThisComposer(event)) return
       event.preventDefault()
@@ -673,11 +680,15 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     document.addEventListener('dragover', onDragOver)
     document.addEventListener('dragleave', onDragLeave)
     document.addEventListener('drop', onDrop)
+    window.addEventListener('dragend', resetDrag)
+    window.addEventListener('blur', resetDrag)
     return () => {
       document.removeEventListener('dragenter', onDragEnter)
       document.removeEventListener('dragover', onDragOver)
       document.removeEventListener('dragleave', onDragLeave)
       document.removeEventListener('drop', onDrop)
+      window.removeEventListener('dragend', resetDrag)
+      window.removeEventListener('blur', resetDrag)
     }
   }, [canAttach, composerFocused, sessionId, store])
 
@@ -688,6 +699,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         className={`composer-card${draggingFiles ? ' is-dragging-files' : ''}`}
         aria-label="消息输入"
         data-session-id={sessionId}
+        data-composer-ready={composerReady ? 'true' : 'false'}
         data-can-attach={canAttach ? 'true' : 'false'}
       >
         {draggingFiles &&

@@ -547,6 +547,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
           className={`composer-card${attachments.dragging ? ' is-dragging-files' : ''}`}
           aria-label="ACP 输入区"
           data-acp-composer={sessionId ?? 'draft'}
+          data-composer-ready={!isDraft || projectReady ? 'true' : 'false'}
           data-can-attach={!inputDisabled ? 'true' : 'false'}
         >
           <AcpComposerAttachmentsList items={attachments.items} onRemove={attachments.removeAt} />

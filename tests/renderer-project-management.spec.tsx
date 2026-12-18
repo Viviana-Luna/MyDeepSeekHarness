@@ -35,6 +35,9 @@ const mockState = vi.hoisted(() => ({
     sessionArchiveCapability: 'available' as const,
     workspaceCapability: 'available' as const,
     selectedProjectId: null as string | null,
+    selectedSessionId: null as string | null,
+    newSessionProjectId: null as string | null,
+    navigationCollapsed: false,
     loadingSessions: false,
     error: null as string | null,
     settingsFocusProjectId: null as string | null,
@@ -132,6 +135,10 @@ beforeEach(() => {
   mockState.snapshot.projects = [MULTI_PATH_PROJECT]
   mockState.snapshot.workProject = WORK_SPACE
   mockState.snapshot.workspaces = []
+  mockState.snapshot.selectedProjectId = null
+  mockState.snapshot.selectedSessionId = null
+  mockState.snapshot.newSessionProjectId = null
+  mockState.snapshot.navigationCollapsed = false
   mockState.snapshot.archivedSessionIds = ['sess-work-1', 'sess-2', 'sess-orphan']
   mockState.snapshot.archivedSessions = [
     {
@@ -333,19 +340,76 @@ describe('项目管理与按项目分组归档界面', () => {
     expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('MyHoney 编辑中')
   })
 
-  it('向窗口拖入文件夹自动解析并打开项目，纯文件夹即便落在输入区也会转交项目管理', async () => {
+  it('仅在左侧项目栏拖入文件夹时局部高亮并打开项目，拖入普通文件或拖到对话区/右侧栏绝不误建项目', async () => {
+    mockState.snapshot.selectedProjectId = 'proj-myhoney'
+    mockState.snapshot.selectedSessionId = 'sess-1'
+    mockState.snapshot.newSessionProjectId = null
+    mockState.snapshot.navigationCollapsed = false
     mockState.store.resolveDroppedDirectories.mockResolvedValueOnce({
       directories: ['/Users/luna/project/NewRepo'],
       skippedCount: 0,
     })
     render(
       <div>
-        <div className="navigation-island" data-testid="sidebar-area" />
-        <section className="composer-card" data-session-id="sess-1" data-testid="composer-area" />
+        <aside className="navigation-island" data-testid="sidebar-area" />
+        <section id="session-workspace" className="main-island">
+          <div data-conversation-frame="true" data-testid="conversation-area">
+            <section
+              className="composer-card"
+              data-session-id="sess-1"
+              data-composer-ready="true"
+              data-can-attach="true"
+              data-testid="composer-area"
+            />
+          </div>
+        </section>
+        <section className="info-island" data-testid="right-panel" />
         <ProjectFolderDropZone />
       </div>,
     )
 
+    // 1. 拖入带 MIME 类型的 PDF 文件，无论停在侧栏、对话区还是右侧栏都不出现项目浮层、也不触发创建。
+    const pdfFile = new File(['%PDF'], 'xss.pdf', { type: 'application/pdf' })
+    const pdfTransfer = {
+      types: ['Files'],
+      files: [pdfFile],
+      items: [
+        {
+          kind: 'file',
+          type: 'application/pdf',
+          webkitGetAsEntry: () => ({ isDirectory: false, isFile: true }),
+        },
+      ],
+      dropEffect: 'none',
+    }
+    fireEvent.dragOver(screen.getByTestId('sidebar-area'), { dataTransfer: pdfTransfer })
+    expect(document.querySelector('.project-drop-overlay')).toBeNull()
+    fireEvent.dragOver(screen.getByTestId('conversation-area'), { dataTransfer: pdfTransfer })
+    expect(document.querySelector('.project-drop-overlay')).toBeNull()
+    fireEvent.drop(screen.getByTestId('sidebar-area'), { dataTransfer: pdfTransfer })
+    expect(mockState.store.resolveDroppedDirectories).not.toHaveBeenCalled()
+
+    // 2. 拖入无 MIME 类型的普通文件（如 .sql）到对话区时不出现项目浮层；落到侧栏时也会被条目校验拒绝。
+    const sqlFile = new File(['SELECT 1;'], 'rs.sql', { type: '' })
+    const sqlTransfer = {
+      types: ['Files'],
+      files: [sqlFile],
+      items: [
+        {
+          kind: 'file',
+          type: '',
+          webkitGetAsEntry: () => ({ isDirectory: false, isFile: true }),
+        },
+      ],
+      dropEffect: 'none',
+    }
+    fireEvent.dragOver(screen.getByTestId('conversation-area'), { dataTransfer: sqlTransfer })
+    expect(document.querySelector('.project-drop-overlay')).toBeNull()
+    fireEvent.drop(screen.getByTestId('sidebar-area'), { dataTransfer: sqlTransfer })
+    expect(mockState.store.resolveDroppedDirectories).not.toHaveBeenCalled()
+    expect(screen.getByText(/仅支持拖入文件夹/)).toBeTruthy()
+
+    // 3. 拖入纯文件夹到右侧栏或对话区时不弹全屏创建浮层；落到对话区时只提示改拖到左侧项目栏。
     const fakeFolder = new File([], 'NewRepo', { type: '' })
     const dirTransfer = {
       types: ['Files'],
@@ -353,15 +417,25 @@ describe('项目管理与按项目分组归档界面', () => {
       items: [
         {
           kind: 'file',
+          type: '',
           webkitGetAsEntry: () => ({ isDirectory: true, isFile: false }),
         },
       ],
       dropEffect: 'none',
     }
+    fireEvent.dragOver(screen.getByTestId('right-panel'), { dataTransfer: dirTransfer })
+    expect(document.querySelector('.project-drop-overlay')).toBeNull()
+    fireEvent.dragOver(screen.getByTestId('conversation-area'), { dataTransfer: dirTransfer })
+    expect(document.querySelector('.project-drop-overlay')).toBeNull()
+    fireEvent.drop(screen.getByTestId('conversation-area'), { dataTransfer: dirTransfer })
+    expect(mockState.store.resolveDroppedDirectories).not.toHaveBeenCalled()
+    expect(screen.getByText(/请将文件夹拖到左侧项目栏/)).toBeTruthy()
 
-    // 拖到侧栏区域时展示引导浮层，松手后调用 openDroppedDirectories 打开项目。
-    fireEvent.dragEnter(screen.getByTestId('sidebar-area'), { dataTransfer: dirTransfer })
-    expect(screen.getByText('松开以创建并打开项目')).toBeTruthy()
+    // 4. 拖入纯文件夹到左侧项目栏时仅局部高亮侧栏，松手后自动解析并打开项目。
+    fireEvent.dragOver(screen.getByTestId('sidebar-area'), { dataTransfer: dirTransfer })
+    const overlay = document.querySelector<HTMLElement>('.project-drop-overlay')
+    expect(overlay?.dataset.dropZone).toBe('sidebar')
+    expect(screen.getByText('松开以添加并打开项目')).toBeTruthy()
     fireEvent.drop(screen.getByTestId('sidebar-area'), { dataTransfer: dirTransfer })
 
     await waitFor(() => {
@@ -369,21 +443,9 @@ describe('项目管理与按项目分组归档界面', () => {
         '/Users/luna/project/NewRepo',
       ])
     })
-
-    // 即使直接把纯文件夹拖到输入区，也会被识别为目录拖放并交由项目管理打开。
-    mockState.store.resolveDroppedDirectories.mockResolvedValueOnce({
-      directories: ['/Users/luna/project/SecondRepo'],
-      skippedCount: 0,
-    })
-    fireEvent.drop(screen.getByTestId('composer-area'), { dataTransfer: dirTransfer })
-    await waitFor(() => {
-      expect(mockWorkspace.openDroppedDirectories).toHaveBeenCalledWith([
-        '/Users/luna/project/SecondRepo',
-      ])
-    })
   })
 
-  it('在新建项目弹窗中直接拖入文件夹会自动追加路径并填入默认项目名', async () => {
+  it('在新建项目弹窗中拖入普通文件不触发高亮，拖入文件夹会自动追加路径并填入默认项目名', async () => {
     const onResolveDroppedDirectories = vi.fn(async () => ({
       directories: ['/Users/luna/project/DroppedApp'],
       skippedCount: 0,
@@ -398,8 +460,20 @@ describe('项目管理与按项目分组归档界面', () => {
         onSubmit={vi.fn(async () => undefined)}
       />,
     )
-    const modalBody = document.querySelector('.project-editor-modal')
+    const modalBody = document.querySelector<HTMLElement>('.project-editor-modal')
     expect(modalBody).not.toBeNull()
+
+    const pdfFile = new File(['%PDF'], 'xss.pdf', { type: 'application/pdf' })
+    fireEvent.dragOver(modalBody!, {
+      dataTransfer: {
+        types: ['Files'],
+        files: [pdfFile],
+        items: [{ kind: 'file', type: 'application/pdf' }],
+        dropEffect: 'none',
+      },
+    })
+    expect(modalBody?.dataset.dragging).toBeUndefined()
+
     const fakeFolder = new File([], 'DroppedApp', { type: '' })
     fireEvent.drop(modalBody!, {
       dataTransfer: { types: ['Files'], files: [fakeFolder], dropEffect: 'none' },
@@ -409,33 +483,77 @@ describe('项目管理与按项目分组归档界面', () => {
     expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('DroppedApp')
   })
 
-  it('ACP 可附加对话区不误抢占普通图片拖放，禁用态输入区允许全窗拖入文件夹建项目', () => {
+  it('无项目空欢迎页与侧栏收起态顶栏允许拖入文件夹建项目，ACP 对话区不误抢占普通图片拖放', async () => {
+    mockState.snapshot.selectedProjectId = null
+    mockState.snapshot.selectedSessionId = null
+    mockState.snapshot.newSessionProjectId = null
+    mockState.snapshot.navigationCollapsed = true
+    mockState.store.resolveDroppedDirectories.mockResolvedValueOnce({
+      directories: ['/Users/luna/project/WelcomeRepo'],
+      skippedCount: 0,
+    })
+
     render(
       <div>
+        <header className="window-topbar" data-testid="topbar-area" />
+        <section id="session-workspace" className="main-island" data-testid="empty-main" />
         <div className="acp-pane" data-testid="acp-area">
-          <section className="composer-card" data-acp-composer="acp-1" data-can-attach="true" />
-        </div>
-        <div className="conversation-frame" data-testid="disabled-chat">
-          <section className="composer-card" data-acp-composer="draft" data-can-attach="false" />
+          <section
+            className="composer-card"
+            data-acp-composer="acp-1"
+            data-composer-ready="true"
+            data-can-attach="true"
+          />
         </div>
         <ProjectFolderDropZone />
       </div>,
     )
 
     const fakeImage = new File(['png'], 'shot.png', { type: 'image/png' })
-    const fileTransfer = {
+    const imageTransfer = {
       types: ['Files'],
       files: [fakeImage],
-      items: [{ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: false, isFile: true }) }],
+      items: [
+        {
+          kind: 'file',
+          type: 'image/png',
+          webkitGetAsEntry: () => ({ isDirectory: false, isFile: true }),
+        },
+      ],
       dropEffect: 'none',
     }
-    fireEvent.dragEnter(screen.getByTestId('acp-area'), { dataTransfer: fileTransfer })
-    expect(screen.queryByText('松开以创建并打开项目')).toBeNull()
-    fireEvent.drop(screen.getByTestId('acp-area'), { dataTransfer: fileTransfer })
+    fireEvent.dragOver(screen.getByTestId('acp-area'), { dataTransfer: imageTransfer })
+    expect(document.querySelector('.project-drop-overlay')).toBeNull()
+    fireEvent.drop(screen.getByTestId('acp-area'), { dataTransfer: imageTransfer })
     expect(mockState.store.resolveDroppedDirectories).not.toHaveBeenCalled()
 
-    // 未选项目导致输入区不可附加附件时，直接在对话主区拖入即可显示项目拖放引导。
-    fireEvent.dragEnter(screen.getByTestId('disabled-chat'), { dataTransfer: fileTransfer })
-    expect(screen.getByText('松开以创建并打开项目')).toBeTruthy()
+    const fakeFolder = new File([], 'WelcomeRepo', { type: '' })
+    const dirTransfer = {
+      types: ['Files'],
+      files: [fakeFolder],
+      items: [
+        {
+          kind: 'file',
+          type: '',
+          webkitGetAsEntry: () => ({ isDirectory: true, isFile: false }),
+        },
+      ],
+      dropEffect: 'none',
+    }
+    fireEvent.dragOver(screen.getByTestId('topbar-area'), { dataTransfer: dirTransfer })
+    expect(document.querySelector<HTMLElement>('.project-drop-overlay')?.dataset.dropZone).toBe(
+      'topbar',
+    )
+
+    fireEvent.dragOver(screen.getByTestId('empty-main'), { dataTransfer: dirTransfer })
+    expect(document.querySelector<HTMLElement>('.project-drop-overlay')?.dataset.dropZone).toBe(
+      'empty-workspace',
+    )
+    fireEvent.drop(screen.getByTestId('empty-main'), { dataTransfer: dirTransfer })
+    await waitFor(() => {
+      expect(mockWorkspace.openDroppedDirectories).toHaveBeenCalledWith([
+        '/Users/luna/project/WelcomeRepo',
+      ])
+    })
   })
 })

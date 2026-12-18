@@ -1609,9 +1609,15 @@
   pointer-events: none;
   inset: 10px;
   place-items: center;
-  border: 1px dashed var(--accent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 82%, transparent);
   border-radius: var(--radius-window);
-  background: color-mix(in srgb, var(--canvas-bg) 84%, var(--accent));
+  background: color-mix(
+    in srgb,
+    var(--canvas-bg) 42%,
+    color-mix(in srgb, var(--accent) 12%, transparent)
+  );
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   color: var(--accent);
   font-size: var(--text-body);
   font-weight: var(--weight-semibold);
@@ -1935,6 +1941,10 @@
   backdrop-filter: blur(20px);
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .composer-drop-target {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
   .todo-card__body:not(:has(.todo-card__list)),
   .todo-card__body:has(.todo-card__list) {
     background: var(--surface);
