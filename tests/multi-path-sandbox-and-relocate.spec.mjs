@@ -59,8 +59,8 @@ describe('多路径项目沙箱与会话原子迁移', () => {
     expect(roots.filter(item => item === repoA)).toHaveLength(1)
 
     const seatbelt = seatbeltProfileArgs(writePolicy).join(' ')
-    expect(seatbelt).toContain(repoA)
-    expect(seatbelt).toContain(repoB)
+    expect(seatbelt).toContain(`(subpath ${JSON.stringify(repoA)})`)
+    expect(seatbelt).toContain(`(subpath ${JSON.stringify(repoB)})`)
 
     const bwrap = bwrapProfileArgs(writePolicy)
     expect(bwrap).toContain(repoA)
