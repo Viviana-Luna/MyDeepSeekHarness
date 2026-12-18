@@ -541,8 +541,6 @@ describe('ACP 性能与滚动隔离回归测试', () => {
         sessions={nativeSessions}
         selectedProjectId={PROJECT.id}
         selectedSessionId={null}
-        initialized
-        loadingSessions={false}
         acpEnabled
         acpLiveSessions={[]}
         acpHistory={historyItems}
@@ -579,8 +577,6 @@ describe('ACP 性能与滚动隔离回归测试', () => {
         sessions={nativeSessions}
         selectedProjectId={PROJECT.id}
         selectedSessionId={null}
-        initialized
-        loadingSessions={false}
         acpEnabled
         acpLiveSessions={[
           {

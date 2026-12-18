@@ -178,7 +178,7 @@ describe('SourceControlProvider 自动刷新与手动刷新入口', () => {
     )
 
     await waitFor(() => expect(screen.getByTestId('files').textContent).toBe('src/app.ts'))
-    expect(screen.getByTestId('head').textContent).toBe('初始提交')
+    await waitFor(() => expect(screen.getByTestId('head').textContent).toBe('初始提交'))
 
     // 打开 src/app.ts 的工作区 Diff。
     fireEvent.click(screen.getByRole('button', { name: '打开差异' }))

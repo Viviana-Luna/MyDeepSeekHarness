@@ -147,11 +147,11 @@ async function selectProjectByName(
   const { js, wait, click } = createDriver(win)
   await click('.project-selector')
   await wait(
-    `[...document.querySelectorAll('[role="menu"][aria-label="专注项目"] [role="menuitemradio"]')].some(item=>item.querySelector('strong')?.textContent?.trim()===${JSON.stringify(projectName)})`,
+    `[...document.querySelectorAll('[role="menu"][aria-label="切换项目"] [role="menuitemradio"]')].some(item=>item.querySelector('strong')?.textContent?.trim()===${JSON.stringify(projectName)})`,
     `项目菜单出现 ${projectName}`,
   )
   await js(
-    `(()=>{const item=[...document.querySelectorAll('[role="menu"][aria-label="专注项目"] [role="menuitemradio"]')].find(node=>node.querySelector('strong')?.textContent?.trim()===${JSON.stringify(projectName)});item.id=${JSON.stringify(targetId)}})()`,
+    `(()=>{const item=[...document.querySelectorAll('[role="menu"][aria-label="切换项目"] [role="menuitemradio"]')].find(node=>node.querySelector('strong')?.textContent?.trim()===${JSON.stringify(projectName)});item.id=${JSON.stringify(targetId)}})()`,
   )
   await click(`#${targetId}`)
   await wait(

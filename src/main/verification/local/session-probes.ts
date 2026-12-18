@@ -2,7 +2,7 @@
  * 项目分组、会话置顶、会话搜索与液态标签栏动效验收的渲染进程探测脚本。
  */
 
-/** 验证专注单个项目筛选、恢复全部项目及分组折叠与重新展开。 */
+/** 验证单工作区选择器在 Work 空间与代码项目之间切换并展示扁平会话列表。 */
 export const PROJECT_FOCUS_FILTER_PROBE = `(async () => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   const waitFor = async (predicate, attempts = 80) => {
@@ -22,9 +22,12 @@ export const PROJECT_FOCUS_FILTER_PROBE = `(async () => {
       ? node
       : null
   }
-  const selector = document.querySelector('button[aria-label="专注项目"]')
+  const selector = document.querySelector('button[aria-label="切换项目"]')
+  const initialTitle = selector?.querySelector('.project-selector__title')?.textContent?.trim() ?? ''
   if (!(selector instanceof HTMLButtonElement)
-    || selector.textContent?.includes('全部项目') !== true) return false
+    || initialTitle === ''
+    || initialTitle.includes('全部项目')
+    || initialTitle === 'Work') return false
   await waitFor(
     () =>
       !selector.disabled
@@ -32,104 +35,60 @@ export const PROJECT_FOCUS_FILTER_PROBE = `(async () => {
       && document.querySelector('.project-focus-menu') === null,
   )
   selector.click()
-  let menu = await waitFor(findOpenProjectMenu)
-  const option = menu instanceof HTMLElement
+  const menu = await waitFor(findOpenProjectMenu)
+  const workOption = menu instanceof HTMLElement
     ? [...menu.querySelectorAll('[role="menuitemradio"]')]
         .find(
           item =>
             item instanceof HTMLButtonElement
             && !item.disabled
             && item.checkVisibility()
-            && item.getAttribute('aria-checked') !== 'true',
+            && item.querySelector('strong')?.textContent?.trim() === 'Work',
         )
     : undefined
-  if (!(option instanceof HTMLButtonElement)) {
-    return document.querySelectorAll('.project-session-group').length === 0
-  }
-  option.click()
-  const visible = element => element instanceof HTMLElement && element.getClientRects().length > 0
-  const focused = (await waitFor(() => {
-    const focusedGroup = document.querySelector('.project-session-group')
-    const focusedRows = focusedGroup === null
-      ? []
-      : [...focusedGroup.querySelectorAll('.session-row')].filter(visible)
-    const focusedToggle = focusedGroup?.querySelector('[data-project-toggle]')
-    const focusedProjectId = focusedGroup?.getAttribute('data-project-group')
-    const focusedList = focusedGroup?.querySelector('.project-session-list')
-    const focusedBlankReady = focusedRows.length === 0
-      && focusedList?.querySelector('.session-list__empty') instanceof HTMLElement
-    return selector.textContent?.includes('全部项目') !== true
-      && document.querySelectorAll('.project-session-group').length === 1
-      && document.querySelector('.project-section-heading h2')?.textContent?.trim() === '会话'
-      && (focusedRows.length > 0 || focusedBlankReady)
-      && focusedProjectId !== null
-      && focusedGroup?.querySelector('.project-group-heading') === null
-      && focusedToggle === null
-      && focusedList instanceof HTMLElement
-      && !focusedList.hidden
-      && focusedRows.every(row => row.getAttribute('data-project-id') === focusedProjectId)
+  if (!(workOption instanceof HTMLButtonElement)) return false
+  workOption.click()
+  const enteredWork = (await waitFor(() => {
+    const flatList = document.querySelector('.project-session-list--flat')
+    const conversationTab = document.querySelector('.view-tabs button[data-view="conversation"]')
+    const workSwitch = document.querySelector('.chat-space-switch [data-space-mode="work"]')
+    const workspaceRoot = document.querySelector('#session-workspace')
+    const visibleComposer = [...document.querySelectorAll('#session-workspace .composer-card')]
+      .find(node => node instanceof HTMLElement && node.checkVisibility())
+    const workComposerBar = document.querySelector('#session-workspace [data-composer-workspace-bar="true"]')
+    return selector.querySelector('.project-selector__title')?.textContent?.trim() === 'Work'
+      && workSwitch?.getAttribute('aria-selected') === 'true'
+      && document.querySelector('.project-section-heading h2')?.textContent?.trim() === 'Work 会话'
+      && conversationTab?.getAttribute('aria-current') === 'page'
+      && workspaceRoot instanceof HTMLElement
+      && workspaceRoot.checkVisibility()
+      && Boolean(visibleComposer)
+      && workComposerBar === null
+      && flatList instanceof HTMLElement
+      && !flatList.hidden
+      && document.querySelectorAll('.project-session-group, [data-project-toggle]').length === 0
   })) === true
-  await waitFor(
-    () =>
-      !selector.disabled
-      && selector.getAttribute('aria-expanded') !== 'true'
-      && document.querySelector('.project-focus-menu') === null,
-  )
-  selector.click()
-  menu = await waitFor(findOpenProjectMenu)
-  const allProjects = menu instanceof HTMLElement
-    ? [...menu.querySelectorAll('[role="menuitemradio"]')]
-        .find(
-          item =>
-            item instanceof HTMLButtonElement
-            && !item.disabled
-            && item.checkVisibility()
-            && item.textContent?.includes('全部项目') === true,
-        )
-    : undefined
-  if (!(allProjects instanceof HTMLButtonElement)) return false
-  allProjects.click()
-  const restoredState = await waitFor(() => {
-    const selectedRow = [...document.querySelectorAll('.session-row')]
-      .find(row => row.getAttribute('aria-current') === 'page' && visible(row))
-    const selectedGroup = selectedRow?.closest('.project-session-group')
-      ?? document.querySelector('.project-group-heading.has-selected-session')?.closest('.project-session-group')
-    const toggle = selectedGroup?.querySelector('[data-project-toggle]')
-    if (!(selectedGroup instanceof HTMLElement) || !(toggle instanceof HTMLButtonElement)) return null
-    const controlledId = toggle.getAttribute('aria-controls')
-    const controlled = controlledId === null ? null : document.getElementById(controlledId)
-    if (selector.textContent?.includes('全部项目') === true
-      && toggle.getAttribute('aria-expanded') === 'true'
-      && controlled instanceof HTMLElement
-      && !controlled.hidden) {
-      return {
-        selectedGroup,
-        toggle,
-        controlled,
-        selectedBlankHidden: !(selectedRow instanceof HTMLButtonElement),
-      }
-    }
-    return null
-  })
-  if (restoredState === null) return false
-  const { selectedGroup, toggle, controlled, selectedBlankHidden } = restoredState
-  toggle.click()
-  const collapsed = (await waitFor(() =>
-    selector.textContent?.includes('全部项目') === true
-      && toggle.getAttribute('aria-expanded') === 'false'
-      && controlled.hidden
-      && ![...selectedGroup.querySelectorAll('.session-row')].some(visible))) === true
-  toggle.click()
-  const expandedAgain = (await waitFor(() =>
-    selector.textContent?.includes('全部项目') === true
-      && toggle.getAttribute('aria-expanded') === 'true'
-      && !controlled.hidden
-      && (selectedBlankHidden || [...selectedGroup.querySelectorAll('.session-row')].some(visible)))) === true
-  return focused
-    && collapsed
-    && expandedAgain
+  const projectSwitch = document.querySelector('.chat-space-switch [data-space-mode="project"]')
+  if (!(projectSwitch instanceof HTMLButtonElement)) return false
+  projectSwitch.click()
+  const visible = element => element instanceof HTMLElement && element.getClientRects().length > 0
+  const restoredProject = (await waitFor(() => {
+    const flatList = document.querySelector('.project-session-list--flat')
+    const projectSwitchTab = document.querySelector('.chat-space-switch [data-space-mode="project"]')
+    const rows = [...document.querySelectorAll('.project-session-list .session-row')].filter(visible)
+    const projectIds = new Set(rows.map(row => row.getAttribute('data-project-id')).filter(Boolean))
+    return selector.querySelector('.project-selector__title')?.textContent?.trim() === initialTitle
+      && projectSwitchTab?.getAttribute('aria-selected') === 'true'
+      && document.querySelector('.project-section-heading h2')?.textContent?.trim() === '会话'
+      && flatList instanceof HTMLElement
+      && !flatList.hidden
+      && document.querySelectorAll('.project-session-group, [data-project-toggle]').length === 0
+      && projectIds.size <= 1
+  })) === true
+  return enteredWork
+    && restoredProject
     && [...document.querySelectorAll('.session-row')]
-      .every(row => row.closest('.project-session-group') !== null)
+      .every(row => row.closest('.project-session-list, .pinned-session-list') !== null)
 })()`
 
 /** 构造校验指定会话已移入置顶分组且本地存储同步的探测脚本。 */
@@ -139,7 +98,7 @@ export function buildPinnedSessionProbe(sessionId: string): string {
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const pinnedGroup = document.querySelector('.pinned-session-group')
       const pinnedRow = pinnedGroup?.querySelector('.session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']')
-      const projectDuplicate = document.querySelector('.project-session-group .session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']')
+      const projectDuplicate = document.querySelector('.project-session-list .session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']')
       const unpin = pinnedRow?.querySelector('button[aria-label="取消置顶聊天"]')
       const archive = pinnedRow?.querySelector('button[aria-label="归档聊天"]')
       const stored = JSON.parse(localStorage.getItem('mydsh:pinned-session-ids') ?? '[]')
@@ -165,12 +124,12 @@ export function buildPinnedSessionProbe(sessionId: string): string {
   })()`
 }
 
-/** 构造校验指定会话已取消置顶并回到所属项目分组的探测脚本。 */
+/** 构造校验指定会话已取消置顶并回到所属项目扁平列表的探测脚本。 */
 export function buildUnpinnedSessionProbe(sessionId: string): string {
   return `(async () => {
     const sessionId = ${JSON.stringify(sessionId)}
     for (let attempt = 0; attempt < 80; attempt += 1) {
-      const projectRow = document.querySelector('.project-session-group .session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']')
+      const projectRow = document.querySelector('.project-session-list .session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']')
       const stored = JSON.parse(localStorage.getItem('mydsh:pinned-session-ids') ?? '[]')
       if (projectRow instanceof HTMLElement
         && document.querySelector('.pinned-session-group') === null

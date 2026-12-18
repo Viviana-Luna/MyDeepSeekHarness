@@ -388,7 +388,7 @@ describe('关闭最后浏览器与终端标签回退欢迎新聊天', () => {
     expect(panelMocks.enterNewSessionWelcome).toHaveBeenCalledWith('project:alpha')
   })
 
-  it('WorkspaceStore.enterNewSessionWelcome 在全部项目模式下也支持直接发送首条消息创建会话', async () => {
+  it('WorkspaceStore.enterNewSessionWelcome 支持在当前工作区直接发送首条消息创建会话', async () => {
     const harness = createStoreHarness()
     const store = new WorkspaceStore(harness.bridge, harness.storage)
     await store.initialize()
@@ -399,7 +399,7 @@ describe('关闭最后浏览器与终端标签回退欢迎新聊天', () => {
     expect(store.selectedProject()?.id).toBe(harness.projectId)
     expect(store.getSnapshot()).toMatchObject({
       activeView: 'conversation',
-      selectedProjectId: null,
+      selectedProjectId: harness.projectId,
       selectedSessionId: null,
       openedSessionIds: [],
       newSessionProjectId: harness.projectId,
@@ -409,7 +409,7 @@ describe('关闭最后浏览器与终端标签回退欢迎新聊天', () => {
     await expect(store.submitComposerInput('你好，从欢迎页发消息')).resolves.toBe(true)
     expect(store.getSnapshot()).toMatchObject({
       activeView: 'conversation',
-      selectedProjectId: null,
+      selectedProjectId: harness.projectId,
       selectedSessionId: 'welcome-session-1',
       newSessionProjectId: null,
     })
@@ -474,7 +474,7 @@ describe('关闭最后浏览器与终端标签回退欢迎新聊天', () => {
 
     expect(store.getSnapshot()).toMatchObject({
       activeView: 'conversation',
-      selectedProjectId: null,
+      selectedProjectId: harness.projectId,
       selectedSessionId: existingBlank.sessionId,
       openedSessionIds: [existingBlank.sessionId],
       newSessionProjectId: null,

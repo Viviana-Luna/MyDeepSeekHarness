@@ -750,7 +750,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
               fileReferenceState.status === 'loading' || fileReferenceState.status === 'idle'
             }
             error={fileReferenceState.status === 'error' ? fileReferenceState.error : null}
-            emptyText="没有匹配的工作区文件"
+            emptyText="没有匹配的项目文件"
             ariaLabel="文件与文件夹候选"
             onSelect={selectFileReference}
             onActiveIndexChange={setActiveFileReferenceIndex}

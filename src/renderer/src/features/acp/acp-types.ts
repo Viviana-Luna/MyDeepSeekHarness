@@ -354,13 +354,24 @@ export interface AcpLiveSessionState {
   readonly unread: boolean
 }
 
+/** 判断 ACP 错误消息是否指示尚未登录或登录态过期。 */
+export function isAcpAuthErrorMessage(message: string): boolean {
+  return /(?:^|\b)-32000\b|authentication\s+required|unauthenticated|尚未登录|尚未完成认证|未完成登录认证/iu.test(
+    message,
+  )
+}
+
 /** 清理 Electron IPC 包装前缀，保留可读的中文失败文案。 */
 export function formatAcpError(error: unknown, fallback: string): string {
   if (!(error instanceof Error)) return fallback
   const cleaned = error.message
     .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/u, '')
     .trim()
-  return cleaned || fallback
+  if (!cleaned) return fallback
+  if (isAcpAuthErrorMessage(cleaned)) {
+    return 'ACP 代理尚未完成登录认证，请先在终端完成对应 CLI 登录后重试（Antigravity 请运行 `agy acp --login`）'
+  }
+  return cleaned
 }
 
 /** 根据工具域标识返回中文展示名。 */

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  WORK_PROJECT_ID,
   deriveProjects,
   deriveWorkspaceProjects,
+  deriveWorkspaceSpaces,
   projectIdForCwd,
+  resolveDraftProject,
   sessionsForProject,
-  UNGROUPED_PROJECT_ID,
 } from '../src/renderer/src/domain/project.ts'
 import {
   parseSessionList,
@@ -68,7 +70,7 @@ describe('renderer Session 领域模型', () => {
 })
 
 describe('renderer 项目领域模型', () => {
-  it('按 cwd 聚合项目，并把缺少 cwd 的 Session 放入无项目对话', () => {
+  it('按 cwd 聚合项目，不再生成「无项目对话」伪项目', () => {
     const sessions = [
       session('甲一', 50, '/Users/luna/work/甲'),
       session('甲二', 80, '/Users/luna/work/甲'),
@@ -79,12 +81,6 @@ describe('renderer 项目领域模型', () => {
 
     const projects = deriveProjects(sessions)
     expect(projects).toEqual([
-      expect.objectContaining({
-        id: UNGROUPED_PROJECT_ID,
-        name: '无项目对话',
-        sessionCount: 2,
-        lastActivity: 90,
-      }),
       expect.objectContaining({
         id: projectIdForCwd('/Users/luna/work/甲'),
         name: '甲',
@@ -102,7 +98,7 @@ describe('renderer 项目领域模型', () => {
     ])
   })
 
-  it('只返回所选项目内的 Session', () => {
+  it('只返回所选项目内的 Session，并将独立 Work 会话与未归属历史会话分流', () => {
     const sessions = [
       session('甲', 30, '/work/甲'),
       session('乙', 20, '/work/乙'),
@@ -116,15 +112,14 @@ describe('renderer 项目领域模型', () => {
         projects.find(project => project.id === projectIdForCwd('/work/乙')),
       ).map(item => item.sessionId),
     ).toEqual(['乙'])
-    expect(
-      sessionsForProject(
-        sessions,
-        projects.find(project => project.id === UNGROUPED_PROJECT_ID),
-      ).map(item => item.sessionId),
-    ).toEqual(['无项目'])
     expect(sessionsForProject(sessions, undefined)).toEqual([])
 
-    const durableSessions = [...sessions, session('散落工作目录', 5, '/work/散落')]
+    const workDir = '/Users/luna/.mydsh/work'
+    const durableSessions = [
+      ...sessions,
+      session('散落工作目录', 5, '/work/散落'),
+      session('Work任务', 95, workDir),
+    ]
     const durable = deriveWorkspaceProjects(
       durableSessions,
       [
@@ -148,18 +143,74 @@ describe('renderer 项目领域模型', () => {
         },
       ],
     )
-    expect(durable.map(project => project.id)).toEqual([
-      projectIdForCwd('/work/甲'),
-      UNGROUPED_PROJECT_ID,
-    ])
+    expect(durable.map(project => project.id)).toEqual([projectIdForCwd('/work/甲')])
     expect(durable[0]?.projectAccessId).toBe('受信任-甲')
     expect(sessionsForProject(durableSessions, durable[0]).map(item => item.sessionId)).toEqual([
       '乙',
       '甲',
     ])
-    expect(sessionsForProject(durableSessions, durable[1]).map(item => item.sessionId)).toEqual([
-      '无项目',
-      '散落工作目录',
+
+    const spaces = deriveWorkspaceSpaces({
+      sessions: durableSessions,
+      workspaces: [
+        {
+          workspaceId: '工作区-甲',
+          path: '/work/甲',
+          title: '甲工作区',
+          sessionIds: ['乙', '甲'],
+          createdAt: '2026-08-29T16:00:00.000Z',
+          updatedAt: '2026-08-30T01:00:00.000Z',
+        },
+      ],
+      registeredProjects: [],
+      workWorkspacePath: workDir,
+    })
+    expect(spaces.projects.map(project => project.id)).toEqual([projectIdForCwd('/work/甲')])
+    expect(spaces.workProject.id).toBe(WORK_PROJECT_ID)
+    expect(sessionsForProject(durableSessions, spaces.workProject).map(s => s.sessionId)).toEqual([
+      'Work任务',
     ])
+    expect(spaces.orphanSessions.map(item => item.sessionId)).toEqual(['无项目', '散落工作目录'])
+  })
+
+  it('未绑定进 Durable Workspace 的同路径历史会话在 resolveDraftProject 中返回 undefined，仅 legacy 项目按 cwd 兜底', () => {
+    const bound = session('已绑定', 100, '/work/甲')
+    const orphanSameCwd = session('未绑定同目录', 200, '/work/甲')
+    const legacySameCwd = session('旧目录会话', 300, '/work/legacy')
+    const spaces = deriveWorkspaceSpaces({
+      sessions: [bound, orphanSameCwd],
+      workspaces: [
+        {
+          workspaceId: 'ws-alpha',
+          path: '/work/甲',
+          title: '甲工作区',
+          sessionIds: ['已绑定'],
+          createdAt: '2026-08-29T16:00:00.000Z',
+          updatedAt: '2026-08-30T01:00:00.000Z',
+        },
+      ],
+    })
+    const legacyProjects = deriveProjects([legacySameCwd])
+
+    expect(
+      resolveDraftProject({
+        projects: spaces.projects,
+        workProject: spaces.workProject,
+        sessions: [bound, orphanSameCwd],
+        session: orphanSameCwd,
+        newSessionProjectId: null,
+        selectedProjectId: spaces.projects[0]?.id ?? null,
+      }),
+    ).toBeUndefined()
+
+    expect(
+      resolveDraftProject({
+        projects: legacyProjects,
+        sessions: [legacySameCwd],
+        session: legacySameCwd,
+        newSessionProjectId: null,
+        selectedProjectId: null,
+      })?.id,
+    ).toBe(projectIdForCwd('/work/legacy'))
   })
 })

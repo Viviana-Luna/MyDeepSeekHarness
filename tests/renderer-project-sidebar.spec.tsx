@@ -1,18 +1,10 @@
 // @vitest-environment jsdom
 
-import {
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ProjectSessionNavigation } from '../src/renderer/src/pages/workspace/components/leftpanel/chat-leftpanel/index.tsx'
-import type { ProjectSummary } from '../src/renderer/src/domain/project.ts'
+import { WORK_PROJECT_ID, type ProjectSummary } from '../src/renderer/src/domain/project.ts'
 import type { SessionSummary } from '../src/renderer/src/domain/session.ts'
 
 const projects: readonly ProjectSummary[] = [
@@ -90,21 +82,12 @@ const durableProjects: readonly ProjectSummary[] = [
   },
 ]
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete document.documentElement.dataset.platform
+})
 
-function projectToggle(projectId: string): HTMLButtonElement {
-  const button = document.querySelector(`[data-project-toggle="${projectId}"]`)
-  if (!(button instanceof HTMLButtonElement)) throw new Error(`找不到项目折叠按钮：${projectId}`)
-  return button
-}
-
-function projectHeading(projectId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(
-    `[data-project-group="${projectId}"] .project-group-heading`,
-  )
-}
-
-describe('项目与会话树', () => {
+describe('单工作区会话导航与工作模式列表', () => {
   it('选中空白会话时进入项目但不把它显示为历史项', async () => {
     const blankSession: SessionSummary = {
       sessionId: 'a-blank',
@@ -120,8 +103,6 @@ describe('项目与会话树', () => {
         sessions={[blankSession, ...sessions.slice(0, 2)]}
         selectedProjectId="project-a"
         selectedSessionId="a-blank"
-        initialized
-        loadingSessions={false}
         onSelectSession={() => {}}
       />,
     )
@@ -136,77 +117,30 @@ describe('项目与会话树', () => {
     expect(screen.getByRole('button', { name: /甲项目当前会话/u })).toBeTruthy()
   })
 
-  it('把新增项目和新建聊天放到项目区，并把拖动顺序交给 Durable Workspace', () => {
-    const createWorkspace = vi.fn()
+  it('扁平列表提供新建聊天、空间操作菜单与 Durable Workspace 会话拖拽排序', () => {
     const createSession = vi.fn()
-    const reorderWorkspace = vi.fn()
     const reorderSession = vi.fn()
     const revealProject = vi.fn()
     render(
       <ProjectSessionNavigation
         projects={durableProjects}
         sessions={sessions}
-        selectedProjectId={null}
-        selectedSessionId={null}
-        initialized
-        loadingSessions={false}
+        selectedProjectId="project-a"
+        selectedSessionId="a-1"
         workspaceCapability="available"
         onSelectSession={() => {}}
-        onCreateWorkspace={createWorkspace}
         onCreateSessionForProject={createSession}
-        onReorderWorkspace={reorderWorkspace}
         onReorderSession={reorderSession}
         onRevealProject={revealProject}
       />,
     )
 
-    expect(screen.queryByRole('button', { name: /^新建聊天$/u })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '添加项目' }))
-    fireEvent.click(screen.getByRole('button', { name: '在甲项目中新建聊天' }))
-    expect(createWorkspace).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: '添加项目' })).toBeNull()
+    expect(document.querySelector('[data-project-toggle]')).toBeNull()
+    expect(document.querySelector('.project-session-group')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '新建聊天' }))
     expect(createSession).toHaveBeenCalledWith('project-a')
 
-    const first = document.querySelector('[data-project-group="project-a"]')
-    const second = document.querySelector('[data-project-group="project-b"]')
-    if (!(first instanceof HTMLElement) || !(second instanceof HTMLElement)) {
-      throw new Error('项目拖动测试缺少项目行')
-    }
-    const firstDragHandle = first.querySelector('.project-group-heading')
-    const secondDragHandle = second.querySelector('.project-group-heading')
-    if (!(firstDragHandle instanceof HTMLElement) || !(secondDragHandle instanceof HTMLElement)) {
-      throw new Error('项目拖动测试缺少项目标题行')
-    }
-    expect(first.getAttribute('draggable')).toBeNull()
-    expect(secondDragHandle.getAttribute('draggable')).toBe('true')
-    Object.defineProperty(first, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => ({
-        top: 0,
-        bottom: 32,
-        left: 0,
-        right: 220,
-        width: 220,
-        height: 32,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }),
-    })
-    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() }
-    fireEvent.dragStart(secondDragHandle, { dataTransfer })
-    fireEvent.dragOver(first, { dataTransfer, clientY: 4 })
-    expect(first.classList.contains('is-drop-before')).toBe(true)
-    const bottomProjectDragOver = createEvent.dragOver(first, { dataTransfer })
-    Object.defineProperty(bottomProjectDragOver, 'clientY', { value: 28 })
-    fireEvent(first, bottomProjectDragOver)
-    expect(first.classList.contains('is-drop-after')).toBe(true)
-    fireEvent.dragOver(first, { dataTransfer, clientY: 4 })
-    expect(first.classList.contains('is-drop-before')).toBe(true)
-    fireEvent.drop(first, { dataTransfer, clientY: 4 })
-    expect(reorderWorkspace).toHaveBeenCalledWith('project-b', 'project-a')
-    expect(first.classList.contains('is-drop-before')).toBe(false)
-
-    fireEvent.click(projectToggle('project-a'))
     const firstSession = document.querySelector('.session-row-shell[data-session-id="a-1"]')
     const secondSession = document.querySelector('.session-row-shell[data-session-id="a-2"]')
     if (!(firstSession instanceof HTMLElement) || !(secondSession instanceof HTMLElement)) {
@@ -226,6 +160,7 @@ describe('项目与会话树', () => {
         toJSON: () => ({}),
       }),
     })
+    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() }
     fireEvent.dragStart(secondSession, { dataTransfer })
     fireEvent.dragOver(firstSession, { dataTransfer, clientY: 4 })
     expect(firstSession.classList.contains('is-drop-before')).toBe(true)
@@ -235,116 +170,129 @@ describe('项目与会话树', () => {
 
     document.documentElement.dataset.platform = 'win32'
     fireEvent.click(screen.getByRole('button', { name: '甲项目更多操作' }))
+    expect(screen.getByRole('menuitem', { name: '编辑项目' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: '删除项目' })).toBeTruthy()
     fireEvent.click(screen.getByRole('menuitem', { name: '在资源管理器中显示' }))
     expect(revealProject).toHaveBeenCalledWith('project-a')
-    delete document.documentElement.dataset.platform
   })
 
-  it('没有当前会话时所有 Project 默认收起', () => {
-    render(
-      <ProjectSessionNavigation
-        projects={projects}
-        sessions={sessions}
-        selectedProjectId={null}
-        selectedSessionId={null}
-        initialized
-        loadingSessions={false}
-        onSelectSession={() => {}}
-      />,
-    )
-
-    expect(projectToggle('project-a').getAttribute('aria-expanded')).toBe('false')
-    expect(projectToggle('project-b').getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()
-    expect(screen.queryByRole('button', { name: /乙项目会话/u })).toBeNull()
-  })
-
-  it('默认只展开当前会话所属 Project，其他 Project 保持收起', async () => {
-    const selectSession = vi.fn()
-    render(
-      <ProjectSessionNavigation
-        projects={projects}
-        sessions={sessions}
-        selectedProjectId={null}
-        selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
-        onSelectSession={selectSession}
-      />,
-    )
-
-    const projectA = projectToggle('project-a')
-    const projectB = projectToggle('project-b')
-    await waitFor(() => {
-      expect(projectA.getAttribute('aria-expanded')).toBe('true')
-    })
-    expect(projectB.getAttribute('aria-expanded')).toBe('false')
-    expect(document.getElementById(projectA.getAttribute('aria-controls') ?? '')).toBeTruthy()
-    expect(document.getElementById(projectB.getAttribute('aria-controls') ?? '')?.hidden).toBe(true)
-    expect(screen.getByRole('button', { name: /甲项目当前会话/u })).toBeTruthy()
-
-    fireEvent.click(projectA)
-    expect(projectA.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()
-
-    fireEvent.click(projectA)
-    fireEvent.click(screen.getByRole('button', { name: /甲项目当前会话/u }))
-    expect(selectSession).toHaveBeenCalledWith('a-1')
-
-    fireEvent.click(projectB)
-    expect(projectA.getAttribute('aria-expanded')).toBe('true')
-    expect(projectB.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByRole('button', { name: /乙项目会话/u })).toBeTruthy()
-
-    fireEvent.click(projectA)
-    expect(projectA.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()
-  })
-
-  it('搜索或其他入口切换会话后自动展开其所属 Project', async () => {
+  it('仅展示当前选定项目的会话并在切换工作区后立即切表，不混入其他项目', () => {
     const view = render(
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
-        selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
+        selectedProjectId="project-a"
+        selectedSessionId={null}
         onSelectSession={() => {}}
       />,
     )
 
-    await waitFor(() => {
-      expect(projectToggle('project-a').getAttribute('aria-expanded')).toBe('true')
-      expect(projectToggle('project-b').getAttribute('aria-expanded')).toBe('false')
-    })
+    expect(screen.getByRole('button', { name: /甲项目当前会话/u })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /甲项目历史会话/u })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /乙项目会话/u })).toBeNull()
+
     view.rerender(
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
+        selectedProjectId="project-b"
         selectedSessionId="b-1"
-        initialized
-        loadingSessions={false}
         onSelectSession={() => {}}
       />,
     )
 
-    await waitFor(() => {
-      expect(projectToggle('project-b').getAttribute('aria-expanded')).toBe('true')
-    })
+    expect(screen.queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()
     expect(screen.getByRole('button', { name: /乙项目会话/u })).toBeTruthy()
   })
 
-  it('进入专注项目时直接展示会话，不再重复项目层级', async () => {
+  it('无代码项目时展示打开项目目录或进入 Work 对话的引导，且支持对话内 Code / Work 模式切换', () => {
+    const onCreateWorkspace = vi.fn()
+    const onEnterWorkMode = vi.fn()
+    const onSelectProjectMode = vi.fn()
+    const onSelectWorkMode = vi.fn()
+    const onCreateSessionForProject = vi.fn()
+    const view = render(
+      <ProjectSessionNavigation
+        projects={[]}
+        sessions={sessions}
+        selectedProjectId={null}
+        selectedSessionId={null}
+        workspaceCapability="available"
+        onSelectSession={() => {}}
+        onSelectProjectMode={onSelectProjectMode}
+        onSelectWorkMode={onSelectWorkMode}
+        onCreateWorkspace={onCreateWorkspace}
+        onEnterWorkMode={onEnterWorkMode}
+      />,
+    )
+
+    expect(screen.getByRole('tablist', { name: '对话模式切换' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Code' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Work' }))
+    expect(onSelectWorkMode).toHaveBeenCalledTimes(1)
+
+    expect(screen.getByText('还没有打开项目')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '打开项目目录' }))
+    expect(onCreateWorkspace).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '进入 Work 对话' }))
+    expect(onEnterWorkMode).toHaveBeenCalledTimes(1)
+
+    const workProject: ProjectSummary = {
+      source: 'legacy',
+      isWork: true,
+      id: WORK_PROJECT_ID,
+      name: 'Work',
+      cwd: '/Users/luna/.mydsh/work',
+      displayPath: '~/.mydsh/work',
+      sessionCount: 1,
+      lastActivity: 500,
+    }
+    const workSessions: readonly SessionSummary[] = [
+      {
+        sessionId: 'work-1',
+        title: '整理周报',
+        cwd: '/Users/luna/.mydsh/work',
+        updatedAt: 500,
+        running: false,
+        blank: false,
+      },
+      ...sessions,
+    ]
+    view.rerender(
+      <ProjectSessionNavigation
+        spaceKind="work"
+        projects={[workProject]}
+        sessions={workSessions}
+        selectedProjectId={WORK_PROJECT_ID}
+        selectedSessionId="work-1"
+        onSelectSession={() => {}}
+        onSelectProjectMode={onSelectProjectMode}
+        onSelectWorkMode={onSelectWorkMode}
+        onCreateSessionForProject={onCreateSessionForProject}
+      />,
+    )
+
+    expect(screen.getByRole('tab', { name: 'Work' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Code' }))
+    expect(onSelectProjectMode).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('heading', { name: 'Work 会话' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /整理周报/u })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '新建 Work 对话' }))
+    expect(onCreateSessionForProject).toHaveBeenCalledWith(WORK_PROJECT_ID)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Work更多操作' }))
+    expect(screen.queryByRole('menuitem', { name: '编辑项目' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: '移除项目' })).toBeNull()
+  })
+
+  it('会话列表与操作菜单可直接渲染，不再使用项目折叠开关', async () => {
     const view = render(
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         onSelectSession={() => {}}
       />,
     )
@@ -355,8 +303,6 @@ describe('项目与会话树', () => {
         sessions={sessions}
         selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         onSelectSession={() => {}}
       />,
     )
@@ -379,10 +325,8 @@ describe('项目与会话树', () => {
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         pinnedSessionIds={[]}
         archiveCapability="available"
         archivingSessionIds={[]}
@@ -429,10 +373,8 @@ describe('项目与会话树', () => {
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         pinnedSessionIds={['a-1']}
         archiveCapability="available"
         onSelectSession={selectSession}
@@ -460,8 +402,6 @@ describe('项目与会话树', () => {
         sessions={sessions}
         selectedProjectId="project-b"
         selectedSessionId="b-1"
-        initialized
-        loadingSessions={false}
         pinnedSessionIds={['a-1', 'b-1']}
         onSelectSession={() => {}}
       />,
@@ -477,10 +417,8 @@ describe('项目与会话树', () => {
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         archiveCapability="checking"
         onSelectSession={() => {}}
       />,
@@ -494,10 +432,8 @@ describe('项目与会话树', () => {
       <ProjectSessionNavigation
         projects={projects}
         sessions={sessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         archiveCapability="available"
         archivingSessionIds={['a-1']}
         onSelectSession={() => {}}
@@ -506,54 +442,5 @@ describe('项目与会话树', () => {
     const archiving = within(actions).getByRole('button', { name: '正在归档聊天' })
     expect((archiving as HTMLButtonElement).disabled).toBe(true)
     expect(archiving.parentElement?.getAttribute('title')).toBe('正在归档聊天')
-  })
-
-  it('在全部项目模式下为当前所属工作区展示唯一选中态，覆盖空白会话、草稿态与活动标签切换', () => {
-    const blankSession: SessionSummary = {
-      sessionId: 'a-blank',
-      title: '新会话',
-      cwd: '/work/a',
-      updatedAt: 400,
-      running: false,
-      blank: true,
-    }
-    const view = render(
-      <ProjectSessionNavigation
-        projects={projects}
-        sessions={[blankSession, ...sessions]}
-        selectedProjectId={null}
-        selectedSessionId="a-blank"
-        initialized
-        loadingSessions={false}
-        onSelectSession={() => {}}
-      />,
-    )
-
-    expect(projectHeading('project-a')?.classList.contains('has-selected-session')).toBe(true)
-    expect(projectHeading('project-a')?.dataset.activeWorkspace).toBe('true')
-    expect(projectToggle('project-a').getAttribute('title')).toBe('甲项目（当前所属工作区）')
-    expect(projectHeading('project-b')?.classList.contains('has-selected-session')).toBe(false)
-    expect(projectHeading('project-b')?.dataset.activeWorkspace).toBeUndefined()
-
-    // 新会话草稿或跨项目终端/浏览器标签通过 activeProjectId 显式切换所属工作区时，选中态保持唯一同步。
-    view.rerender(
-      <ProjectSessionNavigation
-        projects={projects}
-        sessions={[blankSession, ...sessions]}
-        selectedProjectId={null}
-        activeProjectId="project-b"
-        selectedSessionId={null}
-        initialized
-        loadingSessions={false}
-        onSelectSession={() => {}}
-      />,
-    )
-
-    expect(projectHeading('project-a')?.classList.contains('has-selected-session')).toBe(false)
-    expect(projectHeading('project-a')?.dataset.activeWorkspace).toBeUndefined()
-    expect(projectToggle('project-a').getAttribute('title')).toBe('甲项目')
-    expect(projectHeading('project-b')?.classList.contains('has-selected-session')).toBe(true)
-    expect(projectHeading('project-b')?.dataset.activeWorkspace).toBe('true')
-    expect(projectToggle('project-b').getAttribute('title')).toBe('乙项目（当前所属工作区）')
   })
 })

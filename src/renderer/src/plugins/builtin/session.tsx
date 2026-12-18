@@ -163,7 +163,9 @@ export function ConversationMain({ placement, visibility }: IslandPresentationPr
           view={view}
           onViewChange={id => {
             setView(id)
-            if (!grouped) store.setView(id)
+            if (!grouped) {
+              store.setView(id)
+            }
           }}
         />
       )}

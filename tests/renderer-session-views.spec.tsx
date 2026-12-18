@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { useWorkspaceSnapshot } from '../src/renderer/src/hooks/useWorkspace.ts'
+import { WORK_PROJECT_ID } from '../src/renderer/src/domain/project.ts'
 import { Composer } from '../src/renderer/src/features/composer/Composer.tsx'
 import { ConversationView } from '../src/renderer/src/features/conversation/ConversationView.tsx'
 import { parseDesktopSessionFrame } from '../src/shared/session-live.ts'
@@ -1587,6 +1588,14 @@ function UnsavedSessionTabHarness() {
       <button
         type="button"
         onClick={() => {
+          workspace.selectProject(WORK_PROJECT_ID)
+        }}
+      >
+        切换到工作
+      </button>
+      <button
+        type="button"
+        onClick={() => {
           void workspace.resolveUnsavedChanges('cancel')
         }}
       >
@@ -1599,7 +1608,10 @@ function UnsavedSessionTabHarness() {
 describe('会话标签未保存保护', () => {
   it.each([
     { name: '编辑文件时关闭后台会话标签，保持文件与草稿', returnToChat: false },
-    { name: '全部项目视图关闭前台最后会话标签，取消后保留标签和文件草稿', returnToChat: true },
+    {
+      name: '单工作区模式下切换至工作空间触发未保存提示（取消后保留现场），直接关闭当前项目最后会话标签留在同项目而不打断文件草稿',
+      returnToChat: true,
+    },
   ])('$name', async ({ returnToChat }) => {
     const hostCall = vi.fn<DesktopBridge['host']['call']>(async (operation, payload) => {
       if (operation === 'listSessions')
@@ -1675,16 +1687,17 @@ describe('会话标签未保存保护', () => {
     fireEvent.click(screen.getByRole('button', { name: '修改文件' }))
     await waitFor(() => expect(screen.getByLabelText('文件草稿').textContent).toBe('本地修改'))
 
-    if (returnToChat) fireEvent.click(screen.getByRole('button', { name: '返回会话标签' }))
-    fireEvent.click(screen.getByRole('button', { name: '关闭会话标签' }))
     if (!returnToChat) {
+      fireEvent.click(screen.getByRole('button', { name: '关闭会话标签' }))
       expect(screen.getByLabelText('未保存提示').textContent).toBe('无提示')
       expect(screen.getByLabelText('打开标签').textContent).toBe('')
       expect(screen.getByLabelText('当前视图').textContent).toBe('files')
       expect(screen.getByLabelText('文件草稿').textContent).toBe('本地修改')
       return
     }
-    expect(screen.getByLabelText('未保存提示').textContent).toBe('关闭会话标签并切换到其他项目')
+    fireEvent.click(screen.getByRole('button', { name: '返回会话标签' }))
+    fireEvent.click(screen.getByRole('button', { name: '切换到工作' }))
+    expect(screen.getByLabelText('未保存提示').textContent).toBe('切换项目')
     expect(screen.getByLabelText('当前会话').textContent).toBe('会话-1')
     expect(screen.getByLabelText('打开标签').textContent).toBe('会话-1')
 
@@ -1692,6 +1705,11 @@ describe('会话标签未保存保护', () => {
     await waitFor(() => expect(screen.getByLabelText('未保存提示').textContent).toBe('无提示'))
     expect(screen.getByLabelText('当前会话').textContent).toBe('会话-1')
     expect(screen.getByLabelText('打开标签').textContent).toBe('会话-1')
+    expect(screen.getByLabelText('文件草稿').textContent).toBe('本地修改')
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭会话标签' }))
+    expect(screen.getByLabelText('未保存提示').textContent).toBe('无提示')
+    expect(screen.getByLabelText('打开标签').textContent).toBe('')
     expect(screen.getByLabelText('文件草稿').textContent).toBe('本地修改')
   })
 })

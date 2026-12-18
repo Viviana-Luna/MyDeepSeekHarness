@@ -2,7 +2,7 @@
 
 /**
  * 跨项目文件打开单元测试：验证从其他项目 ACP 会话点击文件链接时，
- * 首次即可完成项目切换并打开目标文件与行号，且全部项目模式下切入文件视图不回落到原生会话项目。
+ * 首次即可完成项目切换并打开目标文件与行号，且单工作区模式下在项目 B 切入文件视图时始终锁定项目 B。
  */
 import { Provider } from '@umijs/max'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
@@ -68,7 +68,7 @@ function createTwoProjectBridge() {
     },
     fileWorkspace: {
       read: vi.fn(async () => null),
-      write: vi.fn(async () => undefined),
+      save: vi.fn(async () => undefined),
     },
     host: {
       status: vi.fn(async () => ({
@@ -187,7 +187,7 @@ afterEach(() => {
   delete window.dshDesktop
 })
 
-describe('跨项目打开文件与全部项目 ACP 归属保持', () => {
+describe('跨项目打开文件与 ACP 归属保持', () => {
   it('当前专注项目 A 时，从项目 B 的 ACP 会话首次点击文件即可切项目并打开目标文件与行号', async () => {
     const { bridge, readFileCalls } = createTwoProjectBridge()
     window.dshDesktop = bridge
@@ -230,7 +230,7 @@ describe('跨项目打开文件与全部项目 ACP 归属保持', () => {
     expect(readFileCalls).toContainEqual({ projectAccessId: 'access-b', relativePath: 'b.ts' })
   })
 
-  it('全部项目模式下处于项目 B 的 ACP 会话时，点击文件切入 files 视图后仍锁定在项目 B 不回落到项目 A', async () => {
+  it('处于项目 B 的 ACP 会话时，点击文件切入 files 视图后仍锁定在项目 B 不回落到项目 A', async () => {
     const { bridge } = createTwoProjectBridge()
     window.dshDesktop = bridge
     const projectBId = projectIdForCwd(PROJECT_B_PATH)
@@ -252,7 +252,7 @@ describe('跨项目打开文件与全部项目 ACP 归属保持', () => {
 
     await waitFor(() => expect(store.getSnapshot().projects).toHaveLength(2))
     act(() => {
-      store.selectProject(null)
+      store.selectProject(projectBId)
       store.setView('acp')
       store.setActiveAcpProjectId(projectBId)
     })

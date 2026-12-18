@@ -584,10 +584,24 @@ describe('统一工作标签导航', () => {
       })
     })
 
-    // 初始同时存在无项目对话与 SSH 标签，两者在「无项目对话」组下共同展示。
-    expect(screen.getByRole('group', { name: '无项目对话' })).toBeTruthy()
+    // 初始同时存在历史遗留未归属会话与 SSH 标签，两者在「历史会话」组下共同展示。
+    expect(screen.getByRole('group', { name: '历史会话' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: '无项目聊天' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: '生产主机' }).getAttribute('aria-selected')).toBe('true')
+
+    const workGroup = resolveWorkTabGroups(
+      [
+        makeWorkTab({ id: 'work-1', kind: 'session', projectId: 'project:work', active: true }),
+        makeWorkTab({ id: 'ssh:prod', kind: 'ssh', projectId: 'unassigned' }),
+      ],
+      [
+        { id: 'project:work', name: 'Work' },
+        { id: 'project', name: '项目' },
+      ],
+      'project:work',
+    )
+    expect(workGroup.activeGroup?.name).toBe('Work')
+    expect(workGroup.groupTabs).toHaveLength(2)
 
     // 关闭无项目对话，仅剩活跃的窗口级 SSH 标签（activeGroup === undefined）。
     mocks.openedSessionIds = []

@@ -46,11 +46,11 @@ export const SETTINGS_HEADER_ALIGNMENT_PROBE = `(async () => {
   return false
 })()`
 
-/** 验证外观设置页左侧 6 项导航顺序、控件精简与焦点锁定。 */
+/** 验证外观设置页左侧 8 项导航顺序、控件精简与焦点锁定。 */
 export const APPEARANCE_SETTINGS_PAGE_PROBE = `(() => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   return (async () => {
-    const expectedNav = ['通用设置', '外观', '模型', 'Agent 预设', '已归档会话', '浏览器与桌面操控']
+    const expectedNav = ['通用设置', '外观', '快捷键', '模型', 'Agent 预设', '项目管理', '已归档会话', '浏览器与桌面操控']
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const dialog = document.querySelector('.settings-dialog[role="dialog"]')
       const navigation = dialog?.querySelector('.settings-nav')
@@ -106,11 +106,11 @@ export const APPEARANCE_SETTINGS_PAGE_PROBE = `(() => {
       if (dialog instanceof HTMLElement && dialog.checkVisibility()
         && removedAppearanceControlsGone
         && navigationAutoHideRemoved
-        && fontFamily instanceof HTMLInputElement && fontFamily.closest('.settings-select')?.textContent?.includes('系统字体') === true
+        && fontFamily instanceof HTMLButtonElement && fontFamily.closest('.settings-select')?.textContent?.includes('系统字体') === true
         && dialog.querySelector('select') === null
         && fontSize instanceof HTMLInputElement && fontSize.getAttribute('role') === 'spinbutton' && fontSize.value === '12'
         && fontSizeDec instanceof HTMLButtonElement && fontSizeInc instanceof HTMLButtonElement
-        && capsulesSwitch instanceof HTMLButtonElement && capsulesSwitch.classList.contains('ant-switch')
+        && capsulesSwitch instanceof HTMLButtonElement && capsulesSwitch.hasAttribute('data-glass-host')
         && automaticLayoutReady
         && accents.length === 6 && accentShapesReady && accentValuePill instanceof HTMLElement
         && navOrderReady
@@ -218,8 +218,9 @@ export function buildArchiveAndFilterSessionProbe(sessionId: string): string {
         let ready = false
         for (let filterAttempt = 0; filterAttempt < 40; filterAttempt += 1) {
           const content = document.querySelector('.settings-content')
+          const group = row.closest('.settings-archive-group')
           ready = row.isConnected
-            && row.textContent.includes(owner?.title ?? '未分组')
+            && (group?.textContent?.includes(owner?.title ?? '未归属') ?? false)
             && content instanceof HTMLElement
             && content.scrollWidth <= content.clientWidth + 1
             && document.querySelector('.session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']') === null
@@ -239,7 +240,7 @@ export function buildRestoreArchivedSessionProbe(fixture: unknown): string {
   return `(async () => {
     const fixture = ${JSON.stringify(fixture)}
     const selector = '[data-session-id=' + JSON.stringify(fixture.sessionId) + ']'
-    document.querySelector('.settings-archive-list ' + selector + ' button')?.click()
+    document.querySelector('.settings-archive-list ' + selector + ' button[aria-label^="恢复会话:"]')?.click()
     for (let attempt = 0; attempt < 80; attempt += 1) {
       if (document.querySelector('.settings-archive-list ' + selector) === null
         && document.querySelector('.session-row-shell' + selector)) {

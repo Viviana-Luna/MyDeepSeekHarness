@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import type { GitReviewRequest } from '../../../../shared/git-review.ts'
 import { useGitAiFlow } from './useGitAiFlow.ts'
 import {
@@ -17,10 +18,11 @@ import {
 } from './useSourceControlAutoRefresh.ts'
 import {
   diffKey,
+  fetchInitialSourceControl,
   formatSourceControlError,
   reconcileOpenedDiffs,
   resolveRefreshedDiff,
-  resolveSourceControlTarget,
+  selectSourceControlWorkspace,
   type SourceControlState,
   type SourceControlTabsState,
 } from './source-control-refresh.ts'
@@ -44,14 +46,23 @@ const SourceControlTabsContext = createContext<SourceControlTabsState | null>(nu
 /** Git 投影与写操作拥有独立的项目代次；文件读取和编辑不参与 Git 刷新。 */
 export function SourceControlProvider({ children }: { children: ReactNode }) {
   const store = useWorkspaceStore()
-  const snapshot = useWorkspaceSnapshot()
-  const { projectId, projectAccessId } = resolveSourceControlTarget(snapshot)
+  const { projectId, projectAccessId, sessionModels, activeView } = useWorkspaceSelector(
+    selectSourceControlWorkspace,
+    shallowEqual,
+  )
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
   const projectGenerationRef = useRef(0)
   const sourceControlRequestGeneration = useRef(0)
   const mutationGenerationRef = useRef(0)
   const activeLoadingCountRef = useRef(0)
+  const deferredGraphTimerRef = useRef<number | null>(null)
+  const clearDeferredGraphTimer = useCallback(() => {
+    if (deferredGraphTimerRef.current !== null) {
+      window.clearTimeout(deferredGraphTimerRef.current)
+      deferredGraphTimerRef.current = null
+    }
+  }, [])
   const [summaryByProject, setSummaryByProject] = useState<[string | null, GitSummary | null]>([
     null,
     null,
@@ -122,6 +133,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
     const requestGeneration = ++sourceControlRequestGeneration.current
     mutationGenerationRef.current += 1
     activeLoadingCountRef.current = 0
+    clearDeferredGraphTimer()
     cancelAutoRefreshRef.current()
     setSummaryByProject([null, null])
     setGitGraph([])
@@ -136,41 +148,36 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
       return
     }
     beginLoading()
-    void Promise.all([
-      store.callProject('gitSummary').then(parseGitSummary),
-      store.callProject('gitGraph').then(parseGitGraph),
-    ])
-      .then(([summary, graph]) => {
-        if (
-          sourceControlRequestGeneration.current !== requestGeneration ||
-          projectIdRef.current !== projectId
-        )
-          return
-        setSummaryByProject([projectId, summary])
-        setGitGraph(graph)
-      })
-      .catch((caught: unknown) => {
-        if (
-          sourceControlRequestGeneration.current === requestGeneration &&
-          projectIdRef.current === projectId
-        )
-          setError(formatSourceControlError(caught))
-      })
-      .finally(() => {
-        endLoading(projectGeneration)
-      })
+    fetchInitialSourceControl({
+      callProject: method => store.callProject(method),
+      isCurrent: () =>
+        sourceControlRequestGeneration.current === requestGeneration &&
+        projectIdRef.current === projectId,
+      onSummary: summary => setSummaryByProject([projectId, summary]),
+      onGraph: setGitGraph,
+      onError: setError,
+      onFinally: () => endLoading(projectGeneration),
+      scheduleGraph: run => {
+        deferredGraphTimerRef.current = window.setTimeout(() => {
+          deferredGraphTimerRef.current = null
+          run()
+        }, 300)
+      },
+    })
     return () => {
+      clearDeferredGraphTimer()
       projectGenerationRef.current += 1
       sourceControlRequestGeneration.current += 1
       mutationGenerationRef.current += 1
       activeLoadingCountRef.current = 0
     }
-  }, [beginLoading, endLoading, projectAccessId, projectId, store])
+  }, [beginLoading, clearDeferredGraphTimer, endLoading, projectAccessId, projectId, store])
 
   const refresh = useCallback(async () => {
     const requestGeneration = ++sourceControlRequestGeneration.current
     const requestProjectId = projectId
     const loadingGeneration = beginLoading()
+    clearDeferredGraphTimer()
     cancelAutoRefreshRef.current()
     try {
       const currentDiff = selectedDiffRef.current
@@ -212,11 +219,11 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
     } finally {
       endLoading(loadingGeneration)
     }
-  }, [beginLoading, endLoading, projectId, store])
+  }, [beginLoading, clearDeferredGraphTimer, endLoading, projectId, store])
 
   const ai = useGitAiFlow({
     projectId: projectAccessId,
-    models: snapshot.sessionModels,
+    models: sessionModels,
     refresh,
     openDiff: value => {
       setSelectedDiff(parseGitDiff(value))
@@ -240,10 +247,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   const { cancelQueued } = useSourceControlAutoRefresh({
     projectId,
     projectAccessId,
-    activeView:
-      snapshot.activeView === 'changes' || snapshot.navigationView === 'changes'
-        ? 'changes'
-        : snapshot.activeView,
+    activeView,
     gitMutation,
     aiRunning: ai.running,
     requestGenerationRef: sourceControlRequestGeneration,

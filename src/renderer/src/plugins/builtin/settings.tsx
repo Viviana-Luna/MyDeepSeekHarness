@@ -1,15 +1,26 @@
 /**
- * 设置中心内置插件：向前端插槽注册通用设置、外观、模型、Agent 预设、已归档会话与自动化页面。
+ * 设置中心内置插件：向前端插槽注册通用设置、外观、快捷键、模型、Agent 预设、已归档会话与自动化页面。
  * 运行在 renderer；注册项随所属 Cordis 插件生命周期自动卸载。
  */
 import type { Context, Plugin } from '@deepseek-ai/cordis'
-import { Archive, Bot, Database, MonitorSmartphone, Palette, Settings2 } from 'lucide-react'
+import {
+  Archive,
+  Bot,
+  Database,
+  FolderKanban,
+  Keyboard,
+  MonitorSmartphone,
+  Palette,
+  Settings2,
+} from 'lucide-react'
 import { ArchivedSessionsSettings } from '../../features/settings/ArchivedSessionsSettings.tsx'
 import { AgentPresetsSettings } from '../../features/settings/AgentPresetsSettings.tsx'
 import { AppearanceSettings } from '../../features/settings/AppearanceSettings.tsx'
 import { AutomationSettings } from '../../features/settings/AutomationSettings.tsx'
 import { GeneralSettings } from '../../features/settings/GeneralSettings.tsx'
 import { ModelsSettings } from '../../features/settings/ModelsSettings.tsx'
+import { ProjectsSettings } from '../../features/settings/ProjectsSettings.tsx'
+import { ShortcutsSettings } from '../../features/settings/ShortcutsSettings.tsx'
 import type { SettingsPageProps } from '../registry.ts'
 
 /** 注册设置中心默认分类页的内置前端插件。 */
@@ -37,6 +48,13 @@ export const settingsUi: Plugin = {
       icon: Palette,
       component: AppearanceSettings,
       order: 1,
+    })
+    ctx.mydshSlots.registerSettings({
+      id: 'shortcuts',
+      label: '快捷键',
+      icon: Keyboard,
+      component: ShortcutsSettings,
+      order: 1.5,
     })
     ctx.mydshSlots.registerSettings({
       id: 'models',
@@ -71,6 +89,13 @@ export const settingsUi: Plugin = {
           reload={load}
         />
       ),
+    })
+    ctx.mydshSlots.registerSettings({
+      id: 'projects',
+      label: '项目管理',
+      icon: FolderKanban,
+      component: ProjectsSettings,
+      order: 4.5,
     })
     ctx.mydshSlots.registerSettings({
       id: 'archived-sessions',

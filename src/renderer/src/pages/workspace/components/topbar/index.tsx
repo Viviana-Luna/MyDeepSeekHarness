@@ -24,6 +24,12 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react'
+import {
+  isShortcutRecordingActive,
+  matchKeyboardEvent,
+  resolveBrowserPlatform,
+  resolveShortcut,
+} from '../../../../../../shared/shortcuts.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import { useProjectWorkspace } from '../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useSessionTabGlass } from './useSessionTabGlass.ts'
@@ -86,6 +92,9 @@ export function Topbar({
   const { createTab } = useTabCreateActions()
   const source = useOptionalSourceControlTabs()
   const project = store.selectedProject()
+  const tabSpaces = snapshot.workProject
+    ? [snapshot.workProject, ...(snapshot.projects ?? [])]
+    : (snapshot.projects ?? [])
   const resources = useWorkTabs()
   // 混排只管理导航顺序，文件与终端仍由各自领域拥有。
   const [order, setOrder] = useState<readonly string[]>([])
@@ -104,7 +113,7 @@ export function Topbar({
   })
   const { groups, activeGroup, groupTabs, sshTabs } = resolveWorkTabGroups(
     ordered,
-    snapshot.projects,
+    tabSpaces,
     project?.id,
   )
   const overviewGroups = [...groups, { id: 'ssh', name: 'SSH', tabs: sshTabs }]
@@ -567,6 +576,7 @@ export function Topbar({
     selectedId,
     overview,
     resources,
+    shortcuts: snapshot.settings?.shortcuts,
     closeTab,
     createTab,
     setOverview,
@@ -576,6 +586,7 @@ export function Topbar({
     selectedId,
     overview,
     resources,
+    shortcuts: snapshot.settings?.shortcuts,
     closeTab,
     createTab,
     setOverview,
@@ -605,26 +616,56 @@ export function Topbar({
       if (activeTab?.kind === 'file') void saveFile(undefined, activeTab.description)
     }
     const keydown = (event: globalThis.KeyboardEvent) => {
-      const isMac = document.documentElement.dataset.platform === 'darwin'
-      const primaryModifier = isMac
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey
-      if (!primaryModifier || event.altKey || event.isComposing) return
-      const key = event.key.toLowerCase()
-      const isOverviewShortcut = event.shiftKey && key === 'o'
-      const isCloseShortcut = !event.shiftKey && key === 'w'
-      const isSaveShortcut = !event.shiftKey && key === 's'
-      const isNewSessionShortcut = !event.shiftKey && key === 't'
-      if (!isOverviewShortcut && !isCloseShortcut && !isSaveShortcut && !isNewSessionShortcut) {
-        return
-      }
+      if (isShortcutRecordingActive() || event.isComposing) return
+      const platform = resolveBrowserPlatform()
       const {
         selectedId: currentSelected,
         overview: currentOverview,
+        shortcuts,
         closeTab: runClose,
         createTab: runCreate,
         setOverview: updateOverview,
       } = hotkeyStateRef.current
+      const isOverviewShortcut = matchKeyboardEvent(
+        event,
+        resolveShortcut('tabOverview', shortcuts, platform),
+        platform,
+      )
+      const isCloseShortcut = matchKeyboardEvent(
+        event,
+        resolveShortcut('closeTab', shortcuts, platform),
+        platform,
+      )
+      const isSaveShortcut = matchKeyboardEvent(
+        event,
+        resolveShortcut('saveFile', shortcuts, platform),
+        platform,
+      )
+      const isNewSessionShortcut = matchKeyboardEvent(
+        event,
+        resolveShortcut('newSession', shortcuts, platform),
+        platform,
+      )
+      const isNewTerminalShortcut = matchKeyboardEvent(
+        event,
+        resolveShortcut('newTerminal', shortcuts, platform),
+        platform,
+      )
+      const isNewBrowserShortcut = matchKeyboardEvent(
+        event,
+        resolveShortcut('newBrowser', shortcuts, platform),
+        platform,
+      )
+      if (
+        !isOverviewShortcut &&
+        !isCloseShortcut &&
+        !isSaveShortcut &&
+        !isNewSessionShortcut &&
+        !isNewTerminalShortcut &&
+        !isNewBrowserShortcut
+      ) {
+        return
+      }
       if (!currentOverview && hasVisibleDialog()) return
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -636,6 +677,12 @@ export function Topbar({
       } else if (isNewSessionShortcut) {
         updateOverview(false)
         runCreate('session')
+      } else if (isNewTerminalShortcut) {
+        updateOverview(false)
+        runCreate('terminal')
+      } else if (isNewBrowserShortcut) {
+        updateOverview(false)
+        runCreate('browser')
       } else if (currentSelected !== null) runClose(currentSelected)
     }
     const off = window.dshDesktop?.onTabAction?.(({ action, browserId }) => {
@@ -661,7 +708,7 @@ export function Topbar({
       } else if (action === 'new-browser') {
         updateOverview(false)
         runCreate('browser')
-      } else {
+      } else if (action === 'close') {
         const target = browserId ? `browser:${browserId}` : currentSelected
         if (target !== null) runClose(target)
       }
@@ -705,7 +752,7 @@ export function Topbar({
     <>
       <header
         className="session-chrome"
-        aria-label="工作区导航"
+        aria-label="项目导航"
         aria-hidden={!visible}
         inert={!visible}
       >
@@ -797,7 +844,7 @@ export function Topbar({
                                     { key: 'close', label: '关闭标签' },
                                     ...(activeGroup !== undefined &&
                                     activeGroup.tabs.some(item => item.kind !== 'ssh')
-                                      ? [{ key: 'close-group', label: '关闭当前工作区全部标签' }]
+                                      ? [{ key: 'close-group', label: '关闭当前项目全部标签' }]
                                       : []),
                                   ],
                                   onClick: ({ key }) => {
@@ -1028,7 +1075,7 @@ export function Topbar({
         <Input
           autoFocus
           aria-label="搜索工作标签"
-          placeholder="搜索标签或工作区"
+          placeholder="搜索标签或项目"
           value={query}
           onChange={event => {
             setQuery(event.target.value)
@@ -1074,7 +1121,7 @@ export function Topbar({
                     type="button"
                     className="session-group-close tab-overview-group__close"
                     aria-label={`关闭 ${group.name} 的全部标签`}
-                    title="关闭此工作区的全部标签"
+                    title="关闭此项目的全部标签"
                     onClick={() => {
                       closeGroup(group)
                     }}

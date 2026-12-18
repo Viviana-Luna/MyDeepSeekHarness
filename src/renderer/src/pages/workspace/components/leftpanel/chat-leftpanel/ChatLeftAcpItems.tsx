@@ -5,13 +5,10 @@
 import { Tooltip } from 'antd'
 import { LoaderCircle, Trash2, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type DragEvent } from 'react'
-import type { ProjectSummary } from '../../../../../domain/project.ts'
+import { projectContainsPath, type ProjectSummary } from '../../../../../domain/project.ts'
 import { relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
 import type { AcpLiveSessionMeta } from '../../../../../features/acp/acp-session-store.ts'
-import {
-  normalizeAcpComparablePath,
-  type AcpHistorySessionItem,
-} from '../../../../../features/acp/acp-types.ts'
+import type { AcpHistorySessionItem } from '../../../../../features/acp/acp-types.ts'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
 import { SessionRunningIndicator } from '../../../../../shared/ui/SessionRunningIndicator.tsx'
 
@@ -50,8 +47,8 @@ export type MixedProjectEntry =
   | { readonly kind: 'acp'; readonly entry: AcpUnifiedEntry }
 
 function belongsToProject(projectId: string, cwd: string, project: ProjectSummary): boolean {
-  if (cwd && project.cwd) {
-    return normalizeAcpComparablePath(cwd) === normalizeAcpComparablePath(project.cwd)
+  if (cwd && projectContainsPath(project, cwd)) {
+    return true
   }
   return projectId === project.id
 }

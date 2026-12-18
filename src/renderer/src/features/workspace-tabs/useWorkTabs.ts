@@ -25,7 +25,9 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
   const terminalTabs = useWorkspaceTabs()
   const source = useOptionalSourceControlTabs()
   const project = store.selectedProject?.()
-  const projects = snapshot.projects ?? []
+  const baseProjects = snapshot.projects ?? []
+  const projects =
+    snapshot.workProject != null ? [snapshot.workProject, ...baseProjects] : baseProjects
   const sessions = snapshot.sessions ?? []
   const openedSessionIds = snapshot.openedSessionIds ?? []
   const unreadSessionIds = snapshot.unreadSessionIds ?? []

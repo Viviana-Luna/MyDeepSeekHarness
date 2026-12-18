@@ -475,17 +475,24 @@ describe('项目文件 Quick Open', () => {
       updateTreeScroll: vi.fn(),
     })
 
-    render(<FileLeftPanel />)
-    fireEvent.keyDown(document, { key: 'p', metaKey: true })
-    const input = await screen.findByRole('combobox', { name: '文件名或相对路径' })
-    await user.type(input, 'main')
-    await waitFor(() => {
-      expect(queryFiles).toHaveBeenLastCalledWith('main')
-    })
-    expect(await screen.findByRole('option', { name: /main\.ts/u })).toBeTruthy()
-    await user.keyboard('{Enter}')
-    expect(openFile).toHaveBeenCalledWith('src/main.ts')
-    expect(screen.queryByRole('dialog', { name: '快速打开文件' })).toBeNull()
+    const previousPlatform = document.documentElement.dataset.platform
+    document.documentElement.dataset.platform = 'darwin'
+    try {
+      render(<FileLeftPanel />)
+      fireEvent.keyDown(document, { key: 'p', metaKey: true })
+      const input = await screen.findByRole('combobox', { name: '文件名或相对路径' })
+      await user.type(input, 'main')
+      await waitFor(() => {
+        expect(queryFiles).toHaveBeenLastCalledWith('main')
+      })
+      expect(await screen.findByRole('option', { name: /main\.ts/u })).toBeTruthy()
+      await user.keyboard('{Enter}')
+      expect(openFile).toHaveBeenCalledWith('src/main.ts')
+      expect(screen.queryByRole('dialog', { name: '快速打开文件' })).toBeNull()
+    } finally {
+      if (previousPlatform === undefined) delete document.documentElement.dataset.platform
+      else document.documentElement.dataset.platform = previousPlatform
+    }
   })
 })
 

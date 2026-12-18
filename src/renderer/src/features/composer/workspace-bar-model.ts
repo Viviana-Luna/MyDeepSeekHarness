@@ -46,7 +46,7 @@ function formatEntryDetail(options: {
 
 /**
  * 组合可选工作区列表与当前已打开的标签组状态，生成输入区工作区菜单条目及后台未读统计。
- * 在左侧栏收缩态补充已打开的「无项目对话」标签组，确保切换与未读提醒不遗漏。
+ * 在左侧栏收缩态补充已打开的历史会话标签组，确保切换与未读提醒不遗漏。
  */
 export function buildWorkspaceMenuSummary(options: {
   readonly projects: readonly ProjectSummary[]

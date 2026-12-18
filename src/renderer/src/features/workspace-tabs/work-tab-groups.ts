@@ -5,7 +5,7 @@
 import type { ProjectSummary } from '../../domain/project.ts'
 import type { WorkTab } from './WorkspaceTabsProvider.tsx'
 
-/** 单个项目或无项目对话的工作标签分组。 */
+/** 单个项目、Work 空间或历史回退分组的工作标签集合。 */
 export interface WorkTabGroup {
   readonly id: string
   readonly name: string
@@ -21,10 +21,10 @@ export interface ResolvedWorkTabGroups {
 }
 
 /**
- * 按项目与无项目归属整理工作标签，并计算当前可见分组及其包含的标签（含窗口级 SSH 标签）。
+ * 按项目与 Work 空间归属整理工作标签，并计算当前可见分组及其包含的标签（含窗口级 SSH 标签）。
  * @param tabs 已按展示顺序排列的工作标签列表。
- * @param projects 当前工作区项目摘要列表。
- * @param selectedProjectId 当前选中的项目标识。
+ * @param projects 当前工作区摘要列表（可包含 Work 空间与代码项目）。
+ * @param selectedProjectId 当前选中的项目或 Work 空间标识。
  */
 export function resolveWorkTabGroups(
   tabs: readonly WorkTab[],
@@ -36,9 +36,12 @@ export function resolveWorkTabGroups(
     if (owned.length === 0 && owner.id !== selectedProjectId) return []
     return [{ id: owner.id, name: owner.name, tabs: owned }]
   })
-  const remaining = tabs.filter(tab => tab.projectId === 'unassigned' && tab.kind !== 'ssh')
+  const knownIds = new Set(projects.map(owner => owner.id))
+  const remaining = tabs.filter(
+    tab => tab.kind !== 'ssh' && (tab.projectId === 'unassigned' || !knownIds.has(tab.projectId)),
+  )
   if (remaining.length > 0) {
-    groups.push({ id: 'unassigned', name: '无项目对话', tabs: remaining })
+    groups.push({ id: 'unassigned', name: '历史会话', tabs: remaining })
   }
   const activeGroup =
     groups.find(group => group.tabs.some(tab => tab.active)) ??

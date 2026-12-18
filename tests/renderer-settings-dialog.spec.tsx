@@ -29,6 +29,8 @@ const desktopSettings: DesktopSettings = {
   editorFontSize: 13,
   editorLineHeight: 'standard',
   editorLigatures: false,
+  closeBehavior: 'ask',
+  shortcuts: {},
   islandGap: 8,
   accentColor: '#4d6bfe',
   canvasTransparency: 0.32,
@@ -207,6 +209,7 @@ function createBridge(
         currentSettings = { ...currentSettings, ...patch, revision: currentSettings.revision + 1 }
         return currentSettings
       },
+      setShortcutCapture: vi.fn(async () => undefined),
       chooseBackground: async () => null,
       applyBackground: async () => currentSettings,
       cancelBackground: async () => undefined,
@@ -264,6 +267,11 @@ async function renderAndOpen(bridge: DesktopBridge): Promise<HTMLButtonElement> 
 
 beforeEach(() => {
   window.localStorage.clear()
+  // jsdom 未实现原生的 Popover Top Layer，显式展开 [popover][data-open] 以便无障碍角色查询命中。
+  const style = document.createElement('style')
+  style.dataset.testPopover = 'true'
+  style.textContent = '[popover][data-open]{display:block!important;}'
+  document.head.appendChild(style)
   // jsdom 不计算尺寸或伪元素；布局由真实 Electron 验收覆盖。
   vi.stubGlobal(
     'ResizeObserver',
@@ -287,6 +295,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  document.head.querySelector('style[data-test-popover="true"]')?.remove()
   delete window.dshDesktop
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -481,19 +490,22 @@ describe('完整设置中心', () => {
     expect(screen.queryByRole('slider', { name: '内容浮岛透明度' })).toBeNull()
     expect(screen.queryByRole('slider', { name: '浮岛间隙' })).toBeNull()
     expect(dialog.querySelector('input[type="range"]')).toBeNull()
-    const fontFamily = screen.getByRole<HTMLInputElement>('combobox', { name: '界面字体' })
+    const fontFamily = screen.getByRole<HTMLButtonElement>('combobox', { name: '界面字体' })
     expect(fontFamily.disabled).toBe(false)
     fontFamily.focus()
     fireEvent.keyDown(fontFamily, { key: 'ArrowDown', keyCode: 40 })
     const fontListbox = await screen.findByRole('listbox')
-    expect(
-      within(fontListbox).getByRole('option', { name: '系统字体' }).getAttribute('aria-selected'),
-    ).toBe('true')
-    fireEvent.keyDown(fontFamily, { key: 'ArrowDown', keyCode: 40 })
-    expect(fontFamily.getAttribute('aria-activedescendant')).toBe(
-      within(fontListbox).getByRole('option', { name: '人文无衬线' }).id,
-    )
-    fireEvent.keyDown(fontFamily, { key: 'Escape', keyCode: 27 })
+    const systemOption = within(fontListbox).getByRole('option', { name: '系统字体' })
+    expect(systemOption.getAttribute('aria-selected')).toBe('true')
+    // jsdom 未完全实现原生 Popover Top Layer 的焦点迁入，直接在已打开的列表项上验证上下键高亮与 Esc 收起。
+    fireEvent.keyDown(systemOption, { key: 'ArrowDown', keyCode: 40 })
+    const humanist = within(fontListbox).getByRole('option', { name: '人文无衬线' })
+    await waitFor(() => {
+      expect(humanist === document.activeElement || humanist.hasAttribute('data-highlighted')).toBe(
+        true,
+      )
+    })
+    fireEvent.keyDown(humanist, { key: 'Escape', keyCode: 27 })
     await waitFor(() => {
       expect(fontFamily.getAttribute('aria-expanded')).toBe('false')
     })
@@ -709,8 +721,10 @@ describe('完整设置中心', () => {
     expect(navLabels).toEqual([
       '通用设置',
       '外观',
+      '快捷键',
       '模型',
       'Agent 预设',
+      '项目管理',
       '已归档会话',
       '浏览器与桌面操控',
     ])
@@ -743,16 +757,16 @@ describe('完整设置中心', () => {
     const bridge = createBridge(ready, settingsHostCall(false))
     await renderAndOpen(bridge)
 
-    const permission = await screen.findByRole<HTMLInputElement>('combobox', { name: '默认权限' })
+    const permission = await screen.findByRole<HTMLButtonElement>('combobox', { name: '默认权限' })
     expect(permission.disabled).toBe(true)
     expect(
-      screen.getByRole<HTMLInputElement>('combobox', { name: '繁忙时 Enter 键行为' }).disabled,
+      screen.getByRole<HTMLButtonElement>('combobox', { name: '繁忙时 Enter 键行为' }).disabled,
     ).toBe(true)
     expect(screen.getByRole<HTMLButtonElement>('radio', { name: '浅色' }).disabled).toBe(false)
 
     fireEvent.click(screen.getByRole('menuitem', { name: '模型' }))
     expect(
-      (await screen.findByRole<HTMLInputElement>('combobox', { name: '新会话默认模型' })).disabled,
+      (await screen.findByRole<HTMLButtonElement>('combobox', { name: '新会话默认模型' })).disabled,
     ).toBe(true)
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Agent 预设' }))
@@ -924,7 +938,7 @@ describe('完整设置中心', () => {
     expect(
       screen.getByRole('heading', { name: '通用设置' }).classList.contains('visually-hidden'),
     ).toBe(false)
-    const select = await screen.findByRole<HTMLInputElement>('combobox', { name: '默认权限' })
+    const select = await screen.findByRole<HTMLButtonElement>('combobox', { name: '默认权限' })
     expect(select.closest('.settings-select')?.textContent).toContain('工作区内修改')
   })
 
@@ -1012,5 +1026,121 @@ describe('完整设置中心', () => {
     expect(screen.getByText('上下文 192,000 Token')).toBeTruthy()
     expect(screen.getByText('low / medium / high')).toBeTruthy()
     expect(screen.getByRole('button', { name: '刷新模型目录' })).toBeTruthy()
+  })
+
+  it('通用设置支持配置关闭窗口行为，快捷键页支持录键、冲突替换、清除、重置及只读急停键展示', async () => {
+    const previousPlatform = document.documentElement.dataset.platform
+    document.documentElement.dataset.platform = 'darwin'
+    const updates: Array<Record<string, unknown>> = []
+    const baseBridge = createBridge(ready, settingsHostCall(true))
+    const origUpdate = baseBridge.settings.update
+    const setShortcutCapture = vi.fn(async () => undefined)
+    const bridge: DesktopBridge = {
+      ...baseBridge,
+      settings: {
+        ...baseBridge.settings,
+        setShortcutCapture,
+        update: async patch => {
+          updates.push(patch as Record<string, unknown>)
+          return origUpdate(patch)
+        },
+      },
+    }
+    try {
+      await renderAndOpen(bridge)
+      const closeSelect = await screen.findByRole<HTMLButtonElement>('combobox', {
+        name: '关闭窗口时',
+      })
+      closeSelect.focus()
+      fireEvent.keyDown(closeSelect, { key: 'ArrowDown', keyCode: 40 })
+      const closeListbox = await screen.findByRole('listbox')
+      fireEvent.click(within(closeListbox).getByRole('option', { name: '最小化到系统托盘' }))
+      await waitFor(() => {
+        expect(updates).toContainEqual({ closeBehavior: 'tray' })
+      })
+
+      fireEvent.click(screen.getByRole('menuitem', { name: '快捷键' }))
+      expect(await screen.findByRole('heading', { name: '快捷键' })).toBeTruthy()
+      expect(screen.getByText('停止桌面操控接管（急停）')).toBeTruthy()
+      expect(screen.getByText('⌘⇧Esc')).toBeTruthy()
+
+      // 为「新建终端」录制与「新建聊天」相同的快捷键，触发冲突告警并替换绑定。
+      const recordTerminalBtn = screen.getByRole('button', { name: /设置“新建终端”快捷键/u })
+      fireEvent.click(recordTerminalBtn)
+      await waitFor(() => {
+        expect(setShortcutCapture).toHaveBeenCalledWith(true)
+        expect(document.documentElement.dataset.recordingShortcut).toBe('true')
+      })
+      fireEvent.keyDown(window, { key: 't', code: 'KeyT', metaKey: true })
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toContain('新建聊天')
+      fireEvent.click(within(alert).getByRole('button', { name: '替换绑定' }))
+      await waitFor(() => {
+        expect(updates.at(-1)).toEqual({
+          shortcuts: { newSession: null, newTerminal: 'CommandOrControl+T' },
+        })
+      })
+
+      // 进入录制后按 Backspace 清除绑定，最后恢复默认。
+      const updatedTerminalBtn = await screen.findByRole('button', {
+        name: /设置“新建终端”快捷键（当前：⌘T）/u,
+      })
+      fireEvent.click(updatedTerminalBtn)
+      fireEvent.keyDown(window, { key: 'Backspace', code: 'Backspace' })
+      await waitFor(() => {
+        expect(updates.at(-1)).toEqual({ shortcuts: { newSession: null } })
+      })
+
+      fireEvent.click(screen.getByRole('button', { name: '全部恢复默认' }))
+      await waitFor(() => {
+        expect(updates.at(-1)).toEqual({ shortcuts: {} })
+      })
+    } finally {
+      delete document.documentElement.dataset.recordingShortcut
+      if (previousPlatform === undefined) delete document.documentElement.dataset.platform
+      else document.documentElement.dataset.platform = previousPlatform
+    }
+  })
+
+  it('已归档会话页在存在未归属历史会话时单独展示并支持查看、恢复目录与归档', async () => {
+    const baseCall = settingsHostCall(true)
+    let archivedSessionIds: string[] = []
+    const hostCall = vi.fn<DesktopBridge['host']['call']>(async (operation, payload) => {
+      if (operation === 'listSessions') {
+        return {
+          items: [
+            {
+              sessionId: 'orphan-1',
+              title: '旧仓库孤儿会话',
+              cwd: '/tmp/removed-repo',
+              updatedAt: 200,
+              blank: false,
+            },
+          ],
+        }
+      }
+      if (operation === 'listWorkspaces') {
+        return { archivedSessionIds, items: [] }
+      }
+      if (operation === 'createWorkspace') return { workspace: { workspaceId: 'restored-ws' } }
+      if (operation === 'archiveSession') {
+        archivedSessionIds = ['orphan-1']
+        return { archivedSessionIds }
+      }
+      return baseCall(operation, payload)
+    })
+    await renderAndOpen(createBridge(ready, hostCall))
+    fireEvent.click(screen.getByRole('menuitem', { name: '已归档会话' }))
+
+    const section = await screen.findByRole('region', { name: '未归属历史会话' })
+    expect(within(section).getByText('旧仓库孤儿会话')).toBeTruthy()
+    fireEvent.click(within(section).getByRole('button', { name: '添加原目录' }))
+    await waitFor(() => {
+      expect(hostCall).toHaveBeenCalledWith('createWorkspace', { path: '/tmp/removed-repo' })
+    })
+    fireEvent.click(within(section).getByRole('button', { name: '归档' }))
+    await waitFor(() => {
+      expect(hostCall).toHaveBeenCalledWith('archiveSession', { sessionId: 'orphan-1' })
+    })
   })
 })

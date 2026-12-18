@@ -4,7 +4,9 @@
  * 运行在 renderer；兼容仅 mock `useWorkspaceSnapshot` 的既有单测夹具。
  */
 import { createContext, useContext, useRef, useSyncExternalStore, type Context } from 'react'
-import type { WorkspaceSnapshot } from '../models/workspace/store.ts'
+import type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
+import type { ProjectSummary } from '../domain/project.ts'
+import type { WorkspaceSnapshot, WorkspaceStore } from '../models/workspace/store.ts'
 import * as workspaceHook from './useWorkspace.ts'
 
 const FALLBACK_SESSION_SCOPE = createContext<string | null>(null)
@@ -47,14 +49,84 @@ export function shallowEqual<T>(left: T, right: T): boolean {
   return true
 }
 
+function safeReadWorkspaceSnapshot(): WorkspaceSnapshot {
+  return workspaceHook.useWorkspaceSnapshot()
+}
+
 function readWorkspaceSnapshot(
   store: ReturnType<typeof workspaceHook.useWorkspaceStore>,
   sessionId: string | null,
   hasSubscribableStore: boolean,
-  readFallbackSnapshot: typeof workspaceHook.useWorkspaceSnapshot,
 ): WorkspaceSnapshot {
-  if (!hasSubscribableStore) return readFallbackSnapshot()
+  if (!hasSubscribableStore) return safeReadWorkspaceSnapshot()
   return sessionId === null ? store.getSnapshot() : store.sessionSnapshot(sessionId)
+}
+
+/**
+ * 可选读取桌面快捷键覆写映射；若测试仅局部 mock 了 `useWorkspaceStore` 或未挂载 Umi Model 上下文，则安全降级为 `undefined`。
+ */
+export function useOptionalDesktopShortcuts(): DesktopShortcutOverrides | undefined {
+  let store: Partial<WorkspaceStore> | null | undefined = null
+  try {
+    store = workspaceHook.useWorkspaceStore()
+  } catch {
+    store = null
+  }
+  const hasSubscribableStore =
+    store !== null &&
+    store !== undefined &&
+    typeof store.subscribe === 'function' &&
+    typeof store.getSnapshot === 'function'
+  const subscribe =
+    store !== null && store !== undefined && typeof store.subscribe === 'function'
+      ? store.subscribe
+      : NOOP_SUBSCRIBE
+  const getSelection = () => {
+    if (hasSubscribableStore && store !== null && store !== undefined && store.getSnapshot) {
+      return store.getSnapshot().settings?.shortcuts
+    }
+    try {
+      const read = workspaceHook.useWorkspaceSnapshot
+      return typeof read === 'function' ? read().settings?.shortcuts : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return useSyncExternalStore(subscribe, getSelection, getSelection)
+}
+
+/**
+ * 可选读取当前选中的代码项目及 Store 句柄；在未挂载 Umi Model 的孤立单测中安全降级返回 `undefined`。
+ */
+export function useOptionalSelectedCodeProject(): {
+  readonly project: ProjectSummary | undefined
+  readonly store: WorkspaceStore | null
+} {
+  let store: Partial<WorkspaceStore> | null | undefined = null
+  try {
+    store = workspaceHook.useWorkspaceStore()
+  } catch {
+    store = null
+  }
+  const hasSubscribableStore =
+    store !== null &&
+    store !== undefined &&
+    typeof store.subscribe === 'function' &&
+    typeof store.getSnapshot === 'function'
+  const subscribe = hasSubscribableStore && store?.subscribe ? store.subscribe : NOOP_SUBSCRIBE
+  const getSelection = (): ProjectSummary | undefined => {
+    if (!hasSubscribableStore || !store?.getSnapshot) return undefined
+    const snapshot = store.getSnapshot()
+    return snapshot.projects.find(item => item.id === snapshot.selectedProjectId)
+  }
+  const project = useSyncExternalStore(subscribe, getSelection, getSelection)
+  return {
+    project,
+    store:
+      store !== null && store !== undefined && typeof store.selectProjectPath === 'function'
+        ? (store as WorkspaceStore)
+        : null,
+  }
 }
 
 /**
@@ -79,16 +151,9 @@ export function useWorkspaceSelector<T>(
     typeof store.getSnapshot === 'function'
 
   const subscribe = hasSubscribableStore ? store.subscribe : NOOP_SUBSCRIBE
-  // 单测常通过局部 mock 替换 hooks/useWorkspace.ts 而不实现 store.subscribe；此时回退读取同步快照函数。
-  const readFallbackSnapshot = workspaceHook.useWorkspaceSnapshot
 
   const getSelection = (): T => {
-    const rawSnapshot = readWorkspaceSnapshot(
-      store,
-      sessionId,
-      hasSubscribableStore,
-      readFallbackSnapshot,
-    )
+    const rawSnapshot = readWorkspaceSnapshot(store, sessionId, hasSubscribableStore)
     const cached = cacheRef.current
     if (
       cached !== null &&

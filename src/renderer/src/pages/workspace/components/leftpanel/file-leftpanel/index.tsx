@@ -1,9 +1,18 @@
 import { RefreshCw, Search, SearchCode } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import {
+  formatShortcutDisplay,
+  isShortcutRecordingActive,
+  matchKeyboardEvent,
+  resolveBrowserPlatform,
+  resolveShortcut,
+} from '../../../../../../../shared/shortcuts.ts'
 import { useWorkspaceStore } from '../../../../../hooks/useWorkspace.ts'
+import { useOptionalDesktopShortcuts } from '../../../../../hooks/useWorkspaceSelector.ts'
 import { useProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useWorkspaceTabs } from '../../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
 import { IconButton } from '../../../../../shared/ui/IconButton.tsx'
+import { ProjectPathSwitcher } from '../../../../../shared/ui/ProjectPathSwitcher.tsx'
 import { QuickOpenDialog } from '../../../../../features/files/QuickOpenDialog.tsx'
 import { ProjectSearchDialog } from '../../../../../features/files/ProjectSearchDialog.tsx'
 import { ProjectFileTree } from '../../../../../features/files/ProjectFileTree.tsx'
@@ -11,9 +20,19 @@ import '../../../../../features/files/files.css'
 
 export function FileLeftPanel() {
   const store = useWorkspaceStore()
+  const shortcuts = useOptionalDesktopShortcuts()
   const workspace = useProjectWorkspace()
   const tabs = useWorkspaceTabs()
   const root = workspace.directories['']
+  const platform = resolveBrowserPlatform()
+  const quickOpenHint = formatShortcutDisplay(
+    resolveShortcut('quickOpen', shortcuts, platform),
+    platform,
+  )
+  const projectSearchHint = formatShortcutDisplay(
+    resolveShortcut('projectSearch', shortcuts, platform),
+    platform,
+  )
   const usesGlobalDialogs =
     typeof workspace.openQuickOpen === 'function' &&
     typeof workspace.openProjectSearch === 'function'
@@ -53,12 +72,13 @@ export function FileLeftPanel() {
   useEffect(() => {
     if (usesGlobalDialogs) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
-      const key = event.key.toLocaleLowerCase()
-      if (!event.shiftKey && key === 'p') {
+      if (isShortcutRecordingActive() || event.isComposing) return
+      if (matchKeyboardEvent(event, resolveShortcut('quickOpen', shortcuts, platform), platform)) {
         event.preventDefault()
         setLocalQuickOpen(true)
-      } else if (event.shiftKey && key === 'f') {
+      } else if (
+        matchKeyboardEvent(event, resolveShortcut('projectSearch', shortcuts, platform), platform)
+      ) {
         event.preventDefault()
         setLocalProjectSearch(true)
       }
@@ -67,7 +87,7 @@ export function FileLeftPanel() {
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [usesGlobalDialogs])
+  }, [platform, shortcuts, usesGlobalDialogs])
   return (
     <section className="navigation-mode" aria-label="项目文件树">
       <header className="navigation-mode__header">
@@ -76,9 +96,7 @@ export function FileLeftPanel() {
         </div>
         <div className="navigation-mode__actions">
           <IconButton
-            label={
-              /Mac/u.test(navigator.platform) ? '快速打开文件（⌘P）' : '快速打开文件（Ctrl+P）'
-            }
+            label={quickOpenHint === '' ? '快速打开文件' : `快速打开文件（${quickOpenHint}）`}
             disabled={root === undefined}
             onClick={triggerQuickOpen}
           >
@@ -86,9 +104,7 @@ export function FileLeftPanel() {
           </IconButton>
           <IconButton
             label={
-              /Mac/u.test(navigator.platform)
-                ? '搜索项目内容（⇧⌘F）'
-                : '搜索项目内容（Ctrl+Shift+F）'
+              projectSearchHint === '' ? '搜索项目内容' : `搜索项目内容（${projectSearchHint}）`
             }
             disabled={root === undefined}
             onClick={triggerProjectSearch}
@@ -106,6 +122,7 @@ export function FileLeftPanel() {
           </IconButton>
         </div>
       </header>
+      <ProjectPathSwitcher variant="panel" />
       <ProjectFileTree
         onOpenFile={workspace.openFile}
         onOpenPinnedFile={workspace.openPinnedFile}

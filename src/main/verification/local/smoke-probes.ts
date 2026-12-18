@@ -78,7 +78,7 @@ const INITIAL_CONTROLS_AND_TRAJECTORY_SNIPPET = `
       let composer = document.querySelector('#composer')
       // 对话与轨迹切换位于聊天浮岛内；左侧模式栏同样有 data-view="conversation"，必须限定范围。
       const trajectory = document.querySelector('.conversation-view-tabs [data-view="trajectory"]')
-      const projectSelector = document.querySelector('button[aria-label="专注项目"]')
+      const projectSelector = document.querySelector('button[aria-label="切换项目"]')
       if (!(composer instanceof HTMLTextAreaElement)) {
         document.querySelector('[data-view="conversation"]')?.click()
         for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -105,7 +105,7 @@ const INITIAL_CONTROLS_AND_TRAJECTORY_SNIPPET = `
         }
         return null
       }
-      await wait(() => document.querySelector('.project-session-group .session-row') !== null)
+      await wait(() => document.querySelector('.project-session-list .session-row') !== null)
       projectSelector.click()
       const projectFocusMenu = await wait(() => {
         const menu = document.querySelector('.project-focus-menu')
@@ -151,13 +151,14 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
       const styles = currentIslands.map(island => getComputedStyle(island))
       const bodyStyle = getComputedStyle(document.body)
       const tabs = [...document.querySelectorAll('.view-tabs button')]
+      const viewDividers = [...document.querySelectorAll('.view-tabs .view-tabs__divider')]
       const projectCard = document.querySelector('.project-selector')
       const projectSectionHeading = document.querySelector('.project-section-heading')
-      const projectAddButton = document.querySelector('button[aria-label="添加项目"]')
-      const projectChatButtons = [...document.querySelectorAll('.project-group-actions button[aria-label*="新建聊天"]')]
+      const projectChatButtons = [...document.querySelectorAll('.project-section-heading button[aria-label*="新建"]')]
       const costCard = document.querySelector('.info-island .cost-card')
-      const projectGroups = [...document.querySelectorAll('.project-session-group')]
-      const projectToggles = [...document.querySelectorAll('[data-project-toggle]')]
+      const legacyProjectGroups = [...document.querySelectorAll('.project-session-group')]
+      const legacyProjectToggles = [...document.querySelectorAll('[data-project-toggle]')]
+      const activeFlatList = document.querySelector('.project-session-list--flat')
       const rows = [...document.querySelectorAll('.session-row')]
       const visibleRows = rows.filter(row => row instanceof HTMLElement && row.getClientRects().length > 0)
       const selectedRow = visibleRows.find(row => row.getAttribute('aria-current') === 'page')
@@ -165,10 +166,6 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
       const hiddenSelectedSession = selectedRow === undefined
         && composerIsland instanceof HTMLElement
         && composerIsland.dataset.sessionId !== undefined
-      const selectedProjectGroup = selectedRow?.closest('.project-session-group')
-        ?? document.querySelector('.project-group-heading.has-selected-session')?.closest('.project-session-group')
-      const selectedProjectToggle = selectedProjectGroup?.querySelector('[data-project-toggle]')
-      const selectedProjectName = selectedProjectToggle?.querySelector('strong')
       const selectedSessionTitle = selectedRow?.querySelector('.session-row__title')
       const searchTrigger = document.querySelector('.session-search-trigger')
       const navigationIsland = document.querySelector('.navigation-island')
@@ -271,6 +268,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && getComputedStyle(document.querySelector('.workspace-toolbar-content')).getPropertyValue('-webkit-app-region') === 'drag'
         && toolbar.scrollWidth <= toolbar.clientWidth + 1
         && tabs.length === 6 && ['conversation', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
+        && viewDividers.length === 1
         && tabs.every((tab, index) => {
           const rect = tab.getBoundingClientRect()
           return rect.left > toolbarRect.left && rect.right < toolbarRect.right
@@ -315,49 +313,37 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && informationRect !== null
         && near((navigationCapsuleRect.left + navigationCapsuleRect.right) / 2 - sidebarRect.right, windowGap / 2)
         && near(informationRect.left - (informationCapsuleRect.left + informationCapsuleRect.right) / 2, windowGap / 2)
-      const projectToggleTargetsReady = projectToggles.every(toggle => {
-          if (!(toggle instanceof HTMLButtonElement)) return false
-          const controlledId = toggle.getAttribute('aria-controls')
-          const controlled = controlledId === null ? null : document.getElementById(controlledId)
-          const expanded = toggle.getAttribute('aria-expanded') === 'true'
-          return controlled instanceof HTMLElement
-            && controlled.classList.contains('project-session-list')
-            && controlled.hidden === !expanded
-        })
-      const otherProjectsCollapsed = projectGroups
-          .filter(group => group !== selectedProjectGroup)
-          .every(group => group.querySelector('[data-project-toggle]')?.getAttribute('aria-expanded') === 'false')
-      const selectedSessionIndented = hiddenSelectedSession || (selectedSessionTitle instanceof HTMLElement
-          && selectedSessionTitle.getBoundingClientRect().left
-            >= selectedProjectToggle.getBoundingClientRect().left + 20)
+      const selectedSessionInsideList = hiddenSelectedSession || (selectedSessionTitle instanceof HTMLElement
+          && activeFlatList instanceof HTMLElement
+          && selectedRow?.closest('.project-session-list, .pinned-session-list') !== null)
+      const selectorText = projectSelector.querySelector('.project-selector__title')?.textContent?.trim() ?? ''
       const projectGroupingAudit = {
-        allProjectsSelected: projectSelector.textContent?.includes('全部项目') === true,
+        singleWorkspaceSelected: selectorText !== '' && !selectorText.includes('全部项目'),
         ownProjectSelectorReady,
         projectSectionHeading: projectSectionHeading instanceof HTMLElement,
-        projectAddButton: projectAddButton instanceof HTMLButtonElement,
-        oneChatButtonPerProject: projectChatButtons.length === projectGroups.length,
+        createChatActionReady: projectChatButtons.length >= 1,
         legacyActionsRemoved: document.querySelector('.project-actions') === null,
         legacySearchRemoved: document.querySelector('.search-box') === null,
-        hasProjectGroups: projectGroups.length > 0,
-        oneTogglePerProject: projectToggles.length === projectGroups.length,
-        projectGroupIdsReady: projectGroups.every(group => group.getAttribute('data-project-group') !== null),
-        projectToggleTargetsReady,
-        hasVisibleOrHiddenSelectedSession: visibleRows.length > 0 || hiddenSelectedSession,
-        selectedSessionReady: selectedRow instanceof HTMLButtonElement || hiddenSelectedSession,
-        selectedProjectGroup: selectedProjectGroup instanceof HTMLElement,
-        selectedProjectToggle: selectedProjectToggle instanceof HTMLButtonElement,
-        selectedProjectExpanded: selectedProjectToggle?.getAttribute('aria-expanded') === 'true',
-        otherProjectsCollapsed,
-        selectedProjectName: selectedProjectName instanceof HTMLElement,
-        selectedSessionIndented,
-        allRowsGrouped: rows.every(row => projectGroups.some(group => group.contains(row))),
+        legacyAccordionsRemoved: legacyProjectGroups.length === 0 && legacyProjectToggles.length === 0,
+        flatSessionListReady: activeFlatList instanceof HTMLElement && !activeFlatList.hidden,
+        hasVisibleOrHiddenSelectedSession:
+          visibleRows.length > 0 ||
+          hiddenSelectedSession ||
+          activeFlatList?.querySelector('.session-list__empty') instanceof HTMLElement,
+        selectedSessionReady:
+          selectedRow instanceof HTMLButtonElement ||
+          hiddenSelectedSession ||
+          activeFlatList?.querySelector('.session-list__empty') instanceof HTMLElement,
+        selectedSessionInsideList,
+        allRowsGrouped: rows.every(row => row.closest('.project-session-list, .pinned-session-list') !== null),
         visibleRows: visibleRows.length,
-        projectGroups: projectGroups.length,
+        sessionLists: document.querySelectorAll('.project-session-list').length,
       }
       const projectGroupingReady = Object.values(projectGroupingAudit).every(value => value === true || typeof value === 'number')
       const densityReady = bodyStyle.fontSize === '12px'
         && (bodyStyle.fontWeight === '400' || bodyStyle.fontWeight === 'normal')
         && tabs.length === 6 && ['conversation', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
+        && viewDividers.length === 1
         && tabs.every(tab => tab.getAttribute('aria-label') && tab.querySelector('svg') !== null
           && tab.querySelector('span:not(.count-badge)') === null)
         && tabHeights.every(height => height >= 33.5 && height <= 34.5)

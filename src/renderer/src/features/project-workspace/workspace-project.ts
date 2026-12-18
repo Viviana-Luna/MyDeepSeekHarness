@@ -6,6 +6,7 @@
 import {
   sessionsForProject,
   UNGROUPED_PROJECT_ID,
+  WORK_PROJECT_ID,
   type ProjectSummary,
 } from '../../domain/project.ts'
 import type { SessionSummary } from '../../domain/session.ts'
@@ -37,19 +38,23 @@ export interface WorkspaceProjectSnapshot {
   readonly selectedSessionId: string | null
   readonly newSessionProjectId?: string | null
   readonly activeView?: string
+  readonly navigationView?: string
   readonly activeAcpProjectId?: string | null
   readonly projects: readonly ProjectSummary[]
+  readonly workProject?: ProjectSummary | null
   readonly sessions: readonly SessionSummary[]
 }
 
 /**
- * 解析当前工作台对应的项目摘要，与 WorkspaceStore.selectedProject 保持一致：
- * 优先使用专注项目；全部项目下处于 ACP 视图时按活动 ACP 会话归属匹配，
- * 其余视图按当前原生会话归属匹配，空会话草稿时回退至 newSessionProjectId。
+ * 解析当前工作台对应的工作区摘要，与 WorkspaceStore.selectedProject 保持一致：
+ * 选中「工作」空间时指向工作目录；项目模式下使用当前选中的代码项目。
  */
 export function resolveWorkspaceProject(
   snapshot: WorkspaceProjectSnapshot,
 ): ProjectSummary | undefined {
+  if (snapshot.selectedProjectId === WORK_PROJECT_ID) {
+    return snapshot.workProject ?? undefined
+  }
   if (snapshot.selectedProjectId !== null) {
     return snapshot.projects.find(project => project.id === snapshot.selectedProjectId)
   }
@@ -61,7 +66,11 @@ export function resolveWorkspaceProject(
   if (session === undefined) {
     const draftProjectId = snapshot.newSessionProjectId ?? null
     if (draftProjectId === null) return undefined
+    if (draftProjectId === snapshot.workProject?.id) return snapshot.workProject ?? undefined
     return snapshot.projects.find(project => project.id === draftProjectId)
+  }
+  if (snapshot.workProject && sessionsForProject([session], snapshot.workProject).length > 0) {
+    return snapshot.workProject
   }
   const owner = snapshot.projects.find(
     project =>
@@ -75,11 +84,14 @@ export function resolveWorkspaceProject(
 
 /** 解析指定会话所属的项目标识；无法归属到具体工作区时返回 null。 */
 export function resolveSessionProjectId(
-  snapshot: Pick<WorkspaceProjectSnapshot, 'projects' | 'sessions'>,
+  snapshot: Pick<WorkspaceProjectSnapshot, 'projects' | 'workProject' | 'sessions'>,
   sessionId: string,
 ): string | null {
   const session = snapshot.sessions.find(item => item.sessionId === sessionId)
   if (session === undefined) return null
+  if (snapshot.workProject && sessionsForProject([session], snapshot.workProject).length > 0) {
+    return snapshot.workProject.id
+  }
   const owner = snapshot.projects.find(
     project =>
       project.id !== UNGROUPED_PROJECT_ID && sessionsForProject([session], project).length > 0,

@@ -81,7 +81,7 @@ export async function verifyAppearanceModelsAndPresetsPages(
 
   await clickTrustedElement(
     state.bridge.win,
-    '.settings-nav__items > [role="menuitem"]:nth-child(3)',
+    '.settings-nav__items > [role="menuitem"]:nth-child(4)',
   )
   state.modelsReady = (await state.bridge.win.webContents.executeJavaScript(
     MODELS_SETTINGS_PAGE_PROBE,
@@ -94,7 +94,7 @@ export async function verifyAppearanceModelsAndPresetsPages(
 
   await clickTrustedElement(
     state.bridge.win,
-    '.settings-nav__items > [role="menuitem"]:nth-child(4)',
+    '.settings-nav__items > [role="menuitem"]:nth-child(5)',
   )
   state.settingsPagesReady = (await state.bridge.win.webContents.executeJavaScript(
     AGENT_PRESETS_SETTINGS_PAGE_PROBE,
@@ -186,7 +186,7 @@ export async function verifyArchivedSessionsAndDeletion(state: LocalVerifyState)
     )) as boolean)
   await clickTrustedElement(
     state.bridge.win,
-    '.settings-nav__items > [role="menuitem"]:nth-child(6)',
+    '.settings-nav__items > [role="menuitem"]:nth-child(8)',
   )
 }
 

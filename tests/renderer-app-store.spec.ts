@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { WorkspaceStore } from '../src/renderer/src/models/workspace/store.ts'
 import { PANEL_LAYOUT_STORAGE_KEYS } from '../src/renderer/src/domain/panel-layout.ts'
-import { projectIdForCwd } from '../src/renderer/src/domain/project.ts'
+import { WORK_PROJECT_ID, projectIdForCwd } from '../src/renderer/src/domain/project.ts'
 import { PINNED_SESSION_IDS_STORAGE_KEY } from '../src/renderer/src/domain/session-pins.ts'
 import type {
   DesktopBridge,
@@ -961,7 +961,7 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     store.dispose()
   })
 
-  it('默认展示全部项目，专注项目后可恢复全部并保留当前会话', async () => {
+  it('默认选中首个可用代码项目，切换工作区并保留单一工作区不变量与无项目孤儿会话分流', async () => {
     const harness = createHarness(async (operation, payload) => {
       if (operation === 'listSessions') return initialSessions()
       if (operation === 'loadSessionPage') return history(payload.sessionId)
@@ -970,29 +970,27 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     const store = new WorkspaceStore(harness.bridge, harness.storage)
     await store.initialize()
 
+    const projectAId = projectIdForCwd('/work/甲')
+    const projectBId = projectIdForCwd('/work/乙')
     expect(store.getSnapshot()).toMatchObject({
-      selectedProjectId: null,
+      selectedProjectId: projectAId,
       selectedSessionId: '甲-最近',
     })
-    expect(store.focusedProject()).toBeUndefined()
-    expect(store.selectedProject()?.id).toBe(projectIdForCwd('/work/甲'))
-    expect(store.focusedSessions().map(item => item.sessionId)).toEqual([
-      '甲-最近',
-      '甲-较早',
-      '乙-会话',
-      '无项目',
-    ])
-    expect(harness.stored.get('mydsh:selected-project')).toBe('')
+    expect(store.focusedProject()?.id).toBe(projectAId)
+    expect(store.selectedProject()?.id).toBe(projectAId)
+    expect(store.focusedSessions().map(item => item.sessionId)).toEqual(['甲-最近', '甲-较早'])
+    expect(store.getSnapshot().orphanSessions.map(item => item.sessionId)).toEqual(['无项目'])
+    expect(harness.stored.get('mydsh:selected-project')).toBe(projectAId)
 
-    store.selectProject(projectIdForCwd('/work/乙'))
+    store.selectProject(projectBId)
 
     expect(store.getSnapshot()).toMatchObject({
-      selectedProjectId: projectIdForCwd('/work/乙'),
+      selectedProjectId: projectBId,
       selectedSessionId: '乙-会话',
       activeView: 'conversation',
     })
     expect(store.focusedSessions().map(item => item.sessionId)).toEqual(['乙-会话'])
-    expect(harness.stored.get('mydsh:selected-project')).toBe(projectIdForCwd('/work/乙'))
+    expect(harness.stored.get('mydsh:selected-project')).toBe(projectBId)
     await vi.waitFor(() => {
       expect(harness.hostCall).toHaveBeenCalledWith(
         'loadSessionPage',
@@ -1000,20 +998,21 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
       )
     })
 
+    // 单工作区模式下即使传入 null，仍安全收敛到当前/首个有效工作区而不回退全部项目列表。
     store.selectProject(null)
 
     expect(store.getSnapshot()).toMatchObject({
-      selectedProjectId: null,
+      selectedProjectId: projectBId,
       selectedSessionId: '乙-会话',
     })
-    expect(store.focusedProject()).toBeUndefined()
-    expect(store.selectedProject()?.id).toBe(projectIdForCwd('/work/乙'))
-    expect(store.focusedSessions()).toHaveLength(4)
-    expect(harness.stored.get('mydsh:selected-project')).toBe('')
+    expect(store.focusedProject()?.id).toBe(projectBId)
+    expect(store.selectedProject()?.id).toBe(projectBId)
+    expect(store.focusedSessions().map(item => item.sessionId)).toEqual(['乙-会话'])
+    expect(harness.stored.get('mydsh:selected-project')).toBe(projectBId)
     store.dispose()
   })
 
-  it('恢复有效的持久化专注项目，非法项目选择则安全恢复全部', async () => {
+  it('恢复有效的持久化项目，非法项目选择则安全收敛到首个有效项目', async () => {
     const harness = createHarness(
       async (operation, payload) => {
         if (operation === 'listSessions') return initialSessions()
@@ -1037,15 +1036,15 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     store.selectProject('project:不存在')
 
     expect(store.getSnapshot()).toMatchObject({
-      selectedProjectId: null,
+      selectedProjectId: projectIdForCwd('/work/乙'),
       selectedSessionId: '乙-会话',
     })
-    expect(store.focusedSessions()).toHaveLength(4)
-    expect(harness.stored.get('mydsh:selected-project')).toBe('')
+    expect(store.focusedSessions().map(session => session.sessionId)).toEqual(['乙-会话'])
+    expect(harness.stored.get('mydsh:selected-project')).toBe(projectIdForCwd('/work/乙'))
     store.dispose()
   })
 
-  it('非法持久化项目默认恢复全部，并把规范化结果写回存储', async () => {
+  it('非法持久化项目自动收敛至首个有效项目，并把规范化结果写回存储', async () => {
     const harness = createHarness(
       async (operation, payload) => {
         if (operation === 'listSessions') return initialSessions()
@@ -1060,13 +1059,17 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
 
     await store.initialize()
 
-    expect(store.getSnapshot().selectedProjectId).toBeNull()
-    expect(store.focusedSessions()).toHaveLength(4)
-    expect(harness.stored.get('mydsh:selected-project')).toBe('')
+    const fallbackId = projectIdForCwd('/work/甲')
+    expect(store.getSnapshot().selectedProjectId).toBe(fallbackId)
+    expect(store.focusedSessions().map(session => session.sessionId)).toEqual([
+      '甲-最近',
+      '甲-较早',
+    ])
+    expect(harness.stored.get('mydsh:selected-project')).toBe(fallbackId)
     store.dispose()
   })
 
-  it('全部项目状态可跨项目选择任意会话并推断当前项目上下文', async () => {
+  it('从搜索或外部选择其他项目会话时同步更新选中项目，并支持工作模式在对话内双向记忆切换', async () => {
     const harness = createHarness(async (operation, payload) => {
       if (operation === 'listSessions') return initialSessions()
       if (operation === 'loadSessionPage') return history(payload.sessionId)
@@ -1075,19 +1078,43 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     const store = new WorkspaceStore(harness.bridge, harness.storage)
     await store.initialize()
 
+    const projectBId = projectIdForCwd('/work/乙')
     store.selectSession('乙-会话')
 
     expect(store.getSnapshot()).toMatchObject({
-      selectedProjectId: null,
+      selectedProjectId: projectBId,
       selectedSessionId: '乙-会话',
     })
-    expect(store.focusedProject()).toBeUndefined()
-    expect(store.selectedProject()?.id).toBe(projectIdForCwd('/work/乙'))
+    expect(store.focusedProject()?.id).toBe(projectBId)
+    expect(store.selectedProject()?.id).toBe(projectBId)
     await vi.waitFor(() => {
       expect(harness.hostCall).toHaveBeenCalledWith(
         'loadSessionPage',
         expect.objectContaining({ sessionId: '乙-会话' }),
       )
+    })
+
+    // 切入工作对话时保持在 conversation 视图并记住当前代码项目乙与会话「乙-会话」，切回项目模式（含 selectProject(null) 与文件/变更视图）后无感恢复。
+    store.enterWorkMode()
+    expect(store.getSnapshot()).toMatchObject({
+      activeView: 'conversation',
+      navigationView: 'conversation',
+      selectedProjectId: WORK_PROJECT_ID,
+    })
+    store.selectProject(null)
+    expect(store.getSnapshot()).toMatchObject({
+      activeView: 'conversation',
+      navigationView: 'conversation',
+      selectedProjectId: projectBId,
+      selectedSessionId: '乙-会话',
+    })
+    store.enterWorkMode()
+    expect(store.getSnapshot().selectedProjectId).toBe(WORK_PROJECT_ID)
+    store.setView('files', { syncNavigation: true })
+    expect(store.getSnapshot()).toMatchObject({
+      activeView: 'files',
+      navigationView: 'files',
+      selectedProjectId: projectBId,
     })
     store.dispose()
   })
@@ -1261,7 +1288,9 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     store.dispose()
   })
 
-  it('全部项目选择可跨实例持久化', async () => {
+  it('当前选定工作区可跨实例持久化', async () => {
+    const projectAId = projectIdForCwd('/work/甲')
+    const projectBId = projectIdForCwd('/work/乙')
     const firstHarness = createHarness(
       async (operation, payload) => {
         if (operation === 'listSessions') return initialSessions()
@@ -1269,22 +1298,25 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
         throw new Error(`测试未处理 Host 操作：${operation}`)
       },
       {
-        'mydsh:selected-project': projectIdForCwd('/work/乙'),
+        'mydsh:selected-project': projectBId,
       },
     )
     const firstStore = new WorkspaceStore(firstHarness.bridge, firstHarness.storage)
     await firstStore.initialize()
-    firstStore.selectProject('')
+    firstStore.selectProject(projectAId)
 
     const secondStore = new WorkspaceStore(firstHarness.bridge, firstHarness.storage)
     await secondStore.initialize()
 
     expect(secondStore.getSnapshot()).toMatchObject({
-      selectedProjectId: null,
+      selectedProjectId: projectAId,
       selectedSessionId: '甲-最近',
     })
-    expect(secondStore.focusedSessions()).toHaveLength(4)
-    expect(firstHarness.stored.get('mydsh:selected-project')).toBe('')
+    expect(secondStore.focusedSessions().map(session => session.sessionId)).toEqual([
+      '甲-最近',
+      '甲-较早',
+    ])
+    expect(firstHarness.stored.get('mydsh:selected-project')).toBe(projectAId)
     firstStore.dispose()
     secondStore.dispose()
   })
@@ -1336,7 +1368,7 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
 
     expect(harness.hostCall).toHaveBeenCalledWith('createSession', { cwd: '/work/甲' })
     expect(store.getSnapshot()).toMatchObject({
-      selectedProjectId: null,
+      selectedProjectId: projectIdForCwd('/work/甲'),
       selectedSessionId: '甲-新建',
       creatingSession: false,
     })
@@ -1380,8 +1412,10 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     durableStore.dispose()
   })
 
-  it('当前会话没有项目上下文时允许不带 cwd 新建聊天', async () => {
-    let sessions = initialSessions()
+  it('无代码项目时回退到不带 cwd 新建聊天，工作空间新建则懒注册受管工作区且不强行写入预设', async () => {
+    let sessions: { items: Array<Record<string, unknown>> } = {
+      items: [{ sessionId: '无项目', updatedAt: 100, running: false, blank: false }],
+    }
     const harness = createHarness(async (operation, payload) => {
       if (operation === 'listSessions') return sessions
       if (operation === 'loadSessionPage') return history(payload.sessionId)
@@ -1390,7 +1424,7 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
         sessions = {
           items: [
             { sessionId: '无项目-新建', updatedAt: 500, running: false, blank: true },
-            ...(sessions.items as unknown[]),
+            ...sessions.items,
           ],
         }
         return { sessionId: '无项目-新建' }
@@ -1399,7 +1433,6 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
     })
     const store = new WorkspaceStore(harness.bridge, harness.storage)
     await store.initialize()
-    store.selectSession('无项目')
     expect(store.selectedProject()).toBeUndefined()
     harness.hostCall.mockClear()
 
@@ -1412,6 +1445,83 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
       creatingSession: false,
     })
     store.dispose()
+
+    const workDir = '/Users/luna/.mydsh/work'
+    let workRegistered = false
+    let workSessions: { items: Array<Record<string, unknown>> } = {
+      items: [...(initialSessions().items as Array<Record<string, unknown>>)],
+    }
+    const workHarness = createHarness(async (operation, payload) => {
+      if (operation === 'listSessions') return workSessions
+      if (operation === 'loadSessionPage') return history(payload.sessionId)
+      if (operation === 'mydshWork.info') {
+        return { path: workDir }
+      }
+      if (operation === 'mydshWork.ensure') {
+        workRegistered = true
+        return {
+          workspace: {
+            workspaceId: 'work-ws-1',
+            path: workDir,
+            title: 'Work',
+            sessionIds: [],
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+          created: true,
+        }
+      }
+      if (operation === 'listWorkspaces') {
+        return {
+          items: [
+            ...(workspaceBaseline().items as Array<Record<string, unknown>>),
+            ...(workRegistered
+              ? [
+                  {
+                    workspaceId: 'work-ws-1',
+                    path: workDir,
+                    title: 'Work',
+                    sessionIds: ['work-新会话'],
+                    createdAt: '2026-12-01T00:00:00.000Z',
+                    updatedAt: '2026-12-01T00:00:00.000Z',
+                  },
+                ]
+              : []),
+          ],
+          archivedSessionIds: [],
+        }
+      }
+      if (operation === 'createSessionForWorkspace') {
+        workSessions = {
+          items: [
+            { sessionId: 'work-新会话', updatedAt: 900, running: false, blank: true, cwd: workDir },
+            ...workSessions.items,
+          ],
+        }
+        return { sessionId: 'work-新会话' }
+      }
+      throw new Error(`测试未处理 Host 操作：${operation}`)
+    })
+    const workStore = new WorkspaceStore(workHarness.bridge, workHarness.storage)
+    await workStore.initialize()
+    expect(workHarness.hostCall).toHaveBeenCalledWith('mydshWork.info', {})
+    expect(workRegistered).toBe(false)
+
+    workStore.enterWorkMode()
+    await workStore.createSession(WORK_PROJECT_ID)
+
+    expect(workRegistered).toBe(true)
+    expect(workHarness.hostCall).toHaveBeenCalledWith('mydshWork.ensure', {})
+    expect(workHarness.hostCall).toHaveBeenCalledWith('createSessionForWorkspace', {
+      workspaceId: 'work-ws-1',
+    })
+    expect(workStore.getSnapshot()).toMatchObject({
+      activeView: 'conversation',
+      navigationView: 'conversation',
+      selectedProjectId: WORK_PROJECT_ID,
+      selectedSessionId: 'work-新会话',
+    })
+    workStore.dispose()
   })
 
   it('会话重命名、分叉和 Durable Workspace 排序都由 Host 权威结果收口', async () => {
@@ -2604,7 +2714,8 @@ describe('renderer WorkspaceStore 会话归档基线与动作', () => {
       archivedSessionIds: ['甲-较早', '甲-最近'],
       pinnedSessionIds: [],
       archivingSessionIds: [],
-      selectedSessionId: '乙-会话',
+      selectedProjectId: projectIdForCwd('/work/甲'),
+      selectedSessionId: null,
     })
     expect(store.getSnapshot().sessions.map(session => session.sessionId)).toEqual([
       '乙-会话',
@@ -2615,6 +2726,7 @@ describe('renderer WorkspaceStore 会话归档基线与动作', () => {
       '甲-最近',
       '甲-较早',
     ])
+    store.selectSession('乙-会话')
     await expect(store.unarchiveSession('甲-最近')).resolves.toBe(true)
     expect(harness.hostCall).toHaveBeenCalledWith('unarchiveSession', { sessionId: '甲-最近' })
     expect(store.getSnapshot().archivedSessions.map(session => session.sessionId)).toEqual([
@@ -2688,7 +2800,8 @@ describe('renderer WorkspaceStore 会话归档基线与动作', () => {
     expect(store.getSnapshot()).toMatchObject({
       sessionArchiveCapability: 'available',
       archivedSessionIds,
-      selectedSessionId: '乙-会话',
+      selectedProjectId: projectIdForCwd('/work/甲'),
+      selectedSessionId: null,
     })
     store.dispose()
 

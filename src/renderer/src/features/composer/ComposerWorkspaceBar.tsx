@@ -3,18 +3,29 @@
  * 在左侧栏收缩态下常驻承接当前工作区显示、跨工作区切换、后台未读提示与整组关闭。
  * 运行在 renderer；仅持有菜单展开状态，不创建额外订阅或后台资源。
  */
-import { Check, ChevronDown, Folder, FolderPlus, GitBranch, LoaderCircle, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  Folder,
+  FolderKanban,
+  FolderPlus,
+  GitBranch,
+  LoaderCircle,
+  X,
+} from 'lucide-react'
 import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   resolveDraftProject,
   sessionsForProject,
+  WORK_PROJECT_ID,
   type ProjectSummary,
 } from '../../domain/project.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
+import { ProjectPathSwitcher } from '../../shared/ui/ProjectPathSwitcher.tsx'
 import { SessionRunningIndicator } from '../../shared/ui/SessionRunningIndicator.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
@@ -43,9 +54,9 @@ function buildTriggerTitle(options: {
   readonly otherUnread: number
 }): string {
   const { label, path, otherUnread } = options
-  const base = path === undefined ? `当前工作区：${label}` : `当前工作区：${label}（${path}）`
+  const base = path === undefined ? `当前项目：${label}` : `当前项目：${label}（${path}）`
   if (otherUnread > 0) {
-    return `${base} · 其他工作区有 ${String(otherUnread)} 个会话更新`
+    return `${base} · 其他项目有 ${String(otherUnread)} 个会话更新`
   }
   return base
 }
@@ -90,6 +101,7 @@ function WorkspaceMenuContent({
   onSelect,
   onCloseGroup,
   onCreate,
+  onOpenProjectManagement,
 }: {
   readonly entries: readonly WorkspaceMenuEntry[]
   readonly canCreateWorkspace: boolean
@@ -97,11 +109,12 @@ function WorkspaceMenuContent({
   readonly onSelect: (entry: WorkspaceMenuEntry) => void
   readonly onCloseGroup: (group: WorkTabGroup) => void
   readonly onCreate: () => void
+  readonly onOpenProjectManagement: () => void
 }) {
   return (
     <>
       {entries.length === 0 ? (
-        <p className={styles.empty}>暂无可用工作区</p>
+        <p className={styles.empty}>暂无可用项目</p>
       ) : (
         entries.map(entry => (
           <div key={entry.id} className={styles.row}>
@@ -134,7 +147,7 @@ function WorkspaceMenuContent({
                 role="menuitem"
                 className={joinClasses('session-group-close', styles.closeGroup)}
                 aria-label={`关闭 ${entry.name} 的全部标签`}
-                title="关闭此工作区的全部标签"
+                title="关闭此项目的全部标签"
                 onClick={() => {
                   onCloseGroup(entry.group!)
                 }}
@@ -150,7 +163,16 @@ function WorkspaceMenuContent({
           {entries.length > 0 && <hr className={styles.divider} />}
           <button type="button" role="menuitem" className={styles.createAction} onClick={onCreate}>
             <FolderPlus size={14} aria-hidden="true" />
-            <span>打开工作区目录…</span>
+            <span>打开项目目录…</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.createAction}
+            onClick={onOpenProjectManagement}
+          >
+            <FolderKanban size={14} aria-hidden="true" />
+            <span>项目管理…</span>
           </button>
         </>
       )}
@@ -255,6 +277,84 @@ function switchDraftProjectTarget(options: {
   })
 }
 
+function computeWorkspaceBarLabel(options: {
+  readonly activeProject: ProjectSummary | undefined
+  readonly activeGroup: WorkTabGroup | undefined
+  readonly sessionCwd: string | undefined
+  readonly isCollapsedNavigation: boolean
+  readonly isDraftSession: boolean
+}): string {
+  const { activeProject, activeGroup, sessionCwd, isCollapsedNavigation, isDraftSession } = options
+  if (activeProject !== undefined) return activeProject.name
+  if (isCollapsedNavigation && activeGroup !== undefined) return activeGroup.name
+  if (sessionCwd !== undefined) return sessionCwd
+  return isDraftSession ? '选择项目' : '历史会话'
+}
+
+function buildWorkspaceBarActions(options: {
+  readonly setIsOpen: (open: boolean) => void
+  readonly triggerRef: React.RefObject<HTMLButtonElement | null>
+  readonly isCollapsedNavigation: boolean
+  readonly isDraftSession: boolean
+  readonly snapshot: WorkspaceSnapshot
+  readonly scopedSessionId: string | null
+  readonly activeProjectId: string | undefined
+  readonly projectWorkspace: ReturnType<typeof useOptionalProjectWorkspace>
+  readonly sourceControl: ReturnType<typeof useOptionalSourceControl>
+  readonly store: ReturnType<typeof useWorkspaceStore>
+  readonly workspaceTabs: ReturnType<typeof useWorkspaceTabs>
+}) {
+  const {
+    setIsOpen,
+    triggerRef,
+    isCollapsedNavigation,
+    isDraftSession,
+    snapshot,
+    scopedSessionId,
+    activeProjectId,
+    projectWorkspace,
+    sourceControl,
+    store,
+    workspaceTabs,
+  } = options
+  return {
+    selectEntry: (entry: WorkspaceMenuEntry) => {
+      setIsOpen(false)
+      const shouldSwitchOpenedGroup =
+        isCollapsedNavigation &&
+        !entry.isSelected &&
+        !hasPendingSessionDraft(snapshot, scopedSessionId) &&
+        (entry.group?.tabs.length ?? 0) > 0
+      if (isDraftSession && entry.project !== undefined && !shouldSwitchOpenedGroup) {
+        switchDraftProjectTarget({
+          projectId: entry.project.id,
+          scopedSessionId,
+          projectWorkspace,
+          store,
+          workspaceTabs,
+        })
+      } else {
+        switchActiveWorkspaceTarget({ entry, snapshot, projectWorkspace, store })
+      }
+      triggerRef.current?.focus()
+    },
+    closeWorkspaceGroup: (group: WorkTabGroup) => {
+      setIsOpen(false)
+      closeWorkspaceGroupTabs({ group, activeProjectId, projectWorkspace, sourceControl, store })
+      triggerRef.current?.focus()
+    },
+    openNewWorkspace: () => {
+      setIsOpen(false)
+      if (projectWorkspace !== null) projectWorkspace.createWorkspace()
+      else void store.createWorkspace()
+    },
+    openProjectManagement: () => {
+      setIsOpen(false)
+      store.openSettings('projects')
+    },
+  }
+}
+
 function useWorkspaceBarState() {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
@@ -269,29 +369,42 @@ function useWorkspaceBarState() {
   }, [])
 
   const projects = snapshot.projects ?? []
+  const workProject = snapshot.workProject ?? null
+  const allSpaces = useMemo(
+    () => (workProject ? [workProject, ...projects] : projects),
+    [projects, workProject],
+  )
   const sessions = snapshot.sessions ?? []
   const session = sessions.find(item => item.sessionId === snapshot.selectedSessionId)
   const scopedSessionId = session?.sessionId ?? null
   const isDraftSession = session === undefined || session.blank === true
   const isCollapsedNavigation = snapshot.navigationCollapsed === true
   const selectableProjects = useMemo(
-    () => projects.filter(project => project.cwd !== undefined),
-    [projects],
+    () => allSpaces.filter(project => project.cwd !== undefined || project.id === WORK_PROJECT_ID),
+    [allSpaces],
   )
   const activeProject = useMemo(
     () =>
       resolveDraftProject({
         projects,
+        workProject,
         sessions,
         session,
         newSessionProjectId: snapshot.newSessionProjectId ?? null,
         selectedProjectId: snapshot.selectedProjectId ?? null,
       }),
-    [projects, session, sessions, snapshot.newSessionProjectId, snapshot.selectedProjectId],
+    [
+      projects,
+      session,
+      sessions,
+      snapshot.newSessionProjectId,
+      snapshot.selectedProjectId,
+      workProject,
+    ],
   )
   const { groups, activeGroup } = useMemo(
-    () => resolveWorkTabGroups(workTabs, projects, activeProject?.id),
-    [activeProject?.id, projects, workTabs],
+    () => resolveWorkTabGroups(workTabs, allSpaces, activeProject?.id),
+    [activeProject?.id, allSpaces, workTabs],
   )
   const activeKey =
     activeProject?.id ?? activeGroup?.id ?? (!isDraftSession ? 'unassigned' : undefined)
@@ -321,69 +434,35 @@ function useWorkspaceBarState() {
     snapshot.hostStatus?.kind === 'ready' &&
     !snapshot.creatingSession &&
     (menuSummary.entries.length > 0 || canCreateWorkspace)
-  const workspaceLabel =
-    activeProject?.name ??
-    (isCollapsedNavigation ? activeGroup?.name : undefined) ??
-    session?.cwd ??
-    (isDraftSession ? '选择工作区' : '无项目对话')
+  const workspaceLabel = computeWorkspaceBarLabel({
+    activeProject,
+    activeGroup,
+    sessionCwd: session?.cwd,
+    isCollapsedNavigation,
+    isDraftSession,
+  })
   const otherUnread = isCollapsedNavigation ? menuSummary.otherUnread : 0
   const otherRunning = isCollapsedNavigation ? menuSummary.otherRunning : false
-  const workspaceTitle = buildTriggerTitle({
-    label: workspaceLabel,
-    path: activeProject?.displayPath ?? session?.cwd,
-    otherUnread,
-  })
-  const workspaceAriaLabel =
-    otherUnread > 0
-      ? `工作区：${workspaceLabel}，其他工作区有 ${String(otherUnread)} 个会话更新`
-      : `工作区：${workspaceLabel}`
-  const activeBranch = resolveMatchedBranchSummary({
-    activeProject,
-    projects,
-    rootSnapshot: store.getSnapshot(),
+  const actions = buildWorkspaceBarActions({
+    setIsOpen,
+    triggerRef,
+    isCollapsedNavigation,
+    isDraftSession,
+    snapshot,
+    scopedSessionId,
+    activeProjectId: activeProject?.id,
+    projectWorkspace,
     sourceControl,
+    store,
+    workspaceTabs,
   })
 
-  const selectEntry = (entry: WorkspaceMenuEntry) => {
-    setIsOpen(false)
-    const shouldSwitchOpenedGroup =
-      isCollapsedNavigation &&
-      !entry.isSelected &&
-      !hasPendingSessionDraft(snapshot, scopedSessionId) &&
-      (entry.group?.tabs.length ?? 0) > 0
-    if (isDraftSession && entry.project !== undefined && !shouldSwitchOpenedGroup) {
-      switchDraftProjectTarget({
-        projectId: entry.project.id,
-        scopedSessionId,
-        projectWorkspace,
-        store,
-        workspaceTabs,
-      })
-    } else {
-      switchActiveWorkspaceTarget({ entry, snapshot, projectWorkspace, store })
-    }
-    triggerRef.current?.focus()
-  }
-
-  const closeWorkspaceGroup = (group: WorkTabGroup) => {
-    setIsOpen(false)
-    closeWorkspaceGroupTabs({
-      group,
-      activeProjectId: activeProject?.id,
-      projectWorkspace,
-      sourceControl,
-      store,
-    })
-    triggerRef.current?.focus()
-  }
-
-  const openNewWorkspace = () => {
-    setIsOpen(false)
-    if (projectWorkspace !== null) projectWorkspace.createWorkspace()
-    else void store.createWorkspace()
-  }
+  const isWorkMode =
+    snapshot.selectedProjectId === WORK_PROJECT_ID || activeProject?.id === WORK_PROJECT_ID
 
   return {
+    isWorkMode,
+    activeProject,
     isOpen,
     setIsOpen,
     dismiss,
@@ -393,32 +472,42 @@ function useWorkspaceBarState() {
     canCreateWorkspace,
     canSwitch,
     workspaceLabel,
-    workspaceTitle,
-    workspaceAriaLabel,
+    workspaceTitle: buildTriggerTitle({
+      label: workspaceLabel,
+      path: activeProject?.displayPath ?? session?.cwd,
+      otherUnread,
+    }),
+    workspaceAriaLabel:
+      otherUnread > 0
+        ? `项目：${workspaceLabel}，其他项目有 ${String(otherUnread)} 个会话更新`
+        : `项目：${workspaceLabel}`,
     otherUnread,
     otherRunning,
-    activeBranch,
+    activeBranch: resolveMatchedBranchSummary({
+      activeProject,
+      projects,
+      rootSnapshot: store.getSnapshot(),
+      sourceControl,
+    }),
     entries: menuSummary.entries,
     showCloseGroup: isCollapsedNavigation && projectWorkspace !== null,
-    selectEntry,
-    closeWorkspaceGroup,
-    openNewWorkspace,
+    ...actions,
   }
 }
 
 /**
- * 在空会话/待建会话或左侧栏收缩态下于输入框正上方展示当前工作区切换胶囊与 Git 分支提示。
- * 空会话切换会迁移草稿并更新目标工作区；已有消息会话仅在左侧栏收缩时显示，用于跨工作区切换与查看后台更新。
+ * 在空会话/待建会话或左侧栏收缩态下于输入框正上方展示当前项目切换胶囊、多路径选择与 Git 分支提示。
  */
 export function ComposerWorkspaceBar() {
   const state = useWorkspaceBarState()
+  if (state.isWorkMode) return null
   return (
     <div
       className={joinClasses('composer-workspace-bar', styles.bar)}
       data-composer-workspace-bar="true"
       data-workspace-bar-mode={state.isDraftSession ? 'draft' : 'switch'}
       role="group"
-      aria-label="当前工作区"
+      aria-label="当前项目"
     >
       <button
         ref={state.triggerRef}
@@ -443,7 +532,7 @@ export function ComposerWorkspaceBar() {
         <span className={styles.label}>
           <GlassTextSwap text={state.workspaceLabel} />
         </span>
-        {state.otherRunning && <SessionRunningIndicator size={12} label="其他工作区进行中" />}
+        {state.otherRunning && <SessionRunningIndicator size={12} label="其他项目进行中" />}
         {state.otherUnread > 0 && (
           <span
             className={joinClasses('session-group-unread', styles.unreadBadge)}
@@ -458,6 +547,7 @@ export function ComposerWorkspaceBar() {
           aria-hidden="true"
         />
       </button>
+      <ProjectPathSwitcher project={state.activeProject} variant="pill" side="top" />
       {state.activeBranch !== null && state.activeBranch.branch !== null && (
         <span
           data-glass-host=""
@@ -483,7 +573,7 @@ export function ComposerWorkspaceBar() {
         align="start"
         motion="morph"
         className={joinClasses('composer-workspace-menu', styles.menu)}
-        label="选择工作区"
+        label="选择项目"
         onDismiss={state.dismiss}
       >
         <WorkspaceMenuContent
@@ -493,6 +583,7 @@ export function ComposerWorkspaceBar() {
           onSelect={state.selectEntry}
           onCloseGroup={state.closeWorkspaceGroup}
           onCreate={state.openNewWorkspace}
+          onOpenProjectManagement={state.openProjectManagement}
         />
       </AnchoredMenu>
     </div>

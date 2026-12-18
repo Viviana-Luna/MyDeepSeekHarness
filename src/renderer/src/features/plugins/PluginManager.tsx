@@ -42,8 +42,10 @@ const CHATGPT_BUILTIN_PLUGIN = {
 const builtinSettings = new Set([
   'general',
   'appearance',
+  'shortcuts',
   'models',
   'presets',
+  'projects',
   'archived-sessions',
   'automation',
 ])

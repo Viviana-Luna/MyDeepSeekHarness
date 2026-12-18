@@ -69,6 +69,8 @@ describe('界面插件插槽生命周期', () => {
         'general',
         'models',
         'presets',
+        'projects',
+        'shortcuts',
       ])
       expect(runtime.slots.core.winners('composer.readings')).toHaveLength(0)
       expect(runtime.slots.core.winners('composer.actions')).toHaveLength(0)
@@ -109,6 +111,8 @@ describe('界面插件插槽生命周期', () => {
         'general',
         'models',
         'presets',
+        'projects',
+        'shortcuts',
       ])
       expect(runtime.slots.core.winners('session.info')).toHaveLength(1)
       await runtime.uninstall('mydsh.source-control-ui')

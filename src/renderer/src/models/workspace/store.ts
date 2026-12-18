@@ -58,16 +58,36 @@ import {
   parseDesktopWorkspaceOrderResult,
   type DesktopWorkspaceView,
 } from '../../../../shared/workspace-capabilities.ts'
+import type {
+  DesktopManagedProject,
+  DesktopProjectDeleteResult,
+  DesktopProjectDeleteSessionAction,
+} from '../../../../shared/projects.ts'
 import {
-  UNGROUPED_PROJECT_ID,
+  WORK_PROJECT_ID,
   deriveProjects,
-  deriveWorkspaceProjects,
+  deriveWorkspaceSpaces,
+  isWorkProject,
+  normalizeProjectPath,
   parseDesktopProjects,
+  projectContainsPath,
   projectIdForCwd,
   resolveDraftProject,
   sessionsForProject,
   type ProjectSummary,
 } from '../../domain/project.ts'
+import {
+  applyActivePathToProjects,
+  findSessionOwnerSpace,
+  findWorkspaceSpace,
+  isWorkSpaceSelected,
+  parseManagedProjectsResult,
+  parseWorkWorkspacePath,
+  persistActiveProjectPaths,
+  readActiveProjectPaths,
+  resolveSingleProjectId,
+  spaceSelectionTarget,
+} from './spaces.ts'
 import {
   COMPOSER_HEIGHT_RANGE,
   clampComposerHeight,
@@ -174,6 +194,11 @@ export interface WorkspaceSnapshot {
   settings: DesktopSettings | null
   sessions: readonly SessionSummary[]
   projects: readonly ProjectSummary[]
+  managedProjects: readonly DesktopManagedProject[]
+  activePathsByProject: Readonly<Record<string, string>>
+  workWorkspacePath: string | null
+  workProject: ProjectSummary | null
+  orphanSessions: readonly SessionSummary[]
   workspaces: readonly DesktopWorkspaceView[]
   workspaceCapability: WorkspaceCapability
   selectedProjectId: string | null
@@ -222,6 +247,8 @@ export interface WorkspaceSnapshot {
   sessionModelsError: string | null
   queueUpdatingIds: readonly string[]
   settingsOpen: boolean
+  settingsSection: string | null
+  settingsFocusProjectId: string | null
   hostSettingsRevision: number
   hostModelsRevision: number
   hostCredentialsRevision: number
@@ -489,13 +516,21 @@ export class WorkspaceStore {
     const controls = this.sessionControlProjections.get(sessionId)
     const history = this.sessionHistories.get(sessionId)
     const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
-    const project = this.snapshot.projects.find(
-      item => sessionsForProject(session ? [session] : [], item).length > 0,
-    )
+    const owner =
+      session === undefined
+        ? undefined
+        : findSessionOwnerSpace({
+            session,
+            projects: this.snapshot.projects,
+            workProject: this.snapshot.workProject,
+            sessions: this.snapshot.sessions,
+          })
     const value: WorkspaceSnapshot = {
       ...this.snapshot,
       selectedSessionId: sessionId,
-      selectedProjectId: project?.id ?? null,
+      selectedProjectId: isWorkProject(owner)
+        ? WORK_PROJECT_ID
+        : (owner?.id ?? this.snapshot.selectedProjectId),
       activeView: prior?.activeView === 'trajectory' ? 'trajectory' : 'conversation',
       history: history?.history ?? null,
       liveEvents: history?.liveEvents ?? [],
@@ -552,7 +587,11 @@ export class WorkspaceStore {
     readonly frame: DesktopWorkspaceFrame
   }> = []
   private projectSelectionRestored = false
+  private managedProjectsSupported = false
   private sessionTabsInitialized = false
+  private lastWorkSessionId: string | null = null
+  private lastCodeProjectId: string | null = null
+  private readonly lastProjectSessionIds = new Map<string, string>()
   private readonly sessionRightSelections = new Map<string, string | null>()
   private readonly sessionRightSelectionRevisions = new Map<string, number>()
   private readonly sessionIslandCollaborations = new Map<string, IslandCollaboration>()
@@ -597,6 +636,11 @@ export class WorkspaceStore {
       settings: null,
       sessions: [],
       projects: [],
+      managedProjects: [],
+      activePathsByProject: readActiveProjectPaths(storage),
+      workWorkspacePath: null,
+      workProject: null,
+      orphanSessions: [],
       workspaces: [],
       workspaceCapability: 'checking',
       selectedProjectId: null,
@@ -646,6 +690,8 @@ export class WorkspaceStore {
       sessionModelsError: null,
       queueUpdatingIds: [],
       settingsOpen: false,
+      settingsSection: null,
+      settingsFocusProjectId: null,
       hostSettingsRevision: 0,
       hostModelsRevision: 0,
       hostCredentialsRevision: 0,
@@ -914,6 +960,7 @@ export class WorkspaceStore {
       queueUpdatingIds: [],
       loadingSessions: false,
       workspaces: [],
+      managedProjects: [],
       workspaceCapability: 'checking',
       archivedSessionIds: [],
       archivedSessions: [],
@@ -1152,7 +1199,7 @@ export class WorkspaceStore {
     const baselineRevision = this.hostFrameRevision
     this.set({ loadingSessions: true, error: null })
     try {
-      const [value, workspaceBaseline] = await Promise.all([
+      const [value, workspaceBaseline, workInfo, managedProjects] = await Promise.all([
         this.bridge.host.call('listSessions', {}),
         this.bridge.host
           .call('listWorkspaces', {})
@@ -1161,6 +1208,11 @@ export class WorkspaceStore {
             value: parseDesktopWorkspaceListResult(workspaceValue),
           }))
           .catch(() => ({ kind: 'legacy' as const })),
+        this.bridge.host.call('mydshWork.info', {}).catch(() => null),
+        this.bridge.host
+          .call('listManagedProjects', {})
+          .then(parseManagedProjectsResult)
+          .catch(() => null),
       ])
       if (generation !== this.sessionsGeneration) return
       // 主进程在 listSessions 完成后才更新受信任项目注册表，项目列表必须随后读取。
@@ -1194,43 +1246,74 @@ export class WorkspaceStore {
       if (pinnedSessionIds.length !== this.snapshot.pinnedSessionIds.length) {
         persistPinnedSessionIds(this.storage, pinnedSessionIds)
       }
-      const projects =
+      const workWorkspacePath = parseWorkWorkspacePath(workInfo) ?? this.snapshot.workWorkspacePath
+      if (managedProjects !== null) this.managedProjectsSupported = true
+      const derived =
         workspaceBaseline.kind === 'available'
-          ? deriveWorkspaceProjects(sessions, workspaces, registered)
-          : deriveProjects(sessions, registered)
+          ? deriveWorkspaceSpaces({
+              sessions,
+              workspaces,
+              ...(managedProjects === null ? {} : { managedProjects }),
+              activePathsByProject: this.snapshot.activePathsByProject,
+              registeredProjects: registered,
+              workWorkspacePath,
+            })
+          : {
+              projects: deriveProjects(sessions, registered, workWorkspacePath),
+              workProject: deriveWorkspaceSpaces({
+                sessions,
+                workspaces: [],
+                registeredProjects: registered,
+                workWorkspacePath,
+              }).workProject,
+              orphanSessions: sessions.filter(session => session.cwd === undefined),
+            }
+      const projects = [...derived.projects]
+      const { workProject, orphanSessions } = derived
       const remembered = this.projectSelectionRestored ? null : rememberedProjectId(this.storage)
-      const selectedProjectId = projects.some(
-        project => project.id === this.snapshot.selectedProjectId,
-      )
-        ? this.snapshot.selectedProjectId
-        : !this.projectSelectionRestored && projects.some(project => project.id === remembered)
-          ? remembered
-          : null
+      const selectedProjectId = resolveSingleProjectId({
+        projects,
+        currentProjectId: this.snapshot.selectedProjectId,
+        rememberedProjectId: remembered,
+        restored: this.projectSelectionRestored,
+      })
       this.projectSelectionRestored = true
-      const project = projects.find(item => item.id === selectedProjectId)
-      const focusedSessions =
-        selectedProjectId === null ? sessions : sessionsForProject(sessions, project)
+      const inWorkMode = isWorkSpaceSelected(selectedProjectId)
+      if (!inWorkMode && selectedProjectId !== null) {
+        this.lastCodeProjectId = selectedProjectId
+      }
+      const project = inWorkMode
+        ? workProject
+        : (projects.find(item => item.id === selectedProjectId) ?? undefined)
+      const focusedSessions = sessionsForProject(sessions, project)
       const newSessionProjectId =
         this.snapshot.newSessionProjectId !== null &&
-        (selectedProjectId === null || this.snapshot.newSessionProjectId === selectedProjectId) &&
-        projects.some(item => item.id === this.snapshot.newSessionProjectId)
+        this.snapshot.newSessionProjectId === selectedProjectId
           ? this.snapshot.newSessionProjectId
           : null
       const selectedSessionStillExists = focusedSessions.some(
         session => session.sessionId === this.snapshot.selectedSessionId,
       )
+      const orphanSelected =
+        this.snapshot.selectedSessionId !== null &&
+        orphanSessions.some(session => session.sessionId === this.snapshot.selectedSessionId)
       const selectedSessionId =
         newSessionProjectId !== null
           ? null
-          : selectedSessionStillExists
+          : selectedSessionStillExists || orphanSelected
             ? this.snapshot.selectedSessionId
             : this.snapshot.selectedSessionId !== null || !this.sessionTabsInitialized
               ? (focusedSessions[0]?.sessionId ?? null)
               : null
       const sessionChanged = selectedSessionId !== this.snapshot.selectedSessionId
+      const targetHomeMode = this.sessionHomeModeId
       this.set({
         sessions,
         projects,
+        managedProjects: managedProjects ?? [],
+        workWorkspacePath,
+        workProject,
+        orphanSessions,
         workspaces,
         workspaceCapability: workspaceBaseline.kind,
         pinnedSessionIds,
@@ -1255,7 +1338,7 @@ export class WorkspaceStore {
               sessionModels: null,
               sessionPermission: this.projectedPermission(
                 selectedSessionId,
-                focusedSessions.find(item => item.sessionId === selectedSessionId)?.projections,
+                sessions.find(item => item.sessionId === selectedSessionId)?.projections,
               ),
               loadingSessionModels: false,
               selectingSessionModel: false,
@@ -1271,14 +1354,14 @@ export class WorkspaceStore {
         loadingSessions: false,
         ...(sessionChanged
           ? {
-              ...this.viewTransitionPatch(this.sessionHomeModeId),
+              ...this.viewTransitionPatch(targetHomeMode),
               ...this.rightLayoutPatch(selectedSessionId),
             }
           : {}),
       })
       persistProjectId(this.storage, selectedProjectId)
       if (selectedSessionId !== null) {
-        const session = focusedSessions.find(item => item.sessionId === selectedSessionId)
+        const session = sessions.find(item => item.sessionId === selectedSessionId)
         if (session !== undefined) {
           void this.loadSessionCommandDirectory(session.sessionId)
           if (sessionChanged || this.snapshot.history === null) await this.loadSession(session)
@@ -1421,39 +1504,74 @@ export class WorkspaceStore {
     return workspaces
   }
 
-  selectProject(projectId: string | null, startNewSession = false): void {
-    const project =
-      projectId === null || projectId === ''
-        ? undefined
-        : this.snapshot.projects.find(item => item.id === projectId)
-    const selectedProjectId = project?.id ?? null
-    const startingNewSession = startNewSession && project?.source === 'workspace'
-    this.projectSelectionRestored = true
-    persistProjectId(this.storage, selectedProjectId)
-    if (this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp') {
-      // 在 ACP 模式下切换顶部项目筛选时留在 ACP 视图，不切回原生对话，也不触发原生历史会话恢复。
-      this.set({
-        selectedProjectId,
-        ...this.viewTransitionPatch('acp'),
-        error: null,
-      })
+  private resolveCodeProject(projectId?: string | null): ProjectSummary | undefined {
+    if (projectId !== undefined && projectId !== null && projectId !== '') {
+      const exact = this.snapshot.projects.find(item => item.id === projectId)
+      if (exact !== undefined) return exact
+    }
+    if (!isWorkSpaceSelected(this.snapshot.selectedProjectId)) {
+      const current = this.snapshot.projects.find(
+        item => item.id === this.snapshot.selectedProjectId,
+      )
+      if (current !== undefined) return current
+    }
+    if (this.lastCodeProjectId !== null) {
+      const remembered = this.snapshot.projects.find(item => item.id === this.lastCodeProjectId)
+      if (remembered !== undefined) return remembered
+    }
+    return this.snapshot.projects[0]
+  }
+
+  private rememberCurrentSpaceSession(): void {
+    const currentId = this.snapshot.selectedSessionId
+    if (isWorkSpaceSelected(this.snapshot.selectedProjectId)) {
+      if (currentId !== null) this.lastWorkSessionId = currentId
       return
     }
-    if (!startingNewSession && selectedProjectId === this.snapshot.selectedProjectId) return
-    const availableSessions =
-      project === undefined
-        ? [...this.snapshot.sessions]
-        : sessionsForProject(this.snapshot.sessions, project)
+    if (this.snapshot.selectedProjectId !== null) {
+      this.lastCodeProjectId = this.snapshot.selectedProjectId
+      if (currentId !== null) {
+        this.lastProjectSessionIds.set(this.snapshot.selectedProjectId, currentId)
+      }
+    }
+  }
+
+  private transitionSpaceSelection(options: {
+    readonly targetHomeMode: WorkspaceView
+    readonly selectedProjectId: string | null
+    readonly targetSpace: ProjectSummary | undefined
+    readonly preferredSessionId?: string | null | undefined
+    readonly startNewSession?: boolean | undefined
+    readonly openedSessionIds?: readonly string[] | undefined
+  }): void {
+    const {
+      targetHomeMode,
+      selectedProjectId,
+      targetSpace,
+      preferredSessionId,
+      startNewSession = false,
+      openedSessionIds,
+    } = options
+    const availableSessions = sessionsForProject(this.snapshot.sessions, targetSpace)
+    const rememberedSession =
+      preferredSessionId !== undefined && preferredSessionId !== null
+        ? availableSessions.find(session => session.sessionId === preferredSessionId)
+        : undefined
+    const targetProjectId = targetSpace?.id ?? selectedProjectId
+    const startingNewSession = startNewSession && targetProjectId !== null
     const selectedSession = startingNewSession
       ? undefined
-      : (availableSessions.find(session => session.sessionId === this.snapshot.selectedSessionId) ??
-        availableSessions[0])
+      : (rememberedSession ?? availableSessions[0])
     const sessionChanged =
       startingNewSession || selectedSession?.sessionId !== this.snapshot.selectedSessionId
+    const shouldLeaveCurrentSession =
+      selectedSession === undefined && this.snapshot.selectedSessionId !== null
     this.set({
+      ...(openedSessionIds === undefined ? {} : { openedSessionIds }),
       selectedProjectId,
       selectedSessionId: selectedSession?.sessionId ?? null,
-      newSessionProjectId: startingNewSession ? selectedProjectId : null,
+      newSessionProjectId:
+        selectedSession === undefined && targetProjectId !== null ? targetProjectId : null,
       newSessionDraft: '',
       sendingMessage:
         selectedSession !== undefined &&
@@ -1466,7 +1584,7 @@ export class WorkspaceStore {
           : (this.sessionQueues.get(selectedSession.sessionId) ?? EMPTY_DESKTOP_QUEUE_SNAPSHOT),
       pendingInteractions:
         selectedSession === undefined ? [] : this.pendingInteractionsFor(selectedSession.sessionId),
-      ...(sessionChanged
+      ...(sessionChanged || shouldLeaveCurrentSession
         ? {
             history: null,
             liveEvents: [],
@@ -1485,14 +1603,95 @@ export class WorkspaceStore {
           }
         : {}),
       ...(selectedSession === undefined ? { loadingHistory: false } : {}),
-      ...this.viewTransitionPatch(this.sessionHomeModeId),
+      navigationView: targetHomeMode,
+      ...this.viewTransitionPatch(targetHomeMode),
       ...this.rightLayoutPatch(selectedSession?.sessionId ?? null),
       error: null,
     })
-    if (sessionChanged && selectedSession !== undefined) {
+    if (selectedSession !== undefined && (sessionChanged || this.snapshot.history === null)) {
       void this.loadSessionCommandDirectory(selectedSession.sessionId)
       void this.loadSession(selectedSession)
     }
+  }
+
+  /** 切换到无项目「工作」对话空间；记住原代码项目以便随时切回。 */
+  enterWorkMode(startNewSession = false): void {
+    const alreadyWork = isWorkSpaceSelected(this.snapshot.selectedProjectId)
+    if (!alreadyWork) this.rememberCurrentSpaceSession()
+    this.projectSelectionRestored = true
+    persistProjectId(this.storage, WORK_PROJECT_ID)
+    if (
+      !startNewSession &&
+      (this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp')
+    ) {
+      // 在 ACP 模式下切换到 Work 空间时留在 ACP 视图，不切回原生对话，也不触发原生历史恢复。
+      this.set({
+        selectedProjectId: WORK_PROJECT_ID,
+        ...this.viewTransitionPatch('acp'),
+        error: null,
+      })
+      return
+    }
+    if (!startNewSession && alreadyWork) {
+      if (
+        this.snapshot.activeView !== this.sessionHomeModeId ||
+        this.snapshot.navigationView !== this.sessionHomeModeId
+      ) {
+        this.setView(this.sessionHomeModeId, { syncNavigation: true })
+      }
+      return
+    }
+    this.transitionSpaceSelection({
+      targetHomeMode: this.sessionHomeModeId,
+      selectedProjectId: WORK_PROJECT_ID,
+      targetSpace: this.snapshot.workProject ?? undefined,
+      preferredSessionId: this.lastWorkSessionId,
+      startNewSession,
+    })
+  }
+
+  selectProject(projectId: string | null, startNewSession = false): void {
+    if (projectId === WORK_PROJECT_ID) {
+      this.enterWorkMode(startNewSession)
+      return
+    }
+    const project = this.resolveCodeProject(projectId)
+    const selectedProjectId = project?.id ?? null
+    this.projectSelectionRestored = true
+    persistProjectId(this.storage, selectedProjectId)
+    if (this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp') {
+      if (selectedProjectId !== null) this.lastCodeProjectId = selectedProjectId
+      // 在 ACP 模式下切换顶部项目时留在 ACP 视图，不切回原生对话，也不触发原生历史会话恢复。
+      this.set({
+        selectedProjectId,
+        ...this.viewTransitionPatch('acp'),
+        error: null,
+      })
+      return
+    }
+    if (
+      !startNewSession &&
+      selectedProjectId === this.snapshot.selectedProjectId &&
+      this.snapshot.activeView === this.sessionHomeModeId
+    ) {
+      if (selectedProjectId !== null) this.lastCodeProjectId = selectedProjectId
+      return
+    }
+    this.rememberCurrentSpaceSession()
+    if (selectedProjectId !== null) {
+      this.lastCodeProjectId = selectedProjectId
+    }
+    const preferredSessionId =
+      selectedProjectId === null
+        ? null
+        : (this.lastProjectSessionIds.get(selectedProjectId) ?? null)
+    this.transitionSpaceSelection({
+      targetHomeMode: this.sessionHomeModeId,
+      selectedProjectId,
+      targetSpace: project,
+      preferredSessionId,
+      startNewSession,
+    })
   }
 
   selectSession(sessionId: string): void {
@@ -1500,27 +1699,66 @@ export class WorkspaceStore {
       this.setView(this.sessionHomeModeId)
       return
     }
-    const session = this.focusedSessions().find(item => item.sessionId === sessionId)
+    const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
     if (session === undefined) return
-    this.selectSessionWithConversation(session, this.snapshot.selectedProjectId)
+    const owner = findSessionOwnerSpace({
+      session,
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      sessions: this.snapshot.sessions,
+    })
+    const target = spaceSelectionTarget(owner)
+    this.rememberCurrentSpaceSession()
+    if (target.mode === 'work') {
+      this.lastWorkSessionId = session.sessionId
+      this.selectSessionWithConversation(
+        session,
+        WORK_PROJECT_ID,
+        undefined,
+        this.sessionHomeModeId,
+      )
+      return
+    }
+    const nextProjectId = target.projectId ?? this.snapshot.selectedProjectId
+    if (nextProjectId !== null && nextProjectId !== WORK_PROJECT_ID) {
+      this.lastCodeProjectId = nextProjectId
+      this.lastProjectSessionIds.set(nextProjectId, session.sessionId)
+    }
+    this.selectSessionWithConversation(session, nextProjectId, undefined, this.sessionHomeModeId)
   }
 
   selectSessionTab(sessionId: string): void {
     if (!this.snapshot.openedSessionIds.includes(sessionId)) return
+    const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
+    if (session === undefined) return
+    const owner = findSessionOwnerSpace({
+      session,
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      sessions: this.snapshot.sessions,
+    })
+    const target = spaceSelectionTarget(owner)
     if (sessionId === this.snapshot.selectedSessionId) {
       this.setView(this.sessionHomeModeId)
       return
     }
-    const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
-    if (session === undefined) return
-    const sessionProject = this.snapshot.projects.find(project =>
-      sessionsForProject(this.snapshot.sessions, project).some(
-        item => item.sessionId === sessionId,
-      ),
-    )
-    const selectedProjectId =
-      this.snapshot.selectedProjectId === null ? null : (sessionProject?.id ?? null)
-    this.selectSessionWithConversation(session, selectedProjectId)
+    this.rememberCurrentSpaceSession()
+    if (target.mode === 'work') {
+      this.lastWorkSessionId = session.sessionId
+      this.selectSessionWithConversation(
+        session,
+        WORK_PROJECT_ID,
+        undefined,
+        this.sessionHomeModeId,
+      )
+      return
+    }
+    const nextProjectId = target.projectId ?? this.snapshot.selectedProjectId
+    if (nextProjectId !== null && nextProjectId !== WORK_PROJECT_ID) {
+      this.lastCodeProjectId = nextProjectId
+      this.lastProjectSessionIds.set(nextProjectId, session.sessionId)
+    }
+    this.selectSessionWithConversation(session, nextProjectId, undefined, this.sessionHomeModeId)
   }
 
   moveSessionTab(sessionId: string, targetIndex: number): void {
@@ -1559,17 +1797,33 @@ export class WorkspaceStore {
         ? undefined
         : this.snapshot.sessions.find(session => session.sessionId === adjacentSessionId)
     if (adjacentSession !== undefined) {
-      const sessionProject = this.snapshot.projects.find(project =>
-        sessionsForProject(this.snapshot.sessions, project).some(
-          item => item.sessionId === adjacentSession.sessionId,
-        ),
+      const owner = findSessionOwnerSpace({
+        session: adjacentSession,
+        projects: this.snapshot.projects,
+        workProject: this.snapshot.workProject,
+        sessions: this.snapshot.sessions,
+      })
+      const target = spaceSelectionTarget(owner)
+      if (target.mode === 'work') {
+        this.selectSessionWithConversation(
+          adjacentSession,
+          WORK_PROJECT_ID,
+          openedSessionIds,
+          this.sessionHomeModeId,
+        )
+        return
+      }
+      const nextProjectId = target.projectId ?? this.snapshot.selectedProjectId
+      this.selectSessionWithConversation(
+        adjacentSession,
+        nextProjectId,
+        openedSessionIds,
+        this.sessionHomeModeId,
       )
-      const selectedProjectId =
-        this.snapshot.selectedProjectId === null ? null : (sessionProject?.id ?? null)
-      this.selectSessionWithConversation(adjacentSession, selectedProjectId, openedSessionIds)
       return
     }
     this.historyGeneration += 1
+    const homeMode = this.sessionHomeModeId
     this.set({
       openedSessionIds,
       selectedSessionId: null,
@@ -1590,7 +1844,7 @@ export class WorkspaceStore {
       loadingOlderHistory: false,
       historyHasMore: false,
       historyError: null,
-      ...this.viewTransitionPatch(this.sessionHomeModeId),
+      ...this.viewTransitionPatch(homeMode),
       ...this.rightLayoutPatch(null),
       error: null,
     })
@@ -1598,35 +1852,38 @@ export class WorkspaceStore {
 
   /**
    * 关闭最后一个浏览器或终端标签后返回欢迎新聊天界面：
-   * 若目标工作区已有未发送消息的空会话，直接复用该空会话以保留完整的预设、模型与权限控件（单会话标签本身自动隐藏顶栏）；
+   * 若目标工作区已有未发送消息的空会话，直接复用该空会话以保留完整的预设、模型与权限控件；
    * 否则进入该工作区的新会话草稿态，方便用户直接选预设、选模型或输入首条消息开启新会话。
    */
   enterNewSessionWelcome(preferredProjectId?: string | null): void {
-    const preferred =
-      preferredProjectId !== undefined && preferredProjectId !== null && preferredProjectId !== ''
-        ? this.snapshot.projects.find(item => item.id === preferredProjectId)
-        : undefined
-    const preferredWorkspace = preferred?.source === 'workspace' ? preferred : undefined
-    const selected =
-      this.snapshot.selectedProjectId === null
-        ? undefined
-        : this.snapshot.projects.find(
-            item => item.id === this.snapshot.selectedProjectId && item.source === 'workspace',
-          )
-    const fallback = this.snapshot.projects.find(item => item.source === 'workspace')
-    const targetProject = preferredWorkspace ?? selected ?? fallback
-    const reuseProject = preferred ?? targetProject
+    const inWorkMode =
+      preferredProjectId === WORK_PROJECT_ID ||
+      (preferredProjectId === undefined && isWorkSpaceSelected(this.snapshot.selectedProjectId))
+    const targetProject = inWorkMode
+      ? (this.snapshot.workProject ?? undefined)
+      : (findWorkspaceSpace({
+          projects: this.snapshot.projects,
+          workProject: this.snapshot.workProject,
+          projectId: preferredProjectId ?? this.snapshot.selectedProjectId,
+        }) ?? this.resolveCodeProject())
+    const targetMode = this.sessionHomeModeId
     const blankSession =
-      reuseProject === undefined
+      targetProject === undefined
         ? undefined
-        : sessionsForProject(this.snapshot.sessions, reuseProject).find(session => session.blank)
-    if (blankSession !== undefined && reuseProject !== undefined) {
+        : sessionsForProject(this.snapshot.sessions, targetProject).find(session => session.blank)
+    if (blankSession !== undefined && targetProject !== undefined) {
       const openedSessionIds = this.snapshot.openedSessionIds.includes(blankSession.sessionId)
         ? this.snapshot.openedSessionIds
         : [...this.snapshot.openedSessionIds, blankSession.sessionId]
-      const nextSelectedProjectId =
-        this.snapshot.selectedProjectId === null ? null : reuseProject.id
-      this.selectSessionWithConversation(blankSession, nextSelectedProjectId, openedSessionIds)
+      const nextSelectedProjectId = isWorkProject(targetProject)
+        ? WORK_PROJECT_ID
+        : targetProject.id
+      this.selectSessionWithConversation(
+        blankSession,
+        nextSelectedProjectId,
+        openedSessionIds,
+        targetMode,
+      )
       return
     }
     const newSessionProjectId = targetProject?.id ?? null
@@ -1656,7 +1913,8 @@ export class WorkspaceStore {
       loadingOlderHistory: false,
       historyHasMore: false,
       historyError: null,
-      ...this.viewTransitionPatch(this.sessionHomeModeId),
+      navigationView: targetMode,
+      ...this.viewTransitionPatch(targetMode),
       ...this.rightLayoutPatch(null),
       error: null,
     })
@@ -1667,13 +1925,42 @@ export class WorkspaceStore {
     session: SessionSummary,
     selectedProjectId: string | null,
     openedSessionIds?: readonly string[],
+    targetMode?: WorkspaceView,
   ): void {
     this.projectSelectionRestored = true
     if (selectedProjectId !== this.snapshot.selectedProjectId) {
       persistProjectId(this.storage, selectedProjectId)
     }
+    let alignedProjects: readonly ProjectSummary[] | undefined
+    let alignedActivePaths: Readonly<Record<string, string>> | undefined
+    if (
+      selectedProjectId !== null &&
+      selectedProjectId !== WORK_PROJECT_ID &&
+      session.cwd !== undefined
+    ) {
+      const targetProject = this.snapshot.projects.find(item => item.id === selectedProjectId)
+      if (
+        targetProject !== undefined &&
+        projectContainsPath(targetProject, session.cwd) &&
+        normalizeProjectPath(targetProject.cwd) !== normalizeProjectPath(session.cwd)
+      ) {
+        alignedActivePaths = {
+          ...this.snapshot.activePathsByProject,
+          [selectedProjectId]: session.cwd,
+        }
+        persistActiveProjectPaths(this.storage, alignedActivePaths)
+        alignedProjects = applyActivePathToProjects(
+          this.snapshot.projects,
+          selectedProjectId,
+          session.cwd,
+        )
+      }
+    }
+    const resolvedMode = targetMode ?? this.sessionHomeModeId
     this.set({
       ...(openedSessionIds === undefined ? {} : { openedSessionIds }),
+      ...(alignedProjects === undefined ? {} : { projects: alignedProjects }),
+      ...(alignedActivePaths === undefined ? {} : { activePathsByProject: alignedActivePaths }),
       selectedProjectId,
       selectedSessionId: session.sessionId,
       newSessionProjectId: null,
@@ -1692,7 +1979,8 @@ export class WorkspaceStore {
       sessionModelsError: null,
       historyHasMore: false,
       loadingOlderHistory: false,
-      ...this.viewTransitionPatch(this.sessionHomeModeId),
+      navigationView: this.snapshot.navigationView,
+      ...this.viewTransitionPatch(resolvedMode),
       ...this.rightLayoutPatch(session.sessionId),
       error: null,
     })
@@ -2447,6 +2735,43 @@ export class WorkspaceStore {
     }
   }
 
+  private async createBackendSessionForSpace(
+    space: ProjectSummary | undefined,
+    agentPreset?: string,
+  ): Promise<unknown> {
+    if (space !== undefined && isWorkProject(space)) {
+      let workspaceId = space.source === 'workspace' ? space.workspaceId : undefined
+      if (workspaceId === undefined) {
+        const ensured = (await this.bridge.host.call('mydshWork.ensure', {})) as {
+          readonly workspace?: { readonly workspaceId?: unknown }
+        }
+        if (typeof ensured?.workspace?.workspaceId === 'string') {
+          workspaceId = ensured.workspace.workspaceId
+        }
+      }
+      if (workspaceId !== undefined) {
+        return this.bridge.host.call('createSessionForWorkspace', {
+          workspaceId,
+          ...(agentPreset ? { agentPreset } : {}),
+        })
+      }
+      return this.bridge.host.call('createSession', {
+        ...(space.cwd ? { cwd: space.cwd } : {}),
+        ...(agentPreset ? { agentPreset } : {}),
+      })
+    }
+    if (space?.source === 'workspace') {
+      return this.bridge.host.call('createSessionForWorkspace', {
+        workspaceId: space.workspaceId,
+        ...(agentPreset ? { agentPreset } : {}),
+      })
+    }
+    return this.bridge.host.call('createSession', {
+      ...(space?.cwd ? { cwd: space.cwd } : {}),
+      ...(agentPreset ? { agentPreset } : {}),
+    })
+  }
+
   async createSession(projectId?: string, agentPreset?: string): Promise<boolean> {
     if (this.snapshot.creatingSession) return false
     const selectedSessionId = this.snapshot.selectedSessionId
@@ -2454,31 +2779,27 @@ export class WorkspaceStore {
     const project =
       projectId === undefined
         ? this.selectedProject()
-        : this.snapshot.projects.find(item => item.id === projectId)
+        : findWorkspaceSpace({
+            projects: this.snapshot.projects,
+            workProject: this.snapshot.workProject,
+            projectId,
+          })
+    const targetingWork = isWorkProject(project)
+    const targetMode = this.sessionHomeModeId
     const blankSession =
       agentPreset === undefined && project?.source === 'workspace'
         ? sessionsForProject(this.snapshot.sessions, project).find(session => session.blank)
         : undefined
-    const nextProjectId =
-      this.snapshot.selectedProjectId === null
-        ? null
-        : (project?.id ?? this.snapshot.selectedProjectId)
+    const nextProjectId = targetingWork
+      ? WORK_PROJECT_ID
+      : (project?.id ?? this.snapshot.selectedProjectId)
     if (blankSession !== undefined) {
-      this.selectSessionWithConversation(blankSession, nextProjectId)
+      this.selectSessionWithConversation(blankSession, nextProjectId, undefined, targetMode)
       return true
     }
     this.set({ creatingSession: true, error: null })
     try {
-      const value =
-        project?.source === 'workspace'
-          ? await this.bridge.host.call('createSessionForWorkspace', {
-              workspaceId: project.workspaceId,
-              ...(agentPreset ? { agentPreset } : {}),
-            })
-          : await this.bridge.host.call('createSession', {
-              ...(project?.cwd ? { cwd: project.cwd } : {}),
-              ...(agentPreset ? { agentPreset } : {}),
-            })
+      const value = await this.createBackendSessionForSpace(project, agentPreset)
       const sessionId = createdSessionId(value)
       if (sessionId === undefined) throw new Error('运行核心创建新会话后没有返回有效标识')
       await this.refreshSessions()
@@ -2489,7 +2810,7 @@ export class WorkspaceStore {
       ) {
         const created = this.snapshot.sessions.find(item => item.sessionId === sessionId)
         if (created !== undefined) {
-          this.selectSessionWithConversation(created, nextProjectId)
+          this.selectSessionWithConversation(created, nextProjectId, undefined, targetMode)
         } else {
           this.selectSession(sessionId)
         }
@@ -2504,12 +2825,16 @@ export class WorkspaceStore {
   }
 
   /**
-   * 在空会话或新会话草稿态切换目标工作区：优先复用目标工作区的现有空会话，否则新建空会话，
-   * 并将当前尚未发送的文字草稿与图片附件迁移到目标会话；「全部项目」视图下保持不收窄左侧筛选。
+   * 在空会话或新会话草稿态切换目标工作空间（含代码项目与通用 Work 空间）：
+   * 优先复用目标空间的现有空会话，否则新建空会话，并将当前尚未发送的文字草稿与图片附件迁移到目标会话。
    */
   async switchDraftWorkspace(projectId: string, sourceSessionId?: string | null): Promise<boolean> {
     if (this.snapshot.creatingSession) return false
-    const project = this.snapshot.projects.find(item => item.id === projectId)
+    const project = findWorkspaceSpace({
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      projectId,
+    })
     if (project === undefined) return false
     const currentSession =
       sourceSessionId === undefined
@@ -2525,11 +2850,12 @@ export class WorkspaceStore {
       currentSessionId !== null &&
       (this.snapshot.sessionFiles[currentSessionId]?.length ?? 0) > 0
     ) {
-      this.set({ error: '当前会话包含已关联的文件附件；请先移除文件附件后再切换工作区' })
+      this.set({ error: '当前会话包含已关联的文件附件；请先移除文件附件后再切换项目' })
       return false
     }
     const currentProject = resolveDraftProject({
       projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
       sessions: this.snapshot.sessions,
       session: currentSession,
       newSessionProjectId: this.snapshot.newSessionProjectId,
@@ -2548,7 +2874,8 @@ export class WorkspaceStore {
     const carriedAttachments =
       currentSessionId !== null ? (this.snapshot.sessionAttachments[currentSessionId] ?? []) : []
     const hasCarriedContent = carriedDraft !== '' || carriedAttachments.length > 0
-    const nextSelectedProjectId = this.snapshot.selectedProjectId === null ? null : project.id
+    const targetMode = this.sessionHomeModeId
+    const nextSelectedProjectId = project.id
     const applySwitchToTarget = (targetSession: SessionSummary): void => {
       const targetId = targetSession.sessionId
       let nextDrafts = this.snapshot.sessionDrafts
@@ -2587,7 +2914,12 @@ export class WorkspaceStore {
           ? this.snapshot.openedSessionIds.filter(id => id !== currentSessionId)
           : this.snapshot.openedSessionIds.map(id => (id === currentSessionId ? targetId : id))
         : undefined
-      this.selectSessionWithConversation(targetSession, nextSelectedProjectId, nextOpenedSessionIds)
+      this.selectSessionWithConversation(
+        targetSession,
+        nextSelectedProjectId,
+        nextOpenedSessionIds,
+        targetMode,
+      )
     }
     const blankSession = sessionsForProject(this.snapshot.sessions, project).find(session => {
       if (!session.blank) return false
@@ -2607,12 +2939,7 @@ export class WorkspaceStore {
     const previousNewSessionProjectId = this.snapshot.newSessionProjectId
     this.set({ creatingSession: true, error: null })
     try {
-      const value =
-        project.source === 'workspace'
-          ? await this.bridge.host.call('createSessionForWorkspace', {
-              workspaceId: project.workspaceId,
-            })
-          : await this.bridge.host.call('createSession', project.cwd ? { cwd: project.cwd } : {})
+      const value = await this.createBackendSessionForSpace(project)
       const sessionId = createdSessionId(value)
       if (sessionId === undefined) throw new Error('运行核心创建新会话后没有返回有效标识')
       await this.refreshSessions()
@@ -2642,21 +2969,25 @@ export class WorkspaceStore {
   async ensureComposerSession(agentPreset?: string): Promise<string | null> {
     if (this.snapshot.selectedSessionId !== null) return this.snapshot.selectedSessionId
     const projectId = this.snapshot.newSessionProjectId
-    const project = this.snapshot.projects.find(item => item.id === projectId)
-    if (project?.source !== 'workspace' || this.snapshot.creatingSession) return null
+    const project = findWorkspaceSpace({
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      projectId,
+    })
+    if (
+      project === undefined ||
+      (!isWorkProject(project) && project.source !== 'workspace') ||
+      this.snapshot.creatingSession
+    )
+      return null
     this.set({ creatingSession: true, error: null })
     try {
-      const value = await this.bridge.host.call('createSessionForWorkspace', {
-        workspaceId: project.workspaceId,
-        ...(agentPreset ? { agentPreset } : {}),
-      })
+      const value = await this.createBackendSessionForSpace(project, agentPreset)
       const sessionId = createdSessionId(value)
       if (sessionId === undefined) throw new Error('运行核心创建新会话后没有返回有效标识')
       await this.refreshSessions()
       if (
         this.snapshot.newSessionProjectId !== projectId ||
-        (this.snapshot.selectedProjectId !== null &&
-          this.snapshot.selectedProjectId !== projectId) ||
         this.snapshot.selectedSessionId !== null
       )
         return null
@@ -2677,11 +3008,146 @@ export class WorkspaceStore {
     }
   }
 
+  selectProjectPath(projectId: string, cwd: string): void {
+    const project = this.snapshot.projects.find(item => item.id === projectId)
+    if (project === undefined || !projectContainsPath(project, cwd)) return
+    if (normalizeProjectPath(project.cwd) === normalizeProjectPath(cwd)) return
+    const activePathsByProject = { ...this.snapshot.activePathsByProject, [projectId]: cwd }
+    persistActiveProjectPaths(this.storage, activePathsByProject)
+    this.set({
+      activePathsByProject,
+      projects: applyActivePathToProjects(this.snapshot.projects, projectId, cwd),
+      error: null,
+    })
+  }
+
+  async pickProjectDirectory(): Promise<string | null> {
+    if (this.snapshot.workspaceCapability !== 'available') return null
+    const path = await this.bridge.host.call('pickWorkspaceDirectory', {})
+    if (path === null) return null
+    if (typeof path !== 'string' || path === '') throw new Error('运行核心返回了无效的项目目录')
+    return path
+  }
+
+  async createManagedProject(input: {
+    readonly name?: string | undefined
+    readonly paths: readonly string[]
+  }): Promise<DesktopManagedProject | null> {
+    if (this.snapshot.workspaceCapability !== 'available') return null
+    try {
+      const created = (await this.bridge.host.call('createManagedProject', {
+        ...(input.name === undefined ? {} : { name: input.name }),
+        paths: [...input.paths],
+      })) as DesktopManagedProject
+      await this.refreshSessions()
+      this.selectProject(created.id, true)
+      return created
+    } catch (error) {
+      this.set({ error: errorMessage(error) })
+      throw error
+    }
+  }
+
+  async updateManagedProject(input: {
+    readonly projectId: string
+    readonly name?: string | undefined
+    readonly paths?: readonly string[] | undefined
+  }): Promise<DesktopManagedProject | null> {
+    if (this.snapshot.workspaceCapability !== 'available') return null
+    try {
+      const updated = (await this.bridge.host.call('updateManagedProject', {
+        projectId: input.projectId,
+        ...(input.name === undefined ? {} : { name: input.name }),
+        ...(input.paths === undefined ? {} : { paths: [...input.paths] }),
+      })) as DesktopManagedProject
+      await this.refreshSessions()
+      return updated
+    } catch (error) {
+      this.set({ error: errorMessage(error) })
+      throw error
+    }
+  }
+
+  async reorderManagedProject(projectId: string, beforeProjectId: string | null): Promise<boolean> {
+    if (this.snapshot.workspaceCapability !== 'available') return false
+    try {
+      await this.bridge.host.call('reorderManagedProject', { projectId, beforeProjectId })
+      await this.refreshSessions()
+      return true
+    } catch (error) {
+      this.set({ error: errorMessage(error) })
+      return false
+    }
+  }
+
+  async deleteManagedProject(
+    projectId: string,
+    sessionAction: DesktopProjectDeleteSessionAction,
+  ): Promise<DesktopProjectDeleteResult | null> {
+    if (this.snapshot.workspaceCapability !== 'available') return null
+    try {
+      const result = (await this.bridge.host.call('deleteManagedProject', {
+        projectId,
+        sessionAction,
+      })) as DesktopProjectDeleteResult
+      const affectedSet = new Set(result.affectedSessionIds)
+      for (const sessionId of affectedSet) {
+        this.sessionHistories.delete(sessionId)
+        this.sessionControlProjections.delete(sessionId)
+        this.commandDirectories.delete(sessionId)
+        this.commandExecutions.delete(sessionId)
+      }
+      const nextActivePaths = { ...this.snapshot.activePathsByProject }
+      delete nextActivePaths[projectId]
+      persistActiveProjectPaths(this.storage, nextActivePaths)
+      const nextOpened = this.snapshot.openedSessionIds.filter(id => !affectedSet.has(id))
+      const nextUnread = this.snapshot.unreadSessionIds.filter(id => !affectedSet.has(id))
+      const nextPinned =
+        sessionAction === 'delete-sessions'
+          ? persistPinnedSessionIds(
+              this.storage,
+              this.snapshot.pinnedSessionIds.filter(id => !affectedSet.has(id)),
+            )
+          : this.snapshot.pinnedSessionIds
+      const deletingSelectedProject = this.snapshot.selectedProjectId === projectId
+      let nextSelectedProjectId = this.snapshot.selectedProjectId
+      if (deletingSelectedProject) {
+        nextSelectedProjectId =
+          sessionAction === 'move-to-work' && result.affectedSessionIds.length > 0
+            ? WORK_PROJECT_ID
+            : null
+      }
+      this.set({
+        activePathsByProject: nextActivePaths,
+        openedSessionIds: nextOpened,
+        unreadSessionIds: nextUnread,
+        pinnedSessionIds: nextPinned,
+        selectedProjectId: nextSelectedProjectId,
+        selectedSessionId:
+          this.snapshot.selectedSessionId !== null &&
+          affectedSet.has(this.snapshot.selectedSessionId)
+            ? null
+            : this.snapshot.selectedSessionId,
+        archivedSessionIds: [...result.archivedSessionIds],
+        error: null,
+      })
+      await this.refreshSessions()
+      return result
+    } catch (error) {
+      this.set({ error: errorMessage(error) })
+      throw error
+    }
+  }
+
   async createWorkspace(): Promise<boolean> {
     if (this.snapshot.workspaceCapability !== 'available') return false
     const path = await this.bridge.host.call('pickWorkspaceDirectory', {})
     if (path === null) return false
     if (typeof path !== 'string' || path === '') throw new Error('运行核心返回了无效的项目目录')
+    if (this.managedProjectsSupported) {
+      await this.createManagedProject({ paths: [path] })
+      return true
+    }
     const result = parseDesktopWorkspaceCreateResult(
       await this.bridge.host.call('createWorkspace', { path }),
     )
@@ -2693,6 +3159,17 @@ export class WorkspaceStore {
   async renameWorkspace(projectId: string, title: string): Promise<boolean> {
     const project = this.snapshot.projects.find(item => item.id === projectId)
     if (project?.source !== 'workspace' || title.trim() === '') return false
+    if (project.managedProjectId !== undefined) {
+      try {
+        await this.updateManagedProject({
+          projectId: project.managedProjectId,
+          name: title.trim(),
+        })
+        return true
+      } catch {
+        return false
+      }
+    }
     try {
       parseDesktopWorkspaceChangeResult(
         await this.bridge.host.call('renameWorkspace', {
@@ -2736,6 +3213,12 @@ export class WorkspaceStore {
       (beforeProjectId !== undefined && beforeProject?.source !== 'workspace')
     )
       return false
+    if (project.managedProjectId !== undefined) {
+      return this.reorderManagedProject(
+        project.managedProjectId,
+        beforeProject?.managedProjectId ?? null,
+      )
+    }
     try {
       parseDesktopWorkspaceOrderResult(
         await this.bridge.host.call('reorderWorkspace', {
@@ -2879,7 +3362,8 @@ export class WorkspaceStore {
       }
       if (result.workspaceAttachFailed) {
         this.set({
-          error: '分叉会话已经创建，但未能附加回原项目；请在“无项目对话”中继续处理。',
+          error:
+            '分叉会话已经创建，但未能附加回原项目；请在“设置 → 已归档会话 → 未归属历史会话”中查看。',
         })
       }
       return true
@@ -2894,7 +3378,11 @@ export class WorkspaceStore {
     sessionId: string,
     beforeSessionId?: string,
   ): Promise<boolean> {
-    const project = this.snapshot.projects.find(item => item.id === projectId)
+    const project = findWorkspaceSpace({
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      projectId,
+    })
     if (
       project?.source !== 'workspace' ||
       !project.sessionIds.includes(sessionId) ||
@@ -3734,37 +4222,30 @@ export class WorkspaceStore {
     attachmentInput?: readonly DesktopImageAttachment[],
   ): Promise<boolean> {
     const projectId = this.snapshot.newSessionProjectId
-    if (
-      projectId === null ||
-      (this.snapshot.selectedProjectId !== null && projectId !== this.snapshot.selectedProjectId) ||
-      this.snapshot.creatingSession ||
-      textInput.trim() === ''
-    )
-      return false
+    if (projectId === null || this.snapshot.creatingSession || textInput.trim() === '') return false
     if ((attachmentInput?.length ?? 0) > 0) {
       this.set({ error: '请先发送第一条文字消息创建会话，再添加图片附件' })
       return false
     }
-    const project = this.snapshot.projects.find(item => item.id === projectId)
-    if (project?.source !== 'workspace') return false
+    const project = findWorkspaceSpace({
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      projectId,
+    })
+    if (project === undefined || (!isWorkProject(project) && project.source !== 'workspace')) {
+      return false
+    }
 
     this.set({ creatingSession: true, sendingNewSession: true, error: null })
     try {
-      const value = await this.bridge.host.call('createSessionForWorkspace', {
-        workspaceId: project.workspaceId,
-      })
+      const value = await this.createBackendSessionForSpace(project)
       const sessionId = createdSessionId(value)
       if (sessionId === undefined) throw new Error('运行核心创建新会话后没有返回有效的会话标识')
       await this.refreshSessions()
       if (!this.snapshot.sessions.some(session => session.sessionId === sessionId)) {
         throw new Error('新会话已创建，但尚未出现在会话列表中')
       }
-      if (
-        (this.snapshot.selectedProjectId !== null &&
-          this.snapshot.selectedProjectId !== projectId) ||
-        this.snapshot.newSessionProjectId !== projectId
-      )
-        return false
+      if (this.snapshot.newSessionProjectId !== projectId) return false
 
       this.set({
         sessionDrafts: { ...this.snapshot.sessionDrafts, [sessionId]: textInput },
@@ -4010,14 +4491,29 @@ export class WorkspaceStore {
 
   /**
    * 切换中央工作区视图；默认不改变左侧导航模式，避免切换顶部标签时劫持侧栏。
-   * 仅当显式传入 `syncNavigation: true` 且目标模式支持左侧导航时同步更新 `navigationView`。
+   * 仅当显式传入 `syncNavigation: true` 且目标模式支持左侧导航时同步更新 `navigationView`；
+   * 若从无项目「工作」空间切入代码项目专属模式（变更/文件），自动恢复最近选中的代码项目。
    */
   setView(view: WorkspaceView, options?: { readonly syncNavigation?: boolean }): void {
+    const syncNavigation = options?.syncNavigation === true && this.supportsNavigationView(view)
+    let projectPatch: Partial<WorkspaceSnapshot> = {}
+    if (
+      syncNavigation &&
+      (view === 'changes' || view === 'files') &&
+      isWorkSpaceSelected(this.snapshot.selectedProjectId)
+    ) {
+      const codeProject = this.resolveCodeProject()
+      if (codeProject !== undefined) {
+        this.rememberCurrentSpaceSession()
+        this.projectSelectionRestored = true
+        persistProjectId(this.storage, codeProject.id)
+        projectPatch = { selectedProjectId: codeProject.id }
+      }
+    }
     if (view !== this.sessionHomeModeId) this.closePlanPreview()
-    const navigationPatch: Partial<WorkspaceSnapshot> =
-      options?.syncNavigation === true && this.supportsNavigationView(view)
-        ? { navigationView: view }
-        : {}
+    const navigationPatch: Partial<WorkspaceSnapshot> = syncNavigation
+      ? { navigationView: view }
+      : {}
     const sessionId = this.snapshot.selectedSessionId
     if (sessionId !== null) {
       if (view === this.sessionHomeModeId) {
@@ -4025,6 +4521,7 @@ export class WorkspaceStore {
           openedSessionIds: this.snapshot.openedSessionIds.includes(sessionId)
             ? this.snapshot.openedSessionIds
             : [...this.snapshot.openedSessionIds, sessionId],
+          ...projectPatch,
           ...this.viewTransitionPatch(view),
           ...navigationPatch,
           ...this.rightLayoutPatch(sessionId),
@@ -4033,7 +4530,7 @@ export class WorkspaceStore {
       }
       this.sessionIslandCollaborations.delete(sessionId)
     }
-    this.set({ ...this.viewTransitionPatch(view), ...navigationPatch })
+    this.set({ ...projectPatch, ...this.viewTransitionPatch(view), ...navigationPatch })
   }
 
   /** 更新左侧导航视图，供已加载模式变更导致当前导航模式失效时回退。 */
@@ -4088,12 +4585,23 @@ export class WorkspaceStore {
     return homeMode?.id ?? null
   }
 
-  openSettings(): void {
-    this.set({ settingsOpen: true })
+  openSettings(section?: string, options?: { readonly projectId?: string }): void {
+    this.set({
+      settingsOpen: true,
+      settingsSection: section ?? null,
+      settingsFocusProjectId: options?.projectId ?? null,
+    })
   }
 
   closeSettings(): void {
-    this.set({ settingsOpen: false })
+    this.set({ settingsOpen: false, settingsSection: null, settingsFocusProjectId: null })
+  }
+
+  clearSettingsTarget(): void {
+    if (this.snapshot.settingsSection === null && this.snapshot.settingsFocusProjectId === null) {
+      return
+    }
+    this.set({ settingsSection: null, settingsFocusProjectId: null })
   }
 
   setBusyEnter(behavior: BusyEnterBehavior): void {
@@ -4283,9 +4791,14 @@ export class WorkspaceStore {
   ): Promise<readonly DesktopFileReferenceCandidate[]> {
     const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
     const project =
-      this.snapshot.projects.find(
-        item => sessionsForProject(session ? [session] : [], item).length > 0,
-      ) ?? this.selectedProject()
+      (session === undefined
+        ? undefined
+        : findSessionOwnerSpace({
+            session,
+            projects: this.snapshot.projects,
+            workProject: this.snapshot.workProject,
+            sessions: this.snapshot.sessions,
+          })) ?? this.selectedProject()
     const api = this.bridge.attachments
     if (api?.resolveDroppedFiles === undefined) {
       throw new Error('当前桌面桥版本不支持拖入项目文件；请重新启动更新后的 MyDSH')
@@ -4318,7 +4831,11 @@ export class WorkspaceStore {
   }
 
   async revealProject(projectId: string): Promise<boolean> {
-    const project = this.snapshot.projects.find(item => item.id === projectId)
+    const project = findWorkspaceSpace({
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      projectId,
+    })
     if (this.bridge.projects === undefined || project?.projectAccessId === undefined) return false
     try {
       await this.bridge.projects.call('revealInFinder', { projectId: project.projectAccessId })
@@ -4329,7 +4846,7 @@ export class WorkspaceStore {
     }
   }
 
-  /** 同步当前活动 ACP 会话（或草稿）所属项目标识，供全项目筛选下右侧栏与文件工作区对齐归属。 */
+  /** 同步当前活动 ACP 会话（或草稿）所属项目标识，供右侧栏与文件工作区对齐归属。 */
   setActiveAcpProjectId(projectId: string | null): void {
     const normalized = projectId && projectId !== 'unassigned' ? projectId : null
     if (this.snapshot.activeAcpProjectId === normalized) return
@@ -4337,28 +4854,26 @@ export class WorkspaceStore {
   }
 
   selectedProject(): ProjectSummary | undefined {
+    if (isWorkSpaceSelected(this.snapshot.selectedProjectId)) {
+      return this.snapshot.workProject ?? undefined
+    }
     const focusedProject = this.focusedProject()
-    if (this.snapshot.selectedProjectId !== null) return focusedProject
+    if (focusedProject !== undefined) return focusedProject
     if (this.snapshot.activeView === 'acp' && this.snapshot.activeAcpProjectId !== null) {
       const acpOwner = this.snapshot.projects.find(
         project => project.id === this.snapshot.activeAcpProjectId,
       )
       if (acpOwner !== undefined) return acpOwner
     }
-    const session = this.selectedSession()
-    if (session === undefined) {
-      return this.snapshot.newSessionProjectId === null
-        ? undefined
-        : this.snapshot.projects.find(project => project.id === this.snapshot.newSessionProjectId)
+    if (this.snapshot.newSessionProjectId === WORK_PROJECT_ID) {
+      return this.snapshot.workProject ?? undefined
     }
-    const workspaceOwner = this.snapshot.projects.find(
-      project =>
-        project.id !== UNGROUPED_PROJECT_ID && sessionsForProject([session], project).length > 0,
-    )
-    if (workspaceOwner !== undefined) return workspaceOwner
-    return session.cwd === undefined
-      ? undefined
-      : this.snapshot.projects.find(project => project.cwd === session.cwd)
+    if (this.snapshot.newSessionProjectId !== null) {
+      return this.snapshot.projects.find(
+        project => project.id === this.snapshot.newSessionProjectId,
+      )
+    }
+    return undefined
   }
 
   focusedProject(): ProjectSummary | undefined {
@@ -4372,9 +4887,10 @@ export class WorkspaceStore {
   }
 
   focusedSessions(): SessionSummary[] {
+    if (isWorkSpaceSelected(this.snapshot.selectedProjectId)) {
+      return sessionsForProject(this.snapshot.sessions, this.snapshot.workProject ?? undefined)
+    }
     const project = this.focusedProject()
-    return project === undefined
-      ? [...this.snapshot.sessions]
-      : sessionsForProject(this.snapshot.sessions, project)
+    return project === undefined ? [] : sessionsForProject(this.snapshot.sessions, project)
   }
 }

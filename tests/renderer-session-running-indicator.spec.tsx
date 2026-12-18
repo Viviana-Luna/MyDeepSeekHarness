@@ -68,10 +68,8 @@ describe('会话运行态环形加载指示器', () => {
       <ProjectSessionNavigation
         projects={projects}
         sessions={runningSessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         pinnedSessionIds={['a-1']}
         acpEnabled
         acpLiveSessions={[
@@ -107,8 +105,7 @@ describe('会话运行态环形加载指示器', () => {
     )
 
     await waitFor(() => {
-      const toggle = document.querySelector('[data-project-toggle="project-a"]')
-      expect(toggle?.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByRole('heading', { name: '会话' })).toBeTruthy()
     })
 
     // 侧栏不再渲染静态绿点。
@@ -149,10 +146,8 @@ describe('会话运行态环形加载指示器', () => {
       <ProjectSessionNavigation
         projects={projects}
         sessions={idleSessions}
-        selectedProjectId={null}
+        selectedProjectId="project-a"
         selectedSessionId="a-1"
-        initialized
-        loadingSessions={false}
         pinnedSessionIds={['a-1']}
         acpEnabled
         acpLiveSessions={[

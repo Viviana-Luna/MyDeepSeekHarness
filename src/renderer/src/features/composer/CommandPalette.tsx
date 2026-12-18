@@ -332,7 +332,7 @@ export function CommandPalette({
           </p>
         ) : loading ? (
           <p className={styles.state} role="status" aria-live="polite">
-            {fileReferenceMode ? '正在查找工作区文件…' : '正在加载命令…'}
+            {fileReferenceMode ? '正在查找项目文件…' : '正在加载命令…'}
           </p>
         ) : items.length === 0 ? (
           <p className={styles.state}>{emptyText}</p>

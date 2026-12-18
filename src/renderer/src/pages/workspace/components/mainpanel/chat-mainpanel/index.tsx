@@ -12,10 +12,46 @@ import { ComposerTodos } from '../../../../../features/composer/ComposerTodos.ts
 import { ComposerWorkspaceBar } from '../../../../../features/composer/ComposerWorkspaceBar.tsx'
 import { useComposerDockShellFlags } from '../../../../../features/composer/useComposerDockShellFlags.ts'
 import { parseHubTodos } from '../../../../../domain/session-hub.ts'
+import { WORK_PROJECT_ID } from '../../../../../domain/project.ts'
 import { PendingInteractionPanel } from '../../../../../features/composer/PendingInteractionPanel.tsx'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
 import { ComposerDivider } from '../../PanelDividers.tsx'
 import { SessionPresetPicker } from '../../rightpanel/chat-rightpanel/SessionPresetPicker.tsx'
+
+function resolveNewSessionProject(snapshot: WorkspaceSnapshot) {
+  if (snapshot.newSessionProjectId === null) return undefined
+  if (snapshot.newSessionProjectId === WORK_PROJECT_ID) {
+    return snapshot.workProject ?? undefined
+  }
+  return snapshot.projects.find(item => item.id === snapshot.newSessionProjectId)
+}
+
+function resolveEmptyConversationCopy(options: {
+  readonly newSessionProject: ReturnType<typeof resolveNewSessionProject>
+  readonly newSessionDraftActive: boolean
+  readonly inWorkMode: boolean
+}): { readonly title: string; readonly description: string } {
+  const { newSessionProject, newSessionDraftActive, inWorkMode } = options
+  if (newSessionDraftActive && newSessionProject !== undefined) {
+    return {
+      title:
+        newSessionProject.id === WORK_PROJECT_ID
+          ? '开始 Work 对话'
+          : `在 ${newSessionProject.name} 中开始新会话`,
+      description: '输入并发送第一条消息后才会创建会话。',
+    }
+  }
+  if (inWorkMode) {
+    return {
+      title: '开始 Work 对话',
+      description: '无需绑定代码仓库，可直接用于日常文档、调研、浏览器或数据库协作。',
+    }
+  }
+  return {
+    title: '从一个项目聊天开始',
+    description: '选择左侧已有聊天，或在当前项目中新建聊天。',
+  }
+}
 
 /** 聊天主面板使用区域入口合并后的 Session 历史，选择和消息操作仍由原 Store 持有。 */
 export const ChatMainPanel = memo(function ChatMainPanel({
@@ -37,27 +73,26 @@ export const ChatMainPanel = memo(function ChatMainPanel({
     [openFileFromConversation],
   )
   const session = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
-  const newSessionProject =
-    snapshot.newSessionProjectId === null
-      ? undefined
-      : snapshot.projects.find(item => item.id === snapshot.newSessionProjectId)
+  const newSessionProject = resolveNewSessionProject(snapshot)
   const newSessionDraftActive =
     newSessionProject !== undefined &&
-    (snapshot.selectedProjectId === null || snapshot.selectedProjectId === newSessionProject.id)
+    (newSessionProject.id === WORK_PROJECT_ID ||
+      snapshot.selectedProjectId === null ||
+      snapshot.selectedProjectId === newSessionProject.id)
   if (session === undefined) {
     if (newSessionDraftActive && liveSnapshot.sendingNewSession)
       return <ConversationView history={[]} pendingSend />
+    const inWorkMode = snapshot.selectedProjectId === WORK_PROJECT_ID
+    const emptyCopy = resolveEmptyConversationCopy({
+      newSessionProject,
+      newSessionDraftActive,
+      inWorkMode,
+    })
     return (
       <EmptyConversation
-        title={
-          newSessionDraftActive ? `在 ${newSessionProject.name} 中开始新会话` : '从一个项目聊天开始'
-        }
-        description={
-          newSessionDraftActive
-            ? '输入并发送第一条消息后才会创建会话。'
-            : '选择左侧已有聊天，或在当前项目中新建聊天。'
-        }
-        preset={newSessionDraftActive ? <SessionPresetPicker /> : undefined}
+        title={emptyCopy.title}
+        description={emptyCopy.description}
+        preset={newSessionDraftActive || inWorkMode ? <SessionPresetPicker /> : undefined}
       />
     )
   }
@@ -174,6 +209,8 @@ export function ChatComposer({
   const snapshot = useWorkspaceSelector(
     state => ({
       pendingInteraction: state.pendingInteractions?.[0],
+      selectedProjectId: state.selectedProjectId,
+      newSessionProjectId: state.newSessionProjectId,
       selectedSessionId: state.selectedSessionId,
       navigationCollapsed: state.navigationCollapsed,
       session: state.sessions?.find(item => item.sessionId === state.selectedSessionId),
@@ -188,8 +225,13 @@ export function ChatComposer({
   const session = snapshot.session
   const todos = parseHubTodos(session?.projections?.values?.todos)
   const isDraftSession = session === undefined || session.blank === true
+  const inWorkMode =
+    snapshot.selectedProjectId === WORK_PROJECT_ID ||
+    (session === undefined && snapshot.newSessionProjectId === WORK_PROJECT_ID)
   const showWorkspaceBar =
-    pendingInteraction === undefined && (isDraftSession || snapshot.navigationCollapsed === true)
+    pendingInteraction === undefined &&
+    !inWorkMode &&
+    (isDraftSession || snapshot.navigationCollapsed === true)
   const effectiveCollapsed = collapsible && collapsed && pendingInteraction === undefined
   const toggle = () => {
     const next = !effectiveCollapsed

@@ -41,7 +41,7 @@ export async function verifyBrowserMenuExit(win: BrowserWindow, guest: WebConten
           new Promise(resolve => requestAnimationFrame(resolve)),
           new Promise(resolve => setTimeout(resolve, 20)),
         ])
-        const menu = document.querySelector('[role="menu"][aria-label="专注项目"]')
+        const menu = document.querySelector('[role="menu"][aria-label="切换项目"]')
         if (!(menu instanceof HTMLElement) || getComputedStyle(menu).visibility !== 'visible') continue
         // 验收将真实菜单移到网页上方，并延长退出时长以覆盖软件渲染下的窗口缩放帧。
         const source = menu.getBoundingClientRect()
@@ -105,7 +105,7 @@ async function verifyProjectPickerOpen(
     let last = {}
     const deadline = Date.now() + 2500
     while (Date.now() < deadline) {
-      const menu = document.querySelector('[role="menu"][aria-label="专注项目"]')
+      const menu = document.querySelector('[role="menu"][aria-label="切换项目"]')
       if (menu instanceof HTMLElement) {
         const style = getComputedStyle(menu)
         const opacity = Number(style.opacity)
@@ -134,7 +134,7 @@ async function verifyProjectPickerOpen(
 async function verifyProjectPickerClose(win: BrowserWindow) {
   // 用 MutationObserver 在 Escape 提交瞬间记录 inert/role/pointerEvents 与焦点归还，避免 130ms 退场在首帧前完成。
   const closed = (await win.webContents.executeJavaScript(`(async () => {
-    const menu = document.querySelector('[role="menu"][aria-label="专注项目"]')
+    const menu = document.querySelector('[role="menu"][aria-label="切换项目"]')
     const anchor = document.querySelector('.project-selector')
     if (!(menu instanceof HTMLElement) || !(anchor instanceof HTMLElement)) {
       return { ok: false, reason: 'missing-menu' }
@@ -270,7 +270,7 @@ export async function verifyWorkspacePickers(
     await win.webContents.executeJavaScript(`document.querySelector('.project-selector')?.click()`)
     const reduced = await pollRenderer<Record<string, unknown>>(win, {
       probe: `(() => {
-        const menu = document.querySelector('[role="menu"][aria-label="专注项目"]')
+        const menu = document.querySelector('[role="menu"][aria-label="切换项目"]')
         const select = document.querySelector('.git-review-toolbar select')
         const animCount = menu ? menu.getAnimations().length : -1
         const pickerDuration = select ? getComputedStyle(select, '::picker(select)').transitionDuration : ''

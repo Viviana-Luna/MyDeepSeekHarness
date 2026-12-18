@@ -4,11 +4,15 @@
  */
 import {
   parseGitDiff,
+  parseGitGraph,
+  parseGitSummary,
   type GitCommit,
   type GitCommitDetail,
   type GitDiff,
   type GitSummary,
 } from './source-control-types.ts'
+import { normalizeProjectPath } from '../../domain/project.ts'
+import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import type { GitReviewRequest } from '../../../../shared/git-review.ts'
 import type { GitAiFlow } from './useGitAiFlow.ts'
 
@@ -209,17 +213,75 @@ export function resolveSourceControlTarget(snapshot: {
     readonly id: string
     readonly cwd?: string | undefined
     readonly projectAccessId?: string | undefined
+    readonly paths?: readonly { readonly cwd: string }[] | undefined
   }[]
 }): { readonly projectId: string | null; readonly projectAccessId: string | null } {
   const selectedSession = snapshot.sessions.find(
     session => session.sessionId === snapshot.selectedSessionId,
   )
+  const sessionCwdKey = normalizeProjectPath(selectedSession?.cwd)
+  const matchedBySession =
+    sessionCwdKey === ''
+      ? undefined
+      : snapshot.projects.find(project => {
+          if (normalizeProjectPath(project.cwd) === sessionCwdKey) return true
+          return (
+            project.paths?.some(entry => normalizeProjectPath(entry.cwd) === sessionCwdKey) ?? false
+          )
+        })
   const projectId =
     snapshot.selectedProjectId ??
     (selectedSession === undefined ? snapshot.newSessionProjectId : null) ??
-    snapshot.projects.find(project => project.cwd === selectedSession?.cwd)?.id ??
+    matchedBySession?.id ??
     null
   const projectAccessId =
     snapshot.projects.find(project => project.id === projectId)?.projectAccessId ?? null
   return { projectId, projectAccessId }
+}
+
+/** 提取源代码管理上下文订阅所需的最小工作台快照切片，隔离流式消息与界面细节变动。 */
+export function selectSourceControlWorkspace(snapshot: WorkspaceSnapshot) {
+  const target = resolveSourceControlTarget(snapshot)
+  return {
+    projectId: target.projectId,
+    projectAccessId: target.projectAccessId,
+    sessionModels: snapshot.sessionModels,
+    activeView:
+      snapshot.activeView === 'changes' || snapshot.navigationView === 'changes'
+        ? 'changes'
+        : snapshot.activeView,
+  }
+}
+
+/** 切换项目后先拉取 Git 摘要，再错峰 300ms 补拉提交历史图，避免启动期子进程并发抢占。 */
+export function fetchInitialSourceControl(options: {
+  readonly callProject: (method: 'gitSummary' | 'gitGraph') => Promise<unknown>
+  readonly isCurrent: () => boolean
+  readonly onSummary: (summary: GitSummary) => void
+  readonly onGraph: (graph: GitCommit[]) => void
+  readonly onError: (message: string) => void
+  readonly onFinally: () => void
+  readonly scheduleGraph: (run: () => void) => void
+}): void {
+  void options
+    .callProject('gitSummary')
+    .then(parseGitSummary)
+    .then(summary => {
+      if (!options.isCurrent()) return
+      options.onSummary(summary)
+      options.scheduleGraph(() => {
+        if (!options.isCurrent()) return
+        void options
+          .callProject('gitGraph')
+          .then(parseGitGraph)
+          .then(graph => {
+            if (options.isCurrent()) options.onGraph(graph)
+          })
+          .catch(() => undefined)
+      })
+    })
+    .catch((caught: unknown) => {
+      if (options.isCurrent()) options.onError(formatSourceControlError(caught))
+    })
+    .finally(options.onFinally)
 }

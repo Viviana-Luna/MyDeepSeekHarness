@@ -50,18 +50,31 @@ export function SessionSearch({ open, onClose, onSelectSession }: SessionSearchP
   const searchProjection = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase()
     const projectBySession = new Map<string, string>()
+    if (snapshot.workProject) {
+      for (const session of sessionsForProject(snapshot.sessions, snapshot.workProject)) {
+        projectBySession.set(session.sessionId, 'Work')
+      }
+    }
     for (const project of snapshot.projects) {
       for (const session of sessionsForProject(snapshot.sessions, project)) {
         if (!projectBySession.has(session.sessionId))
           projectBySession.set(session.sessionId, project.name)
       }
     }
-    const projectLabel = (sessionId: string) => projectBySession.get(sessionId) ?? '无项目对话'
+    const projectLabel = (session: (typeof snapshot.sessions)[number]) => {
+      const owner = projectBySession.get(session.sessionId)
+      if (owner !== undefined) return owner
+      if (typeof session.cwd === 'string' && session.cwd !== '') {
+        const base = session.cwd.split('/').findLast(part => part !== '')
+        return base ? `历史会话 · ${base}` : '历史会话'
+      }
+      return '历史会话'
+    }
     if (normalized === '') {
       return {
         items: snapshot.sessions.map(session => ({
           session,
-          project: projectLabel(session.sessionId),
+          project: projectLabel(session),
           snippet: undefined,
         })),
         hasMore: false,
@@ -74,7 +87,7 @@ export function SessionSearch({ open, onClose, onSelectSession }: SessionSearchP
       session =>
         !session.blank &&
         (sessionTitle(session).toLocaleLowerCase().includes(normalized) ||
-          projectLabel(session.sessionId).toLocaleLowerCase().includes(normalized)),
+          projectLabel(session).toLocaleLowerCase().includes(normalized)),
     )
     const ordered = [...localMatches]
     const included = new Set(localMatches.map(session => session.sessionId))
@@ -87,14 +100,14 @@ export function SessionSearch({ open, onClose, onSelectSession }: SessionSearchP
     return {
       items: ordered.slice(0, DESKTOP_SESSION_SEARCH_RESULT_LIMIT).map(session => ({
         session,
-        project: projectLabel(session.sessionId),
+        project: projectLabel(session),
         snippet: remoteBySession.get(session.sessionId)?.snippet,
       })),
       hasMore:
         remoteSearch.query === normalized &&
         (remoteSearch.hasMore || ordered.length > DESKTOP_SESSION_SEARCH_RESULT_LIMIT),
     }
-  }, [query, remoteSearch, snapshot.projects, snapshot.sessions])
+  }, [query, remoteSearch, snapshot.projects, snapshot.sessions, snapshot.workProject])
 
   useEffect(() => {
     if (!open) return
@@ -187,7 +200,6 @@ export function SessionSearch({ open, onClose, onSelectSession }: SessionSearchP
 
   const selectSession = (sessionId: string) => {
     if (onSelectSession === undefined) {
-      store.selectProject(null)
       store.selectSession(sessionId)
     } else {
       onSelectSession(sessionId)

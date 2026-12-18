@@ -14,13 +14,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
+import { projectContainsPath } from '../../domain/project.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { AcpSessionStore, type AcpLiveSessionMeta } from './acp-session-store.ts'
 import {
-  normalizeAcpComparablePath,
   resolveAcpModelEfforts,
   type AcpEngineProfile,
   type AcpHistorySessionItem,
@@ -240,14 +240,15 @@ function matchesProjectSummary(
   summary: AcpLiveSessionState['summary'],
   project: WorkspaceSnapshot['projects'][number],
 ): boolean {
-  if (summary.cwd && project.cwd) {
-    return normalizeAcpComparablePath(summary.cwd) === normalizeAcpComparablePath(project.cwd)
+  if (summary.cwd && projectContainsPath(project, summary.cwd)) {
+    return true
   }
   return summary.projectId === project.id
 }
 
 function useAcpProjectScope(input: {
   readonly projects: WorkspaceSnapshot['projects']
+  readonly workProject: WorkspaceSnapshot['workProject']
   readonly selectedProjectId: string | null
   readonly draftProjectId: string | null
   readonly activeSessionIdRef: { readonly current: string | null }
@@ -257,6 +258,7 @@ function useAcpProjectScope(input: {
 }) {
   const {
     projects,
+    workProject,
     selectedProjectId,
     draftProjectId,
     activeSessionIdRef,
@@ -268,9 +270,13 @@ function useAcpProjectScope(input: {
     () => projects.filter(item => item.source === 'workspace' || Boolean(item.cwd)),
     [projects],
   )
+  const availableSpaces = useMemo(
+    () => (workProject ? [workProject, ...realProjects] : realProjects),
+    [realProjects, workProject],
+  )
   const focusedProject =
     selectedProjectId !== null
-      ? realProjects.find(item => item.id === selectedProjectId)
+      ? availableSpaces.find(item => item.id === selectedProjectId)
       : undefined
 
   useEffect(() => {
@@ -290,22 +296,22 @@ function useAcpProjectScope(input: {
   const resolveActiveProject = useCallback(
     (preferredProjectId?: string) => {
       const targetId = preferredProjectId ?? focusedProject?.id ?? draftProjectId
-      const matched = targetId ? realProjects.find(item => item.id === targetId) : undefined
-      const current = matched ?? focusedProject ?? realProjects[0]
+      const matched = targetId ? availableSpaces.find(item => item.id === targetId) : undefined
+      const current = matched ?? focusedProject ?? realProjects[0] ?? workProject ?? undefined
       if (!current) return null
       const workspaceId = current.source === 'workspace' ? current.workspaceId : null
       return { projectId: current.id, workspaceId }
     },
-    [draftProjectId, focusedProject, realProjects],
+    [availableSpaces, draftProjectId, focusedProject, realProjects, workProject],
   )
 
   const historyTargets = useMemo(() => {
-    const list = focusedProject ? [focusedProject] : realProjects
+    const list = focusedProject ? [focusedProject] : availableSpaces
     return list.map(item => ({
       projectId: item.id,
       workspaceId: item.source === 'workspace' ? item.workspaceId : null,
     }))
-  }, [focusedProject, realProjects])
+  }, [availableSpaces, focusedProject])
 
   return { focusedProject, resolveActiveProject, historyTargets }
 }
@@ -402,6 +408,7 @@ function useAcpProviderValue(): {
       activeView: state.activeView,
       navigationView: state.navigationView,
       projects: state.projects,
+      workProject: state.workProject,
       selectedProjectId: state.selectedProjectId,
     }),
     shallowEqual,
@@ -455,6 +462,7 @@ function useAcpProviderValue(): {
 
   const { focusedProject, resolveActiveProject, historyTargets } = useAcpProjectScope({
     projects: snapshot.projects,
+    workProject: snapshot.workProject,
     selectedProjectId: snapshot.selectedProjectId,
     draftProjectId: state.draftProjectId,
     activeSessionIdRef,

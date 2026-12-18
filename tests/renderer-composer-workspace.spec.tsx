@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   UNGROUPED_PROJECT_ID,
+  WORK_PROJECT_ID,
   projectIdForCwd,
   type ProjectSummary,
 } from '../src/renderer/src/domain/project.ts'
@@ -162,7 +163,7 @@ describe('输入区上方工作区胶囊', () => {
   it('在空会话展示当前工作区与匹配分支，并支持切换工作区或打开目录', () => {
     render(<ComposerWorkspaceBar />)
 
-    const trigger = screen.getByRole('button', { name: '工作区：AlphaProject' })
+    const trigger = screen.getByRole('button', { name: '项目：AlphaProject' })
     expect(trigger.textContent).toContain('AlphaProject')
     expect(screen.getByText('main')).toBeTruthy()
 
@@ -172,7 +173,7 @@ describe('输入区上方工作区胶囊', () => {
     expect(uiMocks.store.switchDraftWorkspace).toHaveBeenCalledWith(projectB.id, 'session-a')
 
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: '打开工作区目录…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '打开项目目录…' }))
     expect(uiMocks.store.createWorkspace).toHaveBeenCalledOnce()
   })
 
@@ -201,7 +202,7 @@ describe('输入区上方工作区胶囊', () => {
 
     render(<ComposerWorkspaceBar />)
 
-    const trigger = screen.getByRole('button', { name: '工作区：BetaProject' })
+    const trigger = screen.getByRole('button', { name: '项目：BetaProject' })
     expect(screen.queryByText('feat/alpha-only')).toBeNull()
 
     fireEvent.click(trigger)
@@ -218,19 +219,19 @@ describe('输入区上方工作区胶囊', () => {
 
   it('在 ChatComposer 中展开侧栏时仅空会话渲染工作区条，收起侧栏后已有消息会话也显示工作区选择按钮', () => {
     const view = render(<ChatComposer />)
-    expect(screen.getByRole('group', { name: '当前工作区' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: '当前项目' })).toBeTruthy()
 
     uiMocks.snapshot.sessions = [
       { sessionId: 'session-a', cwd: '/work/alpha', updatedAt: 200, running: false, blank: false },
     ]
     view.rerender(<ChatComposer />)
-    expect(screen.queryByRole('group', { name: '当前工作区' })).toBeNull()
+    expect(screen.queryByRole('group', { name: '当前项目' })).toBeNull()
 
     uiMocks.snapshot.navigationCollapsed = true
     view.rerender(<ChatComposer />)
-    expect(screen.getByRole('group', { name: '当前工作区' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: '当前项目' })).toBeTruthy()
     expect(
-      screen.getByRole('group', { name: '当前工作区' }).getAttribute('data-workspace-bar-mode'),
+      screen.getByRole('group', { name: '当前项目' }).getAttribute('data-workspace-bar-mode'),
     ).toBe('switch')
   })
 
@@ -246,7 +247,7 @@ describe('输入区上方工作区胶囊', () => {
     render(<ComposerWorkspaceBar />)
 
     const trigger = screen.getByRole('button', {
-      name: '工作区：AlphaProject，其他工作区有 1 个会话更新',
+      name: '项目：AlphaProject，其他项目有 1 个会话更新',
     })
     expect(trigger.querySelector('[data-workspace-unread="true"]')?.textContent).toBe('1')
 
@@ -264,7 +265,7 @@ describe('输入区上方工作区胶囊', () => {
     uiMocks.snapshot.sessionDrafts = {}
 
     const view = render(<ComposerWorkspaceBar />)
-    fireEvent.click(screen.getByRole('button', { name: /工作区：AlphaProject/u }))
+    fireEvent.click(screen.getByRole('button', { name: /项目：AlphaProject/u }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /BetaProject/u }))
     expect(uiMocks.store.selectSessionTab).toHaveBeenCalledWith('session-b')
     expect(uiMocks.store.switchDraftWorkspace).not.toHaveBeenCalled()
@@ -272,7 +273,7 @@ describe('输入区上方工作区胶囊', () => {
     vi.clearAllMocks()
     uiMocks.snapshot.sessionDrafts = { 'session-a': '待带走的新任务草稿' }
     view.rerender(<ComposerWorkspaceBar />)
-    fireEvent.click(screen.getByRole('button', { name: /工作区：AlphaProject/u }))
+    fireEvent.click(screen.getByRole('button', { name: /项目：AlphaProject/u }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /BetaProject/u }))
     expect(uiMocks.store.switchDraftWorkspace).toHaveBeenCalledWith(projectB.id, 'session-a')
   })
@@ -304,11 +305,44 @@ describe('输入区上方工作区胶囊', () => {
 
     render(<ComposerWorkspaceBar />)
 
-    fireEvent.click(screen.getByRole('button', { name: '工作区：AlphaProject' }))
+    fireEvent.click(screen.getByRole('button', { name: '项目：AlphaProject' }))
     const ungroupedOption = screen.getByRole('menuitemradio', { name: /无项目对话/u })
     expect(ungroupedOption.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(ungroupedOption)
     expect(uiMocks.store.selectSessionTab).toHaveBeenCalledWith('session-ungrouped')
+  })
+
+  it('Work 模式下无论草稿态还是侧栏收起态都隐藏输入框上方的项目选择器', () => {
+    uiMocks.snapshot.selectedProjectId = WORK_PROJECT_ID
+    uiMocks.snapshot.selectedSessionId = 'session-work'
+    uiMocks.snapshot.sessions = [
+      {
+        sessionId: 'session-work',
+        cwd: '/Users/luna/.mydsh/work',
+        updatedAt: 300,
+        running: false,
+        blank: true,
+      },
+    ]
+
+    const composerView = render(<ChatComposer />)
+    expect(screen.queryByRole('group', { name: '当前项目' })).toBeNull()
+
+    uiMocks.snapshot.navigationCollapsed = true
+    uiMocks.snapshot.sessions = [
+      {
+        sessionId: 'session-work',
+        cwd: '/Users/luna/.mydsh/work',
+        updatedAt: 300,
+        running: false,
+        blank: false,
+      },
+    ]
+    composerView.rerender(<ChatComposer />)
+    expect(screen.queryByRole('group', { name: '当前项目' })).toBeNull()
+
+    const barView = render(<ComposerWorkspaceBar />)
+    expect(barView.container.firstChild).toBeNull()
   })
 })
 
@@ -408,7 +442,7 @@ function createWorkspaceSwitchHarness() {
 }
 
 describe('WorkspaceStore.switchDraftWorkspace', () => {
-  it('切换空会话工作区时迁移草稿与图片附件，原位替换空会话标签且不收窄项目筛选', async () => {
+  it('切换空会话工作区时迁移草稿与图片附件，原位替换空会话标签并切换为目标工作区', async () => {
     const harness = createWorkspaceSwitchHarness()
     const store = new WorkspaceStore(harness.bridge, {
       getItem: () => null,
@@ -422,7 +456,7 @@ describe('WorkspaceStore.switchDraftWorkspace', () => {
     const switched = await store.switchDraftWorkspace(projectIdForCwd('/work/beta'), 'session-a')
     expect(switched).toBe(true)
     expect(store.getSnapshot().selectedSessionId).toBe('session-b')
-    expect(store.getSnapshot().selectedProjectId).toBeNull()
+    expect(store.getSnapshot().selectedProjectId).toBe(projectIdForCwd('/work/beta'))
     expect(store.getSnapshot().openedSessionIds).toEqual(['session-b'])
     expect(store.getSnapshot().sessionDrafts['session-b']).toBe('先把这段需求带到 Beta')
     expect(store.getSnapshot().sessionDrafts['session-a']).toBeUndefined()

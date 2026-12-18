@@ -1,165 +1,74 @@
 /**
- * 已归档会话设置页：支持按标题/项目筛选、多选批量删除、单个恢复与永久删除确认。
+ * 已归档会话设置页：按项目分组展示归档会话（先显示项目，再展开项目下的归档列表），
+ * 支持按项目/会话标题筛选、项目级或全局批量删除、单个恢复、永久删除确认及未归属历史会话清理。
  * 运行在 renderer；恢复和删除均通过工作台 Store 调用核心接口，卸载时取消过期状态写入。
  */
-import { Button, Checkbox, Modal } from 'antd'
+import { Checkbox } from 'antd'
+import { Archive, LoaderCircle, RotateCw, Search, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Archive,
-  ArchiveRestore,
-  Folder,
-  LoaderCircle,
-  RotateCw,
-  Search,
-  Trash2,
-  X,
-} from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-
-import { relativeTime, sessionTitle, type SessionSummary } from '../../domain/session.ts'
+  groupArchivedSessionsByProject,
+  type ArchivedProjectGroup,
+} from '../../domain/archived-sessions.ts'
+import { projectPathBadge, type ProjectSummary } from '../../domain/project.ts'
+import { sessionTitle, type SessionSummary } from '../../domain/session.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
-import { CapabilityNotice } from './SettingsPrimitives.tsx'
+import {
+  ArchivedDeleteModal,
+  ArchivedProjectGroupSection,
+  OrphanSessionsSection,
+  type ArchivedRowItem,
+  type VisibleArchivedGroup,
+} from './ArchivedSessionsParts.tsx'
+import {
+  CapabilityNotice,
+  SettingsButton,
+  SettingsInput,
+  SettingsPanel,
+} from './SettingsPrimitives.tsx'
 
-interface ArchivedRowItem {
-  readonly id: string
-  readonly session: SessionSummary | undefined
-  readonly title: string
-  readonly project: string
-}
-
-function ArchivedSessionRow({
-  row,
-  checked,
-  disabled,
-  canRestore,
-  onToggle,
-  onRestore,
-  onDelete,
-}: {
-  readonly row: ArchivedRowItem
-  readonly checked: boolean
-  readonly disabled: boolean
-  readonly canRestore: boolean
-  onToggle(checked: boolean): void
-  onRestore(): void
-  onDelete(): void
-}) {
-  const { id, session, title, project } = row
-  return (
-    <li data-session-id={id} data-selected={checked || undefined}>
-      <Checkbox
-        aria-label={`选择归档会话: ${title}`}
-        checked={checked}
-        disabled={disabled}
-        onChange={event => {
-          onToggle(event.target.checked)
-        }}
-      />
-      <div className="settings-archive-copy">
-        <strong title={title}>{title}</strong>
-        <div className="settings-archive-meta">
-          <span className="settings-archive-project" title={project}>
-            <Folder size={12} aria-hidden="true" />
-            <span>{project}</span>
-          </span>
-          {session && (
-            <span className="settings-archive-time">{relativeTime(session.updatedAt)}</span>
-          )}
-        </div>
-      </div>
-      <div className="settings-archive-actions">
-        <Button
-          size="small"
-          aria-label={`恢复会话: ${title}`}
-          disabled={disabled || !canRestore}
-          icon={<ArchiveRestore size={14} aria-hidden="true" />}
-          onClick={onRestore}
-        >
-          恢复
-        </Button>
-        <Button
-          size="small"
-          danger
-          aria-label={`永久删除会话: ${title}`}
-          disabled={disabled}
-          icon={<Trash2 size={14} aria-hidden="true" />}
-          onClick={onDelete}
-        >
-          永久删除
-        </Button>
-      </div>
-    </li>
-  )
-}
-
-function ArchivedDeleteModal({
-  deleting,
-  progress,
-  deleteError,
-  onCancel,
-  onConfirm,
-}: {
-  readonly deleting: readonly { id: string; title: string }[] | null
-  readonly progress: number | null
-  readonly deleteError: string | null
-  onCancel(): void
-  onConfirm(): void
-}) {
-  return (
-    <Modal
-      classNames={{
-        container: 'mydsh-glass-dialog',
-        mask: 'mydsh-glass-mask',
-      }}
-      title={
-        deleting && deleting.length > 1
-          ? `永久删除 ${deleting.length} 个归档会话？`
-          : '永久删除会话？'
+function buildVisibleArchiveGroups(options: {
+  readonly groups: readonly ArchivedProjectGroup[]
+  readonly projectsById: ReadonlyMap<string, ProjectSummary>
+  readonly archivedById: ReadonlyMap<string, SessionSummary>
+  readonly search: string
+}): readonly VisibleArchivedGroup[] {
+  const { groups, projectsById, archivedById, search } = options
+  const result: VisibleArchivedGroup[] = []
+  for (const group of groups) {
+    const ownerProject = projectsById.get(group.id)
+    const allRows: ArchivedRowItem[] = group.sessions.map(item => {
+      const realSession = archivedById.get(item.sessionId)
+      return {
+        id: item.sessionId,
+        session: realSession,
+        title: realSession === undefined ? '未命名会话' : sessionTitle(realSession),
+        project: group.name,
+        pathLabel: projectPathBadge(ownerProject, realSession?.cwd),
       }
-      open={deleting !== null}
-      centered
-      destroyOnHidden
-      width={440}
-      okText="永久删除"
-      cancelText="取消"
-      okButtonProps={{ danger: true }}
-      confirmLoading={progress !== null}
-      onCancel={onCancel}
-      onOk={onConfirm}
-    >
-      <div className="settings-archive-modal-body">
-        <p>
-          {deleting?.length === 1
-            ? `“${deleting[0]?.title}”的会话记录`
-            : `所选 ${deleting?.length ?? 0} 个归档会话的记录`}
-          将永久删除，无法恢复。仍在执行的任务会先停止，项目文件不受影响。
-        </p>
-        {deleting && deleting.length > 1 && (
-          <ul className="settings-archive-delete-list">
-            {deleting.map(row => (
-              <li key={row.id}>{row.title}</li>
-            ))}
-          </ul>
-        )}
-        {progress !== null && (
-          <p className="settings-archive-progress" role="status">
-            已处理 {progress} / {deleting?.length ?? 0} 项
-          </p>
-        )}
-        {deleteError !== null && (
-          <CapabilityNotice title="删除未完成" tone="error">
-            {deleteError}
-          </CapabilityNotice>
-        )}
-      </div>
-    </Modal>
-  )
+    })
+    const groupHaystack = group.isFallback
+      ? group.name
+      : `${group.name}\n${group.displayPath}\n${group.paths.join('\n')}`
+    const groupMatches = search === '' || groupHaystack.toLocaleLowerCase().includes(search)
+    const rows = groupMatches
+      ? allRows
+      : allRows.filter(row =>
+          `${row.title}\n${row.project}\n${row.pathLabel ?? ''}`
+            .toLocaleLowerCase()
+            .includes(search),
+        )
+    if (rows.length > 0) result.push({ group, rows })
+  }
+  return result
 }
 
-/** 已归档会话管理设置页：展示归档记录并支持筛选、恢复与永久删除。 */
+/** 已归档会话管理设置页：先按项目归组展示，再在项目下方列出归档会话，支持筛选、恢复与清理。 */
 export function ArchivedSessionsSettings() {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
   const [query, setQuery] = useState('')
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set())
   const [deleting, setDeleting] = useState<readonly { id: string; title: string }[] | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
@@ -181,25 +90,44 @@ export function ArchivedSessionsSettings() {
     )
   }, [snapshot.archivedSessionIds])
 
-  const summaries = new Map(snapshot.archivedSessions.map(session => [session.sessionId, session]))
-  const owners = new Map(
-    snapshot.workspaces.flatMap(workspace =>
-      workspace.sessionIds.map(id => [id, workspace.title] as const),
-    ),
+  const archivedById = useMemo(
+    () => new Map(snapshot.archivedSessions.map(session => [session.sessionId, session])),
+    [snapshot.archivedSessions],
   )
-  const rows: ArchivedRowItem[] = snapshot.archivedSessionIds.toReversed().map(id => {
-    const session = summaries.get(id)
-    return {
-      id,
-      session,
-      title: session === undefined ? '未命名会话' : sessionTitle(session),
-      project: owners.get(id) ?? '未分组',
-    }
-  })
+  const projectsById = useMemo(
+    () => new Map(snapshot.projects.map(project => [project.id, project])),
+    [snapshot.projects],
+  )
+  const projectGroups = useMemo(
+    () =>
+      groupArchivedSessionsByProject({
+        archivedSessionIds: snapshot.archivedSessionIds,
+        archivedSessions: snapshot.archivedSessions,
+        projects: snapshot.projects,
+        workProject: snapshot.workProject,
+        workspaces: snapshot.workspaces,
+      }),
+    [
+      snapshot.archivedSessionIds,
+      snapshot.archivedSessions,
+      snapshot.projects,
+      snapshot.workProject,
+      snapshot.workspaces,
+    ],
+  )
   const search = query.trim().toLocaleLowerCase()
-  const visibleRows = rows.filter(row =>
-    `${row.title}\n${row.project}`.toLocaleLowerCase().includes(search),
+  const visibleGroups = useMemo(
+    () =>
+      buildVisibleArchiveGroups({
+        groups: projectGroups,
+        projectsById,
+        archivedById,
+        search,
+      }),
+    [archivedById, projectGroups, projectsById, search],
   )
+  const totalCount = snapshot.archivedSessionIds.length
+  const visibleRows = useMemo(() => visibleGroups.flatMap(item => [...item.rows]), [visibleGroups])
   const available = snapshot.sessionArchiveCapability === 'available'
   const selectedRows = visibleRows.filter(row => selected.has(row.id))
 
@@ -213,7 +141,6 @@ export function ArchivedSessionsSettings() {
     /* oxlint-disable no-await-in-loop -- 归档快照按顺序提交，避免并发覆盖。 */
     for (const [index, row] of deleting.entries()) {
       try {
-        // 逐条复用核心删除契约，避免并发归档快照相互覆盖。
         if (!(await store.deleteArchivedSession(row.id, false)))
           throw new Error('会话状态已变化，请刷新后重试')
       } catch (error) {
@@ -243,41 +170,27 @@ export function ArchivedSessionsSettings() {
       <header className="settings-page__heading">
         <div className="settings-heading-title-row">
           <h2>已归档会话</h2>
-          {rows.length > 0 && <span className="settings-count-pill">共 {rows.length} 项</span>}
+          {totalCount > 0 && <span className="settings-count-pill">共 {totalCount} 项</span>}
         </div>
-        <p>恢复会话或永久删除不再需要的会话记录。</p>
+        <p>按项目归组查看已归档会话，可随时恢复到原项目或永久删除不再需要的记录。</p>
       </header>
 
       <div className="settings-archive-toolbar">
-        <div className="settings-archive-search">
-          <Search size={15} className="settings-archive-search__icon" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="搜索已归档会话"
-            placeholder="搜索会话标题或所属项目"
-            value={query}
-            disabled={progress !== null}
-            onChange={event => {
-              setQuery(event.target.value)
-              setSelected(new Set())
-            }}
-          />
-          {query !== '' && (
-            <button
-              type="button"
-              className="settings-archive-search__clear"
-              aria-label="清空搜索"
-              disabled={progress !== null}
-              onClick={() => {
-                setQuery('')
-                setSelected(new Set())
-              }}
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        <Button
+        <SettingsInput
+          clearable
+          type="search"
+          aria-label="搜索已归档会话"
+          placeholder="搜索会话标题或所属项目"
+          value={query}
+          disabled={progress !== null}
+          start={<Search size={15} className="settings-archive-search__icon" aria-hidden="true" />}
+          onValueChange={next => {
+            setQuery(next)
+            setSelected(new Set())
+          }}
+        />
+        <SettingsButton
+          variant="subtle"
           className="settings-archive-refresh"
           aria-label="刷新已归档会话"
           title="刷新已归档会话"
@@ -311,8 +224,8 @@ export function ArchivedSessionsSettings() {
         >
           连接成功后可以查看和恢复已归档的会话。
         </CapabilityNotice>
-      ) : snapshot.loadingSessions && rows.length === 0 ? (
-        <div className="settings-archive-surface">
+      ) : snapshot.loadingSessions && totalCount === 0 ? (
+        <SettingsPanel padding="none" className="settings-archive-surface">
           <div className="settings-archive-empty" role="status">
             <span className="settings-archive-empty__badge" aria-hidden="true">
               <LoaderCircle size={20} className="spin" />
@@ -320,29 +233,23 @@ export function ArchivedSessionsSettings() {
             <strong>正在读取已归档会话…</strong>
             <small>请稍候，正在同步项目归档记录。</small>
           </div>
-        </div>
+        </SettingsPanel>
       ) : visibleRows.length === 0 ? (
-        <div className="settings-archive-surface">
+        <SettingsPanel padding="none" className="settings-archive-surface">
           <div className="settings-archive-empty" role="status">
             <span className="settings-archive-empty__badge" aria-hidden="true">
-              {rows.length > 0 ? <Search size={20} /> : <Archive size={20} />}
+              {totalCount > 0 ? <Search size={20} /> : <Archive size={20} />}
             </span>
-            <strong>
-              {rows.length > 0
-                ? '没有匹配的会话'
-                : snapshot.archivedSessionIds.length > 0
-                  ? '暂无可读取的归档会话'
-                  : '暂无已归档会话'}
-            </strong>
+            <strong>{totalCount > 0 ? '没有匹配的会话' : '暂无已归档会话'}</strong>
             <small>
-              {rows.length > 0
+              {totalCount > 0
                 ? '尝试更换关键词，或清空搜索查看全部归档记录。'
-                : '在左侧会话列表中归档的对话会显示在这里，方便日后恢复或清理。'}
+                : '在左侧会话列表中归档的对话会按项目归组显示在这里，方便日后恢复或清理。'}
             </small>
           </div>
-        </div>
+        </SettingsPanel>
       ) : (
-        <div className="settings-archive-surface">
+        <SettingsPanel padding="none" className="settings-archive-surface">
           <div className="settings-archive-selection">
             <div className="settings-archive-selection__left">
               <Checkbox
@@ -363,19 +270,17 @@ export function ArchivedSessionsSettings() {
               </span>
             </div>
             <div className="settings-archive-selection__actions">
-              <Button
-                size="small"
-                type="text"
+              <SettingsButton
+                variant="ghost"
                 disabled={selectedRows.length === 0 || progress !== null}
                 onClick={() => {
                   setSelected(new Set())
                 }}
               >
                 取消选择
-              </Button>
-              <Button
-                size="small"
-                danger
+              </SettingsButton>
+              <SettingsButton
+                variant="danger"
                 disabled={selectedRows.length === 0 || progress !== null}
                 icon={<Trash2 size={14} />}
                 onClick={() => {
@@ -385,42 +290,62 @@ export function ArchivedSessionsSettings() {
                 }}
               >
                 删除所选
-              </Button>
+              </SettingsButton>
             </div>
           </div>
 
-          <ul
-            className="settings-archive-list"
+          <div
+            className="settings-archive-groups"
+            role="list"
             aria-label="已归档会话列表"
             aria-busy={snapshot.loadingSessions}
           >
-            {visibleRows.map(row => (
-              <ArchivedSessionRow
-                key={row.id}
-                row={row}
-                checked={selected.has(row.id)}
-                disabled={progress !== null || snapshot.archivingSessionIds.includes(row.id)}
-                canRestore={row.session !== undefined}
-                onToggle={isChecked => {
-                  setSelected(current => {
+            {visibleGroups.map(item => (
+              <ArchivedProjectGroupSection
+                key={item.group.id}
+                item={item}
+                collapsed={search === '' && collapsedGroups.has(item.group.id)}
+                selected={selected}
+                progress={progress}
+                archivingIds={snapshot.archivingSessionIds}
+                onToggleCollapse={() => {
+                  setCollapsedGroups(current => {
                     const next = new Set(current)
-                    if (isChecked) next.add(row.id)
-                    else next.delete(row.id)
+                    if (next.has(item.group.id)) next.delete(item.group.id)
+                    else next.add(item.group.id)
                     return next
                   })
                 }}
-                onRestore={() => {
-                  void store.unarchiveSession(row.id)
+                onToggleGroupSelection={isChecked => {
+                  setSelected(current => {
+                    const next = new Set(current)
+                    for (const row of item.rows) {
+                      if (isChecked) next.add(row.id)
+                      else next.delete(row.id)
+                    }
+                    return next
+                  })
                 }}
-                onDelete={() => {
+                onToggleRowSelection={(id, isChecked) => {
+                  setSelected(current => {
+                    const next = new Set(current)
+                    if (isChecked) next.add(id)
+                    else next.delete(id)
+                    return next
+                  })
+                }}
+                onRestore={id => {
+                  void store.unarchiveSession(id)
+                }}
+                onDelete={target => {
                   store.clearError()
                   setDeleteError(null)
-                  setDeleting([{ id: row.id, title: row.title }])
+                  setDeleting([target])
                 }}
               />
             ))}
-          </ul>
-        </div>
+          </div>
+        </SettingsPanel>
       )}
 
       <ArchivedDeleteModal
@@ -432,6 +357,28 @@ export function ArchivedSessionsSettings() {
         }}
         onConfirm={() => {
           void confirmDelete()
+        }}
+      />
+
+      <OrphanSessionsSection
+        sessions={snapshot.orphanSessions}
+        canArchive={available}
+        archivingIds={snapshot.archivingSessionIds}
+        canCreateWorkspace={snapshot.workspaceCapability === 'available'}
+        onOpenSession={sessionId => {
+          store.selectSession(sessionId)
+          store.closeSettings()
+        }}
+        onArchiveSession={sessionId => {
+          void store.archiveSession(sessionId)
+        }}
+        onRestoreDirectory={cwd => {
+          void store
+            .createManagedProject({ paths: [cwd] })
+            .catch(() =>
+              store.callHost('createWorkspace', { path: cwd }).then(() => store.refreshSessions()),
+            )
+            .catch(() => undefined)
         }}
       />
     </div>

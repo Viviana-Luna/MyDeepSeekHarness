@@ -5,26 +5,24 @@
 import { useCallback, useMemo, type Dispatch, type SetStateAction } from 'react'
 import {
   closeAcpSession,
-  createAcpSession,
   deleteAcpSession,
   openAcpHistorySession,
   removeAcpEngineProfile,
   saveAcpEngineProfile,
-  selectAcpMode,
-  selectAcpModel,
-  selectAcpThoughtLevel,
-  sendAcpPrompt,
-  setAcpTurbo,
 } from './acp-client.ts'
 import { catalogFromSummary, mergeCatalogMap } from './acp-catalog-merge.ts'
 import { createInitialAcpSessionState } from './acp-reducer.ts'
+import {
+  launchAndRegisterAcpSession,
+  normalizeStartOptions,
+  type StartNewAcpSessionOptions,
+} from './acp-session-launch.ts'
 import type { AcpSessionStore } from './acp-session-store.ts'
 import {
   formatAcpError,
-  resolveAcpModelEfforts,
+  isAcpAuthErrorMessage,
   type AcpEngineProfile,
   type AcpHistorySessionItem,
-  type AcpImageAttachment,
   type AcpProbeResult,
   type AcpProfileCatalog,
   type AcpSessionSummary,
@@ -33,20 +31,7 @@ import {
 } from './acp-types.ts'
 
 export { useAcpTurnActions } from './useAcpTurnActions.ts'
-
-/** 创建新 ACP 会话时的可选覆盖参数（支持空态首条消息直发并携带草稿所选模型、推理强度与权限模式）。 */
-export interface StartNewAcpSessionOptions {
-  readonly projectId?: string | undefined
-  readonly workspaceId?: string | null | undefined
-  readonly profileId?: string | undefined
-  readonly enabledDomains?: readonly AcpToolDomain[] | undefined
-  readonly modelId?: string | null | undefined
-  readonly thoughtLevelId?: string | null | undefined
-  readonly modeId?: string | null | undefined
-  readonly turbo?: boolean | undefined
-  readonly initialPrompt?: string | undefined
-  readonly initialImages?: readonly AcpImageAttachment[] | undefined
-}
+export type { StartNewAcpSessionOptions } from './acp-session-launch.ts'
 
 /** 传给 `useAcpSessionActions` 的状态回调与上下文依赖。 */
 export interface AcpActionDeps {
@@ -75,54 +60,6 @@ export interface AcpActionDeps {
   readonly setError: Dispatch<SetStateAction<string | null>>
   readonly onActivateAcpView: () => void
   readonly onRemoveWorkTab: (tabId: string) => void
-}
-
-function normalizeStartOptions(
-  input?: StartNewAcpSessionOptions | readonly AcpToolDomain[],
-): StartNewAcpSessionOptions {
-  if (!input) return {}
-  return Array.isArray(input)
-    ? { enabledDomains: input as readonly AcpToolDomain[] }
-    : (input as StartNewAcpSessionOptions)
-}
-
-async function applyDraftPreferences(
-  initialSummary: AcpSessionSummary,
-  preferences: {
-    readonly modelId: string | null
-    readonly thoughtLevelId: string | null
-    readonly modeId: string | null
-    readonly turbo: boolean
-  },
-): Promise<AcpSessionSummary> {
-  let summary = initialSummary
-  const { modelId, thoughtLevelId, modeId, turbo } = preferences
-  if (
-    modelId &&
-    modelId !== summary.currentModelId &&
-    summary.availableModels.some(item => item.id === modelId)
-  ) {
-    summary = await selectAcpModel(summary.id, modelId)
-  }
-  const activeModel = summary.availableModels.find(item => item.id === summary.currentModelId)
-  const supportedEfforts = resolveAcpModelEfforts(activeModel, summary.availableThoughtLevels ?? [])
-  if (
-    thoughtLevelId &&
-    thoughtLevelId !== summary.currentThoughtLevelId &&
-    supportedEfforts.some(item => item.id === thoughtLevelId)
-  ) {
-    summary = await selectAcpThoughtLevel(summary.id, thoughtLevelId)
-  }
-  if (turbo) {
-    summary = await setAcpTurbo(summary.id, true)
-  } else if (
-    modeId &&
-    modeId !== summary.currentModeId &&
-    summary.availableModes.some(item => item.id === modeId)
-  ) {
-    summary = await selectAcpMode(summary.id, modeId)
-  }
-  return summary
 }
 
 function useRegisterOpenedSession(deps: AcpActionDeps) {
@@ -220,62 +157,10 @@ function useAcpHistoryOpenAction(
   )
 }
 
-async function dispatchInitialPrompt(
-  sessionId: string,
-  opts: StartNewAcpSessionOptions,
-): Promise<void> {
-  const prompt = opts.initialPrompt?.trim() ?? ''
-  const initialImages = opts.initialImages ?? []
-  if (prompt || initialImages.length > 0) {
-    await sendAcpPrompt(sessionId, prompt, initialImages)
-  }
-}
-
-async function launchAndRegisterAcpSession(params: {
-  readonly project: { readonly projectId: string; readonly workspaceId: string | null }
-  readonly profileId: string
-  readonly domains: readonly AcpToolDomain[]
-  readonly opts: StartNewAcpSessionOptions
-  readonly draft: {
-    readonly modelId: string | null
-    readonly thoughtLevelId: string | null
-    readonly modeId: string | null
-    readonly turbo: boolean
-  }
-  readonly registerOpenedSession: (summary: AcpSessionSummary) => void
-}): Promise<void> {
-  const { project, profileId, domains, opts, draft, registerOpenedSession } = params
-  let createdSessionId: string | null = null
-  let registered = false
-  try {
-    const created = await createAcpSession({
-      profileId,
-      projectId: project.projectId,
-      workspaceId: opts.workspaceId !== undefined ? opts.workspaceId : project.workspaceId,
-      enabledDomains: domains,
-    })
-    createdSessionId = created.id
-    const configured = await applyDraftPreferences(created, {
-      modelId: opts.modelId !== undefined ? opts.modelId : draft.modelId,
-      thoughtLevelId:
-        opts.thoughtLevelId !== undefined ? opts.thoughtLevelId : draft.thoughtLevelId,
-      modeId: opts.modeId !== undefined ? opts.modeId : draft.modeId,
-      turbo: opts.turbo !== undefined ? opts.turbo : draft.turbo,
-    })
-    // 先提交首条消息（后端同步完成载荷与队列校验即返回），失败时不切换标签以免卸载空态页丢失草稿与附件。
-    await dispatchInitialPrompt(configured.id, opts)
-    registerOpenedSession(configured)
-    registered = true
-  } catch (cause) {
-    // 偏好应用失败导致会话未注册到界面时主动回收后台会话，避免孤立子进程/租约泄漏。
-    if (createdSessionId !== null && !registered) {
-      void closeAcpSession(createdSessionId).catch(() => undefined)
-    }
-    throw cause
-  }
-}
-
-function useAcpOpenActions(deps: AcpActionDeps) {
+function useStartNewAcpSessionAction(
+  deps: AcpActionDeps,
+  registerOpenedSession: (summary: AcpSessionSummary) => void,
+) {
   const {
     profiles,
     selectedProfileId,
@@ -284,28 +169,11 @@ function useAcpOpenActions(deps: AcpActionDeps) {
     draftModeId,
     draftTurbo,
     resolveActiveProject,
-    setDraftProjectId,
-    setDraftTurbo,
-    setActiveSessionId,
+    probeProfile,
     setBusy,
     setError,
-    onActivateAcpView,
   } = deps
-  const registerOpenedSession = useRegisterOpenedSession(deps)
-  const openHistorySession = useAcpHistoryOpenAction(deps, registerOpenedSession)
-
-  const openNewDraft = useCallback(
-    (projectId?: string) => {
-      if (projectId !== undefined) setDraftProjectId(projectId)
-      setDraftTurbo(false)
-      setActiveSessionId(null)
-      setError(null)
-      onActivateAcpView()
-    },
-    [onActivateAcpView, setActiveSessionId, setDraftProjectId, setDraftTurbo, setError],
-  )
-
-  const startNewSession = useCallback(
+  return useCallback(
     async (input?: StartNewAcpSessionOptions | readonly AcpToolDomain[]): Promise<boolean> => {
       const opts = normalizeStartOptions(input)
       const project = resolveActiveProject(opts.projectId)
@@ -314,8 +182,8 @@ function useAcpOpenActions(deps: AcpActionDeps) {
         return false
       }
       const profileId = opts.profileId ?? selectedProfileId
-      const profile = profiles.find(item => item.id === profileId)
-      const domains = opts.enabledDomains ?? profile?.defaultDomains ?? ['database', 'ssh']
+      const domains = opts.enabledDomains ??
+        profiles.find(item => item.id === profileId)?.defaultDomains ?? ['database', 'ssh']
       setBusy(true)
       setError(null)
       try {
@@ -334,7 +202,9 @@ function useAcpOpenActions(deps: AcpActionDeps) {
         })
         return true
       } catch (cause) {
-        setError(formatAcpError(cause, '创建 ACP 会话失败'))
+        const message = formatAcpError(cause, '创建 ACP 会话失败')
+        setError(message)
+        if (isAcpAuthErrorMessage(message)) void probeProfile(profileId)
         return false
       } finally {
         setBusy(false)
@@ -345,6 +215,7 @@ function useAcpOpenActions(deps: AcpActionDeps) {
       draftModelId,
       draftThoughtLevelId,
       draftTurbo,
+      probeProfile,
       profiles,
       registerOpenedSession,
       resolveActiveProject,
@@ -353,7 +224,23 @@ function useAcpOpenActions(deps: AcpActionDeps) {
       setError,
     ],
   )
+}
 
+function useAcpOpenActions(deps: AcpActionDeps) {
+  const { setDraftProjectId, setDraftTurbo, setActiveSessionId, setError, onActivateAcpView } = deps
+  const registerOpenedSession = useRegisterOpenedSession(deps)
+  const openHistorySession = useAcpHistoryOpenAction(deps, registerOpenedSession)
+  const startNewSession = useStartNewAcpSessionAction(deps, registerOpenedSession)
+  const openNewDraft = useCallback(
+    (projectId?: string) => {
+      if (projectId !== undefined) setDraftProjectId(projectId)
+      setDraftTurbo(false)
+      setActiveSessionId(null)
+      setError(null)
+      onActivateAcpView()
+    },
+    [onActivateAcpView, setActiveSessionId, setDraftProjectId, setDraftTurbo, setError],
+  )
   return { openNewDraft, startNewSession, openHistorySession }
 }
 

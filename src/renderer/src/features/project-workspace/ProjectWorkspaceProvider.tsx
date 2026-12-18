@@ -155,7 +155,7 @@ const EMPTY_FILE_INDEX_STATUS: FileIndexStatus = Object.freeze({
 const MAX_FILE_HISTORY = 100
 
 function message(error: unknown): string {
-  const raw = error instanceof Error ? error.message : '项目工作区操作失败'
+  const raw = error instanceof Error ? error.message : '项目操作失败'
   return raw
     .replace(/^Error invoking remote method '[^']+': Error:\s*/u, '')
     .replace(/^Error:\s*/u, '')
@@ -176,6 +176,14 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const fileIndexRequestGeneration = useRef(0)
   const fileRequestGeneration = useRef(0)
   const contentSearchRequestGeneration = useRef(0)
+  const deferredIndexTimerRef = useRef<number | null>(null)
+  const buildFileIndexRef = useRef<(force?: boolean) => Promise<void>>(async () => undefined)
+  const clearDeferredIndexTimer = useCallback(() => {
+    if (deferredIndexTimerRef.current !== null) {
+      window.clearTimeout(deferredIndexTimerRef.current)
+      deferredIndexTimerRef.current = null
+    }
+  }, [])
   const navigationTokenRef = useRef(0)
   const pendingProjectOpenRef = useRef<{
     readonly projectId: string
@@ -202,14 +210,22 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const openQuickOpen = useCallback(() => {
     setProjectSearchOpen(false)
     setQuickOpenOpen(true)
-  }, [])
+    if (deferredIndexTimerRef.current !== null) {
+      clearDeferredIndexTimer()
+      void buildFileIndexRef.current(true)
+    }
+  }, [clearDeferredIndexTimer])
   const closeQuickOpen = useCallback(() => {
     setQuickOpenOpen(false)
   }, [])
   const openProjectSearch = useCallback(() => {
     setQuickOpenOpen(false)
     setProjectSearchOpen(true)
-  }, [])
+    if (deferredIndexTimerRef.current !== null) {
+      clearDeferredIndexTimer()
+      void buildFileIndexRef.current(true)
+    }
+  }, [clearDeferredIndexTimer])
   const closeProjectSearch = useCallback(() => {
     setProjectSearchOpen(false)
   }, [])
@@ -405,74 +421,99 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   })
 
   /** 刷新文件索引和目录；用户配置的项目任务由独立任务服务管理。 */
-  const performRefresh = useCallback(async (): Promise<DirectoryListing | null> => {
-    const currentGeneration = ++generation.current
-    const currentIndexGeneration = ++fileIndexRequestGeneration.current
-    fileRequestGeneration.current += 1
-    contentSearchRequestGeneration.current += 1
-    const project = store.selectedProject()
-    setSelectedFile(null)
-    setFileDraft(null)
-    setFileConflict(null)
-    setOutlineItems([])
-    setCursorLine(null)
-    setFileIndexStatus(EMPTY_FILE_INDEX_STATUS)
-    setError(null)
-    if (project?.cwd === undefined || project.projectAccessId === undefined) {
-      setDirectories({})
+  const performRefresh = useCallback(
+    async (options?: { readonly deferIndex?: boolean }): Promise<DirectoryListing | null> => {
+      clearDeferredIndexTimer()
+      const currentGeneration = ++generation.current
+      const currentIndexGeneration = ++fileIndexRequestGeneration.current
+      fileRequestGeneration.current += 1
+      contentSearchRequestGeneration.current += 1
+      const project = store.selectedProject()
+      setSelectedFile(null)
+      setFileDraft(null)
+      setFileConflict(null)
+      setOutlineItems([])
+      setCursorLine(null)
       setFileIndexStatus(EMPTY_FILE_INDEX_STATUS)
-      setLoading(false)
-      return null
-    }
-    setLoading(true)
-    setFileIndexStatus({ phase: 'building', fileCount: 0 })
-    void store
-      .callProject('buildFileIndex', { force: true })
-      .then(value => {
-        if (
-          fileIndexRequestGeneration.current !== currentIndexGeneration ||
-          projectIdRef.current !== projectId
-        )
-          return
-        setFileIndexStatus(parseFileIndexStatus(value))
-      })
-      .catch((caught: unknown) => {
-        if (
-          fileIndexRequestGeneration.current !== currentIndexGeneration ||
-          projectIdRef.current !== projectId
-        )
-          return
-        setFileIndexStatus({
-          phase: 'error',
-          fileCount: 0,
-          message: message(caught),
-        })
-      })
-    let loadedRoot: DirectoryListing | null = null
-    try {
-      const directoryValue = await store.callProject('listDirectory', { relativePath: '' })
-      if (generation.current !== currentGeneration) return null
-      const root = parseDirectoryListing(directoryValue)
-      loadedRoot = root
-      setDirectories({ '': root })
-      setExpandedDirectories(new Set(['']))
-    } catch (caught) {
-      if (generation.current === currentGeneration) setError(message(caught))
-    } finally {
-      if (generation.current === currentGeneration) {
+      setError(null)
+      if (project?.cwd === undefined || project.projectAccessId === undefined) {
+        setDirectories({})
+        setFileIndexStatus(EMPTY_FILE_INDEX_STATUS)
         setLoading(false)
+        return null
       }
-    }
-    return loadedRoot
-  }, [
-    projectId,
-    setCursorLine,
-    setFileConflict,
-    setFileDraft,
-    setOutlineItems,
-    setSelectedFile,
-    store,
-  ])
+      setLoading(true)
+      const runIndexBuild = () => {
+        setFileIndexStatus({ phase: 'building', fileCount: 0 })
+        void store
+          .callProject('buildFileIndex', { force: true })
+          .then(value => {
+            if (
+              fileIndexRequestGeneration.current !== currentIndexGeneration ||
+              projectIdRef.current !== projectId
+            )
+              return
+            setFileIndexStatus(parseFileIndexStatus(value))
+          })
+          .catch((caught: unknown) => {
+            if (
+              fileIndexRequestGeneration.current !== currentIndexGeneration ||
+              projectIdRef.current !== projectId
+            )
+              return
+            setFileIndexStatus({
+              phase: 'error',
+              fileCount: 0,
+              message: message(caught),
+            })
+          })
+      }
+      if (options?.deferIndex !== true) runIndexBuild()
+      let loadedRoot: DirectoryListing | null = null
+      try {
+        const directoryValue = await store.callProject('listDirectory', { relativePath: '' })
+        if (generation.current !== currentGeneration) return null
+        const root = parseDirectoryListing(directoryValue)
+        loadedRoot = root
+        setDirectories({ '': root })
+        setExpandedDirectories(new Set(['']))
+      } catch (caught) {
+        if (generation.current === currentGeneration) setError(message(caught))
+      } finally {
+        if (generation.current === currentGeneration) {
+          setLoading(false)
+        }
+      }
+      if (
+        options?.deferIndex === true &&
+        loadedRoot !== null &&
+        generation.current === currentGeneration &&
+        projectIdRef.current === projectId
+      ) {
+        // 首次切入工作区时等目录树与首屏动效安定后再启动 ripgrep 全量索引。
+        deferredIndexTimerRef.current = window.setTimeout(() => {
+          deferredIndexTimerRef.current = null
+          if (
+            fileIndexRequestGeneration.current !== currentIndexGeneration ||
+            projectIdRef.current !== projectId
+          )
+            return
+          runIndexBuild()
+        }, 300)
+      }
+      return loadedRoot
+    },
+    [
+      clearDeferredIndexTimer,
+      projectId,
+      setCursorLine,
+      setFileConflict,
+      setFileDraft,
+      setOutlineItems,
+      setSelectedFile,
+      store,
+    ],
+  )
 
   const toggleDirectory = useCallback(
     async (relativePath: string) => {
@@ -748,7 +789,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     setTreeScrollLeft(0)
     setTreeScrollTop(0)
     void (async () => {
-      const root = await performRefresh()
+      const root = await performRefresh({ deferIndex: true })
       if (!active || projectAccessId === null || root === null) {
         if (active && projectAccessId === null) setWorkspaceRestored(true)
         return
@@ -853,13 +894,22 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     })
     return () => {
       active = false
+      clearDeferredIndexTimer()
       generation.current += 1
       fileIndexRequestGeneration.current += 1
       fileRequestGeneration.current += 1
       contentSearchRequestGeneration.current += 1
       void store.callProject('cancelContentSearch').catch(() => undefined)
     }
-  }, [fileWorkspaceApi, performOpenFile, performRefresh, projectAccessId, projectId, store])
+  }, [
+    clearDeferredIndexTimer,
+    fileWorkspaceApi,
+    performOpenFile,
+    performRefresh,
+    projectAccessId,
+    projectId,
+    store,
+  ])
 
   useEffect(() => {
     if (!workspaceRestored || projectAccessId === null || fileWorkspaceApi === undefined) return
@@ -1411,7 +1461,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
 
   const selectProject = useCallback(
     (nextProjectId: string | null) => {
-      if (nextProjectId === snapshot.selectedProjectId) return
+      if (nextProjectId === snapshot.selectedProjectId && snapshot.activeView === 'conversation') {
+        return
+      }
       queueUnsavedAction({
         kind: 'navigation',
         reason: '切换项目',
@@ -1420,7 +1472,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         },
       })
     },
-    [queueUnsavedAction, snapshot.selectedProjectId, store],
+    [queueUnsavedAction, snapshot.activeView, snapshot.selectedProjectId, store],
   )
 
   const navigateProjectTab = useCallback(
@@ -1442,14 +1494,13 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
 
   const sessionProjectId = useCallback(
     (sessionId: string): string | null => resolveSessionProjectId(snapshot, sessionId),
-    [snapshot.projects, snapshot.sessions],
+    [snapshot.projects, snapshot.workProject, snapshot.sessions],
   )
 
   const selectSession = useCallback(
-    (sessionId: string, showAllProjects = false) => {
+    (sessionId: string) => {
       const targetProjectId = sessionProjectId(sessionId)
       const action = () => {
-        if (showAllProjects) store.selectProject(null)
         store.selectSession(sessionId)
       }
       if (!hasDirtyDocuments || targetProjectId === projectId) {
@@ -1612,6 +1663,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
 
   const buildFileIndex = useCallback(
     async (force = false) => {
+      clearDeferredIndexTimer()
       const requestGeneration = ++fileIndexRequestGeneration.current
       const requestProjectId = projectId
       setFileIndexStatus(current => ({
@@ -1638,8 +1690,9 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         })
       }
     },
-    [projectId, store],
+    [clearDeferredIndexTimer, projectId, store],
   )
+  buildFileIndexRef.current = buildFileIndex
 
   const queryFiles = useCallback(
     async (query: string) => {
@@ -1680,7 +1733,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     (sessionIds: readonly string[], closeOthers: () => void) => {
       queueUnsavedAction({
         kind: 'navigation',
-        reason: '关闭工作区的全部标签',
+        reason: '关闭项目的全部标签',
         run: () => {
           fileRequestGeneration.current += 1
           setOpenFiles([])

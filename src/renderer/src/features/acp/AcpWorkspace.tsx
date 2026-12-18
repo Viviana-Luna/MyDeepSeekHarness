@@ -42,14 +42,16 @@ export function AcpWorkspace({ placement, visibility }: IslandPresentationProps)
   const realProjects = snapshot.projects.filter(
     item => item.source === 'workspace' || Boolean(item.cwd),
   )
+  const workProject = snapshot.workProject ?? null
+  const availableSpaces = workProject ? [workProject, ...realProjects] : realProjects
   const focusedProject =
     snapshot.selectedProjectId !== null
-      ? realProjects.find(item => item.id === snapshot.selectedProjectId)
+      ? availableSpaces.find(item => item.id === snapshot.selectedProjectId)
       : undefined
   const draftProject = acp.draftProjectId
-    ? realProjects.find(item => item.id === acp.draftProjectId)
+    ? availableSpaces.find(item => item.id === acp.draftProjectId)
     : undefined
-  const project = focusedProject ?? draftProject ?? realProjects[0]
+  const project = focusedProject ?? draftProject ?? realProjects[0] ?? workProject ?? undefined
   const activeProfile =
     acp.profiles.find(item => item.id === acp.selectedProfileId) ?? acp.profiles[0]
   const probe = activeProfile ? acp.probes[activeProfile.id] : undefined

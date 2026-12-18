@@ -23,7 +23,7 @@ export async function verifyProjectGroupingAndPinning(state: LocalVerifyState): 
     state.initial.projectFocused &&
     ((await state.bridge.win.webContents.executeJavaScript(PROJECT_FOCUS_FILTER_PROBE)) as boolean)
   state.sessionActionTarget = (await state.bridge.win.webContents.executeJavaScript(`(() => {
-    const row = [...document.querySelectorAll('.project-session-group .session-row-shell')]
+    const row = [...document.querySelectorAll('.project-session-list .session-row-shell')]
       .find(element => element instanceof HTMLElement && element.getClientRects().length > 0)
     return row?.getAttribute('data-session-id') ?? null
   })()`)) as string | null
@@ -33,7 +33,7 @@ export async function verifyProjectGroupingAndPinning(state: LocalVerifyState): 
     const escapedTarget = JSON.stringify(state.sessionActionTarget)
     await clickTrustedElement(
       state.bridge.win,
-      `.project-session-group .session-row-shell[data-session-id=${escapedTarget}] button[aria-label="置顶聊天"]`,
+      `.project-session-list .session-row-shell[data-session-id=${escapedTarget}] button[aria-label="置顶聊天"]`,
     )
     state.sessionActionsReady = (await state.bridge.win.webContents.executeJavaScript(
       buildPinnedSessionProbe(state.sessionActionTarget),
@@ -151,6 +151,33 @@ async function createAndSelectPeerSessionTab(state: LocalVerifyState): Promise<v
   if (state.otherSessionTab !== state.peerSession) throw new Error('没有打开同项目验收会话')
 }
 
+async function restoreOriginalGroupFromWorkspaceMenu(state: LocalVerifyState): Promise<void> {
+  const markedOriginal = (await state.bridge.win.webContents.executeJavaScript(`(() => {
+    const target = [...document.querySelectorAll('.composer-workspace-menu [role="menuitemradio"][aria-checked="false"]')]
+      .find(item => item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(state.originalGroup)})
+    if (!(target instanceof HTMLElement)) return false
+    target.id = 'verify-restore-original-group'
+    return true
+  })()`)) as boolean
+  if (!markedOriginal) {
+    throw new Error(`输入区工作区菜单未找到原工作区条目：${state.originalGroup}`)
+  }
+  await clickTrustedElement(state.bridge.win, '#verify-restore-original-group')
+  state.groupSwitchReady =
+    state.groupNotificationReady &&
+    ((await state.bridge.win.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 80; attempt += 1) {
+        const ready = document.querySelector('.session-tab[aria-selected="true"]')?.dataset.sessionTab === ${JSON.stringify(state.originalSessionTab)}
+          && document.querySelector('.composer-workspace-trigger .session-group-unread') === null
+          && document.querySelectorAll('.session-tab-group').length === 1
+        if (ready) return true
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+      return false
+    })()`)) as boolean)
+  if (!state.groupSwitchReady) throw new Error('工作区切换或后台更新提示验收失败')
+}
+
 /** 验证跨项目会话组未读角标、工作区菜单切换与同项目双标签准备。 */
 export async function verifyWorkspaceGroupsAndPreparePeerTab(
   state: LocalVerifyState,
@@ -208,24 +235,7 @@ export async function verifyWorkspaceGroupsAndPreparePeerTab(
     (await captureVerifiedPage(state.bridge.win)).toPNG(),
   )
 
-  await clickTrustedElement(
-    state.bridge.win,
-    '.composer-workspace-menu [role="menuitemradio"][aria-checked="false"]',
-  )
-  state.groupSwitchReady =
-    state.groupNotificationReady &&
-    ((await state.bridge.win.webContents.executeJavaScript(`(async () => {
-      for (let attempt = 0; attempt < 80; attempt += 1) {
-        const ready = document.querySelector('.session-tab[aria-selected="true"]')?.dataset.sessionTab === ${JSON.stringify(state.originalSessionTab)}
-          && document.querySelector('.composer-workspace-trigger .session-group-unread') === null
-          && document.querySelectorAll('.session-tab-group').length === 1
-        if (ready) return true
-        await new Promise(resolve => setTimeout(resolve, 25))
-      }
-      return false
-    })()`)) as boolean)
-  if (!state.groupSwitchReady) throw new Error('工作区切换或后台更新提示验收失败')
-
+  await restoreOriginalGroupFromWorkspaceMenu(state)
   await switchAndCloseOtherWorkspaceGroup(state)
   await createAndSelectPeerSessionTab(state)
 }
@@ -234,10 +244,17 @@ async function switchAndCloseOtherWorkspaceGroup(state: LocalVerifyState): Promi
   await clickTrustedElement(state.bridge.win, '.composer-workspace-trigger')
   if (!(await waitForWorkspaceMenuOption(state)))
     throw new Error('输入区工作区菜单没有恢复其他项目')
-  await clickTrustedElement(
-    state.bridge.win,
-    '.composer-workspace-menu [role="menuitemradio"][aria-checked="false"]',
-  )
+  const markedOther = (await state.bridge.win.webContents.executeJavaScript(`(() => {
+    const target = [...document.querySelectorAll('.composer-workspace-menu [role="menuitemradio"][aria-checked="false"]')]
+      .find(item => item.parentElement?.querySelector('.session-group-close') !== null)
+    if (!(target instanceof HTMLElement)) return false
+    target.id = 'verify-other-tabbed-group'
+    return true
+  })()`)) as boolean
+  if (!markedOther) {
+    throw new Error('输入区工作区菜单未找到带有打开标签的其他项目条目')
+  }
+  await clickTrustedElement(state.bridge.win, '#verify-other-tabbed-group')
   await clickTrustedElement(state.bridge.win, '.composer-workspace-trigger')
   if (!(await waitForWorkspaceMenuOption(state))) throw new Error('输入区工作区菜单未能重新展开')
   await clickTrustedElement(

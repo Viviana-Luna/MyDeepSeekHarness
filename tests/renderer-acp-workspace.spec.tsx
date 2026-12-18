@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { WORK_PROJECT_ID, type ProjectSummary } from '../src/renderer/src/domain/project.ts'
 import { AcpProvider } from '../src/renderer/src/features/acp/AcpProvider.tsx'
 import { AcpWorkspace } from '../src/renderer/src/features/acp/AcpWorkspace.tsx'
 import {
@@ -97,7 +98,8 @@ const MOCK_SNAPSHOT = {
   loadingSessions: false,
   hostStatus: { kind: 'ready' },
   projects: [MOCK_PROJECT, MOCK_SECOND_PROJECT],
-  selectedProjectId: null as string | null,
+  workProject: null as ProjectSummary | null,
+  selectedProjectId: 'ws-1' as string | null,
   selectedSessionId: null as string | null,
   newSessionProjectId: 'ws-2' as string | null,
   conversationWidth: null as number | null,
@@ -199,6 +201,9 @@ function TabsHarness() {
 const SESSION_ID = ACP_FIXTURE_SESSION_ID
 
 beforeEach(() => {
+  MOCK_SNAPSHOT.selectedProjectId = 'ws-1'
+  MOCK_SNAPSHOT.workProject = null
+  MOCK_SNAPSHOT.activeView = 'acp'
   mocks.call.mockReset()
   mocks.follow.mockReset()
   mocks.setView.mockReset()
@@ -232,7 +237,7 @@ afterEach(() => {
 
 describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读数', () => {
   it('普通对话左栏混排普通与 ACP 会话，草稿上方可选引擎与 Turbo，开聊后锁定引擎并展示用量', async () => {
-    render(
+    const view = render(
       <WorkspaceTabsProvider>
         <AcpProvider>
           <TabsHarness />
@@ -240,12 +245,12 @@ describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读�
       </WorkspaceTabsProvider>,
     )
 
-    // 普通对话栏直接混排同项目的普通会话与 ACP 会话，且不再出现独立「新建 ACP 对话」按钮
+    // 单工作区模式下仅混排当前选定项目的普通会话与 ACP 会话，不混入其他项目。
     await waitFor(() => {
       expect(screen.getByText('原生普通对话')).toBeTruthy()
       expect(screen.getByText('Greeting And Hello')).toBeTruthy()
-      expect(screen.getByText('RainyView 历史对话')).toBeTruthy()
     })
+    expect(screen.queryByText('RainyView 历史对话')).toBeNull()
     expect(screen.queryByRole('button', { name: /新建 ACP 对话/ })).toBeNull()
 
     // 删除内嵌在普通对话栏里的 ACP 历史会话
@@ -263,6 +268,18 @@ describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读�
     await waitFor(() => {
       expect(screen.queryByText('Greeting And Hello')).toBeNull()
     })
+
+    // 切换顶部项目为 RainyView（ws-2）后，侧栏改为展示该项目的 ACP 历史会话且预设区对齐 ws-2。
+    MOCK_SNAPSHOT.selectedProjectId = 'ws-2'
+    view.rerender(
+      <WorkspaceTabsProvider>
+        <AcpProvider>
+          <TabsHarness />
+        </AcpProvider>
+      </WorkspaceTabsProvider>,
+    )
+    expect(await screen.findByText('RainyView 历史对话')).toBeTruthy()
+    expect(screen.queryByText('原生普通对话')).toBeNull()
 
     // 空会话预设滑块右侧提供独立的「ACP 智能体」按钮（不混入 Agent 预设分组内）
     const presetGroup = await screen.findByRole('group', { name: 'Agent 预设' })
@@ -489,6 +506,82 @@ describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读�
     fireEvent.click(switches[0]!)
     await waitFor(() => {
       expect(mocks.call).toHaveBeenCalledWith('mydshAcp/setEnabled', { enabled: true })
+    })
+  })
+
+  it('在 Work 模式下启用 ACP 显示「在 Work 中开始 ACP 会话」、以 project:work 创建会话且侧栏归属 Work', async () => {
+    const workProject: ProjectSummary = {
+      source: 'legacy',
+      isWork: true,
+      id: WORK_PROJECT_ID,
+      name: 'Work',
+      cwd: '/Users/luna/.mydsh/work',
+      displayPath: '~/.mydsh/work',
+      sessionCount: 0,
+      lastActivity: 0,
+    }
+    MOCK_SNAPSHOT.selectedProjectId = WORK_PROJECT_ID
+    MOCK_SNAPSHOT.workProject = workProject
+    const baseRpc = createAcpWorkspaceRpcMock()
+    mocks.call.mockImplementation(async (endpoint: string, args?: Record<string, unknown>) => {
+      if (endpoint === 'mydshAcp/listSessions') {
+        const req = args?.request as { projectId?: string } | undefined
+        if (req?.projectId === WORK_PROJECT_ID) {
+          return [
+            {
+              profileId: 'builtin-antigravity',
+              remoteSessionId: 'remote-work-1',
+              projectId: WORK_PROJECT_ID,
+              workspaceId: null,
+              cwd: '/Users/luna/.mydsh/work',
+              title: 'Work 周报助手会话',
+              source: 'local',
+              updatedAt: 1_900,
+            },
+          ]
+        }
+      }
+      if (endpoint === 'mydshAcp/createSession') {
+        return {
+          ...ACP_FIXTURE_BASE_SESSION,
+          projectId: WORK_PROJECT_ID,
+          workspaceId: null,
+          cwd: '/Users/luna/.mydsh/work',
+        }
+      }
+      return baseRpc.handleCall(endpoint, args)
+    })
+
+    render(
+      <WorkspaceTabsProvider>
+        <AcpProvider>
+          <ChatLeftPanel />
+          <AcpWorkspace placement="main" visibility="foreground" />
+        </AcpProvider>
+      </WorkspaceTabsProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('在 Work 中开始 ACP 会话')).toBeTruthy()
+      expect(screen.getByText('Work 周报助手会话')).toBeTruthy()
+    })
+    expect(screen.queryByText('在 MyDSH 中开始 ACP 会话')).toBeNull()
+    expect(screen.queryByText('Greeting And Hello')).toBeNull()
+
+    const textbox = screen.getByRole('textbox')
+    fireEvent.change(textbox, { target: { value: '帮我整理会议纪要' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送给 ACP 引擎' }))
+
+    await waitFor(() => {
+      expect(mocks.call).toHaveBeenCalledWith(
+        'mydshAcp/createSession',
+        expect.objectContaining({
+          request: expect.objectContaining({
+            projectId: WORK_PROJECT_ID,
+            workspaceId: null,
+          }),
+        }),
+      )
     })
   })
 })

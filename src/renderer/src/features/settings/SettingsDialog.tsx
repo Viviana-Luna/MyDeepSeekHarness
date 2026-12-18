@@ -2,8 +2,9 @@
  * 设置中心对话框：提供分类侧栏导航、选中指示条、配置文件直达与各子设置页宿主。
  * 运行在 renderer；内部骨架随弹窗显隐挂载，以保证侧栏弹性选择条在首次打开时正确定位。
  */
-import { Button, Menu, Modal } from 'antd'
+import { Menu, Modal } from 'antd'
 import { FileCode2, LoaderCircle, RotateCw, X } from 'lucide-react'
+import { GlassForm } from 'my-liquid-glass-ui'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
@@ -15,6 +16,7 @@ import {
 } from '../../plugins/react.tsx'
 import type { SettingsContribution } from '../../plugins/registry.ts'
 import { useSelectionWorm } from '../../shared/ui/useSelectionWorm.ts'
+import { SettingsButton } from './SettingsPrimitives.tsx'
 import { useSettingsCenter } from './useSettingsCenter.ts'
 import './settings.css'
 
@@ -72,8 +74,8 @@ function SettingsDialogFrame({
         <h1 id="settings-dialog-title">设置</h1>
         <div className="settings-dialog__actions">
           {state.document?.hasDocument === true && (
-            <Button
-              type="text"
+            <SettingsButton
+              variant="ghost"
               icon={<FileCode2 size={14} aria-hidden="true" />}
               disabled={state.saving !== null}
               loading={state.saving === 'open-document'}
@@ -82,10 +84,10 @@ function SettingsDialogFrame({
               }}
             >
               打开配置文件
-            </Button>
+            </SettingsButton>
           )}
-          <Button
-            type="text"
+          <SettingsButton
+            variant="ghost"
             shape="circle"
             aria-label="关闭设置"
             icon={<X size={18} aria-hidden="true" />}
@@ -133,19 +135,21 @@ function SettingsDialogFrame({
               <strong>部分设置未能加载</strong>
               <p>{state.error}</p>
             </div>
-            <Button
-              type="text"
+            <SettingsButton
+              variant="ghost"
               disabled={state.loading}
+              icon={<RotateCw size={14} aria-hidden="true" />}
               onClick={() => {
                 void load()
               }}
             >
-              <RotateCw size={14} aria-hidden="true" />
               重试
-            </Button>
+            </SettingsButton>
           </div>
         )}
-        {page}
+        <GlassForm surface="field" className="settings-form-host">
+          {page}
+        </GlassForm>
       </div>
     </div>
   )
@@ -162,6 +166,22 @@ export function SettingsDialog({ appearance }: SettingsDialogProps) {
   useEffect(() => {
     if (sections.length > 0 && !sections.some(item => item.id === section)) setSection('general')
   }, [sections, section])
+
+  useEffect(() => {
+    if (!snapshot.settingsOpen || snapshot.settingsSection === null) return
+    if (sections.some(item => item.id === snapshot.settingsSection)) {
+      setSection(snapshot.settingsSection)
+    }
+    if (snapshot.settingsFocusProjectId === null) {
+      store.clearSettingsTarget()
+    }
+  }, [
+    sections,
+    snapshot.settingsFocusProjectId,
+    snapshot.settingsOpen,
+    snapshot.settingsSection,
+    store,
+  ])
 
   const close = () => {
     store.closeSettings()
