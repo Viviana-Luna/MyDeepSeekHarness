@@ -66,6 +66,8 @@ function hashDirectoryListing(hash, root, directoryPath) {
 
 function computeSetupFingerprint(root) {
   const hash = createHash('sha256')
+  // Umi 生成文件里会写入绝对路径，仓库目录移动或克隆到新位置时必须使缓存失效。
+  hash.update(`root:${resolve(root)}\0`)
   hashFileIfExists(hash, root, 'package.json')
   hashFileIfExists(hash, root, 'pnpm-lock.yaml')
   hashFileIfExists(hash, root, 'src/renderer/src/app.tsx')
