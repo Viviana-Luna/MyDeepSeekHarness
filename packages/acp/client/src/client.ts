@@ -5,7 +5,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import type {
-  AcpAuthMethod,
   AcpEngineProfile,
   AcpImageAttachment,
   AcpInteractionAnswerItem,
@@ -19,18 +18,15 @@ import {
   AcpPermissionQueue,
   buildSessionMetadataPatch,
   dispatchNormalizedAcpUpdate,
+  formatAcpClientStartError,
   openRemoteAcpSession,
   runSingleAcpPromptTurn,
   SESSION_OP_TIMEOUT_MS,
   wireStandaloneAcpTransport,
+  type AcpMcpServerEntry,
 } from './client-session-ops.ts'
 import type { AcpConnectionSessionHandler, AcpEngineConnection } from './engine-pool.ts'
-import {
-  buildInitializeParams,
-  formatAcpAuthRequiredMessage,
-  INITIALIZE_TIMEOUT_MS,
-  isAcpAuthenticationError,
-} from './probe.ts'
+import { buildInitializeParams, INITIALIZE_TIMEOUT_MS, isAcpAuthenticationError } from './probe.ts'
 import { buildLaunchArgs } from './profiles.ts'
 import { spawnAcpProcess, type ManagedAcpProcess } from './process-runner.ts'
 import { AcpPromptQueue } from './prompt-queue.ts'
@@ -57,13 +53,7 @@ export interface AcpScopedLeaseHandle {
   revoke(): void
 }
 
-/** 传给 ACP `session/new` 或 `session/load` 的标准 stdio MCP 服务器描述。 */
-export interface AcpMcpServerEntry {
-  readonly name: string
-  readonly command: string
-  readonly args: readonly string[]
-  readonly env: readonly { readonly name: string; readonly value: string }[]
-}
+export type { AcpMcpServerEntry } from './client-session-ops.ts'
 
 /** 延迟解析出的活动会话底层连接与 MCP 桥接资源集合。 */
 export interface AcpSessionResources {
@@ -92,25 +82,8 @@ export interface CreateAcpSessionClientOptions {
   readonly resolveResources?: (signal: AbortSignal) => Promise<AcpSessionResources>
   readonly onSummaryChanged?: (summary: AcpSessionSummary) => void
   readonly onSnapshotDirty?: (client: LiveAcpSessionClient) => void
+  readonly onAuthFailure?: () => void
   readonly onClosed?: (sessionId: string) => void
-}
-
-function formatClientStartError(
-  error: unknown,
-  profile: AcpEngineProfile,
-  authMethods: readonly AcpAuthMethod[] | undefined,
-): { readonly authRequired: boolean; readonly message: string } {
-  const authRequired = isAcpAuthenticationError(error)
-  if (authRequired) {
-    return {
-      authRequired: true,
-      message: formatAcpAuthRequiredMessage(profile, authMethods),
-    }
-  }
-  return {
-    authRequired: false,
-    message: error instanceof Error ? error.message : String(error),
-  }
 }
 
 /** 持有单个外部 ACP 子进程及其会话状态、事件订阅与双通道交互队列的客户端。 */
@@ -264,7 +237,7 @@ export class LiveAcpSessionClient {
       }
       return this.getSummary()
     } catch (error) {
-      const { authRequired, message } = formatClientStartError(
+      const { authRequired, message } = formatAcpClientStartError(
         error,
         this.options.profile,
         this.initInfo?.authMethods,
@@ -276,6 +249,7 @@ export class LiveAcpSessionClient {
           id: randomUUID(),
           tone: 'error',
           text: `恢复 ACP 会话失败：${message}`,
+          ...(authRequired ? { authRequired: true } : {}),
           createdAt: Date.now(),
         })
         this.updateSummary({ status: 'error', error: message })
@@ -359,12 +333,27 @@ export class LiveAcpSessionClient {
     return this.promptQueue.update(action, itemId, text)
   }
 
+  /** 在所属引擎重新登录成功后清理旧的未认证错误态，并在时间轴追加恢复提示。 */
+  notifyReauthenticated(): void {
+    if (this.closed || this.summary.status === 'error') return
+    if (!this.summary.error || !isAcpAuthenticationError(this.summary.error)) return
+    this.timeline.append({
+      kind: 'notice',
+      id: randomUUID(),
+      tone: 'info',
+      text: '已完成重新登录，可以继续发送消息。',
+      createdAt: Date.now(),
+    })
+    this.updateSummary({ error: null }, { persist: false })
+  }
+
   private executeSinglePrompt(
     text: string,
     images: readonly AcpImageAttachment[],
     hasMoreQueued: () => boolean,
   ): Promise<void> {
     return runSingleAcpPromptTurn({
+      profile: this.options.profile,
       text,
       images,
       hasMoreQueued,
@@ -372,12 +361,17 @@ export class LiveAcpSessionClient {
       isClosed: () => this.closed,
       getTransport: () => this.transport,
       getSummary: () => this.summary,
+      getAuthMethods: () => this.initInfo?.authMethods,
       timeline: this.timeline,
       bridgeAgent: this.bridgeAgent,
       markPromptSubmitted: () => {
         this.hasSubmittedPrompt = true
       },
       updateSummary: (patch, opts) => this.updateSummary(patch, opts),
+      onAuthFailure: () => {
+        this.promptQueue.pause()
+        this.options.onAuthFailure?.()
+      },
       onSnapshotDirty: () => {
         if (this.hasSubmittedPrompt && this.timeline.length > 0) {
           this.options.onSnapshotDirty?.(this)

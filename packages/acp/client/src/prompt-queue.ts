@@ -163,6 +163,11 @@ export class AcpPromptQueue {
     this.deps.cancelActiveTurn()
   }
 
+  /** 在认证失效等阻塞错误后暂停自动消费后续排队消息，保留队列供用户恢复后继续发送。 */
+  pause(): void {
+    if (this.items.length > 0) this.paused = true
+  }
+
   /** 对排队中的消息执行移除、纯文本编辑或插队立即发送。 */
   update(action: 'remove' | 'steer' | 'edit', itemId: string, text?: string | null): boolean {
     const index = this.items.findIndex(entry => entry.id === itemId)

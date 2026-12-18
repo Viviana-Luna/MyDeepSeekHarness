@@ -262,6 +262,9 @@ export async function launchAcpSession(
       deps.onSummaryChanged(summary, Boolean(clientRef.current?.hasUserActivity()))
     },
     onSnapshotDirty: target => deps.onSnapshotDirty(target),
+    onAuthFailure: () => {
+      deps.onAuthFailure?.(input.profile.id)
+    },
     onClosed: closedId => {
       if (deps.sessions.get(closedId) === client) deps.sessions.delete(closedId)
     },

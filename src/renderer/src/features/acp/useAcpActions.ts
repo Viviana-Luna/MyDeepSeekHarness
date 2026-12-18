@@ -107,12 +107,13 @@ function useAcpHistoryOpenAction(
   const { profiles, sessionStore, setActiveSessionId, setBusy, setError, onActivateAcpView } = deps
   return useCallback(
     async (item: AcpHistorySessionItem) => {
-      // 该历史会话若已在当前窗口打开，直接零延迟切到对应活动标签，避免多余的后台 IPC 与重载。
+      // 该历史会话若已在当前窗口处于健康打开态，直接零延迟切到对应标签；若之前因报错断开则允许重新拉起。
       const existing = Object.values(sessionStore.getAll()).find(
         entry =>
           entry.summary.profileId === item.profileId &&
           entry.summary.remoteSessionId === item.remoteSessionId &&
-          entry.summary.status !== 'closed',
+          entry.summary.status !== 'closed' &&
+          entry.summary.status !== 'error',
       )
       if (existing) {
         const targetId = existing.summary.id

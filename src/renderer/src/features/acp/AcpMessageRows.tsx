@@ -36,8 +36,9 @@ import {
   type ToolCardCategory,
 } from '../conversation/tool-card/tool-view-model.ts'
 import { extractThinkingPreview } from '../conversation/tool-summary.ts'
+import { AcpAuthNoticeCard } from './AcpAuthActions.tsx'
 import type { AcpDisplayEntry } from './acp-turn-grouping.ts'
-import type { AcpTimelineItem } from './acp-types.ts'
+import { isAcpAuthErrorMessage, type AcpTimelineItem } from './acp-types.ts'
 
 type AcpUserItem = Extract<AcpTimelineItem, { kind: 'user' }>
 type AcpAssistantItem = Extract<AcpTimelineItem, { kind: 'assistant' }>
@@ -86,6 +87,12 @@ export function estimateAcpRowHeight(row: FlatAcpRow): number {
     return 64 + Math.min(480, Math.ceil(item.text.length / 70) * 24)
   }
   if (item.kind === 'plan') return 60 + Math.min(240, item.entries.length * 26)
+  if (
+    item.kind === 'notice' &&
+    (item.authRequired === true || (item.tone === 'error' && isAcpAuthErrorMessage(item.text)))
+  ) {
+    return 92
+  }
   return 38
 }
 
@@ -462,10 +469,28 @@ const AcpPlanRow = memo(function AcpPlanRow({
 const AcpNoticeRow = memo(function AcpNoticeRow({
   virtualKey,
   item,
+  sessionId,
+  profileId,
 }: {
   readonly virtualKey: string
   readonly item: AcpNoticeItem
+  readonly sessionId?: string | null | undefined
+  readonly profileId?: string | null | undefined
 }) {
+  const needsAuth =
+    item.authRequired === true || (item.tone === 'error' && isAcpAuthErrorMessage(item.text))
+  if (needsAuth) {
+    return (
+      <li className={convStyles.eventRow} data-virtual-key={virtualKey} data-row-status="settled">
+        <AcpAuthNoticeCard
+          text={item.text}
+          createdAt={item.createdAt}
+          sessionId={sessionId}
+          profileId={profileId}
+        />
+      </li>
+    )
+  }
   return (
     <li className={convStyles.eventRow} data-virtual-key={virtualKey} data-row-status="settled">
       <div
@@ -482,13 +507,24 @@ const AcpNoticeRow = memo(function AcpNoticeRow({
 /** 渲染单条展平后的 ACP 列表行。 */
 export function renderFlatAcpRow(input: {
   readonly row: FlatAcpRow
+  readonly sessionId?: string | null | undefined
+  readonly profileId?: string | null | undefined
   readonly projectCwd: string
   readonly running: boolean
   readonly onToggleTurn: (turnKey: string) => void
   readonly onToggleExplore: (groupKey: string) => void
   readonly onOpenFile?: AcpOpenFileHandler | undefined
 }): ReactNode {
-  const { row, projectCwd, running, onToggleTurn, onToggleExplore, onOpenFile } = input
+  const {
+    row,
+    sessionId,
+    profileId,
+    projectCwd,
+    running,
+    onToggleTurn,
+    onToggleExplore,
+    onOpenFile,
+  } = input
   if (row.kind === 'turn-toggle') {
     return (
       <li
@@ -570,5 +606,13 @@ export function renderFlatAcpRow(input: {
     )
   }
   if (item.kind === 'plan') return <AcpPlanRow key={row.key} virtualKey={row.key} item={item} />
-  return <AcpNoticeRow key={row.key} virtualKey={row.key} item={item} />
+  return (
+    <AcpNoticeRow
+      key={row.key}
+      virtualKey={row.key}
+      item={item}
+      sessionId={sessionId}
+      profileId={profileId}
+    />
+  )
 }

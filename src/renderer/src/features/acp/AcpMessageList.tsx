@@ -212,6 +212,7 @@ function useAcpScrollFollow(input: {
 /** 渲染当前 ACP 会话的时间轴条目（含轮次过程折叠、探索聚合与动态虚拟化），停留在底部时平滑跟随。 */
 export const AcpMessageList = memo(function AcpMessageList({
   sessionKey = null,
+  profileId = null,
   items,
   projectCwd,
   running,
@@ -220,6 +221,7 @@ export const AcpMessageList = memo(function AcpMessageList({
   viewportHeightOverride,
 }: {
   readonly sessionKey?: string | null | undefined
+  readonly profileId?: string | null | undefined
   readonly items: readonly AcpTimelineItem[]
   readonly projectCwd: string
   readonly running: boolean
@@ -297,6 +299,8 @@ export const AcpMessageList = memo(function AcpMessageList({
           {visibleRows.map(row =>
             renderFlatAcpRow({
               row,
+              sessionId: sessionKey,
+              profileId,
               projectCwd,
               running: running && visible,
               onToggleTurn: expandedTurns.toggle,

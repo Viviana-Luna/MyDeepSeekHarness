@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
+  AcpAuthResult,
   AcpCreateSessionRequest,
   AcpDeleteSessionRequest,
   AcpEngineProfile,
@@ -15,6 +16,7 @@ import type {
   AcpImageAttachment,
   AcpInstallBuiltinResult,
   AcpListSessionsRequest,
+  AcpLogoutResult,
   AcpOpenSessionRequest,
   AcpProbeResult,
   AcpRespondInteractionRequest,
@@ -25,6 +27,7 @@ import type {
   AcpUpdateQueueRequest,
   SaveAcpProfileRequest,
 } from '../types.d.ts'
+import { AcpAuthCoordinator } from './auth-ops.ts'
 import type { LiveAcpSessionClient } from './client.ts'
 import { AcpEnginePool } from './engine-pool.ts'
 import { assertAcpPromptPayload } from './image-attachments.ts'
@@ -46,7 +49,8 @@ import {
   AcpHistoryDebouncer,
   buildAcpCatalogSignature,
   deleteOwnedAcpSession,
-  resolveOwnedAcpHistoryEntry,
+  listOwnedAcpSessions,
+  openOwnedAcpSession,
   streamAcpSessionEvents,
 } from './session-events.ts'
 import {
@@ -56,7 +60,6 @@ import {
   type LaunchAcpSessionInput,
 } from './session-launcher.ts'
 import { AcpSnapshotDebouncer, AcpSnapshotStore } from './session-snapshots.ts'
-import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
 interface ConnectionSystemToken {
   readonly token: string
@@ -90,6 +93,7 @@ export class AcpService extends TypertRemoteService {
   private readonly sessions = new Map<string, LiveAcpSessionClient>()
   private readonly openingSessions = new Map<string, Promise<AcpSessionSummary>>()
   private readonly installer = new AcpBuiltinInstallCoordinator()
+  private readonly auth = new AcpAuthCoordinator()
   private readonly probeCache = new Map<string, AcpProbeResult>()
   private readonly lastCatalogSignature = new Map<string, string>()
   private readonly lifetime = new AbortController()
@@ -211,6 +215,7 @@ export class AcpService extends TypertRemoteService {
 
   private async closeOwned(): Promise<void> {
     this.installer.cancelAll()
+    this.auth.cancelAll()
     this.openingSessions.clear()
     const active = [...this.sessions.values()]
     for (const client of active) this.scheduleSnapshotSave(client)
@@ -272,6 +277,18 @@ export class AcpService extends TypertRemoteService {
     })
   }
 
+  private async probeAndCache(
+    profile: AcpEngineProfile,
+    signal: AbortSignal,
+  ): Promise<AcpProbeResult> {
+    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
+    const result = await probeAcpProfile(profile, cwd, signal, this.enginePool)
+    this.probeCache.set(profile.id, result)
+    const catalog = catalogFromProbeResult(result)
+    if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
+    return result
+  }
+
   /** 对指定引擎执行本机动态探测与 `initialize` 握手，并刷新探测缓存。 */
   @Remote
   async probeProfile(
@@ -283,16 +300,9 @@ export class AcpService extends TypertRemoteService {
     await this.assertEnabled()
     assertProfileId(profileId)
     clearExecutableProbeCache()
-    const profiles = await this.storage.loadProfiles()
-    const profile = profiles.find(item => item.id === profileId)
+    const profile = (await this.storage.loadProfiles()).find(item => item.id === profileId)
     if (!profile) throw new Error('指定的 ACP 引擎配置不存在')
-    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
-    const combined = AbortSignal.any([signal, this.lifetime.signal])
-    const result = await probeAcpProfile(profile, cwd, combined, this.enginePool)
-    this.probeCache.set(profile.id, result)
-    const catalog = catalogFromProbeResult(result)
-    if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
-    return result
+    return this.probeAndCache(profile, AbortSignal.any([signal, this.lifetime.signal]))
   }
 
   /** 为内置 Antigravity 引擎自动安装官方 `agy` CLI（同配置单飞去重），完成后立即探测并刷新缓存。 */
@@ -305,20 +315,65 @@ export class AcpService extends TypertRemoteService {
     this.authorize(windowToken)
     await this.assertEnabled()
     assertProfileId(profileId)
-    const profiles = await this.storage.loadProfiles()
-    const profile = profiles.find(item => item.id === profileId)
+    const profile = (await this.storage.loadProfiles()).find(item => item.id === profileId)
     if (!profile) throw new Error('指定的 ACP 引擎配置不存在')
-    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
     return this.installer.run({
       profile,
       lifetimeSignal: this.lifetime.signal,
       callerSignal: signal,
-      probeAfterInstall: async probeSignal => {
-        const probe = await probeAcpProfile(profile, cwd, probeSignal, this.enginePool)
-        this.probeCache.set(profile.id, probe)
-        const catalog = catalogFromProbeResult(probe)
-        if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
-        return probe
+      probeAfterInstall: probeSignal => this.probeAndCache(profile, probeSignal),
+    })
+  }
+
+  /** 触发指定 ACP 引擎的协议登录（`authenticate`），成功后刷新探测缓存并通知活动会话恢复。 */
+  @Remote
+  async authenticate(
+    windowToken: string,
+    profileId: string,
+    methodId: string | null,
+    signal: AbortSignal,
+  ): Promise<AcpAuthResult> {
+    this.authorize(windowToken)
+    await this.assertEnabled()
+    const profile = await this.findProfile(profileId)
+    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
+    return this.auth.authenticate({
+      profile,
+      methodId,
+      cwd,
+      enginePool: this.enginePool,
+      lifetimeSignal: this.lifetime.signal,
+      callerSignal: signal,
+      probeAfterAuth: probeSignal => this.probeAndCache(profile, probeSignal),
+      onAuthenticated: () => {
+        for (const client of this.sessions.values()) {
+          if (client.getSummary().profileId === profile.id) client.notifyReauthenticated()
+        }
+      },
+    })
+  }
+
+  /** 触发指定 ACP 引擎的协议退出登录（`logout`），关闭该引擎会话、销毁常驻连接并刷新探测缓存。 */
+  @Remote
+  async logout(
+    windowToken: string,
+    profileId: string,
+    signal: AbortSignal,
+  ): Promise<AcpLogoutResult> {
+    this.authorize(windowToken)
+    await this.assertEnabled()
+    const profile = await this.findProfile(profileId)
+    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
+    return this.auth.logout({
+      profile,
+      cwd,
+      enginePool: this.enginePool,
+      lifetimeSignal: this.lifetime.signal,
+      callerSignal: signal,
+      closeProfileSessions: () => this.closeSessionsForProfile(profile.id),
+      probeAfterLogout: probeSignal => {
+        this.probeCache.delete(profile.id)
+        return this.probeAndCache(profile, probeSignal)
       },
     })
   }
@@ -375,29 +430,7 @@ export class AcpService extends TypertRemoteService {
     await this.historyDebouncer.flush()
     const profile = await this.findProfile(request.profileId)
     const cwd = await resolveTrustedAcpCwd(this.ctx, request.projectId, request.workspaceId)
-    const [localAll, deletedKeys] = await Promise.all([
-      this.storage.loadHistory(),
-      this.storage.loadDeletedKeys(),
-    ])
-    const normalizedCwd = normalizeComparableAcpPath(cwd)
-    return localAll
-      .filter(
-        item =>
-          item.profileId === profile.id &&
-          normalizeComparableAcpPath(item.cwd) === normalizedCwd &&
-          !deletedKeys.has(`${profile.id}:${item.remoteSessionId}`),
-      )
-      .map(item => ({
-        remoteSessionId: item.remoteSessionId,
-        profileId: item.profileId,
-        projectId: request.projectId,
-        workspaceId: request.workspaceId,
-        cwd,
-        title: item.title,
-        source: 'local' as const,
-        updatedAt: item.updatedAt,
-      }))
-      .toSorted((left, right) => right.updatedAt - left.updatedAt)
+    return listOwnedAcpSessions({ storage: this.storage, profileId: profile.id, request, cwd })
   }
 
   /** 按选定引擎、项目工作区与外围工具域创建新的活动 ACP 会话。 */
@@ -432,61 +465,18 @@ export class AcpService extends TypertRemoteService {
   ): Promise<AcpSessionSummary> {
     this.authorize(windowToken)
     await this.assertEnabled()
-    const openKey = `${request.profileId}:${request.remoteSessionId}`
-    const inflight = this.openingSessions.get(openKey)
-    if (inflight) return inflight
-    const staleErrorSessions: [string, LiveAcpSessionClient][] = []
-    for (const [sessionId, client] of this.sessions) {
-      const summary = client.getSummary()
-      if (
-        summary.profileId !== request.profileId ||
-        summary.remoteSessionId !== request.remoteSessionId
-      ) {
-        continue
-      }
-      if (summary.status === 'error') {
-        staleErrorSessions.push([sessionId, client])
-        continue
-      }
-      if (summary.status !== 'closed') return summary
-    }
-    const task = (async (): Promise<AcpSessionSummary> => {
-      await Promise.allSettled(
-        staleErrorSessions.map(([sessionId, client]) => {
-          this.sessions.delete(sessionId)
-          return client.close()
-        }),
-      )
-      const profile = await this.findProfile(request.profileId)
-      const cwd = await resolveTrustedAcpCwd(this.ctx, request.projectId, request.workspaceId)
-      const enabledDomains = normalizeAcpDomains(request.enabledDomains)
-      const combined = AbortSignal.any([signal, this.lifetime.signal])
-      await this.historyDebouncer.flush(openKey)
-      // 仅允许恢复由 MyDSH 创建并登记在本地索引中的历史会话，阻断误加载外部工具会话。
-      const { record, updatedAt: initialUpdatedAt } = await resolveOwnedAcpHistoryEntry({
-        storage: this.storage,
-        profileId: request.profileId,
-        remoteSessionId: request.remoteSessionId,
-        cwd,
-        requestedUpdatedAt: request.updatedAt,
-      })
-      return this.startSessionInternal({
-        profile,
-        projectId: request.projectId,
-        workspaceId: request.workspaceId,
-        cwd,
-        enabledDomains,
-        resumeRemoteSessionId: request.remoteSessionId,
-        initialTitle: request.title ?? record.title,
-        initialUpdatedAt,
-        nonBlocking: true,
-        signal: combined,
-      })
-    })().finally(() => {
-      if (this.openingSessions.get(openKey) === task) this.openingSessions.delete(openKey)
+    return openOwnedAcpSession({
+      request,
+      sessions: this.sessions,
+      openingSessions: this.openingSessions,
+      historyDebouncer: this.historyDebouncer,
+      storage: this.storage,
+      findProfile: id => this.findProfile(id),
+      resolveCwd: (projectId, workspaceId) =>
+        resolveTrustedAcpCwd(this.ctx, projectId, workspaceId),
+      startSession: launch => this.startSessionInternal(launch),
+      signal: AbortSignal.any([signal, this.lifetime.signal]),
     })
-    this.openingSessions.set(openKey, task)
-    return task
   }
 
   /** 向指定活动 ACP 会话发送或排队用户文本提示与可选图片附件。 */

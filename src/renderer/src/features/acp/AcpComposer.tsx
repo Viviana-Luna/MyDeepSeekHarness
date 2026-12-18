@@ -452,6 +452,8 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
       <AcpComposerDockAlerts
         dragging={attachments.dragging}
         alertMessage={attachments.error ?? acp.error}
+        profileId={summary?.profileId ?? acp.selectedProfileId}
+        sessionId={sessionId}
         onDismiss={() => {
           attachments.clearError()
           acp.clearError()

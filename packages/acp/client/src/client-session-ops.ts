@@ -5,14 +5,15 @@
  */
 import { randomUUID } from 'node:crypto'
 import type {
+  AcpAuthMethod,
+  AcpEngineProfile,
   AcpImageAttachment,
   AcpPermissionRequest,
   AcpSessionEvent,
   AcpSessionSummary,
 } from '../types.d.ts'
-import type { AcpBridgeAgentHandle } from './bridge-agent.ts'
-import type { AcpMcpServerEntry } from './client.ts'
 import { buildAcpPromptBlocks, summarizeTitleFromAcpPrompt } from './image-attachments.ts'
+import { formatAcpAuthRequiredMessage, isAcpAuthenticationError } from './probe.ts'
 import type { ManagedAcpProcess } from './process-runner.ts'
 import type { JsonRpcStdioTransport } from './protocol.ts'
 import {
@@ -33,8 +34,35 @@ import {
   type ParsedSessionMetadata,
 } from './update-normalizer.ts'
 
+/** 传给 ACP `session/new` 或 `session/load` 的标准 stdio MCP 服务器描述。 */
+export interface AcpMcpServerEntry {
+  readonly name: string
+  readonly command: string
+  readonly args: readonly string[]
+  readonly env: readonly { readonly name: string; readonly value: string }[]
+}
+
 /** 单次会话级 ACP RPC 操作的默认超时（毫秒）。 */
 export const SESSION_OP_TIMEOUT_MS = 30_000
+
+/** 将会话启动异常归类为未认证提示或常规错误文案，供 `LiveAcpSessionClient.start` 复用。 */
+export function formatAcpClientStartError(
+  error: unknown,
+  profile: Pick<AcpEngineProfile, 'name' | 'builtin'>,
+  authMethods: readonly AcpAuthMethod[] | undefined,
+): { readonly authRequired: boolean; readonly message: string } {
+  const authRequired = isAcpAuthenticationError(error)
+  if (authRequired) {
+    return {
+      authRequired: true,
+      message: formatAcpAuthRequiredMessage(profile, authMethods),
+    }
+  }
+  return {
+    authRequired: false,
+    message: error instanceof Error ? error.message : String(error),
+  }
+}
 
 function serializeMcpServers(entries: readonly AcpMcpServerEntry[]) {
   return entries.map(item => ({
@@ -327,6 +355,7 @@ export class AcpPermissionQueue {
 
 /** 单轮 ACP `session/prompt` 执行所需上下文与回调集合。 */
 export interface RunSingleAcpPromptInput {
+  readonly profile: Pick<AcpEngineProfile, 'name' | 'builtin'>
   readonly text: string
   readonly images: readonly AcpImageAttachment[]
   readonly hasMoreQueued: () => boolean
@@ -334,13 +363,15 @@ export interface RunSingleAcpPromptInput {
   readonly isClosed: () => boolean
   readonly getTransport: () => JsonRpcStdioTransport | undefined
   readonly getSummary: () => AcpSessionSummary
+  readonly getAuthMethods?: () => readonly AcpAuthMethod[] | undefined
   readonly timeline: AcpTimelineStore
-  readonly bridgeAgent: AcpBridgeAgentHandle | undefined
+  readonly bridgeAgent: { setStatus(status: 'idle' | 'running'): void } | undefined
   readonly markPromptSubmitted: () => void
   readonly updateSummary: (
     patch: Partial<AcpSessionSummary>,
     options?: { readonly persist?: boolean; readonly touchUpdatedAt?: boolean },
   ) => void
+  readonly onAuthFailure?: () => void
   readonly onSnapshotDirty: () => void
   readonly signal?: AbortSignal
 }
@@ -397,12 +428,18 @@ export async function runSingleAcpPromptTurn(input: RunSingleAcpPromptInput): Pr
     }
   } catch (error) {
     input.timeline.finishStreaming()
-    const message = error instanceof Error ? error.message : String(error)
+    const authRequired = isAcpAuthenticationError(error)
+    let message = error instanceof Error ? error.message : String(error)
+    if (authRequired) {
+      input.onAuthFailure?.()
+      message = formatAcpAuthRequiredMessage(input.profile, input.getAuthMethods?.())
+    }
     input.timeline.append({
       kind: 'notice',
       id: randomUUID(),
       tone: 'error',
       text: message,
+      ...(authRequired ? { authRequired: true } : {}),
       createdAt: Date.now(),
     })
     if (!input.isClosed()) {

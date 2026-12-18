@@ -67,6 +67,9 @@ export interface AcpAuthMethod {
   readonly id: string
   readonly name: string
   readonly description: string | null
+  readonly type?: 'agent' | 'terminal'
+  readonly args?: readonly string[]
+  readonly env?: Readonly<Record<string, string>>
 }
 
 /** ACP 服务端通过 `available_commands_update` 下发的单条斜杠命令定义。 */
@@ -86,6 +89,7 @@ export interface AcpProbeResult {
   readonly protocolVersion: number | null
   readonly supportsLoad: boolean
   readonly supportsList: boolean
+  readonly supportsLogout?: boolean
   readonly authMethods: readonly AcpAuthMethod[]
   readonly availableModels?: readonly AcpOptionItem[]
   readonly defaultModelId?: string | null
@@ -95,8 +99,24 @@ export interface AcpProbeResult {
   readonly defaultModeId?: string | null
   readonly availableCommands?: readonly AcpAvailableCommand[]
   readonly missingExecutable?: boolean
+  readonly authRequired?: boolean
   readonly error: string | null
   readonly checkedAt: number
+}
+
+/** 触发 ACP 引擎协议级登录（`authenticate`）后的结果摘要。 */
+export interface AcpAuthResult {
+  readonly profileId: string
+  readonly methodId: string
+  readonly authenticated: boolean
+  readonly probe: AcpProbeResult
+}
+
+/** 触发 ACP 引擎协议级退出登录（`logout`）后的结果摘要。 */
+export interface AcpLogoutResult {
+  readonly profileId: string
+  readonly loggedOut: boolean
+  readonly probe: AcpProbeResult
 }
 
 /** 自动安装内置 ACP CLI（当前支持 Antigravity `agy`）的结果摘要。 */
@@ -275,6 +295,7 @@ export type AcpTimelineItem =
       readonly id: string
       readonly tone: 'info' | 'error'
       readonly text: string
+      readonly authRequired?: boolean
       readonly createdAt: number
     }
 
@@ -386,7 +407,7 @@ export interface AcpLiveSessionState {
 
 /** 判断 ACP 错误消息是否指示尚未登录或登录态过期。 */
 export function isAcpAuthErrorMessage(message: string): boolean {
-  return /(?:^|\b)-32000\b|authentication\s+required|unauthenticated|尚未登录|尚未完成认证|未完成登录认证/iu.test(
+  return /(?:^|\b)-32000\b|authentication\s+required|unauthenticated|not\s+authenticated|尚未登录|尚未完成认证|未完成登录认证|登录态已过期|登录态已失效|重新登录/iu.test(
     message,
   )
 }
@@ -399,7 +420,8 @@ export function formatAcpError(error: unknown, fallback: string): string {
     .trim()
   if (!cleaned) return fallback
   if (isAcpAuthErrorMessage(cleaned)) {
-    return 'ACP 代理尚未完成登录认证，请先在终端完成对应 CLI 登录后重试（Antigravity 请运行 `agy acp --login`）'
+    if (/尚未登录|登录态已过期|登录态已失效|请点击「/u.test(cleaned)) return cleaned
+    return 'ACP 代理尚未登录或登录态已过期，请点击「重新登录」完成授权'
   }
   return cleaned
 }

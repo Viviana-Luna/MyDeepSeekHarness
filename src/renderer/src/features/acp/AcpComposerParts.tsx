@@ -7,15 +7,17 @@ import { ArrowUp, LoaderCircle, Paperclip, Square, Terminal, X } from 'lucide-re
 import { createPortal } from 'react-dom'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { AcpAuthActions } from './AcpAuthActions.tsx'
 import { AcpModeSelector, AcpModelSelector } from './AcpComposerControls.tsx'
 import { AcpInteractionCard, AcpPermissionCard } from './AcpPermissionCard.tsx'
 import { useAcp } from './AcpProvider.tsx'
-import type {
-  AcpImageAttachment,
-  AcpOptionItem,
-  AcpPermissionRequest,
-  AcpSessionSummary,
-  AcpUserInteractionRequest,
+import {
+  isAcpAuthErrorMessage,
+  type AcpImageAttachment,
+  type AcpOptionItem,
+  type AcpPermissionRequest,
+  type AcpSessionSummary,
+  type AcpUserInteractionRequest,
 } from './acp-types.ts'
 import { formatAcpAttachmentSize } from './useAcpComposerAttachments.ts'
 
@@ -289,13 +291,26 @@ export function AcpComposerFooter(props: {
   )
 }
 
-/** 渲染 ACP 输入区的拖入图片覆盖提示与操作错误浮条。 */
+/** 渲染 ACP 输入区的拖入图片覆盖提示与操作错误浮条（遇到鉴权失效时内嵌重新登录按钮）。 */
 export function AcpComposerDockAlerts(props: {
   readonly dragging: boolean
   readonly alertMessage: string | null
+  readonly profileId?: string | null | undefined
+  readonly sessionId?: string | null | undefined
   readonly onDismiss: () => void
 }) {
-  const { dragging, alertMessage, onDismiss } = props
+  const { dragging, alertMessage, profileId, sessionId, onDismiss } = props
+  const acp = useAcp()
+  const targetProfileId = profileId ?? acp.selectedProfileId
+  const profile = acp.profiles.find(item => item.id === targetProfileId) ?? acp.profiles[0] ?? null
+  const probe = profile ? acp.probes[profile.id] : undefined
+  const isAuthenticating = profile !== null && acp.authenticatingProfileId === profile.id
+  const showRelogin =
+    alertMessage !== null &&
+    profile !== null &&
+    acp.authenticateProfile !== undefined &&
+    acp.cancelAuthentication !== undefined &&
+    (isAuthenticating || isAcpAuthErrorMessage(alertMessage))
   return (
     <>
       {dragging &&
@@ -308,7 +323,26 @@ export function AcpComposerDockAlerts(props: {
       {alertMessage && (
         <div className="acp-dock-alert">
           <AppAlert tone="error" title="ACP 操作提示" onClose={onDismiss}>
-            {alertMessage}
+            <span>{alertMessage}</span>
+            {showRelogin && profile && (
+              <span className="acp-dock-alert__actions">
+                <AcpAuthActions
+                  profile={profile}
+                  probe={probe}
+                  mode="relogin"
+                  isAuthenticating={isAuthenticating}
+                  onAuthenticate={methodId => {
+                    void acp.authenticateProfile?.(profile.id, {
+                      methodId,
+                      sessionId: sessionId ?? null,
+                    })
+                  }}
+                  onCancelAuth={() => {
+                    acp.cancelAuthentication?.(profile.id)
+                  }}
+                />
+              </span>
+            )}
           </AppAlert>
         </div>
       )}

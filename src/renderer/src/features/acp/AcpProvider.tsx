@@ -20,12 +20,14 @@ import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { AcpSessionStore, type AcpLiveSessionMeta } from './acp-session-store.ts'
 import {
   resolveAcpModelEfforts,
+  type AcpAuthResult,
   type AcpEngineProfile,
   type AcpHistorySessionItem,
   type AcpImageAttachment,
   type AcpInstallBuiltinResult,
   type AcpInteractionAnswerItem,
   type AcpLiveSessionState,
+  type AcpLogoutResult,
   type AcpProbeResult,
   type AcpProfileCatalog,
   type AcpQueueAction,
@@ -38,6 +40,7 @@ import {
   useAcpTurnActions,
   type StartNewAcpSessionOptions,
 } from './useAcpActions.ts'
+import { useAcpAuthActions, type AuthenticateAcpOptions } from './useAcpAuthActions.ts'
 import { useAcpBuiltinInstall } from './useAcpBuiltinInstall.ts'
 import { useAcpProjectScope, useSyncActiveAcpProject } from './useAcpProjectScope.ts'
 import {
@@ -67,6 +70,8 @@ export interface AcpContextValue {
   readonly busy: boolean
   readonly probingProfileId: string | null
   readonly installingProfileId?: string | null
+  readonly authenticatingProfileId?: string | null
+  readonly loggingOutProfileId?: string | null
   readonly error: string | null
   readonly profileModalOpen: boolean
   readonly editingProfile: AcpEngineProfile | null
@@ -83,6 +88,12 @@ export interface AcpContextValue {
   refreshStatus(): Promise<void>
   probeProfile(profileId: string): Promise<AcpProbeResult | null>
   installBuiltinCli?(profileId: string): Promise<AcpInstallBuiltinResult | null>
+  authenticateProfile?(
+    profileId: string,
+    options?: AuthenticateAcpOptions,
+  ): Promise<AcpAuthResult | null>
+  cancelAuthentication?(profileId: string): void
+  logoutProfile?(profileId: string): Promise<AcpLogoutResult | null>
   saveProfile(request: SaveAcpProfileRequest): Promise<boolean>
   removeProfile(id: string, revision: number): Promise<boolean>
   refreshHistory(): Promise<void>
@@ -244,10 +255,11 @@ function useAssembleAcpContextValue(input: {
   readonly setEnabled: (enabled: boolean) => Promise<boolean>
   readonly sync: ReturnType<typeof useAcpStatusSync>
   readonly installer: ReturnType<typeof useAcpBuiltinInstall>
+  readonly auth: ReturnType<typeof useAcpAuthActions>
   readonly sessionActions: ReturnType<typeof useAcpSessionActions>
   readonly turnActions: ReturnType<typeof useAcpTurnActions>
 }): AcpContextValue {
-  const { state, setEnabled, sync, installer, sessionActions, turnActions } = input
+  const { state, setEnabled, sync, installer, auth, sessionActions, turnActions } = input
   return useMemo<AcpContextValue>(
     () => ({
       enabled: state.enabled,
@@ -268,6 +280,8 @@ function useAssembleAcpContextValue(input: {
       busy: state.busy,
       probingProfileId: state.probingProfileId,
       installingProfileId: installer.installingProfileId,
+      authenticatingProfileId: auth.authenticatingProfileId,
+      loggingOutProfileId: auth.loggingOutProfileId,
       error: state.error,
       profileModalOpen: state.profileModalOpen,
       editingProfile: state.editingProfile,
@@ -283,6 +297,9 @@ function useAssembleAcpContextValue(input: {
       refreshStatus: sync.refreshStatus,
       probeProfile: sync.probeProfile,
       installBuiltinCli: installer.installBuiltinCli,
+      authenticateProfile: auth.authenticateProfile,
+      cancelAuthentication: auth.cancelAuthentication,
+      logoutProfile: auth.logoutProfile,
       refreshHistory: sync.refreshHistory,
       ...sessionActions,
       ...turnActions,
@@ -307,6 +324,11 @@ function useAssembleAcpContextValue(input: {
       state.probingProfileId,
       installer.installingProfileId,
       installer.installBuiltinCli,
+      auth.authenticatingProfileId,
+      auth.loggingOutProfileId,
+      auth.authenticateProfile,
+      auth.cancelAuthentication,
+      auth.logoutProfile,
       state.error,
       state.profileModalOpen,
       state.editingProfile,
@@ -324,6 +346,53 @@ function useAssembleAcpContextValue(input: {
       turnActions,
     ],
   )
+}
+
+function useAcpProviderControllers(input: {
+  readonly hostReady: boolean
+  readonly inAcpView: boolean
+  readonly state: ReturnType<typeof useAcpLocalState>
+  readonly sync: ReturnType<typeof useAcpStatusSync>
+  readonly sessionStore: AcpSessionStore
+  readonly sessionOrderRef: { current: readonly string[] }
+  readonly openHistorySession: (item: AcpHistorySessionItem) => Promise<void>
+  readonly onRemoveWorkTab: (tabId: string) => void
+}) {
+  const {
+    hostReady,
+    inAcpView,
+    state,
+    sync,
+    sessionStore,
+    sessionOrderRef,
+    openHistorySession,
+    onRemoveWorkTab,
+  } = input
+  const installer = useAcpBuiltinInstall({
+    hostReady,
+    enabled: state.enabled,
+    inAcpView,
+    profiles: state.profiles,
+    probes: state.probes,
+    probingProfileId: state.probingProfileId,
+    setProbes: state.setProbes,
+    setCatalogs: state.setCatalogs,
+    setError: state.setError,
+  })
+  const auth = useAcpAuthActions({
+    probes: state.probes,
+    sessionStore,
+    sessionOrderRef,
+    setProbes: state.setProbes,
+    setCatalogs: state.setCatalogs,
+    setSessionOrder: state.setSessionOrder,
+    setActiveSessionId: state.setActiveSessionId,
+    setError: state.setError,
+    refreshStatus: sync.refreshStatus,
+    openHistorySession,
+    onRemoveWorkTab,
+  })
+  return { installer, auth }
 }
 
 function useAcpProviderValue(): {
@@ -460,16 +529,15 @@ function useAcpProviderValue(): {
     openNewDraft: sessionActions.openNewDraft,
   })
 
-  const installer = useAcpBuiltinInstall({
+  const { installer, auth } = useAcpProviderControllers({
     hostReady,
-    enabled: state.enabled,
     inAcpView: snapshot.navigationView === 'acp' || snapshot.activeView === 'acp',
-    profiles: state.profiles,
-    probes: state.probes,
-    probingProfileId: state.probingProfileId,
-    setProbes: state.setProbes,
-    setCatalogs: state.setCatalogs,
-    setError: state.setError,
+    state,
+    sync,
+    sessionStore,
+    sessionOrderRef,
+    openHistorySession: sessionActions.openHistorySession,
+    onRemoveWorkTab,
   })
 
   const value = useAssembleAcpContextValue({
@@ -477,6 +545,7 @@ function useAcpProviderValue(): {
     setEnabled,
     sync,
     installer,
+    auth,
     sessionActions,
     turnActions,
   })

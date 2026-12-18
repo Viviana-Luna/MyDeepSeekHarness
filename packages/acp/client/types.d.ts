@@ -36,6 +36,9 @@ export interface AcpAuthMethod {
   id: string
   name: string
   description: string | null
+  type?: 'agent' | 'terminal'
+  args?: string[]
+  env?: Record<string, string>
 }
 
 /** ACP 服务端通过 `available_commands_update` 下发的单条斜杠命令定义。 */
@@ -55,6 +58,7 @@ export interface AcpProbeResult {
   protocolVersion: number | null
   supportsLoad: boolean
   supportsList: boolean
+  supportsLogout?: boolean
   authMethods: AcpAuthMethod[]
   availableModels?: AcpOptionItem[]
   defaultModelId?: string | null
@@ -64,8 +68,24 @@ export interface AcpProbeResult {
   defaultModeId?: string | null
   availableCommands?: AcpAvailableCommand[]
   missingExecutable?: boolean
+  authRequired?: boolean
   error: string | null
   checkedAt: number
+}
+
+/** 触发 ACP 引擎协议级登录（`authenticate`）后的结果摘要。 */
+export interface AcpAuthResult {
+  profileId: string
+  methodId: string
+  authenticated: boolean
+  probe: AcpProbeResult
+}
+
+/** 触发 ACP 引擎协议级退出登录（`logout`）后的结果摘要。 */
+export interface AcpLogoutResult {
+  profileId: string
+  loggedOut: boolean
+  probe: AcpProbeResult
 }
 
 /** 自动安装内置 ACP CLI（当前支持 Antigravity `agy`）的结果摘要。 */
@@ -233,6 +253,7 @@ export type AcpTimelineItem =
       id: string
       tone: 'info' | 'error'
       text: string
+      authRequired?: boolean
       createdAt: number
     }
 

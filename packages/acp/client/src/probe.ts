@@ -71,12 +71,12 @@ export function formatAcpAuthRequiredMessage(
   authMethods?: readonly AcpAuthMethod[],
 ): string {
   if (profile.builtin === 'antigravity') {
-    return 'Antigravity ACP 尚未登录或登录态已过期，请先在终端运行 `agy acp --login` 完成授权后重试'
+    return 'Antigravity 尚未登录或登录态已过期，请点击「登录」完成授权（也可在终端运行 `agy acp --login`）'
   }
   const primary = authMethods?.[0]
   if (primary) {
     const hint = primary.description ? `${primary.name}（${primary.description}）` : primary.name
-    return `${profile.name} ACP 尚未完成认证（${hint}），请先在终端完成登录后重试`
+    return `${profile.name} ACP 尚未完成认证（${hint}），请点击「登录」完成授权`
   }
   return `${profile.name} ACP 尚未完成认证，请先在终端完成对应 CLI 登录后重试`
 }
@@ -151,6 +151,7 @@ async function discoverSessionCatalog(input: {
 }): Promise<{
   readonly catalog: ParsedSessionMetadata | null
   readonly availableCommands?: AcpAvailableCommand[]
+  readonly authRequired: boolean
   readonly authError: string | null
 }> {
   const { transport, initInfo, profile, signal, sharedConnection } = input
@@ -194,16 +195,18 @@ async function discoverSessionCatalog(input: {
     return {
       catalog: meta,
       ...(commands !== undefined ? { availableCommands: commands } : {}),
+      authRequired: false,
       authError: null,
     }
   } catch (error) {
     if (isAcpAuthenticationError(error)) {
       return {
         catalog: null,
+        authRequired: true,
         authError: formatAcpAuthRequiredMessage(profile, initInfo.authMethods),
       }
     }
-    return { catalog: null, authError: null }
+    return { catalog: null, authRequired: false, authError: null }
   }
 }
 
@@ -223,6 +226,7 @@ function buildUnavailableProbe(input: {
     protocolVersion: null,
     supportsLoad: false,
     supportsList: false,
+    supportsLogout: false,
     authMethods: [],
     ...(input.missingExecutable ? { missingExecutable: true } : {}),
     error: input.error,
@@ -237,12 +241,13 @@ function buildProbeResult(input: {
   readonly discovery: {
     readonly catalog: ParsedSessionMetadata | null
     readonly availableCommands?: AcpAvailableCommand[]
+    readonly authRequired: boolean
     readonly authError: string | null
   }
   readonly checkedAt: number
 }): AcpProbeResult {
   const { profileId, executablePath, initInfo, discovery, checkedAt } = input
-  const { catalog, availableCommands, authError } = discovery
+  const { catalog, availableCommands, authRequired, authError } = discovery
   return {
     profileId,
     available: authError === null,
@@ -252,6 +257,7 @@ function buildProbeResult(input: {
     protocolVersion: initInfo.protocolVersion,
     supportsLoad: initInfo.supportsLoad,
     supportsList: initInfo.supportsList,
+    supportsLogout: initInfo.supportsLogout,
     authMethods: initInfo.authMethods,
     ...(catalog
       ? {
@@ -264,6 +270,7 @@ function buildProbeResult(input: {
         }
       : {}),
     ...(availableCommands !== undefined ? { availableCommands } : {}),
+    ...(authRequired ? { authRequired: true } : {}),
     error: authError,
     checkedAt,
   }

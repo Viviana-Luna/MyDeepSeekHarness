@@ -4,11 +4,13 @@
  */
 import { callRemote, followRemote } from '../../plugins/sdk.ts'
 import type {
+  AcpAuthResult,
   AcpEngineProfile,
   AcpHistorySessionItem,
   AcpImageAttachment,
   AcpInstallBuiltinResult,
   AcpInteractionAnswerItem,
+  AcpLogoutResult,
   AcpProbeResult,
   AcpQueueAction,
   AcpSessionEvent,
@@ -43,6 +45,24 @@ export function installBuiltinAcpCli(
     { profileId },
     signal,
   ) as Promise<AcpInstallBuiltinResult>
+}
+
+/** 触发指定 ACP 引擎的协议登录（`authenticate`），成功后返回刷新后的探测结果。 */
+export function authenticateAcpEngine(
+  profileId: string,
+  methodId: string | null = null,
+  signal?: AbortSignal,
+): Promise<AcpAuthResult> {
+  return callRemote(
+    'mydshAcp/authenticate',
+    { profileId, methodId },
+    signal,
+  ) as Promise<AcpAuthResult>
+}
+
+/** 触发指定 ACP 引擎的协议退出登录（`logout`），清理凭据与活动会话并返回最新探测结果。 */
+export function logoutAcpEngine(profileId: string, signal?: AbortSignal): Promise<AcpLogoutResult> {
+  return callRemote('mydshAcp/logout', { profileId }, signal) as Promise<AcpLogoutResult>
 }
 
 /** 新增或更新 ACP 引擎配置。 */

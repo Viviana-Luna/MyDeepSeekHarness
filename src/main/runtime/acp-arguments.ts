@@ -33,6 +33,8 @@ const ACP_FIELDS: Record<string, readonly string[]> = {
   setEnabled: ['enabled'],
   probeProfile: ['profileId'],
   installBuiltinCli: ['profileId'],
+  authenticate: ['profileId', 'methodId'],
+  logout: ['profileId'],
   saveProfile: ['request'],
   removeProfile: ['id', 'revision'],
   listSessions: ['request'],
@@ -369,6 +371,13 @@ export function checkAcpArguments(method: string, args: Record<string, unknown>)
   }
   if ('modeId' in args && !boundedString(args.modeId, 256)) {
     throw new Error('ACP 模式标识无效')
+  }
+  if (
+    'methodId' in args &&
+    args.methodId !== null &&
+    (!boundedString(args.methodId, 128) || hasDisallowedControlChars(String(args.methodId)))
+  ) {
+    throw new Error('ACP 认证方式标识无效')
   }
   if (method === 'saveProfile') checkProfileSaveRequest(args.request)
   if (method === 'listSessions' || method === 'createSession' || method === 'openSession') {

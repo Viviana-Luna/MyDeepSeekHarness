@@ -62,6 +62,7 @@ export const AcpSessionPane = memo(function AcpSessionPane({
   let content = (
     <AcpMessageList
       sessionKey={sessionId}
+      profileId={summary.profileId}
       items={timeline}
       projectCwd={summary.cwd}
       running={isRunning}

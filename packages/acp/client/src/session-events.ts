@@ -4,14 +4,19 @@
  */
 import type {
   AcpDeleteSessionRequest,
+  AcpEngineProfile,
   AcpHistorySessionItem,
+  AcpListSessionsRequest,
+  AcpOpenSessionRequest,
   AcpProfileCatalog,
   AcpSessionEvent,
   AcpSessionSummary,
+  AcpToolDomain,
 } from '../types.d.ts'
 import type { LiveAcpSessionClient } from './client.ts'
 import { deleteRemoteAcpSession } from './probe.ts'
-import type { AcpStorage } from './profiles.ts'
+import { normalizeAcpDomains, type AcpStorage } from './profiles.ts'
+import type { LaunchAcpSessionInput } from './session-launcher.ts'
 import type { AcpSnapshotDebouncer, AcpSnapshotStore } from './session-snapshots.ts'
 import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
@@ -191,6 +196,107 @@ export async function raceFastSessionOpen<T>(
       error => finish(() => reject(error)),
     )
   })
+}
+
+/** 列举指定项目与引擎下归属 MyDSH 的本地历史会话（已过滤删除墓碑并按更新时间倒序）。 */
+export async function listOwnedAcpSessions(input: {
+  readonly storage: AcpStorage
+  readonly profileId: string
+  readonly request: AcpListSessionsRequest
+  readonly cwd: string
+}): Promise<AcpHistorySessionItem[]> {
+  const { storage, profileId, request, cwd } = input
+  const [localAll, deletedKeys] = await Promise.all([
+    storage.loadHistory(),
+    storage.loadDeletedKeys(),
+  ])
+  const normalizedCwd = normalizeComparableAcpPath(cwd)
+  return localAll
+    .filter(
+      item =>
+        item.profileId === profileId &&
+        normalizeComparableAcpPath(item.cwd) === normalizedCwd &&
+        !deletedKeys.has(`${profileId}:${item.remoteSessionId}`),
+    )
+    .map(item => ({
+      remoteSessionId: item.remoteSessionId,
+      profileId: item.profileId,
+      projectId: request.projectId,
+      workspaceId: request.workspaceId,
+      cwd,
+      title: item.title,
+      source: 'local' as const,
+      updatedAt: item.updatedAt,
+    }))
+    .toSorted((left, right) => right.updatedAt - left.updatedAt)
+}
+
+/** 复用现有健康活动会话，或清理失效错误副本并按本地所有权索引恢复历史 ACP 会话。 */
+export function openOwnedAcpSession(input: {
+  readonly request: AcpOpenSessionRequest
+  readonly sessions: Map<string, LiveAcpSessionClient>
+  readonly openingSessions: Map<string, Promise<AcpSessionSummary>>
+  readonly historyDebouncer: AcpHistoryDebouncer
+  readonly storage: AcpStorage
+  readonly findProfile: (profileId: string) => Promise<AcpEngineProfile>
+  readonly resolveCwd: (projectId: string, workspaceId: string | null) => Promise<string>
+  readonly startSession: (launch: LaunchAcpSessionInput) => Promise<AcpSessionSummary>
+  readonly signal: AbortSignal
+}): Promise<AcpSessionSummary> {
+  const { request, sessions, openingSessions, historyDebouncer, storage } = input
+  const openKey = `${request.profileId}:${request.remoteSessionId}`
+  const inflight = openingSessions.get(openKey)
+  if (inflight) return inflight
+  const staleErrorSessions: [string, LiveAcpSessionClient][] = []
+  for (const [sessionId, client] of sessions) {
+    const summary = client.getSummary()
+    if (
+      summary.profileId !== request.profileId ||
+      summary.remoteSessionId !== request.remoteSessionId
+    ) {
+      continue
+    }
+    if (summary.status === 'error') {
+      staleErrorSessions.push([sessionId, client])
+      continue
+    }
+    if (summary.status !== 'closed') return Promise.resolve(summary)
+  }
+  const task = (async (): Promise<AcpSessionSummary> => {
+    await Promise.allSettled(
+      staleErrorSessions.map(([sessionId, client]) => {
+        sessions.delete(sessionId)
+        return client.close()
+      }),
+    )
+    const profile = await input.findProfile(request.profileId)
+    const cwd = await input.resolveCwd(request.projectId, request.workspaceId)
+    const enabledDomains: readonly AcpToolDomain[] = normalizeAcpDomains(request.enabledDomains)
+    await historyDebouncer.flush(openKey)
+    const { record, updatedAt: initialUpdatedAt } = await resolveOwnedAcpHistoryEntry({
+      storage,
+      profileId: request.profileId,
+      remoteSessionId: request.remoteSessionId,
+      cwd,
+      requestedUpdatedAt: request.updatedAt,
+    })
+    return input.startSession({
+      profile,
+      projectId: request.projectId,
+      workspaceId: request.workspaceId,
+      cwd,
+      enabledDomains,
+      resumeRemoteSessionId: request.remoteSessionId,
+      initialTitle: request.title ?? record.title,
+      initialUpdatedAt,
+      nonBlocking: true,
+      signal: input.signal,
+    })
+  })().finally(() => {
+    if (openingSessions.get(openKey) === task) openingSessions.delete(openKey)
+  })
+  openingSessions.set(openKey, task)
+  return task
 }
 
 /** 彻底删除一条归属 MyDSH 的活动或历史 ACP 会话，关闭活动连接并清理本地索引、快照与远端历史。 */

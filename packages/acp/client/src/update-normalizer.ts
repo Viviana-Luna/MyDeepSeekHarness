@@ -27,6 +27,7 @@ export interface ParsedInitializeResult {
   readonly supportsList: boolean
   readonly supportsResume: boolean
   readonly supportsClose: boolean
+  readonly supportsLogout: boolean
   readonly authMethods: AcpAuthMethod[]
 }
 
@@ -149,21 +150,61 @@ function pickArray(root: Record<string, unknown>, ...keys: string[]): unknown[] 
   return []
 }
 
-/** 解析 ACP `initialize` 返回包中的版本、名称、会话能力与认证方式。 */
-export function parseInitializeResult(raw: unknown): ParsedInitializeResult {
-  const root = isRecord(raw) ? raw : {}
-  const caps = pickRecord(root, 'agentCapabilities', 'agent_capabilities')
-  const sessionCaps = pickRecord(caps, 'sessionCapabilities', 'session_capabilities')
-  const info = pickRecord(root, 'agentInfo', 'agent_info')
-  const rawAuth = pickArray(root, 'authMethods', 'auth_methods')
+function parseStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && item.length > 0 && item.length <= 256) out.push(item)
+    if (out.length >= 16) break
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function parseStringRecord(raw: unknown): Record<string, string> | undefined {
+  if (!isRecord(raw)) return undefined
+  const out: Record<string, string> = {}
+  let count = 0
+  for (const [key, value] of Object.entries(raw)) {
+    if (!key || typeof value !== 'string' || value.length > 512) continue
+    out[key] = value
+    count += 1
+    if (count >= 16) break
+  }
+  return count > 0 ? out : undefined
+}
+
+function parseAuthMethods(rawAuth: readonly unknown[]): AcpAuthMethod[] {
   const authMethods: AcpAuthMethod[] = []
   for (const entry of rawAuth) {
     if (!isRecord(entry)) continue
     const id = readString(entry, 'id')
     const name = readString(entry, 'name') ?? id
     if (!id || !name) continue
-    authMethods.push({ id, name, description: readString(entry, 'description') })
+    const meta = isRecord(entry['_meta']) ? entry['_meta'] : null
+    const legacyTerminal = meta && isRecord(meta['terminal-auth']) ? meta['terminal-auth'] : null
+    const isTerminal = entry.type === 'terminal' || legacyTerminal !== null
+    const args = parseStringList(entry.args ?? legacyTerminal?.args)
+    const env = parseStringRecord(entry.env ?? legacyTerminal?.env)
+    authMethods.push({
+      id,
+      name,
+      description: readString(entry, 'description'),
+      type: isTerminal ? 'terminal' : 'agent',
+      ...(args ? { args } : {}),
+      ...(env ? { env } : {}),
+    })
   }
+  return authMethods
+}
+
+/** 解析 ACP `initialize` 返回包中的版本、名称、会话能力与认证方式。 */
+export function parseInitializeResult(raw: unknown): ParsedInitializeResult {
+  const root = isRecord(raw) ? raw : {}
+  const caps = pickRecord(root, 'agentCapabilities', 'agent_capabilities')
+  const sessionCaps = pickRecord(caps, 'sessionCapabilities', 'session_capabilities')
+  const authCaps = pickRecord(caps, 'auth')
+  const info = pickRecord(root, 'agentInfo', 'agent_info')
+  const authMethods = parseAuthMethods(pickArray(root, 'authMethods', 'auth_methods'))
   return {
     protocolVersion: typeof root.protocolVersion === 'number' ? root.protocolVersion : null,
     agentName: readString(info, 'name'),
@@ -173,6 +214,7 @@ export function parseInitializeResult(raw: unknown): ParsedInitializeResult {
     supportsList: sessionCaps.list !== undefined,
     supportsResume: sessionCaps.resume !== undefined,
     supportsClose: sessionCaps.close !== undefined,
+    supportsLogout: authCaps.logout !== undefined && authCaps.logout !== null,
     authMethods,
   }
 }

@@ -4,6 +4,8 @@
  */
 import { Button, Checkbox, Switch } from 'antd'
 import { Bot, Download, LoaderCircle, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { AcpAuthActions } from '../acp/AcpAuthActions.tsx'
+import { canAcpProfileLogin, canAcpProfileLogout } from '../acp/acp-auth.ts'
 import { useOptionalAcp } from '../acp/AcpProvider.tsx'
 import {
   ACP_TOOL_DOMAINS,
@@ -62,10 +64,20 @@ export function AcpBuiltinPluginRow({ onOpen }: { readonly onOpen: () => void })
 function renderEngineStatus(
   profile: AcpEngineProfile,
   probe: AcpProbeResult | undefined,
-  isInstalling: boolean,
+  flags: {
+    readonly isInstalling: boolean
+    readonly isAuthenticating: boolean
+    readonly isLoggingOut: boolean
+  },
 ) {
-  if (isInstalling) {
+  if (flags.isInstalling) {
     return <small data-status="active">正在自动下载并安装官方 Antigravity CLI…</small>
+  }
+  if (flags.isAuthenticating) {
+    return <small data-status="active">正在等待浏览器完成登录授权…</small>
+  }
+  if (flags.isLoggingOut) {
+    return <small data-status="active">正在退出登录并清理凭据…</small>
   }
   if (!probe) return null
   return (
@@ -83,8 +95,13 @@ function AcpEngineConfigCard(props: {
   readonly enabled: boolean
   readonly isProbing: boolean
   readonly isInstalling: boolean
+  readonly isAuthenticating: boolean
+  readonly isLoggingOut: boolean
   readonly busy: boolean
   readonly onInstall?: () => void
+  readonly onAuthenticate?: (methodId: string | null, forceLogoutFirst?: boolean) => void
+  readonly onCancelAuth?: () => void
+  readonly onLogout?: () => void
   readonly onProbe: () => void
   readonly onEdit: () => void
   readonly onToggleDomain: (domain: AcpToolDomain) => void
@@ -95,14 +112,32 @@ function AcpEngineConfigCard(props: {
     enabled,
     isProbing,
     isInstalling,
+    isAuthenticating,
+    isLoggingOut,
     busy,
     onInstall,
+    onAuthenticate,
+    onCancelAuth,
+    onLogout,
     onProbe,
     onEdit,
     onToggleDomain,
   } = props
   const showInstall =
     onInstall !== undefined && (isInstalling || canAutoInstallAcpProfile(profile, probe))
+  const showLogin =
+    !showInstall &&
+    onAuthenticate !== undefined &&
+    onCancelAuth !== undefined &&
+    (isAuthenticating || canAcpProfileLogin(profile, probe))
+  const showAccount =
+    !showInstall &&
+    !showLogin &&
+    onAuthenticate !== undefined &&
+    onCancelAuth !== undefined &&
+    onLogout !== undefined &&
+    (isLoggingOut || canAcpProfileLogout(probe))
+  const authBusy = isAuthenticating || isLoggingOut
   return (
     <div className="acp-plugin-engine">
       <div className="acp-plugin-engine__head">
@@ -115,14 +150,18 @@ function AcpEngineConfigCard(props: {
           <small>
             命令：{profile.command} {profile.args.join(' ')}
           </small>
-          {renderEngineStatus(profile, probe, isInstalling)}
+          {renderEngineStatus(profile, probe, {
+            isInstalling,
+            isAuthenticating,
+            isLoggingOut,
+          })}
         </div>
         <div className="acp-plugin-engine__actions">
           {showInstall && (
             <Button
               type="primary"
               size="small"
-              disabled={!enabled || isInstalling || isProbing}
+              disabled={!enabled || isInstalling || isProbing || authBusy}
               icon={
                 isInstalling ? <LoaderCircle size={13} className="spin" /> : <Download size={13} />
               }
@@ -131,9 +170,33 @@ function AcpEngineConfigCard(props: {
               {isInstalling ? '安装中…' : '自动安装'}
             </Button>
           )}
+          {showLogin && (
+            <AcpAuthActions
+              profile={profile}
+              probe={probe}
+              mode="login"
+              disabled={!enabled || isProbing || isInstalling}
+              isAuthenticating={isAuthenticating}
+              onAuthenticate={onAuthenticate}
+              onCancelAuth={onCancelAuth}
+            />
+          )}
+          {showAccount && (
+            <AcpAuthActions
+              profile={profile}
+              probe={probe}
+              mode="account"
+              disabled={!enabled || isProbing || isInstalling}
+              isAuthenticating={isAuthenticating}
+              isLoggingOut={isLoggingOut}
+              onAuthenticate={onAuthenticate}
+              onCancelAuth={onCancelAuth}
+              onLogout={onLogout}
+            />
+          )}
           <Button
             size="small"
-            disabled={!enabled || isProbing || isInstalling}
+            disabled={!enabled || isProbing || isInstalling || authBusy}
             icon={<RefreshCw size={13} className={isProbing ? 'spin' : undefined} />}
             onClick={onProbe}
           >
@@ -249,11 +312,37 @@ export function AcpPluginSettings() {
             enabled={acp.enabled}
             isProbing={acp.probingProfileId === profile.id}
             isInstalling={acp.installingProfileId === profile.id}
+            isAuthenticating={acp.authenticatingProfileId === profile.id}
+            isLoggingOut={acp.loggingOutProfileId === profile.id}
             busy={acp.busy}
             {...(acp.installBuiltinCli
               ? {
                   onInstall: () => {
                     void acp.installBuiltinCli?.(profile.id)
+                  },
+                }
+              : {})}
+            {...(acp.authenticateProfile
+              ? {
+                  onAuthenticate: (methodId, forceLogoutFirst) => {
+                    void acp.authenticateProfile?.(profile.id, {
+                      methodId,
+                      ...(forceLogoutFirst ? { forceLogoutFirst: true } : {}),
+                    })
+                  },
+                }
+              : {})}
+            {...(acp.cancelAuthentication
+              ? {
+                  onCancelAuth: () => {
+                    acp.cancelAuthentication?.(profile.id)
+                  },
+                }
+              : {})}
+            {...(acp.logoutProfile
+              ? {
+                  onLogout: () => {
+                    void acp.logoutProfile?.(profile.id)
                   },
                 }
               : {})}
