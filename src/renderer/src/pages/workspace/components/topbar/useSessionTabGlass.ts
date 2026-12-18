@@ -1,4 +1,10 @@
-import { createTabGlass, scaleTabGlass } from '../../../../shared/ui/tab-glass.ts'
+import {
+  createTabGlass,
+  createTabGlassFilterToggle,
+  measureInitialTabGlass,
+  resolveTabGlassQuality,
+  scaleTabGlass,
+} from '../../../../shared/ui/tab-glass.ts'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { TabCloseLockView } from './useTabCloseLock.ts'
 
@@ -51,30 +57,33 @@ export function useSessionTabGlass(
       return
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     const isReduced = () => reduced.matches
-    const engine = createTabGlass({ container: root, filtered, defsHost, shadow: lens }, 150, 26)
-    const regions = [...defsHost.querySelectorAll<SVGElement>('[data-lens]')]
-    let savedFilter = filtered.style.filter
-    const syncMaterialFilter = (enabled: boolean) => {
-      if (!enabled) {
-        if (filtered.style.filter !== '') {
-          savedFilter = filtered.style.filter
-          filtered.style.filter = ''
-        }
-        return
-      }
-      const filter = defsHost.querySelector('filter')
-      if (filter !== null && filter.id !== '') {
-        const nextFilter = `url("${new URL(`#${filter.id}`, document.baseURI).href}")`
-        savedFilter = nextFilter
-        if (filtered.style.filter !== nextFilter) filtered.style.filter = nextFilter
-      } else if (filtered.style.filter === '' && savedFilter !== '') {
-        filtered.style.filter = savedFilter
-      }
+    const tabs = () => [...root.querySelectorAll<HTMLButtonElement>('.session-tab')]
+    const syncTabWidthVar = () => {
+      const style = getComputedStyle(strip)
+      const availableWidth =
+        strip.clientWidth -
+        Number.parseFloat(style.paddingLeft) -
+        Number.parseFloat(style.paddingRight)
+      const naturalWidth = Math.max(96, availableWidth / Math.max(1, tabs().length))
+      const lockedWidth = closeLockRef.current?.lockedWidth ?? null
+      const tabWidth =
+        lockedWidth !== null && lockedWidth > 0 ? Math.min(lockedWidth, naturalWidth) : naturalWidth
+      root.style.setProperty('--session-tab-width', `${String(tabWidth)}px`)
     }
+    syncTabWidthVar()
+    const initial = measureInitialTabGlass(root, '.session-tab[aria-selected="true"]', 150, true)
+    const engine = createTabGlass(
+      { container: root, filtered, defsHost, shadow: lens },
+      initial.width,
+      26,
+      initial.quality,
+    )
+    const regions = [...defsHost.querySelectorAll<SVGElement>('[data-lens]')]
+    const syncMaterialFilter = createTabGlassFilterToggle(filtered, defsHost)
     let x = 0,
       target = 0,
       velocity = 0,
-      width = 150,
+      width = initial.width,
       contentWidth = 1
     let pressure = 0,
       pressureTarget = 0,
@@ -85,8 +94,8 @@ export function useSessionTabGlass(
     let lastStrength = -1,
       lastAberration = -1,
       lastSpecular = -1
-    let lastMapWidth = 0,
-      lastMapQuality = 0,
+    let lastMapWidth = initial.hasTarget ? initial.width : 0,
+      lastMapQuality = initial.hasTarget ? initial.quality : 0,
       lastMapAt = 0,
       mapTimer: number | null = null
     let lastId: string | null = null,
@@ -103,7 +112,6 @@ export function useSessionTabGlass(
     let suppressClick = false,
       skipMotion = false,
       detached = false
-    const tabs = () => [...root.querySelectorAll<HTMLButtonElement>('.session-tab')]
     const refreshScrollState = () => {
       const style = getComputedStyle(strip)
       // 按未放置滚动按钮时的完整轨道判断，避免放大窗口后按钮反过来阻止标签铺满。
@@ -268,11 +276,7 @@ export function useSessionTabGlass(
         mapTimer = null
         lastMapAt = performance.now()
         lastMapWidth = width
-        // 位移图横向按设备像素采样并封顶至 1024 列，避免宽屏少量标签在主线程生成超大 PNG；生成器按四象限镜像，分辨率为偶数。
-        const latestQuality = Math.min(
-          1024,
-          Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2),
-        )
+        const latestQuality = resolveTabGlassQuality(width)
         lastMapQuality = latestQuality
         engine.setOptions({ width, quality: latestQuality })
       }
@@ -327,9 +331,7 @@ export function useSessionTabGlass(
       width = nextWidth
       contentWidth = Math.max(1, nextContentWidth)
       target = activeBounds.left + activeBounds.width / 2 - root.getBoundingClientRect().left
-      // 位移图横向按设备像素采样并封顶至 1024 列，避免宽屏少量标签在主线程生成超大 PNG；生成器按四象限镜像，分辨率为偶数。
-      const quality = Math.min(1024, Math.max(512, Math.ceil((width * devicePixelRatio) / 2) * 2))
-      scheduleMapResize(width, quality)
+      scheduleMapResize(width, resolveTabGlassQuality(width))
       const snapped =
         lastId === null || (shapeResized && (id === lastId || tabs().length === 1)) || skipMotion
       // 侧栏伸缩只改变容器宽度，保留透镜正在进行的滑动。
@@ -529,16 +531,7 @@ export function useSessionTabGlass(
     }
     const resync = () => {
       if (pointer >= 0) return
-      const style = getComputedStyle(strip)
-      const availableWidth =
-        strip.clientWidth -
-        Number.parseFloat(style.paddingLeft) -
-        Number.parseFloat(style.paddingRight)
-      const naturalWidth = Math.max(96, availableWidth / Math.max(1, tabs().length))
-      const lockedWidth = closeLockRef.current?.lockedWidth ?? null
-      const tabWidth =
-        lockedWidth !== null && lockedWidth > 0 ? Math.min(lockedWidth, naturalWidth) : naturalWidth
-      root.style.setProperty('--session-tab-width', `${String(tabWidth)}px`)
+      syncTabWidthVar()
       sync()
     }
     const handleObservedResize = () => {

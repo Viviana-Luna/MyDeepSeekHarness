@@ -279,9 +279,31 @@ function paintLensFrame(runtime: LensRuntime, state: MotionState, moving: boolea
   else delete lens.dataset.moving
 }
 
+function computePresetMapQuality(width: number): number {
+  return Math.min(1024, Math.max(512, Math.ceil((width * (window.devicePixelRatio || 1)) / 2) * 2))
+}
+
+function measureInitialPresetLens(root: HTMLDivElement): {
+  readonly width: number
+  readonly height: number
+  readonly quality: number
+  readonly measured: boolean
+} {
+  const active = root.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+  const rect = active?.getBoundingClientRect()
+  if (rect !== undefined && rect.width > 0 && rect.height > 0) {
+    return {
+      width: rect.width,
+      height: rect.height,
+      quality: computePresetMapQuality(rect.width),
+      measured: true,
+    }
+  }
+  return { width: 100, height: 28, quality: 512, measured: false }
+}
+
 function schedulePresetMapResize(runtime: LensRuntime, immediate: boolean) {
   if (
-    !immediate &&
     runtime.lastMapWidth !== 0 &&
     Math.abs(runtime.targetWidth - runtime.lastMapWidth) < 1 &&
     Math.abs(runtime.targetHeight - runtime.lastMapHeight) < 1
@@ -293,10 +315,7 @@ function schedulePresetMapResize(runtime: LensRuntime, immediate: boolean) {
     runtime.lastMapAt = performance.now()
     runtime.lastMapWidth = runtime.targetWidth
     runtime.lastMapHeight = runtime.targetHeight
-    const quality = Math.max(
-      512,
-      Math.ceil((runtime.targetWidth * (window.devicePixelRatio || 1)) / 2) * 2,
-    )
+    const quality = computePresetMapQuality(runtime.targetWidth)
     runtime.engine.setOptions({ width: runtime.targetWidth, height: runtime.targetHeight, quality })
   }
   const now = performance.now()
@@ -347,25 +366,27 @@ function bindLens(
 ) {
   const { root, material, defs, lens } = elements
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const initial = measureInitialPresetLens(root)
   const engine = createTabGlass(
     { container: root, filtered: material, defsHost: defs, shadow: lens },
-    100,
-    28,
+    initial.width,
+    initial.height,
+    initial.quality,
   )
   const runtime: LensRuntime = {
     elements,
     engine,
     regions: [...defs.querySelectorAll<SVGElement>('[data-lens]')],
     reduced,
-    targetWidth: 100,
-    targetHeight: 28,
+    targetWidth: initial.width,
+    targetHeight: initial.height,
     active: null,
     lastStrength: -1,
     lastAberration: -1,
     lastSpecular: -1,
-    lastMapWidth: 0,
-    lastMapHeight: 0,
-    lastMapAt: 0,
+    lastMapWidth: initial.measured ? initial.width : 0,
+    lastMapHeight: initial.measured ? initial.height : 0,
+    lastMapAt: initial.measured ? performance.now() : 0,
     mapTimer: null,
   }
   const motion = createPresetMotion((state, moving) => paintLensFrame(runtime, state, moving))

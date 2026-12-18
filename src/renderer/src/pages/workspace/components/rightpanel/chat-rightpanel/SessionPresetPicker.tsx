@@ -4,6 +4,7 @@
  * 运行在 renderer；仅维护异步请求代次，避免过期响应覆写当前会话状态。
  */
 import { useEffect, useRef, useState } from 'react'
+import { WORK_PROJECT_ID } from '../../../../../domain/project.ts'
 import { normalizeAcpComparablePath } from '../../../../../features/acp/acp-types.ts'
 import { useOptionalProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { resolveSessionProjectId } from '../../../../../features/project-workspace/workspace-project.ts'
@@ -27,6 +28,12 @@ function resolvePresetProjectId(
   const projects = snapshot.projects ?? []
   if (sessionCwd) {
     const target = normalizeAcpComparablePath(sessionCwd)
+    if (
+      snapshot.workProject?.cwd &&
+      normalizeAcpComparablePath(snapshot.workProject.cwd) === target
+    ) {
+      return WORK_PROJECT_ID
+    }
     const matched = projects.find(
       item => item.cwd && normalizeAcpComparablePath(item.cwd) === target,
     )
@@ -39,6 +46,9 @@ function resolvePresetProjectId(
 function isNewSessionDraftReady(snapshot: WorkspaceSnapshot, hasSession: boolean): boolean {
   const draftProjectId = snapshot.newSessionProjectId ?? null
   if (hasSession || draftProjectId === null) return false
+  if (draftProjectId === WORK_PROJECT_ID) {
+    return snapshot.workProject !== null && snapshot.workProject !== undefined
+  }
   return (snapshot.projects ?? []).some(
     item =>
       item.id === draftProjectId &&
@@ -47,6 +57,17 @@ function isNewSessionDraftReady(snapshot: WorkspaceSnapshot, hasSession: boolean
         snapshot.selectedProjectId === undefined ||
         snapshot.selectedProjectId === item.id),
   )
+}
+
+function resolveDisplayedPresetId(
+  selected: string | undefined,
+  roster: AgentPresetRoster | null,
+): string | undefined {
+  if (roster === null) return selected
+  if (selected !== undefined && roster.presets.some(preset => preset.id === selected)) {
+    return selected
+  }
+  return roster.presets.find(preset => preset.isDefault)?.id
 }
 
 async function applyAcpDraftNativePreset(input: {
@@ -156,7 +177,7 @@ export function SessionPresetPicker({
 
   const projected = session?.projections?.values?.agentPreset
   const selected = typeof projected === 'string' ? projected : session?.agentPreset
-  const currentPreset = selected ?? roster?.presets.find(preset => preset.isDefault)?.id
+  const currentPreset = resolveDisplayedPresetId(selected, roster)
   const resolvedProjectId = resolvePresetProjectId(projectId, snapshot, session?.cwd)
   const draftReady = isNewSessionDraftReady(snapshot, session !== undefined)
   const awaitingIds = snapshot.awaitingResponseSessionIds ?? []
@@ -177,7 +198,7 @@ export function SessionPresetPicker({
       disabled ||
       savingRequest.current !== null ||
       (!acpDraft && session === undefined && !draftReady) ||
-      (!acpDraft && agentPreset === currentPreset)
+      (!acpDraft && agentPreset === selected)
     )
       return
     const request = Symbol()

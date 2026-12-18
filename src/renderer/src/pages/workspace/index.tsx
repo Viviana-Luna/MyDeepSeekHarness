@@ -52,6 +52,13 @@ import {
 import { ConnectionsProvider } from '../../features/connections/ConnectionsProvider.tsx'
 import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
+import {
+  isShortcutRecordingActive,
+  matchKeyboardEvent,
+  resolveBrowserPlatform,
+  resolveShortcut,
+} from '../../../../shared/shortcuts.ts'
+import { WindowCloseConfirmModal } from '../../features/window/WindowCloseConfirmModal.tsx'
 import { WindowStateSync } from '../../features/window/WindowControls.tsx'
 import { UpdateBanner } from '../../features/updates/UpdateBanner.tsx'
 
@@ -148,9 +155,12 @@ function forwardDragStripWheel(
 function useDesktopWorkspaceSnapshot() {
   return useWorkspaceSelector(
     state => ({
+      initialized: state.initialized,
       activeView: state.activeView,
       navigationView: state.navigationView,
       projects: state.projects,
+      workProject: state.workProject,
+      shortcuts: state.settings?.shortcuts,
       selectedProjectId: state.selectedProjectId,
       selectedSessionId: state.selectedSessionId,
       activeRightIslandId: state.activeRightIslandId,
@@ -165,6 +175,88 @@ function useDesktopWorkspaceSnapshot() {
     }),
     shallowEqual,
   )
+}
+
+function useWorkspaceGlobalShortcuts(options: {
+  readonly shortcuts: ReturnType<typeof useDesktopWorkspaceSnapshot>['shortcuts']
+  readonly onOpenSearch: () => void
+  readonly onEnterWorkMode: () => void
+}): void {
+  const { shortcuts, onOpenSearch, onEnterWorkMode } = options
+  useEffect(() => {
+    const hasVisibleDialog = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="dialog"], dialog[open]')].some(node =>
+        node.checkVisibility?.(),
+      )
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (isShortcutRecordingActive() || event.isComposing) return
+      const platform = resolveBrowserPlatform()
+      if (
+        matchKeyboardEvent(event, resolveShortcut('sessionSearch', shortcuts, platform), platform)
+      ) {
+        if (hasVisibleDialog()) return
+        event.preventDefault()
+        onOpenSearch()
+      } else if (
+        matchKeyboardEvent(event, resolveShortcut('openWorkMode', shortcuts, platform), platform)
+      ) {
+        if (hasVisibleDialog()) return
+        event.preventDefault()
+        onEnterWorkMode()
+      }
+    }
+    const off = window.dshDesktop?.onTabAction?.(({ action }) => {
+      if (hasVisibleDialog()) return
+      if (action === 'session-search') onOpenSearch()
+      else if (action === 'open-work-mode') onEnterWorkMode()
+    })
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      off?.()
+      window.removeEventListener('keydown', handleKeyDown, true)
+    }
+  }, [onEnterWorkMode, onOpenSearch, shortcuts])
+}
+
+function SearchTriggerButton({
+  open,
+  onOpen,
+}: {
+  readonly open: boolean
+  readonly onOpen: () => void
+}) {
+  return (
+    <button
+      className="session-search-trigger"
+      type="button"
+      aria-label="搜索会话"
+      title="搜索会话"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-controls="session-search-dialog"
+      onClick={onOpen}
+    >
+      <Search size={18} aria-hidden="true" />
+    </button>
+  )
+}
+
+function useLayoutReady(initialized: boolean): boolean {
+  const [layoutReady, setLayoutReady] = useState(false)
+  useEffect(() => {
+    if (!initialized || layoutReady) return
+    let innerFrame = 0
+    const outerFrame = requestAnimationFrame(() => {
+      innerFrame = requestAnimationFrame(() => {
+        setLayoutReady(true)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(outerFrame)
+      cancelAnimationFrame(innerFrame)
+    }
+  }, [initialized, layoutReady])
+  return layoutReady
 }
 
 /**
@@ -194,17 +286,32 @@ function DesktopWorkspace() {
   const workspace = useProjectWorkspace()
   const [searchOpen, setSearchOpen] = useState(false)
   const [holdSessionTabsVisible, setHoldSessionTabsVisible] = useState(false)
+  const layoutReady = useLayoutReady(snapshot.initialized)
+  const openSearch = useCallback(() => {
+    setSearchOpen(true)
+  }, [])
   const closeSearch = useCallback(() => {
     setSearchOpen(false)
   }, [])
+  const enterWorkMode = useCallback(() => {
+    store.enterWorkMode(false)
+  }, [store])
+  useWorkspaceGlobalShortcuts({
+    shortcuts: snapshot.shortcuts,
+    onOpenSearch: openSearch,
+    onEnterWorkMode: enterWorkMode,
+  })
   const shellRef = useRef<HTMLDivElement>(null)
   const composerVisible = modes.some(mode => mode.id === snapshot.activeView && mode.showComposer)
   const tabs = useWorkspaceTabs()
   const workTabs = useWorkTabs()
   const activeWorkTab = workTabs.find(tab => tab.active)
+  const tabSpaces = snapshot.workProject
+    ? [snapshot.workProject, ...snapshot.projects]
+    : snapshot.projects
   const { groupTabs: activeGroupTabs } = resolveWorkTabGroups(
     workTabs,
-    snapshot.projects,
+    tabSpaces,
     store.selectedProject()?.id,
   )
   const displayedSplit = tabs?.splitGroups.find(
@@ -241,22 +348,7 @@ function DesktopWorkspace() {
     forwardDragStripWheel(shellRef.current, event)
   }, [])
 
-  const searchTrigger = (
-    <button
-      className="session-search-trigger"
-      type="button"
-      aria-label="搜索会话"
-      title="搜索会话"
-      aria-haspopup="dialog"
-      aria-expanded={searchOpen}
-      aria-controls="session-search-dialog"
-      onClick={() => {
-        setSearchOpen(true)
-      }}
-    >
-      <Search size={18} aria-hidden="true" />
-    </button>
-  )
+  const searchTrigger = <SearchTriggerButton open={searchOpen} onOpen={openSearch} />
   const panelWidths = {
     '--navigation-expanded-width': `${String(snapshot.navigationWidth)}px`,
     '--information-expanded-width': `${String(snapshot.informationWidth)}px`,
@@ -279,6 +371,7 @@ function DesktopWorkspace() {
         ref={shellRef}
         className="app-shell"
         style={panelWidths}
+        data-layout-ready={layoutReady ? 'true' : undefined}
         data-workspace-split={displayedSplit !== undefined || undefined}
         data-navigation-collapsed={snapshot.navigationCollapsed || undefined}
         data-information-collapsed={snapshot.informationCollapsed || undefined}
@@ -315,7 +408,7 @@ function DesktopWorkspace() {
         open={searchOpen}
         onClose={closeSearch}
         onSelectSession={sessionId => {
-          workspace.selectSession(sessionId, true)
+          workspace.selectSession(sessionId)
         }}
       />
     </>
@@ -341,6 +434,7 @@ export default function WorkspacePage() {
                   <DesktopWorkspace />
                   <PluginLoader />
                   <SettingsDialog />
+                  <WindowCloseConfirmModal />
                   <UpdateBanner />
                   <ProjectFileDialogs />
                   <UnsavedChangesDialog />
