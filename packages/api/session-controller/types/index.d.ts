@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence';
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import { type ApiSessionAgentResult } from './agent.ts';
 import { buildModelCatalog } from './catalog.ts';
@@ -37,6 +38,10 @@ export declare class SessionController extends TypertRemoteService {
     archiveSession(sessionId: SessionId): Promise<void>;
     /** 停止并永久删除已归档会话。 */
     deleteArchivedSession(sessionId: SessionId): Promise<void>;
+    /** 停止并永久删除指定会话（不限归档状态）。 */
+    deleteSession(sessionId: SessionId): Promise<void>;
+    /** 停止并将指定会话原子迁入目标工作区（如 Work）。 */
+    relocateSessionToWorkspace(sessionId: SessionId, targetWorkspaceId: WorkspaceId, targetCwd: string): Promise<void>;
     static inject: string[];
     static Config: z<Config>;
     private readonly agents;

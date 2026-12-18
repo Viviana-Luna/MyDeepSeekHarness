@@ -4,19 +4,23 @@
  * 供 `AcpService` 内部编排使用，保持服务主入口文件简洁。
  */
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { mkdir, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { AcpEngineProfile, AcpSessionSummary, AcpToolDomain } from '../types.d.ts'
 import { LiveAcpSessionClient, type AcpSessionResources } from './client.ts'
 import type { AcpEnginePool } from './engine-pool.ts'
 import { prepareAcpMcpInjection } from './mcp-injection.ts'
+import { isAcpAuthenticationError } from './probe.ts'
 import { raceFastSessionOpen } from './session-events.ts'
 import { isCachedSnapshotFresh, type AcpSnapshotStore } from './session-snapshots.ts'
 import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
 const MAX_ACTIVE_SESSIONS = 8
 const FAST_OPEN_WINDOW_MS = 120
+const WORK_PROJECT_ID = 'project:work'
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u
 
 /** 校验活动 ACP 会话的 UUID 格式，非法标识直接抛出中文错误。 */
@@ -43,7 +47,21 @@ async function assertExistingDir(dirPath: string): Promise<void> {
   }
 }
 
-/** 仅允许在宿主已登记工作区范围内解析 ACP 会话工作目录，并校验目录真实存在。 */
+async function resolveManagedWorkCwd(ctx: Context): Promise<string> {
+  const runtimeCtx = ctx as Context & { dshHomePath?: (...parts: string[]) => string }
+  const workDir =
+    typeof runtimeCtx.dshHomePath === 'function'
+      ? join(dirname(runtimeCtx.dshHomePath()), 'work')
+      : join(homedir(), '.mydsh/work')
+  await mkdir(workDir, { recursive: true })
+  try {
+    return await realpath(workDir)
+  } catch {
+    return workDir
+  }
+}
+
+/** 仅允许在宿主已登记工作区（或受控通用 Work 目录）范围内解析 ACP 会话工作目录，并校验目录真实存在。 */
 export async function resolveTrustedAcpCwd(
   ctx: Context,
   projectId: string,
@@ -61,6 +79,16 @@ export async function resolveTrustedAcpCwd(
   if (byId) {
     await assertExistingDir(byId.path)
     return byId.path
+  }
+  if (projectId === WORK_PROJECT_ID) {
+    const managedPath = await resolveManagedWorkCwd(ctx)
+    const normalizedManaged = normalizeComparableAcpPath(managedPath)
+    const registered = workspaces.find(
+      item => normalizeComparableAcpPath(item.path) === normalizedManaged,
+    )
+    const resolved = registered?.path ?? managedPath
+    await assertExistingDir(resolved)
+    return resolved
   }
   const candidatePath = decodeProjectCwd(projectId)
   if (candidatePath) {
@@ -87,6 +115,7 @@ export interface LaunchAcpSessionDeps {
   readonly setCachedBridgePath: (path: string) => void
   readonly onSummaryChanged: (summary: AcpSessionSummary, hasUserActivity: boolean) => void
   readonly onSnapshotDirty: (client: LiveAcpSessionClient) => void
+  readonly onAuthFailure?: (profileId: string) => void
 }
 
 /** 启动单个新建或历史恢复 ACP 会话的请求参数。 */
@@ -162,6 +191,7 @@ async function waitForStartedSession(input: {
       }
       return summary
     } catch (error) {
+      if (isAcpAuthenticationError(error)) deps.onAuthFailure?.(client.getSummary().profileId)
       if (deps.sessions.get(sessionId) === client) deps.sessions.delete(sessionId)
       throw error
     }
@@ -181,6 +211,7 @@ async function waitForStartedSession(input: {
     void startTask.catch(() => undefined)
     return client.getSummary()
   } catch (error) {
+    if (isAcpAuthenticationError(error)) deps.onAuthFailure?.(client.getSummary().profileId)
     if (deps.sessions.get(sessionId) === client) deps.sessions.delete(sessionId)
     await client.close().catch(() => undefined)
     throw error
@@ -225,6 +256,9 @@ export async function launchAcpSession(
         signal: resSignal,
       }),
     onSummaryChanged: summary => {
+      if (summary.status === 'error' && summary.error && isAcpAuthenticationError(summary.error)) {
+        deps.onAuthFailure?.(summary.profileId)
+      }
       deps.onSummaryChanged(summary, Boolean(clientRef.current?.hasUserActivity()))
     },
     onSnapshotDirty: target => deps.onSnapshotDirty(target),

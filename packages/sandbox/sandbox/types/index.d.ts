@@ -29,6 +29,8 @@ export interface SandboxExecutionPolicy {
     mode: SandboxMode;
     /** Absolute root directory `workspace-write` may write under. */
     workspaceRoot: string;
+    /** MyDSH 多路径项目的额外可写目录，与主根目录共享同一项目沙箱边界。 */
+    additionalWorkspaceRoots?: readonly string[];
     /**
      * Opaque identity of the calling session (the branded `dsh-session`
      * SessionId). Backends key per-session state off it (e.g. windows-acl gives

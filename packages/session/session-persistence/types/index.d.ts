@@ -99,6 +99,8 @@ declare module '@deepseek-ai/cordis' {
 export declare abstract class SessionPersistence extends Service {
     /** 永久删除已经释放写入所有权的会话。 */
     delete(id: SessionId): Promise<void>;
+    /** 将已释放写入所有权的会话迁移至新工作目录并原子重写头字段 cwd。 */
+    relocateCwd(id: SessionId, nextCwd: string): Promise<SessionHeader>;
     constructor(ctx: Context);
     /**
      * Create a new stored session and take its write ownership.

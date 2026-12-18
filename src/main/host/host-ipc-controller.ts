@@ -23,6 +23,7 @@ import {
   publicHostState,
   type LiveStreamsCoordinator,
 } from './live-streams-coordinator.ts'
+import { ensureManagedWorkWorkspace, resolveManagedWorkDirectory } from './work-workspace.ts'
 
 export { HOST_CHANNELS } from './live-streams-coordinator.ts'
 
@@ -45,6 +46,7 @@ type RuntimeStreamCarrier = ReturnType<typeof createRuntimeStreamCarrier>
 export interface HostIpcControllerOptions {
   readonly window: BrowserWindow
   readonly targetUrl: URL
+  readonly runtimeHome?: string
   readonly supervisor: MydshRuntimeSupervisor
   readonly runtimeStream: RuntimeStreamCarrier
   readonly liveStreams: LiveStreamsCoordinator
@@ -124,6 +126,30 @@ async function dispatchSpecialHostOperation(
     if (!result.ok) throw new Error(result.error?.message ?? '插件操作失败')
     return { handled: true, value: result.value }
   }
+  if (operation === 'mydshWork.info' || operation === 'mydshWork.ensure') {
+    const parsed = asRecord(payload)
+    if (!parsed || Object.keys(parsed).length !== 0) {
+      throw new Error('Work 工作空间操作不接受额外参数')
+    }
+    const runtimeHome = options.runtimeHome ?? options.supervisor.installed?.mydshHome
+    if (typeof runtimeHome !== 'string' || runtimeHome === '') {
+      throw new Error('MyDSH 运行目录尚未就绪')
+    }
+    if (operation === 'mydshWork.info') {
+      return { handled: true, value: { path: resolveManagedWorkDirectory(runtimeHome) } }
+    }
+    const hostState = options.supervisor.getState()
+    if (hostState.kind !== 'ready') throw new Error('MyDSH 运行核心 当前不可用')
+    const ensured = await ensureManagedWorkWorkspace({
+      runtimeHome,
+      targetUrl: options.targetUrl,
+      supervisor: options.supervisor,
+      projectController: options.projectController,
+      sessionCookie: hostState.sessionCookie,
+      signal: options.liveStreams.getController()?.signal,
+    })
+    return { handled: true, value: ensured }
+  }
   return { handled: false }
 }
 
@@ -158,6 +184,24 @@ async function invokeHostCall(
             liveStreams.getController()?.signal,
           )
     if (operation === 'listWorkspaces') await projectController.syncFromWorkspaceBaseline(value)
+    if (operation === 'listManagedProjects' || operation === 'reorderManagedProject') {
+      await projectController.syncFromManagedProjects(value)
+    }
+    if (
+      operation === 'createManagedProject' ||
+      operation === 'updateManagedProject' ||
+      operation === 'deleteManagedProject'
+    ) {
+      const latestProjects = await callDshHost(
+        targetUrl,
+        'listManagedProjects',
+        {},
+        supervisor.fetch,
+        state.sessionCookie,
+        liveStreams.getController()?.signal,
+      )
+      await projectController.syncFromManagedProjects(latestProjects)
+    }
     if (operation === 'listSessions') await projectController.syncFromSessionsList(value)
     return value
   } catch (error) {

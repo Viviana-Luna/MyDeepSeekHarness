@@ -95,3 +95,10 @@ MyDSH 在装配时为既有文件后端增加私有配置路径检查，为自�
 `subprocess-local` 增加一个启动前处理点；PTY 在准备原 Shell 的状态集成后才应用宿主限制，
 并使用处理后的可执行文件，避免包装命令造成状态跟踪丢失。默认后端原样返回启动参数。
 公开类型快照同步维护；其他平台不据此宣称具有同等的读取隔离。
+
+## 多路径项目、会话迁移与多根沙箱
+
+上游 `workspace` 保持“单路径对应单工作区”的一对一约束；MyDSH 在 `~/.mydsh/data/projects.json` 维护独立受管项目注册表（`src/runtime/workspace/project-registry.ts`），并通过 `packages/desktop-services` 的 `mydshProjects/{list,create,update,reorder,delete}`（受主进程白名单与 `remote-controller` 隔离保护）暴露给前端：
+
+- **多根沙箱覆盖**：`sandbox` 的 `SandboxExecutionPolicy` 新增可选 `additionalWorkspaceRoots`，`writableRoots`、`sandbox-local`（macOS Seatbelt、Linux bwrap/Landlock、Windows ACL 附加目录独立授权集合）及 `SandboxedFileSystem` 自动放行同一受管项目下的全部配置路径；`sandbox-policy` 增加 `registerWorkspaceRootsProvider` 钩子并在策略解析与上下文提示中声明同项目其他可写路径，不放松既有只读或项目外边界。
+- **任意状态会话删除与原子迁移**：`session-persistence` / `session-persistence-jsonl` 新增 `relocateCwd(id, nextCwd)`（在写锁与来源租约保护下重写会话头 `cwd` 并原子落盘新路径、核对头身份后清理旧代际文件），`workspace` 新增串行 `deleteSession` 与 `relocateSession`，`session-controller` 新增 `deleteSession` 与 `relocateSessionToWorkspace`，对应公开类型快照同步更新。删除受管项目时支持将项目全部路径下的活跃、归档及子智能体会话整体归入内置 Work 目录或彻底删除，同时移除旧路径工作区记录避免重启回流。

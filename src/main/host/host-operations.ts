@@ -44,6 +44,12 @@ import {
   parseWorkspaceArgument,
   wrapRequestArgument,
 } from './host-payload-validators.ts'
+import {
+  parseCreateManagedProjectArgument,
+  parseDeleteManagedProjectArgument,
+  parseReorderManagedProjectArgument,
+  parseUpdateManagedProjectArgument,
+} from './host-project-validators.ts'
 
 /** 允许由受信任本地 renderer 调用的产品动作白名单。 */
 export const DSH_HOST_OPERATIONS = [
@@ -96,6 +102,11 @@ export const DSH_HOST_OPERATIONS = [
   'reorderWorkspace',
   'reorderWorkspaceSession',
   'createSessionForWorkspace',
+  'listManagedProjects',
+  'createManagedProject',
+  'updateManagedProject',
+  'reorderManagedProject',
+  'deleteManagedProject',
   'getSessionGoal',
   'createSessionGoal',
   'editSessionGoal',
@@ -324,6 +335,31 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
     {
       endpoint: 'session/create',
       payload: value => wrapRequestArgument(parseCreateSessionForWorkspaceArgument(value)),
+    },
+  ],
+  listManagedProjects: [{ endpoint: 'mydshProjects/list', payload: parseEmptyArgument }],
+  createManagedProject: [
+    {
+      endpoint: 'mydshProjects/create',
+      payload: value => ({ args: parseCreateManagedProjectArgument(value) }),
+    },
+  ],
+  updateManagedProject: [
+    {
+      endpoint: 'mydshProjects/update',
+      payload: value => ({ args: parseUpdateManagedProjectArgument(value) }),
+    },
+  ],
+  reorderManagedProject: [
+    {
+      endpoint: 'mydshProjects/reorder',
+      payload: value => ({ args: parseReorderManagedProjectArgument(value) }),
+    },
+  ],
+  deleteManagedProject: [
+    {
+      endpoint: 'mydshProjects/delete',
+      payload: value => ({ args: parseDeleteManagedProjectArgument(value) }),
     },
   ],
 }

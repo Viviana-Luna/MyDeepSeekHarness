@@ -185,6 +185,9 @@ export class AcpService extends TypertRemoteService {
           this.handleSessionSummaryChanged(summary, hasUserActivity)
         },
         onSnapshotDirty: target => this.scheduleSnapshotSave(target),
+        onAuthFailure: profileId => {
+          this.probeCache.delete(profileId)
+        },
       },
       input,
     )

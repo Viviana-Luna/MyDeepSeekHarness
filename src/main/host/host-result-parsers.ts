@@ -48,6 +48,11 @@ import {
 } from '../../shared/workspace-capabilities.js'
 import { isPluginOperation, type DshHostOperation } from './host-operations.ts'
 import { boundedString, MAX_PROMPT_IMAGE_BYTES } from './host-payload-validators.ts'
+import {
+  parseDesktopManagedProject,
+  parseDesktopManagedProjectList,
+  parseDesktopProjectDeleteResult,
+} from './host-project-validators.ts'
 
 const MESSAGE_FEEDBACK_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   'session-not-found': '当前会话不存在，无法使用消息反馈',
@@ -266,6 +271,11 @@ export const OPERATION_RESULT_PARSERS: Partial<
   reorderWorkspace: parseDesktopWorkspaceOrderResult,
   reorderWorkspaceSession: parseDesktopWorkspaceChangeResult,
   createSessionForWorkspace: parseDesktopWorkspaceSessionCreateResult,
+  listManagedProjects: parseDesktopManagedProjectList,
+  createManagedProject: parseDesktopManagedProject,
+  updateManagedProject: parseDesktopManagedProject,
+  reorderManagedProject: parseDesktopManagedProjectList,
+  deleteManagedProject: parseDesktopProjectDeleteResult,
   describeCredentials: value => ({ credentials: value }),
   discoverProviderModels: value => {
     if (!Array.isArray(value)) throw new Error('MyDSH 运行核心 返回了无效的模型发现目录')

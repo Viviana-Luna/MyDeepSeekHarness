@@ -272,7 +272,10 @@ export class LocalSandboxProvider extends SandboxProvider {
    * private-temp grant per live session/workspace pair (revoked on provider
    * dispose).
    */
+  /** Standing workspace-write SID grants keyed by canonical workspace root, freed on dispose. */
   private readonly workspaceGrants = new Map<string, AclWriteGrant>()
+  /** Already-applied additional project-root grant keys (`workspaceRoot\0extraRoot`). */
+  private readonly workspaceExtraGrants = new Set<string>()
   private readonly tempCapabilities = new Map<string, AclTempCapability>()
 
   constructor(ctx: Context, config: Config) {
@@ -318,7 +321,17 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   async confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
     signal?.throwIfAborted()
-    policy = { ...policy, workspaceRoot: canonicalPath(policy.workspaceRoot) }
+    const workspaceRoot = canonicalPath(policy.workspaceRoot)
+    const additionalWorkspaceRoots = policy.additionalWorkspaceRoots === undefined
+      ? undefined
+      : [...new Set(policy.additionalWorkspaceRoots.map(canonicalPath))].filter(root => root !== workspaceRoot)
+    policy = {
+      ...policy,
+      workspaceRoot,
+      ...(additionalWorkspaceRoots !== undefined && additionalWorkspaceRoots.length > 0
+        ? { additionalWorkspaceRoots }
+        : {}),
+    }
     if (this.runnerCommand !== undefined) {
       return Promise.resolve<ConfinedArgv>({
         argv: [...this.runnerCommand, ...bwrapProfileArgs(policy), '--', ...argv],
@@ -370,7 +383,11 @@ export class LocalSandboxProvider extends SandboxProvider {
         '--mode', policy.mode,
       ]
     }
-    const temp = this.materializeAclGrant(sessionId, policy.workspaceRoot)
+    const temp = this.materializeAclGrant(
+      sessionId,
+      policy.workspaceRoot,
+      policy.additionalWorkspaceRoots ?? [],
+    )
     return [
       ...this.windowsAclRunnerInvocation(),
       '--workspace', policy.workspaceRoot,
@@ -394,25 +411,42 @@ export class LocalSandboxProvider extends SandboxProvider {
    * @param workspaceRoot - the resolved policy root.
    * @returns the pair's private temp directory and write capability.
    */
-  private materializeAclGrant(sessionId: SessionId, workspaceRoot: string): AclTempCapability {
+  private materializeAclGrant(
+    sessionId: SessionId,
+    workspaceRoot: string,
+    additionalWorkspaceRoots: readonly string[] = [],
+  ): AclTempCapability {
     assertTempRootOutsideWorkspace(workspaceRoot, tmpdir())
     const writeSid = workspaceWriteSid(workspaceRoot)
-    if (!this.workspaceGrants.has(workspaceRoot)) {
-      const grant = AclWriteGrant.create(writeSid)
+    let workspaceGrant = this.workspaceGrants.get(workspaceRoot)
+    if (workspaceGrant === undefined) {
+      workspaceGrant = AclWriteGrant.create(writeSid)
       try {
-        grant.add(workspaceRoot, true)
+        workspaceGrant.add(workspaceRoot, true)
       } catch (error) {
         // Free the SID; a standing ACE (if the apply succeeded before a
         // post-apply throw) is the intended end state, not an error
         // artifact — nothing to revoke.
         try {
-          grant.dispose()
+          workspaceGrant.dispose()
         } catch (cleanupError) {
           throw new AggregateError([error, cleanupError], 'sandbox-local windows-acl workspace grant failed and its cleanup also failed')
         }
         throw error
       }
-      this.workspaceGrants.set(workspaceRoot, grant)
+      this.workspaceGrants.set(workspaceRoot, workspaceGrant)
+    }
+    for (const extraRoot of additionalWorkspaceRoots) {
+      if (extraRoot === workspaceRoot) continue
+      const grantKey = `${workspaceRoot}\0${extraRoot}`
+      if (this.workspaceExtraGrants.has(grantKey)) continue
+      try {
+        assertTempRootOutsideWorkspace(extraRoot, tmpdir())
+        workspaceGrant.add(extraRoot, true)
+        this.workspaceExtraGrants.add(grantKey)
+      } catch {
+        // 额外项目路径若在磁盘上暂不可用或不存在则跳过授权，避免阻塞主路径会话运行。
+      }
     }
     const key = JSON.stringify([String(sessionId), workspaceRoot])
     const existing = this.tempCapabilities.get(key)
@@ -474,6 +508,7 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
     }
     this.workspaceGrants.clear()
+    this.workspaceExtraGrants.clear()
     this.tempCapabilities.clear()
     if (failures.length > 0) {
       this.ctx.logger.warn(`sandbox-local: windows-acl grant cleanup completed with ${failures.length} failure(s)`)

@@ -20,3 +20,8 @@ export type {
   DesktopTerminalKind,
 } from '../../../src/shared/terminal.ts'
 export type { ProjectTaskLaunch } from '../../../src/shared/project-tasks.ts'
+export type {
+  DesktopManagedProject,
+  DesktopProjectDeleteResult,
+  DesktopProjectDeleteSessionAction,
+} from '../../../src/shared/projects.ts'

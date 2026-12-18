@@ -23,6 +23,7 @@ export interface ProjectIpcControllerOptions {
   readonly window: BrowserWindow
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly runtimeCall: (endpoint: string, args: Record<string, unknown>) => Promise<unknown>
+  readonly extraRoots?: () => readonly string[]
 }
 
 /** 已安装的项目工作区 IPC 控制器实例。 */
@@ -30,6 +31,7 @@ export interface ProjectIpcController {
   getProjects(): readonly DesktopProject[]
   resolveProjectDirectory(id: unknown): string
   syncFromWorkspaceBaseline(value: unknown): Promise<void>
+  syncFromManagedProjects(value: unknown): Promise<void>
   syncFromSessionsList(value: unknown): Promise<void>
   clearCache(): void
   dispose(): void
@@ -86,6 +88,37 @@ async function executeProjectOperation(options: {
   }
 }
 
+function extractWorkspaceBaselineRoots(value: unknown): string[] | null {
+  const baseline = asRecord(value)
+  if (!Array.isArray(baseline?.items)) return null
+  return baseline.items
+    .map(asRecord)
+    .flatMap(item => (typeof item?.path === 'string' ? [item.path] : []))
+}
+
+function extractManagedProjectRoots(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  return value.flatMap(raw => {
+    const item = asRecord(raw)
+    if (!Array.isArray(item?.paths)) return []
+    return item.paths.filter((path): path is string => typeof path === 'string')
+  })
+}
+
+async function resolveDroppedFilesRequest(
+  runtimeCall: ProjectIpcControllerOptions['runtimeCall'],
+  request: unknown,
+): Promise<unknown> {
+  if (typeof request !== 'object' || request === null || Array.isArray(request)) {
+    throw new Error('拖入文件引用请求无效')
+  }
+  const value = request as Record<string, unknown>
+  return runtimeCall('mydshWorkspace/resolveDroppedFiles', {
+    projectId: value.projectId,
+    paths: value.absolutePaths,
+  })
+}
+
 /** 安装项目目录缓存与工作区 IPC 处理器。 */
 export function installProjectIpcController(
   options: ProjectIpcControllerOptions,
@@ -94,6 +127,7 @@ export function installProjectIpcController(
   let projects: readonly DesktopProject[] = []
   let projectSessions: unknown = { items: [] }
   let projectRoots: string[] = []
+  let managedProjectRoots: string[] = []
 
   const resolveProjectDirectory = (id: unknown): string => {
     const project = projects.find(item => item.id === id)
@@ -102,9 +136,12 @@ export function installProjectIpcController(
   }
 
   const synchronizeProjects = async (): Promise<void> => {
+    const mergedRoots = [
+      ...new Set([...projectRoots, ...managedProjectRoots, ...(options.extraRoots?.() ?? [])]),
+    ]
     projects = (await runtimeCall('mydshWorkspace/sync', {
       sessions: { items: extractSessionSyncItems(projectSessions) },
-      roots: projectRoots,
+      roots: mergedRoots,
     })) as DesktopProject[]
   }
 
@@ -134,14 +171,7 @@ export function installProjectIpcController(
     DESKTOP_FILE_REFERENCE_CHANNELS.resolveDroppedFiles,
     async (event, request: unknown) => {
       assertSender(event)
-      if (typeof request !== 'object' || request === null || Array.isArray(request)) {
-        throw new Error('拖入文件引用请求无效')
-      }
-      const value = request as Record<string, unknown>
-      return runtimeCall('mydshWorkspace/resolveDroppedFiles', {
-        projectId: value.projectId,
-        paths: value.absolutePaths,
-      })
+      return resolveDroppedFilesRequest(runtimeCall, request)
     },
   )
 
@@ -149,12 +179,13 @@ export function installProjectIpcController(
     getProjects: () => projects,
     resolveProjectDirectory,
     async syncFromWorkspaceBaseline(value: unknown) {
-      const baseline = asRecord(value)
-      if (Array.isArray(baseline?.items)) {
-        projectRoots = baseline.items
-          .map(asRecord)
-          .flatMap(item => (typeof item?.path === 'string' ? [item.path] : []))
-      }
+      const next = extractWorkspaceBaselineRoots(value)
+      if (next !== null) projectRoots = next
+      await synchronizeProjects()
+    },
+    async syncFromManagedProjects(value: unknown) {
+      const next = extractManagedProjectRoots(value)
+      if (next !== null) managedProjectRoots = next
       await synchronizeProjects()
     },
     async syncFromSessionsList(value: unknown) {
@@ -165,6 +196,7 @@ export function installProjectIpcController(
       projects = []
       projectSessions = { items: [] }
       projectRoots = []
+      managedProjectRoots = []
     },
     dispose() {
       ipcMain.removeHandler(PROJECT_CHANNELS.list)

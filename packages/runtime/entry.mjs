@@ -501,7 +501,11 @@ async function initialize() {
       inject: ['typert'],
       apply(scope) {
         scope.typert.register(desktopContract)
-        scope.plugin(DesktopServices, { ripgrepPath: resolvedRgPath })
+        scope.plugin(DesktopServices, {
+          ripgrepPath: resolvedRgPath,
+          dataDirectory: join(home, 'data'),
+          workDirectory: join(home, 'work'),
+        })
       },
     })
     .await()

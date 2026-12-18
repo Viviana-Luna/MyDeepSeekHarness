@@ -142,6 +142,11 @@ export abstract class SessionPersistence extends Service {
     return Promise.reject(new Error('当前会话存储不支持永久删除'))
   }
 
+  /** 将已释放写入所有权的会话迁移至新工作目录并原子重写头字段 `cwd`；后端未实现时明确拒绝。 */
+  relocateCwd(_id: SessionId, _nextCwd: string): Promise<SessionHeader> {
+    return Promise.reject(new Error('当前会话存储不支持迁移会话目录'))
+  }
+
   /**
    * Create a new stored session and take its write ownership.
    * @param header - the immutable header (id, version, cwd, lineage) to store.

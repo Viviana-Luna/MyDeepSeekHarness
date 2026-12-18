@@ -43,8 +43,12 @@ function renderPolicyContext(policy: SandboxExecutionPolicy): string {
   switch (policy.mode) {
     case 'read-only':
       return 'Current DSH file policy: read-only. Any available operation enforced by the DSH file sandbox cannot modify files in the standing mode. Do not refuse a required modification from this policy alone: try an available tool normally and follow any denial and escalation guidance it returns.'
-    case 'workspace-write':
-      return `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(policy.workspaceRoot)}. Some platform temporary areas may also be writable.`
+    case 'workspace-write': {
+      const extra = policy.additionalWorkspaceRoots?.length
+        ? ` Additional project directories also writable under this project: ${JSON.stringify(policy.additionalWorkspaceRoots)}.`
+        : ''
+      return `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(policy.workspaceRoot)}.${extra} Some platform temporary areas may also be writable.`
+    }
     case 'danger-full-access':
       return 'Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.'
     /* v8 ignore next 4 -- SandboxMode is a typed same-process closed union; this branch is only the static exhaustiveness guard. */
@@ -122,6 +126,8 @@ export class SandboxPolicyService extends Service {
   readonly defaultMode: SandboxMode
   /** The absolute `workspace-write` fallback root for calls without a session cwd. */
   readonly workspaceRoot: string
+  /** MyDSH 多路径项目额外根目录提供方集合。 */
+  private readonly workspaceRootsProviders = new Set<(workspaceRoot: string) => readonly string[]>()
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
     // schemastery (static Config) already filled `mode`; the cast records that
@@ -152,6 +158,14 @@ export class SandboxPolicyService extends Service {
     })
   }
 
+  /** 注册按主根目录解析同项目额外可写路径的提供方，返回注销函数。 */
+  registerWorkspaceRootsProvider(provider: (workspaceRoot: string) => readonly string[]): () => void {
+    this.workspaceRootsProviders.add(provider)
+    return () => {
+      this.workspaceRootsProviders.delete(provider)
+    }
+  }
+
   /**
    * Resolve the complete policy for one capability call. An approved explicit
    * mode outranks the session's last `sandbox/mode` event, which outranks the
@@ -163,9 +177,19 @@ export class SandboxPolicyService extends Service {
    */
   resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
     const { session } = request
+    const workspaceRoot = resolveWorkspaceRoot(session?.header.cwd ?? this.workspaceRoot)
+    const extraRoots: string[] = []
+    for (const provider of this.workspaceRootsProviders) {
+      for (const candidate of provider(workspaceRoot)) {
+        if (isAbsolute(candidate) && candidate !== workspaceRoot && !extraRoots.includes(candidate)) {
+          extraRoots.push(candidate)
+        }
+      }
+    }
     return {
       mode: request.mode ?? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode,
-      workspaceRoot: resolveWorkspaceRoot(session?.header.cwd ?? this.workspaceRoot),
+      workspaceRoot,
+      ...extraRoots.length > 0 ? { additionalWorkspaceRoots: extraRoots } : {},
       ...session === undefined ? {} : { sessionId: session.id },
     }
   }

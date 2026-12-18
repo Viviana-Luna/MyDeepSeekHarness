@@ -1,0 +1,126 @@
+/**
+ * 主进程受管多路径项目的 IPC 请求载荷与返回值校验器：运行在 Electron 主进程。
+ * 在边界层把来自 renderer 与运行核心的数据收口为可信结构，不持有外部资源。
+ */
+import { isAbsolute } from 'node:path'
+import {
+  assertValidManagedProjectName,
+  assertValidManagedProjectPathList,
+  isDesktopProjectDeleteSessionAction,
+  MAX_PROJECT_NAME_LENGTH,
+  MAX_PROJECT_PATHS,
+  type DesktopManagedProject,
+  type DesktopProjectDeleteResult,
+} from '../../shared/projects.ts'
+import { isRecord } from '../../shared/validation.ts'
+import { boundedString, rejectUnexpectedFields } from './host-payload-validators.ts'
+
+function parseStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`MyDSH 运行核心 ${label} 必须是路径数组`)
+  const items: string[] = []
+  for (const candidate of value) {
+    if (typeof candidate !== 'string') throw new Error(`MyDSH 运行核心 ${label} 项必须是字符串`)
+    items.push(candidate)
+  }
+  return assertValidManagedProjectPathList(items)
+}
+
+/** 校验创建受管项目的参数，允许名称留空由后台按首个路径自动命名。 */
+export function parseCreateManagedProjectArgument(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  rejectUnexpectedFields(value, ['name', 'paths'], '创建项目请求')
+  const rawName = value.name === undefined ? '' : value.name
+  if (typeof rawName !== 'string' || rawName.length > MAX_PROJECT_NAME_LENGTH) {
+    throw new Error('MyDSH 运行核心 项目名称参数无效')
+  }
+  const paths = parseStringArray(value.paths, '项目路径')
+  return { name: rawName.trim(), paths }
+}
+
+/** 校验更新受管项目名称或路径列表的参数，至少提供其中一项。 */
+export function parseUpdateManagedProjectArgument(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  rejectUnexpectedFields(value, ['projectId', 'name', 'paths'], '更新项目请求')
+  const projectId = boundedString(value.projectId, 'projectId')
+  const hasName = value.name !== undefined
+  const hasPaths = value.paths !== undefined
+  if (!hasName && !hasPaths) throw new Error('更新项目必须提供新名称或路径列表')
+  const name = hasName
+    ? assertValidManagedProjectName(boundedString(value.name, 'name', MAX_PROJECT_NAME_LENGTH))
+    : null
+  const paths = hasPaths ? parseStringArray(value.paths, '项目路径') : null
+  return { projectId, name, paths }
+}
+
+/** 校验调整受管项目排序位置的参数。 */
+export function parseReorderManagedProjectArgument(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  rejectUnexpectedFields(value, ['projectId', 'beforeProjectId'], '排序项目请求')
+  const projectId = boundedString(value.projectId, 'projectId')
+  const beforeProjectId =
+    value.beforeProjectId === null || value.beforeProjectId === undefined
+      ? null
+      : boundedString(value.beforeProjectId, 'beforeProjectId')
+  return { projectId, beforeProjectId }
+}
+
+/** 校验删除受管项目及会话处理策略（永久删除或迁入 Work）的参数。 */
+export function parseDeleteManagedProjectArgument(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  rejectUnexpectedFields(value, ['projectId', 'sessionAction'], '删除项目请求')
+  const projectId = boundedString(value.projectId, 'projectId')
+  if (!isDesktopProjectDeleteSessionAction(value.sessionAction)) {
+    throw new Error('MyDSH 运行核心 项目删除会话策略无效')
+  }
+  return { projectId, sessionAction: value.sessionAction }
+}
+
+/** 校验单条受管项目返回值。 */
+export function parseDesktopManagedProject(value: unknown): DesktopManagedProject {
+  if (!isRecord(value)) throw new Error('MyDSH 运行核心 返回了无效的项目记录')
+  const id = boundedString(value.id, 'id')
+  const name = boundedString(value.name, 'name', MAX_PROJECT_NAME_LENGTH)
+  const createdAt = boundedString(value.createdAt, 'createdAt', 120)
+  const updatedAt = boundedString(value.updatedAt, 'updatedAt', 120)
+  if (
+    !Array.isArray(value.paths) ||
+    value.paths.length === 0 ||
+    value.paths.length > MAX_PROJECT_PATHS
+  ) {
+    throw new Error('MyDSH 运行核心 返回了无效的项目路径列表')
+  }
+  const paths: string[] = []
+  for (const item of value.paths) {
+    if (typeof item !== 'string' || !item || item.includes('\0') || !isAbsolute(item)) {
+      throw new Error('MyDSH 运行核心 返回了无效的项目路径')
+    }
+    paths.push(item)
+  }
+  return { id, name, paths, createdAt, updatedAt }
+}
+
+/** 校验受管项目列表返回值。 */
+export function parseDesktopManagedProjectList(value: unknown): DesktopManagedProject[] {
+  if (!Array.isArray(value)) throw new Error('MyDSH 运行核心 返回了无效的项目列表')
+  return value.map(parseDesktopManagedProject)
+}
+
+/** 校验删除受管项目的结构化结果。 */
+export function parseDesktopProjectDeleteResult(value: unknown): DesktopProjectDeleteResult {
+  if (
+    !isRecord(value) ||
+    !isDesktopProjectDeleteSessionAction(value.sessionAction) ||
+    !Array.isArray(value.affectedSessionIds) ||
+    !Array.isArray(value.archivedSessionIds)
+  ) {
+    throw new Error('MyDSH 运行核心 返回了无效的项目删除结果')
+  }
+  const projectId = boundedString(value.projectId, 'projectId')
+  const affectedSessionIds = value.affectedSessionIds.map(item => boundedString(item, 'sessionId'))
+  const archivedSessionIds = value.archivedSessionIds.map(item => boundedString(item, 'sessionId'))
+  return { projectId, sessionAction: value.sessionAction, affectedSessionIds, archivedSessionIds }
+}

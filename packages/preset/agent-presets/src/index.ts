@@ -62,6 +62,7 @@ const RETIRED_PRESET_FALLBACK: Readonly<Record<string, string>> = {
   cordis: 'standard',
   'coding-focused': 'standard',
   efficiency: 'minimal',
+  work: 'standard',
 }
 
 function normalizeRetiredPresetId(id: string): string {

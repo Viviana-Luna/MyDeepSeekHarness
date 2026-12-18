@@ -2,7 +2,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import '@deepseek-ai/dsh-api-session-controller'
-import '@deepseek-ai/dsh-workspace'
+import '@deepseek-ai/dsh-sandbox-policy'
+import '@deepseek-ai/dsh-session-persistence'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import { ManagedProjectRegistry } from '../../../src/runtime/workspace/project-registry.ts'
+import type {
+  DesktopManagedProject,
+  DesktopProjectDeleteResult,
+  DesktopProjectDeleteSessionAction,
+} from '../../../src/shared/projects.ts'
 import type {
   ProjectCallPayload,
   ProjectCallResult,
@@ -48,10 +56,15 @@ export type {
   DesktopTerminalDescriptor,
   DesktopTerminalEvent,
   ProjectTaskLaunch,
+  DesktopManagedProject,
+  DesktopProjectDeleteResult,
+  DesktopProjectDeleteSessionAction,
 }
 
 export interface Config {
   ripgrepPath: string
+  dataDirectory: string
+  workDirectory: string
 }
 
 /** 归档会话的破坏性操作仅经主进程白名单进入，不直接访问运行时内部索引。 */
@@ -74,11 +87,102 @@ export class MydshSessionsRemote extends TypertRemoteService {
   }
 }
 
+/** 受管多路径项目注册远程服务：仅经主进程白名单调用，同步维护多路径项目沙箱边界。 */
+export class MydshProjectsRemote extends TypertRemoteService {
+  static inject = [
+    'typert',
+    'workspaceRegistry',
+    'sessionController',
+    'sessionPersistence',
+    'sandboxPolicy',
+  ]
+  private readonly registry: ManagedProjectRegistry
+  private readonly workDirectory: string
+  constructor(ctx: Context, config: Config) {
+    super(ctx, 'mydshProjects')
+    this.workDirectory = config.workDirectory
+    this.registry = new ManagedProjectRegistry({
+      dataDirectory: config.dataDirectory,
+      workspaceHost: {
+        get archivedSessionIds() {
+          return ctx.workspaceRegistry.archivedSessionIds
+        },
+        list: () => ctx.workspaceRegistry.list(),
+        create: (path, title) => ctx.workspaceRegistry.create(path, title),
+        delete: id => ctx.workspaceRegistry.delete(WorkspaceId(id)),
+      },
+      sessionHost: {
+        listStoredHeaders: async () =>
+          (await ctx.sessionPersistence.list()).map(snapshot => snapshot.header),
+        deleteSession: sessionId => ctx.sessionController.deleteSession(SessionId(sessionId)),
+        relocateSessionToWorkspace: (sessionId, targetWorkspaceId, targetCwd) =>
+          ctx.sessionController.relocateSessionToWorkspace(
+            SessionId(sessionId),
+            WorkspaceId(targetWorkspaceId),
+            targetCwd,
+          ),
+      },
+    })
+    const unregisterSandboxRoots = ctx.sandboxPolicy.registerWorkspaceRootsProvider(cwd =>
+      this.registry.resolveSiblingPaths(cwd),
+    )
+    ctx.effect(() => () => {
+      unregisterSandboxRoots()
+    })
+    // 启动后立即预热项目注册表缓存，确保首轮对话触发沙箱解析时可同步命中多路径配置。
+    void this.registry.list(this.workDirectory).catch(() => undefined)
+  }
+  @Remote
+  list(): Promise<readonly DesktopManagedProject[]> {
+    return this.registry.list(this.workDirectory)
+  }
+  @Remote
+  create(name: string, paths: readonly string[]): Promise<DesktopManagedProject> {
+    return this.registry.create({
+      name: name || undefined,
+      paths,
+      workDirectory: this.workDirectory,
+    })
+  }
+  @Remote
+  update(
+    projectId: string,
+    name: string | null,
+    paths: readonly string[] | null,
+  ): Promise<DesktopManagedProject> {
+    return this.registry.update({
+      projectId,
+      name: name ?? undefined,
+      paths: paths ?? undefined,
+      workDirectory: this.workDirectory,
+    })
+  }
+  @Remote
+  reorder(
+    projectId: string,
+    beforeProjectId: string | null,
+  ): Promise<readonly DesktopManagedProject[]> {
+    return this.registry.reorder(projectId, beforeProjectId, this.workDirectory)
+  }
+  @Remote
+  delete(
+    projectId: string,
+    sessionAction: DesktopProjectDeleteSessionAction,
+  ): Promise<DesktopProjectDeleteResult> {
+    return this.registry.delete({
+      projectId,
+      sessionAction,
+      workDirectory: this.workDirectory,
+    })
+  }
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     mydshWorkspace: MydshWorkspaceRemote
     mydshTerminal: MydshTerminalRemote
     mydshSessions: MydshSessionsRemote
+    mydshProjects: MydshProjectsRemote
   }
 }
 
@@ -384,4 +488,5 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(MydshWorkspaceRemote, config)
   ctx.plugin(MydshTerminalRemote)
   ctx.plugin(MydshSessionsRemote)
+  ctx.plugin(MydshProjectsRemote, config)
 }

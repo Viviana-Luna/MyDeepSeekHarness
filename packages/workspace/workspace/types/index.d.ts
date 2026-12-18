@@ -5,7 +5,7 @@
  * @module @deepseek-ai/dsh-workspace
  */
 import { Context, Service } from '@deepseek-ai/cordis';
-import type { SessionId } from '@deepseek-ai/dsh-session';
+import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
 export { WorkspaceMoveInvalidError } from './entity.ts';
 import type { Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts';
 export type { Workspace } from './types.ts';
@@ -135,6 +135,12 @@ export declare class WorkspaceRegistry extends Service {
      * @returns resolution after durability.
      */
     unarchiveSession(sessionId: SessionId): Promise<void>;
+    /** 串行删除已归档会话；日志和缓存清理成功后再移除项目记账及归档标记。 */
+    deleteArchivedSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void>;
+    /** 串行永久删除任意会话（含活跃与已归档状态）；清理持久化后再更新工作区记账与归档集合。 */
+    deleteSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void>;
+    /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。 */
+    relocateSession(sessionId: SessionId, targetWorkspaceId: WorkspaceId, relocate: () => Promise<SessionHeader>): Promise<void>;
     /**
      * Whether a session is live, header-indexed, or present in a fresh
      * persistence listing. Only a definite miss returns false — a failing

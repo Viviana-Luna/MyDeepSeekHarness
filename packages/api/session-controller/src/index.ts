@@ -9,6 +9,7 @@ import { canOpenNativePath, nativeFileManager, openNativePath, revealNativePath 
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
   ApiSessionAgentController,
@@ -199,6 +200,31 @@ export class SessionController extends TypertRemoteService {
       await this.ctx.sessionPersistence.delete(sessionId)
       await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
       await this.ctx.sessionQuery.forgetSession(sessionId)
+    }))
+    this.ctx.emit('api-session/removed', sessionId)
+  }
+
+  /** MyDSH 项目删除联动：停止并永久删除指定会话（不限归档状态），同步清理缓存与记账。 */
+  async deleteSession(sessionId: SessionId): Promise<void> {
+    await this.ctx.workspaceRegistry.deleteSession(sessionId, () => this.agents.withReleasedSession(sessionId, async () => {
+      await this.ctx.sessionPersistence.delete(sessionId)
+      await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
+      await this.ctx.sessionQuery.forgetSession(sessionId)
+    }))
+    this.ctx.emit('api-session/removed', sessionId)
+  }
+
+  /** MyDSH 项目删除联动：先停止并释放会话，再把会话日志与 cwd 原子迁入目标工作区（如 Work）。 */
+  async relocateSessionToWorkspace(
+    sessionId: SessionId,
+    targetWorkspaceId: WorkspaceId,
+    targetCwd: string,
+  ): Promise<void> {
+    await this.ctx.workspaceRegistry.relocateSession(sessionId, targetWorkspaceId, () => this.agents.withReleasedSession(sessionId, async () => {
+      const nextHeader = await this.ctx.sessionPersistence.relocateCwd(sessionId, targetCwd)
+      await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
+      await this.ctx.sessionQuery.forgetSession(sessionId)
+      return nextHeader
     }))
     this.ctx.emit('api-session/removed', sessionId)
   }

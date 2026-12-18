@@ -290,6 +290,44 @@ export class WorkspaceRegistry extends Service {
     })
   }
 
+  /** 串行永久删除任意会话（含活跃与已归档状态）；清理持久化后再更新工作区记账与归档集合。 */
+  deleteSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void> {
+    return this.enqueueOperation(async () => {
+      await remove()
+      for (const entity of this.entities.values()) await entity.detachSession(sessionId)
+      this.headers.delete(sessionId)
+      this.sessionPaths.delete(sessionId)
+      this.invalidSessionPaths.delete(sessionId)
+      const state = this.requireState()
+      if (state.archivedSessionIds.includes(sessionId)) {
+        await this.setState({
+          ...state,
+          archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
+        })
+      }
+    })
+  }
+
+  /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。 */
+  relocateSession(
+    sessionId: SessionId,
+    targetWorkspaceId: WorkspaceId,
+    relocate: () => Promise<SessionHeader>,
+  ): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const target = this.entities.get(targetWorkspaceId)
+      if (target === undefined) throw new Error(`目标工作区 "${targetWorkspaceId}" 不存在`)
+      const nextHeader = await relocate()
+      await this.indexHeader(nextHeader)
+      for (const entity of this.entities.values()) {
+        if (entity.id !== targetWorkspaceId) await entity.detachSession(sessionId)
+      }
+      if (nextHeader.origin !== 'subagent') {
+        await target.attachSession(sessionId)
+      }
+    })
+  }
+
   /**
    * Whether a session is live, header-indexed, or present in a fresh
    * persistence listing. Only a definite miss returns false — a failing

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { apply, replaceTextEdits } from '../packages/preset/agent-presets/coding-tools.js'
+import { AgentPresets } from '../packages/preset/agent-presets/lib/index.js'
 import { parsePatch, applyPatchText } from '../packages/preset/agent-presets/patch-format.js'
 
 function fixture(flavor, extra = {}) {
@@ -138,5 +139,22 @@ describe('MyDSH 编码模式的工具契约', () => {
     expect(applyPatchText('a\nb', [{ before: ['b'], after: ['c'], context: '', end: true }])).toBe(
       'a\nc',
     )
+  })
+
+  it('已下线的 work 预设在恢复旧会话时平滑回退到 standard，并保留用户同名预设优先权', async () => {
+    const standard = { id: 'standard', trust: 'system', name: '标准模式' }
+    const minimal = { id: 'minimal', trust: 'system', name: '极简模式' }
+    const fallbackResolved = await AgentPresets.prototype.resolve.call(
+      { list: async () => [standard, minimal], defaultId: 'standard' },
+      'work',
+    )
+    expect(fallbackResolved.id).toBe('standard')
+
+    const userWork = { id: 'work', trust: 'user', name: '自定义工作' }
+    const exactResolved = await AgentPresets.prototype.resolve.call(
+      { list: async () => [standard, userWork], defaultId: 'standard' },
+      'work',
+    )
+    expect(exactResolved.id).toBe('work')
   })
 })

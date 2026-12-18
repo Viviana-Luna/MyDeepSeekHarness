@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
-import type { AcpEngineProfile, AcpProbeResult } from '../types.d.ts'
+import type { AcpAuthMethod, AcpEngineProfile, AcpProbeResult } from '../types.d.ts'
 import type { AcpEnginePool } from './engine-pool.ts'
 import { buildLaunchArgs } from './profiles.ts'
 import {
@@ -39,11 +39,41 @@ export function buildInitializeParams(): Record<string, unknown> {
   }
 }
 
+/** 判断 ACP 调用异常是否属于服务端尚未登录或登录态失效导致的未认证错误。 */
+export function isAcpAuthenticationError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined
+  if (code === -32000) return true
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /authentication\s+required|unauthenticated|not\s+authenticated|尚未登录|尚未完成认证/iu.test(
+    message,
+  )
+}
+
+/** 根据引擎预设与服务端返回的认证方式构造可读的简体中文登录引导提示。 */
+export function formatAcpAuthRequiredMessage(
+  profile: Pick<AcpEngineProfile, 'name' | 'builtin'>,
+  authMethods?: readonly AcpAuthMethod[],
+): string {
+  if (profile.builtin === 'antigravity') {
+    return 'Antigravity ACP 尚未登录或登录态已过期，请先在终端运行 `agy acp --login` 完成授权后重试'
+  }
+  const primary = authMethods?.[0]
+  if (primary) {
+    const hint = primary.description ? `${primary.name}（${primary.description}）` : primary.name
+    return `${profile.name} ACP 尚未完成认证（${hint}），请先在终端完成登录后重试`
+  }
+  return `${profile.name} ACP 尚未完成认证，请先在终端完成对应 CLI 登录后重试`
+}
+
 async function discoverSessionCatalog(
   transport: JsonRpcStdioTransport,
-  supportsClose: boolean,
+  initInfo: ReturnType<typeof parseInitializeResult>,
+  profile: Pick<AcpEngineProfile, 'name' | 'builtin'>,
   signal?: AbortSignal,
-): Promise<ParsedSessionMetadata | null> {
+): Promise<{ readonly catalog: ParsedSessionMetadata | null; readonly authError: string | null }> {
   try {
     // 仅在系统临时目录发起无 MCP 注入的空探测会话，避免向用户任何项目目录写入历史。
     const raw = await transport.request(
@@ -52,14 +82,20 @@ async function discoverSessionCatalog(
       { timeoutMs: INITIALIZE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
     )
     const meta = parseSessionMetadata(raw)
-    if (supportsClose && meta.remoteSessionId) {
+    if (initInfo.supportsClose && meta.remoteSessionId) {
       await transport
         .request('session/close', { sessionId: meta.remoteSessionId }, { timeoutMs: 2_000 })
         .catch(() => undefined)
     }
-    return meta
-  } catch {
-    return null
+    return { catalog: meta, authError: null }
+  } catch (error) {
+    if (isAcpAuthenticationError(error)) {
+      return {
+        catalog: null,
+        authError: formatAcpAuthRequiredMessage(profile, initInfo.authMethods),
+      }
+    }
+    return { catalog: null, authError: null }
   }
 }
 
@@ -84,17 +120,21 @@ function buildUnavailableProbe(
   }
 }
 
-function buildAvailableProbe(input: {
+function buildProbeResult(input: {
   readonly profileId: string
   readonly executablePath: string
   readonly initInfo: ReturnType<typeof parseInitializeResult>
-  readonly catalog: ParsedSessionMetadata | null
+  readonly discovery: {
+    readonly catalog: ParsedSessionMetadata | null
+    readonly authError: string | null
+  }
   readonly checkedAt: number
 }): AcpProbeResult {
-  const { profileId, executablePath, initInfo, catalog, checkedAt } = input
+  const { profileId, executablePath, initInfo, discovery, checkedAt } = input
+  const { catalog, authError } = discovery
   return {
     profileId,
-    available: true,
+    available: authError === null,
     executablePath,
     agentName: initInfo.agentName,
     agentVersion: initInfo.agentVersion,
@@ -112,7 +152,7 @@ function buildAvailableProbe(input: {
           defaultModeId: catalog.currentModeId,
         }
       : {}),
-    error: null,
+    error: authError,
     checkedAt,
   }
 }
@@ -126,16 +166,17 @@ async function probeViaPool(input: {
 }): Promise<AcpProbeResult> {
   try {
     const conn = await input.pool.acquire(input.profile, input.cwd, input.signal)
-    const catalog = await discoverSessionCatalog(
+    const discovery = await discoverSessionCatalog(
       conn.transport,
-      conn.initInfo.supportsClose,
+      conn.initInfo,
+      input.profile,
       input.signal,
     )
-    return buildAvailableProbe({
+    return buildProbeResult({
       profileId: input.profile.id,
       executablePath: conn.executablePath,
       initInfo: conn.initInfo,
-      catalog,
+      discovery,
       checkedAt: input.checkedAt,
     })
   } catch (error) {
@@ -178,12 +219,12 @@ export async function probeAcpProfile(
       ...(signal ? { signal } : {}),
     })
     const parsed = parseInitializeResult(raw)
-    const catalog = await discoverSessionCatalog(transport, parsed.supportsClose, signal)
-    return buildAvailableProbe({
+    const discovery = await discoverSessionCatalog(transport, parsed, profile, signal)
+    return buildProbeResult({
       profileId: profile.id,
       executablePath: proc.executablePath,
       initInfo: parsed,
-      catalog,
+      discovery,
       checkedAt,
     })
   } catch (error) {

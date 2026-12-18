@@ -76,6 +76,8 @@ export declare class SandboxPolicyService extends Service {
     /** The absolute `workspace-write` fallback root for calls without a session cwd. */
     readonly workspaceRoot: string;
     constructor(ctx: Context, config: Config);
+    /** 注册按主根目录解析同项目额外可写路径的提供方，返回注销函数。 */
+    registerWorkspaceRootsProvider(provider: (workspaceRoot: string) => readonly string[]): () => void;
     /**
      * Resolve the complete policy for one capability call. An approved explicit
      * mode outranks the session's last `sandbox/mode` event, which outranks the

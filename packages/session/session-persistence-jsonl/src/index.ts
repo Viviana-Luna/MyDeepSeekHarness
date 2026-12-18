@@ -324,6 +324,59 @@ class JsonlSessionPersistence extends SessionPersistence {
   }
 
   /**
+   * 在写入声明与源目录内核锁内把会话原子迁移到新工作目录（含历史代际解码与身份复核）。
+   * 新目录日志落盘并校验通过后才删除源目录旧文件，任意阶段失败都保留原日志完整。
+   */
+  override async relocateCwd(id: SessionId, nextCwd: string): Promise<SessionHeader> {
+    if (!nextCwd) throw new Error('迁移目标目录不能为空')
+    await this.ensureRootEncoding()
+    this.tracker.claimWrite(id)
+    let lease: SessionWriteLease | undefined
+    try {
+      const selected = await this.findLog(id)
+      if (selected === undefined) throw new SessionPersistenceNotFoundError(id)
+      const sourceDir = dirname(selected.sourcePath)
+      const root = await realpath(this.root)
+      for (const path of [dirname(sourceDir), sourceDir]) {
+        const info = await lstat(path)
+        if (!info.isDirectory() || info.isSymbolicLink()) {
+          throw new Error('会话存储目录无效，无法迁移会话')
+        }
+      }
+      if (dirname(await realpath(dirname(sourceDir))) !== root) {
+        throw new Error('会话目录不在运行核心的数据目录内')
+      }
+      lease = await this.acquireLease(id, undefined, sourceDir)
+      const stored = await this.requireStoredLog(id)
+      if (stored.meta.cwd === nextCwd) return stored.meta
+      const nextMeta: SessionHeader = { ...stored.meta, cwd: nextCwd }
+      const targetDir = sessionDir(this.root, nextCwd, id)
+      const targetPath = logPath(this.root, nextCwd, id, this.compression)
+      if (sourceDir === targetDir || await this.sameFile(sourceDir, targetDir)) {
+        throw new Error('目标目录与源会话存储路径相同，无法原地迁移')
+      }
+      await this.materialize(nextMeta, stored.inheritedEventCount, stored.events)
+      const verified = await this.readGenerationHeader(
+        { sourcePath: targetPath, sourceVersion: SESSION_FORMAT_VERSION, currentPath: targetPath },
+        id,
+      )
+      if (verified === undefined || verified.cwd !== nextCwd) {
+        throw new Error(`迁移后的会话 "${id}" 头校验失败`)
+      }
+      // 新位置已持久化且通过身份校验，再按旧代际优先顺序清理源目录文件，保留 lock 文件维持跨进程互斥。
+      const files = (await readdir(sourceDir)).filter(file => file !== 'session.lock')
+      files.sort((a, b) => Number(join(sourceDir, a) === selected.sourcePath) - Number(join(sourceDir, b) === selected.sourcePath))
+      for (const file of files) await rm(join(sourceDir, file), { force: true })
+      await this.syncDirPosix(sourceDir)
+      this.coldLogMemo.delete(id)
+      this.migrationPreparations.delete(id)
+      return nextMeta
+    } finally {
+      try { await lease?.release() } finally { this.tracker.releaseClaim(id) }
+    }
+  }
+
+  /**
    * Create a new stored session and take its write ownership. The session is
    * visible to this process immediately; the physical artifact appears on the
    * first append or flush.

@@ -5,6 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type {
+  AcpAuthMethod,
   AcpEngineProfile,
   AcpImageAttachment,
   AcpInteractionAnswerItem,
@@ -24,7 +25,12 @@ import {
   wireStandaloneAcpTransport,
 } from './client-session-ops.ts'
 import type { AcpConnectionSessionHandler, AcpEngineConnection } from './engine-pool.ts'
-import { buildInitializeParams, INITIALIZE_TIMEOUT_MS } from './probe.ts'
+import {
+  buildInitializeParams,
+  formatAcpAuthRequiredMessage,
+  INITIALIZE_TIMEOUT_MS,
+  isAcpAuthenticationError,
+} from './probe.ts'
 import { buildLaunchArgs } from './profiles.ts'
 import { spawnAcpProcess, type ManagedAcpProcess } from './process-runner.ts'
 import { AcpPromptQueue } from './prompt-queue.ts'
@@ -87,6 +93,24 @@ export interface CreateAcpSessionClientOptions {
   readonly onSummaryChanged?: (summary: AcpSessionSummary) => void
   readonly onSnapshotDirty?: (client: LiveAcpSessionClient) => void
   readonly onClosed?: (sessionId: string) => void
+}
+
+function formatClientStartError(
+  error: unknown,
+  profile: AcpEngineProfile,
+  authMethods: readonly AcpAuthMethod[] | undefined,
+): { readonly authRequired: boolean; readonly message: string } {
+  const authRequired = isAcpAuthenticationError(error)
+  if (authRequired) {
+    return {
+      authRequired: true,
+      message: formatAcpAuthRequiredMessage(profile, authMethods),
+    }
+  }
+  return {
+    authRequired: false,
+    message: error instanceof Error ? error.message : String(error),
+  }
 }
 
 /** 持有单个外部 ACP 子进程及其会话状态、事件订阅与双通道交互队列的客户端。 */
@@ -240,7 +264,11 @@ export class LiveAcpSessionClient {
       }
       return this.getSummary()
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const { authRequired, message } = formatClientStartError(
+        error,
+        this.options.profile,
+        this.initInfo?.authMethods,
+      )
       if (this.detached && !this.closed) {
         await this.releaseRuntimeResources()
         this.timeline.append({
@@ -255,7 +283,9 @@ export class LiveAcpSessionClient {
       }
       this.updateSummary({ status: 'error', error: message })
       await this.close()
-      throw new Error(message, { cause: error })
+      const wrapped = new Error(message, { cause: error }) as Error & { code?: number }
+      if (authRequired) wrapped.code = -32000
+      throw wrapped
     }
   }
 
