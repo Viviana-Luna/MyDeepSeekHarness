@@ -4,14 +4,15 @@
  * 以及 Windows `Alt+F4` 退出确认弹窗与未保存文档保护的联动。
  */
 import { EventEmitter } from 'node:events'
-import type {
-  BrowserWindow,
-  Event as ElectronEvent,
-  Input,
-  IpcMainInvokeEvent,
-  Menu,
-  MenuItemConstructorOptions,
-  NativeImage,
+import {
+  dialog,
+  type BrowserWindow,
+  type Event as ElectronEvent,
+  type Input,
+  type IpcMainInvokeEvent,
+  type Menu,
+  type MenuItemConstructorOptions,
+  type NativeImage,
 } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -260,6 +261,7 @@ describe('installWindowCloseGuard', () => {
         isQuitting: () => false,
         keepInTray: () => keepInTray,
         platform,
+        getCloseBehavior: () => 'tray',
         onDocumentEditedChanged: async () => undefined,
         onConfirmQuit: vi.fn(),
       })
@@ -372,6 +374,7 @@ describe('installWindowCloseGuard', () => {
       isQuitting: () => false,
       keepInTray: () => true,
       platform: 'win32',
+      getCloseBehavior: () => 'tray',
       onDocumentEditedChanged,
       onConfirmQuit,
     })
@@ -411,6 +414,7 @@ describe('installWindowCloseGuard', () => {
       isQuitting: () => false,
       keepInTray: () => true,
       platform: 'win32',
+      getCloseBehavior: () => 'tray',
       onDocumentEditedChanged: vi.fn(async () => undefined),
       onConfirmQuit: vi.fn(),
     })
@@ -430,5 +434,101 @@ describe('installWindowCloseGuard', () => {
     expect(restoredClose.preventDefault).toHaveBeenCalledTimes(1)
     expect(win.hide).toHaveBeenCalledTimes(2)
     guard.dispose()
+  })
+
+  it('每次询问模式下支持渲染页确认弹窗、记住选择持久化、直接退出策略与原生弹窗兜底', async () => {
+    let behavior: 'ask' | 'tray' | 'quit' = 'ask'
+    const saveCloseBehavior = vi.fn((next: 'tray' | 'quit') => {
+      behavior = next
+    })
+    let capturing = false
+    const onConfirmQuit = vi.fn()
+    const { win, webContents, event } = createFakeWindow()
+    const guard = installWindowCloseGuard({
+      window: win as unknown as BrowserWindow,
+      assertSender: vi.fn(),
+      isTrustedRendererPage: url => url.endsWith('/renderer/index.html'),
+      isQuitting: () => false,
+      keepInTray: () => true,
+      platform: 'win32',
+      getCloseBehavior: () => behavior,
+      saveCloseBehavior,
+      isShortcutCapturing: () => capturing,
+      onDocumentEditedChanged: async () => undefined,
+      onConfirmQuit,
+    })
+
+    // 录键态下应屏蔽关闭快捷键，避免录入 Alt+F4 时触发窗口关闭确认。
+    capturing = true
+    const capturingInput = {
+      type: 'keyDown',
+      key: 'F4',
+      alt: true,
+      control: false,
+      meta: false,
+      shift: false,
+      isAutoRepeat: false,
+    } as Input
+    const captureEvent = { preventDefault: vi.fn() } as unknown as ElectronEvent
+    webContents.emit('before-input-event', captureEvent, capturingInput)
+    expect(captureEvent.preventDefault).not.toHaveBeenCalled()
+    capturing = false
+
+    // 默认 ask 模式关闭窗口时向受信任渲染页发送确认框请求，取消则保持窗口打开。
+    const askClose = win.close()
+    expect(askClose.preventDefault).toHaveBeenCalledTimes(1)
+    expect(webContents.send).toHaveBeenCalledWith(LIFECYCLE_CHANNELS.closePromptRequested)
+    mocked.handlers.get(LIFECYCLE_CHANNELS.closePromptDecision)!(event, {
+      action: 'cancel',
+      remember: true,
+    })
+    expect(saveCloseBehavior).not.toHaveBeenCalled()
+    expect(win.hide).not.toHaveBeenCalled()
+    expect(onConfirmQuit).not.toHaveBeenCalled()
+
+    // 选择最小化到托盘并勾选记住后持久化 closeBehavior，后续直接藏入托盘不重复弹窗。
+    win.close()
+    mocked.handlers.get(LIFECYCLE_CHANNELS.closePromptDecision)!(event, {
+      action: 'tray',
+      remember: true,
+    })
+    expect(saveCloseBehavior).toHaveBeenCalledWith('tray')
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    win.close()
+    expect(win.hide).toHaveBeenCalledTimes(2)
+    expect(webContents.send).toHaveBeenCalledTimes(2)
+
+    // 改为 quit 策略后点击关闭窗口直接请求退出应用。
+    behavior = 'quit'
+    win.close()
+    expect(onConfirmQuit).toHaveBeenCalledTimes(1)
+
+    // 若在触发弹窗瞬间渲染页失效或切换为非工作台页，ask 兜底使用原生系统 dialog.showMessageBox。
+    guard.dispose()
+    const untrusted = createFakeWindow()
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({
+      response: 0,
+      checkboxChecked: true,
+    })
+    let trustChecks = 0
+    const untrustedGuard = installWindowCloseGuard({
+      window: untrusted.win as unknown as BrowserWindow,
+      assertSender: vi.fn(),
+      isTrustedRendererPage: () => trustChecks++ === 0,
+      isQuitting: () => false,
+      keepInTray: () => true,
+      platform: 'win32',
+      getCloseBehavior: () => 'ask',
+      saveCloseBehavior,
+      onDocumentEditedChanged: async () => undefined,
+      onConfirmQuit: vi.fn(),
+    })
+    untrustedGuard.promptAltF4Exit()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(saveCloseBehavior).toHaveBeenLastCalledWith('tray')
+    expect(untrusted.win.hide).toHaveBeenCalledTimes(1)
+    untrustedGuard.dispose()
   })
 })

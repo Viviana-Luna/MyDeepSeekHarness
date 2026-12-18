@@ -11,6 +11,11 @@ import {
   type WebContents,
 } from 'electron'
 import { browserUrl, parsePreviewUrl } from '../../shared/browser.ts'
+import {
+  matchElectronInput,
+  resolveShortcut,
+  type DesktopShortcutOverrides,
+} from '../../shared/shortcuts.ts'
 import { isWindowsAltF4Input } from '../lifecycle/window-close-guard.ts'
 
 /** 校验内置浏览器标签页标识格式。 */
@@ -138,31 +143,33 @@ export function parseLayoutRequest(
   }
 }
 
-/** 转发内置浏览器聚焦时的工作标签快捷键（关闭、总览、新聊天）与 Windows F11 / Alt+F4 窗口快捷键。 */
+/** 转发内置浏览器聚焦时的工作标签快捷键（关闭、总览、新聊天、搜索、Work）与窗口全屏/关闭快捷键。 */
 export function forwardBrowserGuestShortcut(params: {
   readonly event: Event
   readonly input: Input
   readonly tabId: string
   readonly hostContents: WebContents
+  readonly shortcuts?: DesktopShortcutOverrides | undefined
   readonly onAltF4?: (() => void) | undefined
   readonly onToggleFullScreen?: (() => void) | undefined
 }): void {
-  const { event, input, tabId, hostContents, onAltF4, onToggleFullScreen } = params
-  if (onAltF4 !== undefined && isWindowsAltF4Input(input)) {
+  const { event, input, tabId, hostContents, shortcuts, onAltF4, onToggleFullScreen } = params
+  const platform = process.platform
+  const closeWindowShortcut = resolveShortcut('closeWindow', shortcuts, platform)
+  if (
+    onAltF4 !== undefined &&
+    (matchElectronInput(input, closeWindowShortcut, platform) ||
+      (closeWindowShortcut === 'Alt+F4' && isWindowsAltF4Input(input, platform)))
+  ) {
     event.preventDefault()
     onAltF4()
     return
   }
+  const fullscreenShortcut = resolveShortcut('toggleFullscreen', shortcuts, platform)
   if (
     onToggleFullScreen !== undefined &&
-    process.platform === 'win32' &&
-    input.type === 'keyDown' &&
-    !input.isAutoRepeat &&
-    !input.alt &&
-    !input.control &&
-    !input.meta &&
-    !input.shift &&
-    input.key === 'F11'
+    platform === 'win32' &&
+    matchElectronInput(input, fullscreenShortcut, platform)
   ) {
     event.preventDefault()
     try {
@@ -172,23 +179,38 @@ export function forwardBrowserGuestShortcut(params: {
     }
     return
   }
-  if (
-    input.type !== 'keyDown' ||
-    !(input.meta || input.control) ||
-    input.alt ||
-    input.isAutoRepeat
-  ) {
-    return
-  }
-  const key = input.key.toLowerCase()
-  if (!input.shift && key === 'w') {
+  if (matchElectronInput(input, resolveShortcut('closeTab', shortcuts, platform), platform)) {
     event.preventDefault()
     hostContents.send('mydsh:workspace:tab-action', { action: 'close', browserId: tabId })
-  } else if (input.shift && key === 'o') {
+  } else if (
+    matchElectronInput(input, resolveShortcut('tabOverview', shortcuts, platform), platform)
+  ) {
     event.preventDefault()
     hostContents.send('mydsh:workspace:tab-action', { action: 'overview', browserId: tabId })
-  } else if (!input.shift && key === 't') {
+  } else if (
+    matchElectronInput(input, resolveShortcut('newSession', shortcuts, platform), platform)
+  ) {
     event.preventDefault()
     hostContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
+  } else if (
+    matchElectronInput(input, resolveShortcut('newTerminal', shortcuts, platform), platform)
+  ) {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'new-terminal' })
+  } else if (
+    matchElectronInput(input, resolveShortcut('newBrowser', shortcuts, platform), platform)
+  ) {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'new-browser' })
+  } else if (
+    matchElectronInput(input, resolveShortcut('sessionSearch', shortcuts, platform), platform)
+  ) {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'session-search' })
+  } else if (
+    matchElectronInput(input, resolveShortcut('openWorkMode', shortcuts, platform), platform)
+  ) {
+    event.preventDefault()
+    hostContents.send('mydsh:workspace:tab-action', { action: 'open-work-mode' })
   }
 }

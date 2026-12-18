@@ -17,6 +17,7 @@ import {
 import { join } from 'node:path'
 import {
   DESKTOP_CANVAS_COLOR_SCHEMES,
+  DESKTOP_CLOSE_BEHAVIORS,
   DESKTOP_COLOR_SCHEMES,
   DESKTOP_EDITOR_FONT_SIZE_RANGE,
   DESKTOP_EDITOR_LINE_HEIGHTS,
@@ -25,11 +26,17 @@ import {
   DESKTOP_ISLAND_GAP_RANGE,
   DESKTOP_MARKDOWN_DEFAULT_VIEWS,
   type DesktopCanvasColorScheme,
+  type DesktopCloseBehavior,
   type DesktopColorScheme,
   type DesktopEditorLineHeight,
   type DesktopFontFamily,
   type DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
+import {
+  parseShortcutOverrides,
+  sameShortcutOverrides,
+  type DesktopShortcutOverrides,
+} from '../../shared/shortcuts.ts'
 import { isRecord } from '../../shared/validation.ts'
 import { migrateLegacyDesktopSettingsFiles } from './desktop-settings-migration.ts'
 import {
@@ -51,11 +58,13 @@ import {
 
 export type {
   DesktopCanvasColorScheme,
+  DesktopCloseBehavior,
   DesktopColorScheme,
   DesktopEditorLineHeight,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
+export type { DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 export {
   DESKTOP_BACKGROUND_LAYERS,
   DesktopSettingsValidationError,
@@ -80,6 +89,7 @@ export const DESKTOP_SETTINGS_VERSION = 7 as const
 export const DESKTOP_SETTINGS_CHANNELS = Object.freeze({
   read: 'dsh-desktop:settings:read',
   update: 'dsh-desktop:settings:update',
+  shortcutCapture: 'dsh-desktop:settings:shortcut-capture',
   chooseBackground: 'dsh-desktop:settings:choose-background',
   applyBackground: 'dsh-desktop:settings:apply-background',
   cancelBackground: 'dsh-desktop:settings:cancel-background',
@@ -88,7 +98,7 @@ export const DESKTOP_SETTINGS_CHANNELS = Object.freeze({
   openRequested: 'dsh-desktop:settings:open-requested',
 })
 
-/** 允许由 renderer 提交增量更新的桌面外观字段。 */
+/** 允许由 renderer 提交增量更新的桌面外观与窗口行为字段。 */
 export interface DesktopSettingsPatch {
   colorScheme?: DesktopColorScheme
   canvasColorScheme?: DesktopCanvasColorScheme
@@ -99,13 +109,15 @@ export interface DesktopSettingsPatch {
   editorLigatures?: boolean
   editorAutoSave?: boolean
   editorMarkdownDefaultView?: DesktopMarkdownDefaultView
+  closeBehavior?: DesktopCloseBehavior
+  shortcuts?: DesktopShortcutOverrides
   islandGap?: number
   accentColor?: string
   canvasTransparency?: number
   contentScrimOpacity?: number
 }
 
-/** 主进程向 renderer 公开的只读桌面外观快照。 */
+/** 主进程向 renderer 公开的只读桌面设置快照。 */
 export interface DesktopSettingsSnapshot {
   version: typeof DESKTOP_SETTINGS_VERSION
   revision: number
@@ -118,6 +130,8 @@ export interface DesktopSettingsSnapshot {
   editorLigatures: boolean
   editorAutoSave: boolean
   editorMarkdownDefaultView: DesktopMarkdownDefaultView
+  closeBehavior: DesktopCloseBehavior
+  shortcuts: DesktopShortcutOverrides
   islandGap: number
   accentColor: string
   canvasTransparency: number
@@ -139,6 +153,8 @@ interface StoredDesktopSettings {
   editorLigatures: boolean
   editorAutoSave: boolean
   editorMarkdownDefaultView: DesktopMarkdownDefaultView
+  closeBehavior: DesktopCloseBehavior
+  shortcuts: DesktopShortcutOverrides
   islandGap: number
   accentColor: string
   canvasTransparency: number
@@ -169,6 +185,8 @@ const DEFAULT_SETTINGS: StoredDesktopSettings = {
   editorLigatures: false,
   editorAutoSave: true,
   editorMarkdownDefaultView: 'preview',
+  closeBehavior: 'ask',
+  shortcuts: {},
   islandGap: DESKTOP_ISLAND_GAP_RANGE.default,
   accentColor: '#4d6bfe',
   canvasTransparency: 0.32,
@@ -193,6 +211,8 @@ const PATCHABLE_FIELDS = [
   'editorLigatures',
   'editorAutoSave',
   'editorMarkdownDefaultView',
+  'closeBehavior',
+  'shortcuts',
   'islandGap',
   'accentColor',
   'canvasTransparency',
@@ -229,7 +249,13 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
   6: { required: V6_FIELDS },
   7: {
     required: V7_FIELDS,
-    optional: ['canvasColorScheme', 'editorAutoSave', 'editorMarkdownDefaultView'],
+    optional: [
+      'canvasColorScheme',
+      'editorAutoSave',
+      'editorMarkdownDefaultView',
+      'closeBehavior',
+      'shortcuts',
+    ],
   },
 }
 
@@ -337,6 +363,22 @@ const STORED_FIELD_APPLIERS: {
       'Markdown 默认视图必须是 preview 或 source',
     )
   },
+  closeBehavior: (t, raw) => {
+    t.closeBehavior = normalizeEnumValue(
+      raw,
+      DESKTOP_CLOSE_BEHAVIORS,
+      '关闭窗口行为必须是 ask、tray 或 quit',
+    )
+  },
+  shortcuts: (t, raw) => {
+    try {
+      t.shortcuts = parseShortcutOverrides(raw)
+    } catch (error) {
+      throw new DesktopSettingsValidationError(
+        error instanceof Error ? error.message : '快捷键设置无效',
+      )
+    }
+  },
   islandGap: (t, raw) => {
     t.islandGap = normalizeIntegerRange(raw, DESKTOP_ISLAND_GAP_RANGE, '浮岛间隙')
   },
@@ -402,7 +444,11 @@ function parseStoredSettings(value: unknown): StoredDesktopSettings {
 }
 
 function cloneSettings(settings: StoredDesktopSettings): StoredDesktopSettings {
-  return { ...settings, backgroundLayers: [...settings.backgroundLayers] }
+  return {
+    ...settings,
+    shortcuts: { ...settings.shortcuts },
+    backgroundLayers: [...settings.backgroundLayers],
+  }
 }
 
 /**
@@ -488,6 +534,7 @@ export class DesktopSettingsStore {
     ) as Record<DesktopBackgroundLayer, string | null>
     const snapshot: DesktopSettingsSnapshot = {
       ...rest,
+      shortcuts: { ...rest.shortcuts },
       version: DESKTOP_SETTINGS_VERSION,
       revision: this.#revision,
       backgrounds,
@@ -500,9 +547,16 @@ export class DesktopSettingsStore {
     const next: StoredDesktopSettings = {
       ...this.#settings,
       ...patch,
+      shortcuts:
+        patch.shortcuts === undefined ? { ...this.#settings.shortcuts } : { ...patch.shortcuts },
       backgroundLayers: [...this.#settings.backgroundLayers],
     }
-    if (PATCHABLE_FIELDS.every(field => next[field] === this.#settings[field])) {
+    const unchanged = PATCHABLE_FIELDS.every(field =>
+      field === 'shortcuts'
+        ? sameShortcutOverrides(next.shortcuts, this.#settings.shortcuts)
+        : next[field] === this.#settings[field],
+    )
+    if (unchanged) {
       return this.read()
     }
     this.#settings = next

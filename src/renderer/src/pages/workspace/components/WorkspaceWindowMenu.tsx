@@ -5,14 +5,17 @@
 import { useTabCreateActions } from '../../../features/workspace-tabs/useTabCreateActions.ts'
 import { WindowMenuButton } from '../../../features/window/WindowControls.tsx'
 import { useWorkspaceStore } from '../../../hooks/useWorkspace.ts'
+import { useWorkspaceSelector } from '../../../hooks/useWorkspaceSelector.ts'
 
 /** 挂载于工作台左上角的开关式应用与窗口菜单。 */
 export function WorkspaceWindowMenu({ className }: { readonly className?: string | undefined }) {
   const store = useWorkspaceStore()
+  const shortcuts = useWorkspaceSelector(snapshot => snapshot.settings?.shortcuts)
   const { items, tabCount, createTab, openOverview } = useTabCreateActions()
   return (
     <WindowMenuButton
       className={className}
+      shortcuts={shortcuts}
       tabActions={{
         items,
         onCreateTab: createTab,

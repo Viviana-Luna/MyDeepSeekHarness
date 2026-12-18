@@ -5,8 +5,9 @@
  * 实时事件流和退出收尾串联为单一窗口会话对象，保证所有子系统按声明顺序释放。
  */
 
+import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, nativeTheme, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { installApplicationMenu, sendWorkspaceTabAction } from '../app-menu.ts'
 import { installAttachmentController } from '../attachments/attachment-controller.ts'
 import type { createAutomationSystem } from '../automation/automation-system.ts'
@@ -21,7 +22,6 @@ import {
   installHostIpcController,
   type HostIpcController,
 } from '../host/host-ipc-controller.ts'
-import type { HostStateOrchestrator } from '../host/host-state-orchestrator.ts'
 import { createInteractionBroker } from '../host/interaction-broker.ts'
 import {
   createLiveStreamsCoordinator,
@@ -30,6 +30,7 @@ import {
 import { focusPrimaryWindow } from '../lifecycle/app-lifecycle.ts'
 import { installAppTray, type AppTrayController } from '../lifecycle/app-tray.ts'
 import { startWindowsDevDesktopGuard } from '../lifecycle/desktop-session-guard.ts'
+import { installMacHoldToQuit, type MacHoldToQuitController } from '../lifecycle/hold-to-quit.ts'
 import { installWindowCloseGuard } from '../lifecycle/window-close-guard.ts'
 import { shutdownImportController } from '../runtime/import-controller.ts'
 import { installPluginController } from '../runtime/plugin-controller.ts'
@@ -49,11 +50,14 @@ import {
   installUpdateController,
   type DesktopUpdateController,
 } from '../updates/update-controller.ts'
-import type { VerifyReport, VerifyStage } from '../verification/desktop-verifier.ts'
-import type { HostVerificationBridge } from '../verification/host-verify-context.ts'
 import type { VerifyEnvironment } from '../verification/verify-environment.ts'
 import { installWindowController } from '../window-controller.ts'
 import { installProjectIpcController, type ProjectIpcController } from './project-ipc-controller.ts'
+
+export {
+  bindDidFinishLoadHandler,
+  buildVerificationBridge,
+} from './primary-session-verification.ts'
 
 /** 主进程单实例窗口运行期共享状态。 */
 export interface MainSessionState {
@@ -168,29 +172,41 @@ function installProjectDomainControllers(
   ]
 }
 
-function installWorkspaceControllers(
-  options: PrimarySessionOptions,
-  resolveProjectDirectory: (id: unknown) => string,
-  assertSender: (event: IpcMainInvokeEvent) => void,
-  onAltF4: () => void,
-) {
+function installWorkspaceControllers(options: {
+  readonly primary: PrimarySessionOptions
+  readonly resolveProjectDirectory: (id: unknown) => string
+  readonly assertSender: (event: IpcMainInvokeEvent) => void
+  readonly onAltF4: () => void
+  readonly onShortcutsChanged: (
+    shortcuts: import('../../shared/shortcuts.ts').DesktopShortcutOverrides,
+  ) => void
+  readonly onShortcutCaptureChanged: (capturing: boolean) => void
+  readonly isShortcutCapturing: () => boolean
+}) {
+  const { primary, resolveProjectDirectory, assertSender, onAltF4 } = options
   const { win, startupUrl, verifyEnv, runtimeHome, automationSystem, supervisor, settingsStore } =
-    options
+    primary
   const windowController = installWindowController({
     window: win,
-    isTrustedPage: url => options.sameRendererPage(url) || url === startupUrl,
+    isTrustedPage: url => primary.sameRendererPage(url) || url === startupUrl,
+    getShortcuts: () => settingsStore.read().shortcuts,
+    isShortcutCapturing: options.isShortcutCapturing,
   })
   const settingsController = installDesktopSettingsController({
     window: win,
     store: settingsStore,
     assertSender,
-    isTrustedRendererPage: options.sameRendererPage,
-    ...(options.verifyBackgroundSource === undefined
+    isTrustedRendererPage: primary.sameRendererPage,
+    onPublished: snapshot => {
+      options.onShortcutsChanged(snapshot.shortcuts)
+    },
+    onShortcutCaptureChanged: options.onShortcutCaptureChanged,
+    ...(primary.verifyBackgroundSource === undefined
       ? {}
-      : { verificationBackgroundPath: options.verifyBackgroundSource }),
+      : { verificationBackgroundPath: primary.verifyBackgroundSource }),
   })
   const domainControllers = installProjectDomainControllers(
-    options,
+    primary,
     resolveProjectDirectory,
     assertSender,
   )
@@ -198,6 +214,7 @@ function installWorkspaceControllers(
     window: win,
     assertSender,
     resolveProjectDirectory,
+    getShortcuts: () => settingsStore.read().shortcuts,
     onAltF4,
     onToggleFullScreen: windowController.toggleFullScreen,
   })
@@ -209,8 +226,8 @@ function installWorkspaceControllers(
     browserController,
     assertSender,
   })
-  win.once('closed', installPluginController(win, supervisor, options.assertTrustedSender))
-  win.once('closed', installRemoteController(win, supervisor, options.assertTrustedSender))
+  win.once('closed', installPluginController(win, supervisor, primary.assertTrustedSender))
+  win.once('closed', installRemoteController(win, supervisor, primary.assertTrustedSender))
 
   return {
     windowController,
@@ -232,6 +249,7 @@ function createShutdownController(options: {
   readonly state: MainSessionState
   readonly supervisor: MydshRuntimeSupervisor
   readonly menu: ReturnType<typeof installApplicationMenu>
+  readonly holdToQuit: MacHoldToQuitController
   readonly updateController: DesktopUpdateController
   readonly navigationGuards: ReturnType<typeof installWindowNavigationGuards>
   readonly devDesktopGuard: ReturnType<typeof startWindowsDevDesktopGuard>
@@ -247,6 +265,7 @@ function createShutdownController(options: {
     if (state.shutdownPreparation !== undefined) return state.shutdownPreparation
     state.quitting = true
     options.appTray.dispose()
+    options.holdToQuit.dispose()
     options.menu.dispose()
     options.updateController.dispose()
     state.unsubscribeHostState?.()
@@ -283,20 +302,61 @@ function createShutdownController(options: {
   }
 }
 
+function installNavigationAndDesktopGuards(options: {
+  readonly primary: PrimarySessionOptions
+  readonly liveStreams: LiveStreamsCoordinator
+  readonly isDocumentEdited: () => boolean
+  readonly onShutdown: (code: number) => void
+}) {
+  const { primary, liveStreams, isDocumentEdited, onShutdown } = options
+  const devDesktopGuard = startWindowsDevDesktopGuard({
+    isPackaged: app.isPackaged,
+    isVerifyMode: primary.verifyEnv.isVerifyMode,
+    onIsolatedDesktop: () => {
+      onShutdown(1)
+    },
+  })
+  const navigationGuards = installWindowNavigationGuards({
+    window: primary.win,
+    targetUrl: primary.targetUrl,
+    rendererPath: primary.rendererPath,
+    isVerifyMode: primary.verifyEnv.isVerifyMode,
+    isQuitting: () => primary.state.quitting,
+    isWorkspaceOpened: () => primary.state.workspaceOpened,
+    isDocumentEdited,
+    isTrustedRendererPage: primary.sameRendererPage,
+    onDidNavigate: () => void liveStreams.stop(),
+    onFatalLoadFailure: () => {
+      onShutdown(1)
+    },
+  })
+  return { devDesktopGuard, navigationGuards }
+}
+
 function installSessionGuardsAndHostIpc(options: {
   readonly primary: PrimarySessionOptions
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly projectController: ProjectIpcController
+  readonly settingsController: ReturnType<typeof installWorkspaceControllers>['settingsController']
   readonly interactionBroker: ReturnType<typeof createInteractionBroker>
   readonly liveStreams: LiveStreamsCoordinator
+  readonly isShortcutCapturing: () => boolean
   readonly refs: {
     hostIpc?: HostIpcController
     closeGuard?: ReturnType<typeof installWindowCloseGuard>
     shutdown?: (code: number) => Promise<void>
   }
 }) {
-  const { primary, assertSender, projectController, interactionBroker, liveStreams, refs } = options
-  const { win, targetUrl, verifyEnv, supervisor, runtimeStream, state } = primary
+  const {
+    primary,
+    assertSender,
+    projectController,
+    settingsController,
+    interactionBroker,
+    liveStreams,
+    refs,
+  } = options
+  const { win, targetUrl, verifyEnv, supervisor, runtimeStream, settingsStore, state } = primary
   const appTray = installAppTray({
     icon: primary.appIcon,
     enabled: !verifyEnv.isVerifyMode,
@@ -317,12 +377,19 @@ function installSessionGuardsAndHostIpc(options: {
     isTrustedRendererPage: primary.sameRendererPage,
     isQuitting: () => state.quitting,
     keepInTray: () => appTray.active && state.workspaceOpened,
+    getCloseBehavior: () => settingsStore.read().closeBehavior,
+    saveCloseBehavior: behavior => {
+      settingsController.publish(settingsStore.update({ closeBehavior: behavior }))
+    },
+    getShortcuts: () => settingsStore.read().shortcuts,
+    isShortcutCapturing: options.isShortcutCapturing,
     onDocumentEditedChanged: () => refs.hostIpc?.syncPluginBusy() ?? Promise.resolve(),
     onConfirmQuit: () => void refs.shutdown?.(state.exitCode),
   })
   const hostIpc = installHostIpcController({
     window: win,
     targetUrl,
+    runtimeHome: primary.runtimeHome,
     supervisor,
     runtimeStream,
     liveStreams,
@@ -333,24 +400,17 @@ function installSessionGuardsAndHostIpc(options: {
     isDocumentEdited: closeGuard.isDocumentEdited,
   })
   refs.hostIpc = hostIpc
-  const devDesktopGuard = startWindowsDevDesktopGuard({
-    isPackaged: app.isPackaged,
-    isVerifyMode: verifyEnv.isVerifyMode,
-    onIsolatedDesktop: () => void refs.shutdown?.(1),
-  })
-  const navigationGuards = installWindowNavigationGuards({
-    window: win,
-    targetUrl,
-    rendererPath: primary.rendererPath,
-    isVerifyMode: verifyEnv.isVerifyMode,
-    isQuitting: () => state.quitting,
-    isWorkspaceOpened: () => state.workspaceOpened,
+  const guards = installNavigationAndDesktopGuards({
+    primary,
+    liveStreams,
     isDocumentEdited: closeGuard.isDocumentEdited,
-    isTrustedRendererPage: primary.sameRendererPage,
-    onDidNavigate: () => void liveStreams.stop(),
-    onFatalLoadFailure: () => void refs.shutdown?.(1),
+    onShutdown: code => void refs.shutdown?.(code),
   })
-  return { appTray, closeGuard, hostIpc, devDesktopGuard, navigationGuards }
+  return { appTray, closeGuard, hostIpc, ...guards }
+}
+
+function resolveIsDarkTheme(colorScheme: 'system' | 'light' | 'dark'): boolean {
+  return colorScheme === 'dark' || (colorScheme === 'system' && nativeTheme.shouldUseDarkColors)
 }
 
 function installMenuAndUpdates(options: {
@@ -358,6 +418,7 @@ function installMenuAndUpdates(options: {
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly settingsController: ReturnType<typeof installWorkspaceControllers>['settingsController']
   readonly onToggleFullScreen: () => void
+  readonly isShortcutCapturing: () => boolean
   readonly refs: {
     closeGuard?: ReturnType<typeof installWindowCloseGuard>
     liveStreams?: LiveStreamsCoordinator
@@ -385,42 +446,43 @@ function installMenuAndUpdates(options: {
     assertSender,
     isTrustedRendererPage: primary.sameRendererPage,
   })
+  const holdToQuit = installMacHoldToQuit({
+    window: primary.win,
+    headless: primary.verifyEnv.isVerifyMode || primary.verifyEnv.isVerifyBackground,
+    isQuitting: () => primary.state.quitting,
+    isShortcutCapturing: options.isShortcutCapturing,
+    isDark: () => resolveIsDarkTheme(primary.settingsStore.read().colorScheme),
+    onRequestQuit: () => {
+      refs.closeGuard?.requestQuit()
+    },
+  })
   const menu = installApplicationMenu({
     window: primary.win,
     onCheckForUpdates: updateController.checkFromMenu,
     subscribeUpdateChecking: updateController.subscribeChecking,
     onOpenSettings: settingsController.requestOpen,
     onToggleFullScreen,
-  })
-  return { updateController, menu }
-}
-
-/** 装配主窗口全部 IPC 控制器、事件流协调器与退出释放函数。 */
-export function assemblePrimarySession(options: PrimarySessionOptions) {
-  const { win, targetUrl, verifyEnv, supervisor, runtimeStream, runtimeCall, state } = options
-  const assertSender = (event: IpcMainInvokeEvent): void => options.assertTrustedSender(event, win)
-  const projectController = installProjectIpcController({ window: win, assertSender, runtimeCall })
-  const refs: {
-    hostIpc?: HostIpcController
-    closeGuard?: ReturnType<typeof installWindowCloseGuard>
-    liveStreams?: LiveStreamsCoordinator
-    shutdown?: (code: number) => Promise<void>
-  } = {}
-  const workspaceControllers = installWorkspaceControllers(
-    options,
-    projectController.resolveProjectDirectory,
-    assertSender,
-    () => {
+    onCloseWindow: () => {
       refs.closeGuard?.promptAltF4Exit()
     },
-  )
-  const { updateController, menu } = installMenuAndUpdates({
-    primary: options,
-    assertSender,
-    settingsController: workspaceControllers.settingsController,
-    onToggleFullScreen: workspaceControllers.windowController.toggleFullScreen,
-    refs,
+    onRequestQuit: holdToQuit.handleMenuQuitClick,
+    getShortcuts: () => primary.settingsStore.read().shortcuts,
   })
+  return { updateController, menu, holdToQuit }
+}
+
+function extraWorkRoots(runtimeHome: string): readonly string[] {
+  const workDir = join(runtimeHome, 'work')
+  if (!existsSync(workDir)) return []
+  try {
+    return [realpathSync(workDir)]
+  } catch {
+    return [workDir]
+  }
+}
+
+function createHostStreams(options: PrimarySessionOptions) {
+  const { win, targetUrl, supervisor, runtimeStream, state } = options
   const interactionBroker = createInteractionBroker({
     targetUrl,
     supervisor,
@@ -436,33 +498,77 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     observeInteractionFrame: interactionBroker.observeFrame,
     clearPendingInteractions: interactionBroker.clear,
   })
+  return { interactionBroker, liveStreams }
+}
+
+/** 装配主窗口全部 IPC 控制器、事件流协调器与退出释放函数。 */
+export function assemblePrimarySession(options: PrimarySessionOptions) {
+  const { win, verifyEnv, supervisor, runtimeCall, state } = options
+  const assertSender = (event: IpcMainInvokeEvent): void => options.assertTrustedSender(event, win)
+  const projectController = installProjectIpcController({
+    window: win,
+    assertSender,
+    runtimeCall,
+    extraRoots: () => extraWorkRoots(options.runtimeHome),
+  })
+  const refs: {
+    hostIpc?: HostIpcController
+    closeGuard?: ReturnType<typeof installWindowCloseGuard>
+    menu?: ReturnType<typeof installApplicationMenu>
+    liveStreams?: LiveStreamsCoordinator
+    shutdown?: (code: number) => Promise<void>
+  } = {}
+  let shortcutCapturing = false
+  const workspaceControllers = installWorkspaceControllers({
+    primary: options,
+    resolveProjectDirectory: projectController.resolveProjectDirectory,
+    assertSender,
+    onAltF4: () => {
+      refs.closeGuard?.promptAltF4Exit()
+    },
+    onShortcutsChanged: shortcuts => {
+      refs.menu?.updateShortcuts(shortcuts)
+    },
+    onShortcutCaptureChanged: capturing => {
+      shortcutCapturing = capturing
+      refs.menu?.setShortcutCapture(capturing)
+    },
+    isShortcutCapturing: () => shortcutCapturing,
+  })
+  const { updateController, menu, holdToQuit } = installMenuAndUpdates({
+    primary: options,
+    assertSender,
+    settingsController: workspaceControllers.settingsController,
+    onToggleFullScreen: workspaceControllers.windowController.toggleFullScreen,
+    isShortcutCapturing: () => shortcutCapturing,
+    refs,
+  })
+  refs.menu = menu
+  const { interactionBroker, liveStreams } = createHostStreams(options)
   refs.liveStreams = liveStreams
-  const { appTray, closeGuard, hostIpc, devDesktopGuard, navigationGuards } =
-    installSessionGuardsAndHostIpc({
-      primary: options,
-      assertSender,
-      projectController,
-      interactionBroker,
-      liveStreams,
-      refs,
-    })
-  refs.closeGuard = closeGuard
-  const shutdown = createShutdownController({
+  const guards = installSessionGuardsAndHostIpc({
+    primary: options,
+    assertSender,
+    projectController,
+    settingsController: workspaceControllers.settingsController,
+    interactionBroker,
+    liveStreams,
+    isShortcutCapturing: () => shortcutCapturing,
+    refs,
+  })
+  refs.closeGuard = guards.closeGuard
+  refs.shutdown = createShutdownController({
     isVerifyMode: verifyEnv.isVerifyMode,
     state,
     supervisor,
     menu,
+    holdToQuit,
     updateController,
-    navigationGuards,
-    devDesktopGuard,
     workspaceControllers,
     projectController,
-    appTray,
-    closeGuard,
-    hostIpc,
+    ...guards,
     liveStreams,
   })
-  refs.shutdown = shutdown
   return {
     projectController,
     workspaceControllers,
@@ -470,127 +576,9 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
     updateController,
     interactionBroker,
     liveStreams,
-    closeGuard,
-    hostIpc,
-    navigationGuards,
-    shutdown,
+    closeGuard: guards.closeGuard,
+    hostIpc: guards.hostIpc,
+    navigationGuards: guards.navigationGuards,
+    shutdown: refs.shutdown,
   }
-}
-
-/** 组装隔离验收套件所需的主进程桥接上下文。 */
-export function buildVerificationBridge(deps: {
-  readonly win: BrowserWindow
-  readonly targetUrl: URL
-  readonly startupUrl: string
-  readonly nativeTransparency: boolean
-  readonly verifyEnv: VerifyEnvironment
-  readonly supervisor: MydshRuntimeSupervisor
-  readonly settingsStore: DesktopSettingsStore
-  readonly session: ReturnType<typeof assemblePrimarySession>
-  readonly hostOrchestrator: HostStateOrchestrator
-  readonly runtimeCall: (endpoint: string, args: Record<string, unknown>) => Promise<unknown>
-  readonly state: MainSessionState
-  readonly sameRendererPage: (url: string) => boolean
-  readonly getStage: () => VerifyStage
-  readonly setStage: (stage: VerifyStage) => void
-  readonly finishVerify: (report: VerifyReport, code: number) => void
-}): HostVerificationBridge {
-  const { win, verifyEnv, session, state } = deps
-  return {
-    win,
-    supervisor: deps.supervisor,
-    fetch: deps.supervisor.fetch,
-    targetUrl: deps.targetUrl,
-    settingsStore: deps.settingsStore,
-    settingsController: session.workspaceControllers.settingsController,
-    windowController: session.workspaceControllers.windowController,
-    applicationMenu: session.menu.applicationMenu,
-    appearanceMenuItem: session.menu.appearanceMenuItem,
-    updateMenuItem: session.menu.updateMenuItem,
-    startupDocument: deps.startupUrl,
-    nativeTransparency: deps.nativeTransparency,
-    verifyBackground: verifyEnv.isVerifyBackground,
-    verifyHome: verifyEnv.verifyHome ?? '',
-    verifyProject: verifyEnv.verifyProject ?? '',
-    hostChannels: HOST_CHANNELS,
-    commandRunIdsObserved: session.liveStreams.commandRunIdsObserved,
-    commandDoneIdsObserved: session.liveStreams.commandDoneIdsObserved,
-    getStage: deps.getStage,
-    setStage: deps.setStage,
-    isStartupScreenVerified: () => state.startupScreenVerified,
-    setStartupScreenVerified: verified => {
-      state.startupScreenVerified = verified
-    },
-    isVerifyReported: () => state.verifyReported,
-    getCurrentHost: () => state.currentHost,
-    getHostStateRender: deps.hostOrchestrator.getHostStateRender,
-    getLiveStreamsController: session.liveStreams.getController,
-    getProjects: session.projectController.getProjects,
-    getSessionExportController: session.hostIpc.getSessionExportController,
-    isSessionStreamFrameObserved: session.liveStreams.isSessionStreamFrameObserved,
-    isHostEventStreamFrameObserved: session.liveStreams.isHostEventStreamFrameObserved,
-    loadStartup: deps.hostOrchestrator.loadStartup,
-    sameRendererPage: deps.sameRendererPage,
-    runtimeCall: deps.runtimeCall,
-    observeInteractionFrame: session.interactionBroker.observeFrame,
-    artifactPath: verifyEnv.artifactPath,
-    finishVerify: deps.finishVerify,
-  }
-}
-
-/** 绑定本地工作台页面加载完成后的窗口按钮隐藏、聚焦、热刷新与自动验收触发器。 */
-export function bindDidFinishLoadHandler(options: {
-  readonly win: BrowserWindow
-  readonly verifyEnv: VerifyEnvironment
-  readonly session: ReturnType<typeof assemblePrimarySession>
-  readonly state: MainSessionState
-  readonly sameRendererPage: (url: string) => boolean
-  readonly reveal: () => void
-  readonly createBridge: () => HostVerificationBridge
-}): void {
-  const { win, verifyEnv, session, state, reveal, createBridge } = options
-  win.webContents.on('did-finish-load', () => {
-    if (!options.sameRendererPage(win.webContents.getURL())) {
-      session.menu.appearanceMenuItem.enabled = false
-      return
-    }
-    win.webContents.navigationHistory.clear()
-    if (process.platform === 'darwin') {
-      win.setWindowButtonVisibility(false)
-      if (!state.workspaceOpened) {
-        win.on('leave-full-screen', () => {
-          if (!win.isDestroyed()) win.setWindowButtonVisibility(false)
-        })
-      }
-    }
-    const firstWorkspaceOpen = !state.workspaceOpened
-    state.workspaceOpened = true
-    session.menu.appearanceMenuItem.enabled = true
-    reveal()
-    if (firstWorkspaceOpen && !verifyEnv.isVerifyBackground) {
-      app.focus({ steal: true })
-      focusPrimaryWindow(win)
-      if (!verifyEnv.isVerifyMode) console.info('MyDSH 桌面工作台已就绪。')
-    }
-    if (firstWorkspaceOpen) {
-      session.navigationGuards.startDevReloadWatcherIfEnabled()
-      session.updateController.scheduleStartupCheck()
-    }
-    if (verifyEnv.isVerifyInteractive) {
-      console.log('desktop-shell-interactive-ready')
-    } else if (verifyEnv.isVerifyMode) {
-      setTimeout(() => {
-        if (
-          verifyEnv.isVerifyInteractive ||
-          state.currentHost === undefined ||
-          state.verifyReported
-        ) {
-          return
-        }
-        void import('../verification/entry.ts').then(({ runDesktopVerification }) =>
-          runDesktopVerification(createBridge()),
-        )
-      }, 1_500)
-    }
-  })
 }

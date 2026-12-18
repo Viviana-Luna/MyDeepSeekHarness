@@ -1,8 +1,8 @@
 /**
  * 主进程原生应用菜单与版本更新检查控制器。
  *
- * 构建 macOS / Windows 应用菜单，将标签页快捷键转发给当前窗口，并将检查更新入口
- * 委托给主进程更新控制器；应用退出时由 `dispose()` 取消状态订阅。
+ * 构建 macOS / Windows 应用菜单，将标签页与导航快捷键动态同步至用户快捷键设置，
+ * 支持录制快捷键时暂停菜单加速键拦截；应用退出时由 `dispose()` 取消状态订阅。
  */
 
 import {
@@ -13,6 +13,11 @@ import {
   type MenuItem,
   type MenuItemConstructorOptions,
 } from 'electron'
+import {
+  resolveShortcut,
+  type DesktopShortcutOverrides,
+  type ShortcutActionId,
+} from '../shared/shortcuts.ts'
 import { focusPrimaryWindow } from './lifecycle/app-lifecycle.ts'
 
 /** 安装原生应用菜单的输入参数。 */
@@ -22,6 +27,9 @@ export interface ApplicationMenuInstallOptions {
   readonly subscribeUpdateChecking: (listener: (checking: boolean) => void) => () => void
   readonly onOpenSettings: () => void
   readonly onToggleFullScreen?: (() => void) | undefined
+  readonly onCloseWindow?: (() => void) | undefined
+  readonly onRequestQuit?: ((triggeredByAccelerator: boolean) => void) | undefined
+  readonly getShortcuts?: (() => DesktopShortcutOverrides | undefined) | undefined
 }
 
 /** 已安装的应用菜单句柄与生命周期释放方法。 */
@@ -29,12 +37,21 @@ export interface InstalledApplicationMenu {
   readonly applicationMenu: Menu
   readonly appearanceMenuItem: MenuItem
   readonly updateMenuItem: MenuItem
+  updateShortcuts(overrides?: DesktopShortcutOverrides): void
+  setShortcutCapture(capturing: boolean): void
   dispose(): void
 }
 
-/** 支持从主进程菜单或托盘派发至 renderer 的工作标签动作。 */
+/** 支持从主进程菜单或托盘派发至 renderer 的工作标签与导航动作。 */
 export type WorkspaceTabMenuAction =
-  'close' | 'overview' | 'save' | 'new-session' | 'new-terminal' | 'new-browser'
+  | 'close'
+  | 'overview'
+  | 'save'
+  | 'new-session'
+  | 'new-terminal'
+  | 'new-browser'
+  | 'session-search'
+  | 'open-work-mode'
 
 /** 向主窗口派发工作标签动作；从托盘或隐藏态新建标签时先唤回并聚焦主窗口。 */
 export function sendWorkspaceTabAction(
@@ -134,27 +151,106 @@ function buildEditMenu(window: BrowserWindow, isMac: boolean): MenuItemConstruct
   }
 }
 
-function buildMacMenuTemplate(
+interface MenuAcceleratorResolver {
+  (id: ShortcutActionId): Pick<MenuItemConstructorOptions, 'accelerator' | 'registerAccelerator'>
+}
+
+function createMenuAcceleratorResolver(
+  overrides: DesktopShortcutOverrides | undefined,
+  capturing: boolean,
+  platform: NodeJS.Platform,
+): MenuAcceleratorResolver {
+  return (id: ShortcutActionId) => {
+    const accelerator = resolveShortcut(id, overrides, platform)
+    if (accelerator === null) return {}
+    return capturing ? { accelerator, registerAccelerator: false } : { accelerator }
+  }
+}
+
+function buildFileSubmenuCore(
   window: BrowserWindow,
-  settingsAccelerator: string,
-  onCheckForUpdates: () => void,
-  onOpenSettings: () => void,
+  accel: MenuAcceleratorResolver,
 ): MenuItemConstructorOptions[] {
+  return [
+    {
+      label: '保存文件',
+      ...accel('saveFile'),
+      click: () => sendWorkspaceTabAction(window, 'save'),
+    },
+    { type: 'separator' },
+    {
+      label: '新建聊天',
+      ...accel('newSession'),
+      click: () => sendWorkspaceTabAction(window, 'new-session'),
+    },
+    {
+      label: '新建终端',
+      ...accel('newTerminal'),
+      click: () => sendWorkspaceTabAction(window, 'new-terminal'),
+    },
+    {
+      label: '新建浏览器',
+      ...accel('newBrowser'),
+      click: () => sendWorkspaceTabAction(window, 'new-browser'),
+    },
+    { type: 'separator' },
+    {
+      label: '搜索会话',
+      ...accel('sessionSearch'),
+      click: () => sendWorkspaceTabAction(window, 'session-search'),
+    },
+    {
+      label: '切换到 Work 对话',
+      ...accel('openWorkMode'),
+      click: () => sendWorkspaceTabAction(window, 'open-work-mode'),
+    },
+    { type: 'separator' },
+    {
+      label: '关闭当前标签',
+      ...accel('closeTab'),
+      click: () => sendWorkspaceTabAction(window, 'close'),
+    },
+    {
+      label: '平铺选择标签',
+      ...accel('tabOverview'),
+      click: () => sendWorkspaceTabAction(window, 'overview'),
+    },
+  ]
+}
+
+function buildMacMenuTemplate(params: {
+  readonly window: BrowserWindow
+  readonly accel: MenuAcceleratorResolver
+  readonly onCheckForUpdates: () => void
+  readonly onOpenSettings: () => void
+  readonly onToggleFullScreen?: (() => void) | undefined
+  readonly onCloseWindow?: (() => void) | undefined
+  readonly onRequestQuit?: ((triggeredByAccelerator: boolean) => void) | undefined
+}): MenuItemConstructorOptions[] {
+  const {
+    window,
+    accel,
+    onCheckForUpdates,
+    onOpenSettings,
+    onToggleFullScreen,
+    onCloseWindow,
+    onRequestQuit,
+  } = params
+  const closeItem: MenuItemConstructorOptions =
+    onCloseWindow === undefined
+      ? { role: 'close', label: '关闭窗口', ...accel('closeWindow') }
+      : { label: '关闭窗口', ...accel('closeWindow'), click: onCloseWindow }
   return [
     {
       label: app.name,
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        {
-          id: 'check-for-updates',
-          label: '检查更新…',
-          click: onCheckForUpdates,
-        },
+        { id: 'check-for-updates', label: '检查更新…', click: onCheckForUpdates },
         {
           id: 'desktop-appearance',
           label: '设置…',
-          accelerator: settingsAccelerator,
+          ...accel('openSettings'),
           enabled: false,
           click: onOpenSettings,
         },
@@ -165,53 +261,47 @@ function buildMacMenuTemplate(
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' },
+        onRequestQuit === undefined
+          ? { role: 'quit' }
+          : {
+              id: 'app-quit',
+              label: `退出 ${app.name}`,
+              accelerator: 'Command+Q',
+              click: (_item, _focusedWindow, event) => {
+                onRequestQuit(event.triggeredByAccelerator === true)
+              },
+            },
       ],
     },
-    // 标签快捷键统一路由到 renderer 的焦点窗格，窗口关闭继续走原生命周期。
     {
       label: '文件',
-      submenu: [
-        {
-          label: '保存文件',
-          accelerator: 'CommandOrControl+S',
-          click: () => sendWorkspaceTabAction(window, 'save'),
-        },
-        { type: 'separator' },
-        {
-          label: '新建聊天',
-          accelerator: 'CommandOrControl+T',
-          click: () => sendWorkspaceTabAction(window, 'new-session'),
-        },
-        {
-          label: '新建终端',
-          click: () => sendWorkspaceTabAction(window, 'new-terminal'),
-        },
-        {
-          label: '新建浏览器',
-          click: () => sendWorkspaceTabAction(window, 'new-browser'),
-        },
-        { type: 'separator' },
-        {
-          label: '关闭当前标签',
-          accelerator: 'CommandOrControl+W',
-          click: () => sendWorkspaceTabAction(window, 'close'),
-        },
-        {
-          label: '平铺选择标签',
-          accelerator: 'CommandOrControl+Shift+O',
-          click: () => sendWorkspaceTabAction(window, 'overview'),
-        },
-        { role: 'close', label: '关闭窗口', accelerator: 'CommandOrControl+Shift+W' },
-      ],
+      submenu: [...buildFileSubmenuCore(window, accel), closeItem],
     },
     buildEditMenu(window, true),
-    { role: 'viewMenu' },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新加载' },
+        { role: 'forceReload', label: '强制重新加载' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        ...(onToggleFullScreen === undefined
+          ? [{ role: 'togglefullscreen' as const, label: '切换全屏', ...accel('toggleFullscreen') }]
+          : [{ label: '切换全屏', ...accel('toggleFullscreen'), click: onToggleFullScreen }]),
+      ],
+    },
     { role: 'windowMenu' },
   ]
 }
 
-function buildWindowsViewMenu(onToggleFullScreen?: () => void): MenuItemConstructorOptions {
+function buildWindowsViewMenu(
+  accel: MenuAcceleratorResolver,
+  onToggleFullScreen?: () => void,
+): MenuItemConstructorOptions {
   // Windows 无厚边框窗口由状态机协调全屏与最大化切换，避免内置 togglefullscreen 角色绕过还原矩形保护。
   return {
     label: '视图',
@@ -225,11 +315,11 @@ function buildWindowsViewMenu(onToggleFullScreen?: () => void): MenuItemConstruc
       { role: 'zoomOut', label: '缩小' },
       { type: 'separator' },
       ...(onToggleFullScreen === undefined
-        ? [{ role: 'togglefullscreen' as const, label: '切换全屏' }]
+        ? [{ role: 'togglefullscreen' as const, label: '切换全屏', ...accel('toggleFullscreen') }]
         : [
             {
               label: '切换全屏',
-              accelerator: 'F11',
+              ...accel('toggleFullscreen'),
               click: () => {
                 try {
                   onToggleFullScreen()
@@ -245,57 +335,23 @@ function buildWindowsViewMenu(onToggleFullScreen?: () => void): MenuItemConstruc
 
 function buildWindowsMenuTemplate(params: {
   readonly window: BrowserWindow
-  readonly settingsAccelerator: string
+  readonly accel: MenuAcceleratorResolver
   readonly onCheckForUpdates: () => void
   readonly onOpenSettings: () => void
   readonly onToggleFullScreen?: (() => void) | undefined
 }): MenuItemConstructorOptions[] {
-  const { window, settingsAccelerator, onCheckForUpdates, onOpenSettings, onToggleFullScreen } =
-    params
+  const { window, accel, onCheckForUpdates, onOpenSettings, onToggleFullScreen } = params
   return [
     {
       label: '文件',
       submenu: [
-        {
-          label: '保存文件',
-          accelerator: 'CommandOrControl+S',
-          click: () => sendWorkspaceTabAction(window, 'save'),
-        },
-        { type: 'separator' },
-        {
-          label: '新建聊天',
-          accelerator: 'CommandOrControl+T',
-          click: () => sendWorkspaceTabAction(window, 'new-session'),
-        },
-        {
-          label: '新建终端',
-          click: () => sendWorkspaceTabAction(window, 'new-terminal'),
-        },
-        {
-          label: '新建浏览器',
-          click: () => sendWorkspaceTabAction(window, 'new-browser'),
-        },
-        { type: 'separator' },
-        {
-          label: '关闭当前标签',
-          accelerator: 'CommandOrControl+W',
-          click: () => sendWorkspaceTabAction(window, 'close'),
-        },
-        {
-          label: '平铺选择标签',
-          accelerator: 'CommandOrControl+Shift+O',
-          click: () => sendWorkspaceTabAction(window, 'overview'),
-        },
-        {
-          id: 'check-for-updates',
-          label: '检查更新…',
-          click: onCheckForUpdates,
-        },
+        ...buildFileSubmenuCore(window, accel),
+        { id: 'check-for-updates', label: '检查更新…', click: onCheckForUpdates },
         { type: 'separator' },
         {
           id: 'desktop-appearance',
           label: '设置…',
-          accelerator: settingsAccelerator,
+          ...accel('openSettings'),
           enabled: false,
           click: onOpenSettings,
         },
@@ -304,44 +360,106 @@ function buildWindowsMenuTemplate(params: {
       ],
     },
     buildEditMenu(window, false),
-    buildWindowsViewMenu(onToggleFullScreen),
+    buildWindowsViewMenu(accel, onToggleFullScreen),
     { role: 'windowMenu' },
   ]
 }
 
-/** 构建并挂载桌面应用菜单。 */
+function buildPlatformApplicationMenu(options: {
+  readonly menuOptions: ApplicationMenuInstallOptions
+  readonly shortcuts: DesktopShortcutOverrides | undefined
+  readonly shortcutCapturing: boolean
+}) {
+  const { menuOptions, shortcuts, shortcutCapturing } = options
+  const accel = createMenuAcceleratorResolver(shortcuts, shortcutCapturing, process.platform)
+  const template =
+    process.platform === 'darwin'
+      ? buildMacMenuTemplate({
+          window: menuOptions.window,
+          accel,
+          onCheckForUpdates: menuOptions.onCheckForUpdates,
+          onOpenSettings: menuOptions.onOpenSettings,
+          onToggleFullScreen: menuOptions.onToggleFullScreen,
+          ...(menuOptions.onCloseWindow === undefined
+            ? {}
+            : { onCloseWindow: menuOptions.onCloseWindow }),
+          ...(menuOptions.onRequestQuit === undefined
+            ? {}
+            : { onRequestQuit: menuOptions.onRequestQuit }),
+        })
+      : buildWindowsMenuTemplate({
+          window: menuOptions.window,
+          accel,
+          onCheckForUpdates: menuOptions.onCheckForUpdates,
+          onOpenSettings: menuOptions.onOpenSettings,
+          onToggleFullScreen: menuOptions.onToggleFullScreen,
+        })
+  const nextMenu = Menu.buildFromTemplate(template)
+  const appearanceItem = nextMenu.getMenuItemById('desktop-appearance')
+  const updateItem = nextMenu.getMenuItemById('check-for-updates')
+  if (appearanceItem === null) throw new Error('无法创建设置菜单')
+  if (updateItem === null) throw new Error('无法创建检查更新菜单')
+  return { nextMenu, appearanceItem, updateItem }
+}
+
+/** 构建并挂载桌面应用菜单，支持按快捷键配置实时重建。 */
 export function installApplicationMenu(
   options: ApplicationMenuInstallOptions,
 ): InstalledApplicationMenu {
-  const { window, onCheckForUpdates, subscribeUpdateChecking, onOpenSettings, onToggleFullScreen } =
-    options
-  const settingsAccelerator = process.platform === 'darwin' ? 'Command+,' : 'Ctrl+,'
-  const template =
-    process.platform === 'darwin'
-      ? buildMacMenuTemplate(window, settingsAccelerator, onCheckForUpdates, onOpenSettings)
-      : buildWindowsMenuTemplate({
-          window,
-          settingsAccelerator,
-          onCheckForUpdates,
-          onOpenSettings,
-          onToggleFullScreen,
-        })
-  const applicationMenu = Menu.buildFromTemplate(template)
-  const appearanceMenuItem = applicationMenu.getMenuItemById('desktop-appearance')
-  const updateMenuItem = applicationMenu.getMenuItemById('check-for-updates')
-  if (appearanceMenuItem === null) throw new Error('无法创建设置菜单')
-  if (updateMenuItem === null) throw new Error('无法创建检查更新菜单')
-  Menu.setApplicationMenu(applicationMenu)
+  let currentShortcuts: DesktopShortcutOverrides | undefined = options.getShortcuts?.()
+  let shortcutCapturing = false
+  let updateChecking = false
+  let appearanceEnabled = false
+  let currentMenu: Menu
+  let currentAppearanceItem: MenuItem
+  let currentUpdateItem: MenuItem
 
-  const unsubscribeChecking = subscribeUpdateChecking(checking => {
-    updateMenuItem.label = checking ? '正在检查更新…' : '检查更新…'
-    updateMenuItem.enabled = !checking
+  const applyDynamicStates = (): void => {
+    currentAppearanceItem.enabled = appearanceEnabled
+    currentUpdateItem.label = updateChecking ? '正在检查更新…' : '检查更新…'
+    currentUpdateItem.enabled = !updateChecking
+  }
+
+  const buildMenu = (): void => {
+    if (currentAppearanceItem !== undefined) appearanceEnabled = currentAppearanceItem.enabled
+    const built = buildPlatformApplicationMenu({
+      menuOptions: options,
+      shortcuts: currentShortcuts,
+      shortcutCapturing,
+    })
+    currentMenu = built.nextMenu
+    currentAppearanceItem = built.appearanceItem
+    currentUpdateItem = built.updateItem
+    applyDynamicStates()
+    Menu.setApplicationMenu(currentMenu)
+  }
+
+  buildMenu()
+
+  const unsubscribeChecking = options.subscribeUpdateChecking(checking => {
+    updateChecking = checking
+    applyDynamicStates()
   })
 
   return {
-    applicationMenu,
-    appearanceMenuItem,
-    updateMenuItem,
+    get applicationMenu() {
+      return currentMenu
+    },
+    get appearanceMenuItem() {
+      return currentAppearanceItem
+    },
+    get updateMenuItem() {
+      return currentUpdateItem
+    },
+    updateShortcuts(overrides?: DesktopShortcutOverrides) {
+      currentShortcuts = overrides
+      buildMenu()
+    },
+    setShortcutCapture(capturing: boolean) {
+      if (shortcutCapturing === capturing) return
+      shortcutCapturing = capturing
+      buildMenu()
+    },
     dispose() {
       unsubscribeChecking()
     },

@@ -11,6 +11,7 @@ const CHANNELS = Object.freeze({
   windowChanged: 'dsh-desktop:window:changed',
   settingsRead: 'dsh-desktop:settings:read',
   settingsUpdate: 'dsh-desktop:settings:update',
+  settingsShortcutCapture: 'dsh-desktop:settings:shortcut-capture',
   chooseBackground: 'dsh-desktop:settings:choose-background',
   applyBackground: 'dsh-desktop:settings:apply-background',
   cancelBackground: 'dsh-desktop:settings:cancel-background',
@@ -45,6 +46,8 @@ const CHANNELS = Object.freeze({
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
+  closePromptRequested: 'dsh-desktop:lifecycle:close-prompt-requested',
+  closePromptDecision: 'dsh-desktop:lifecycle:close-prompt-decision',
   projectTaskList: 'dsh-desktop:project-tasks:list',
   projectTaskSave: 'dsh-desktop:project-tasks:save',
   projectTaskRemove: 'dsh-desktop:project-tasks:remove',
@@ -141,6 +144,8 @@ contextBridge.exposeInMainWorld(
     settings: Object.freeze({
       read: () => ipcRenderer.invoke(CHANNELS.settingsRead),
       update: patch => ipcRenderer.invoke(CHANNELS.settingsUpdate, patch),
+      setShortcutCapture: capturing =>
+        ipcRenderer.invoke(CHANNELS.settingsShortcutCapture, capturing),
       chooseBackground: request => ipcRenderer.invoke(CHANNELS.chooseBackground, request),
       applyBackground: request => ipcRenderer.invoke(CHANNELS.applyBackground, request),
       cancelBackground: selectionId => ipcRenderer.invoke(CHANNELS.cancelBackground, selectionId),
@@ -196,6 +201,9 @@ contextBridge.exposeInMainWorld(
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),
       resolveClose: decision => ipcRenderer.invoke(CHANNELS.closeDecision, decision),
       onCloseRequested: listener => listen(CHANNELS.closeRequested, listener, '关闭窗口'),
+      resolveClosePrompt: decision => ipcRenderer.invoke(CHANNELS.closePromptDecision, decision),
+      onClosePromptRequested: listener =>
+        listen(CHANNELS.closePromptRequested, listener, '关闭确认'),
     }),
     projectTasks: Object.freeze({
       list: projectId => ipcRenderer.invoke(CHANNELS.projectTaskList, projectId),

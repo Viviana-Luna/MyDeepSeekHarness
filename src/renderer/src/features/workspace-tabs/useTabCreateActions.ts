@@ -69,6 +69,62 @@ function resolveTerminalOwner<T extends { readonly id: string; readonly projectA
   )
 }
 
+function dispatchTabCreation(options: {
+  readonly kind: CreatableWorkTabKind
+  readonly snapshot: ReturnType<typeof useWorkspaceSnapshot>
+  readonly store: ReturnType<typeof useWorkspaceStore>
+  readonly workspace: ReturnType<typeof useProjectWorkspace>
+  readonly terminalTabs: ReturnType<typeof useWorkspaceTabs>
+  readonly activeGroupId: string | undefined
+  readonly terminalAccessId: string | undefined
+  readonly terminalCount: number
+  readonly browserCount: number
+  readonly hostReady: boolean
+  readonly projectId: string | undefined
+}): void {
+  const {
+    kind,
+    snapshot,
+    store,
+    workspace,
+    terminalTabs,
+    activeGroupId,
+    terminalAccessId,
+    terminalCount,
+    browserCount,
+    hostReady,
+    projectId,
+  } = options
+  if (kind === 'session') {
+    if (snapshot.creatingSession || !hostReady) return
+    const targetProjectId =
+      activeGroupId === 'unassigned'
+        ? undefined
+        : (activeGroupId ?? snapshot.selectedProjectId ?? undefined)
+    if (workspace.createSession !== undefined) workspace.createSession(targetProjectId)
+    else void store.createSession(targetProjectId)
+    return
+  }
+  if (kind === 'terminal') {
+    if (terminalAccessId === undefined || terminalCount >= DESKTOP_TERMINAL_LIMITS.maxTerminals) {
+      return
+    }
+    terminalTabs?.selectTerminalProject(terminalAccessId)
+    terminalTabs?.terminalGroups
+      ?.find(item => item.projectAccessId === terminalAccessId)
+      ?.create?.()
+    store.setView('terminal')
+    return
+  }
+  if (browserCount >= 12) return
+  const browserProjectId =
+    activeGroupId !== undefined && activeGroupId !== 'unassigned'
+      ? activeGroupId
+      : (projectId ?? snapshot.projects[0]?.id ?? 'unassigned')
+  terminalTabs?.openBrowser(browserProjectId)
+  store.setView('browser')
+}
+
 /** 计算当前活动工作区下的新建标签条目、创建动作与标签总览入口。 */
 export function useTabCreateActions(): WorkspaceTabActions {
   const snapshot = useWorkspaceSnapshot()
@@ -77,9 +133,12 @@ export function useTabCreateActions(): WorkspaceTabActions {
   const terminalTabs = useWorkspaceTabs()
   const resources = useWorkTabs()
   const project = store.selectedProject?.()
-  const { activeGroup } = resolveWorkTabGroups(resources, snapshot.projects ?? [], project?.id)
+  const allSpaces = snapshot.workProject
+    ? [snapshot.workProject, ...(snapshot.projects ?? [])]
+    : (snapshot.projects ?? [])
+  const { activeGroup } = resolveWorkTabGroups(resources, allSpaces, project?.id)
   const activeGroupId = activeGroup?.id
-  const terminalOwner = resolveTerminalOwner(snapshot.projects, activeGroupId, project)
+  const terminalOwner = resolveTerminalOwner(allSpaces, activeGroupId, project)
 
   const terminalCount =
     terminalTabs?.terminalGroups?.reduce((count, group) => count + group.tabs.length, 0) ?? 0
@@ -101,46 +160,26 @@ export function useTabCreateActions(): WorkspaceTabActions {
 
   const createTab = useCallback(
     (kind: CreatableWorkTabKind) => {
-      if (kind === 'session') {
-        if (snapshot.creatingSession || !hostReady) return
-        const targetProjectId =
-          activeGroupId === 'unassigned'
-            ? undefined
-            : (activeGroupId ?? snapshot.selectedProjectId ?? undefined)
-        if (workspace.createSession !== undefined) workspace.createSession(targetProjectId)
-        else void store.createSession(targetProjectId)
-        return
-      }
-      if (kind === 'terminal') {
-        if (
-          terminalAccessId === undefined ||
-          terminalCount >= DESKTOP_TERMINAL_LIMITS.maxTerminals
-        ) {
-          return
-        }
-        terminalTabs?.selectTerminalProject(terminalAccessId)
-        terminalTabs?.terminalGroups
-          ?.find(item => item.projectAccessId === terminalAccessId)
-          ?.create?.()
-        store.setView('terminal')
-        return
-      }
-      if (browserCount >= 12) return
-      const browserProjectId =
-        activeGroupId !== undefined && activeGroupId !== 'unassigned'
-          ? activeGroupId
-          : (project?.id ?? snapshot.projects[0]?.id ?? 'unassigned')
-      terminalTabs?.openBrowser(browserProjectId)
-      store.setView('browser')
+      dispatchTabCreation({
+        kind,
+        snapshot,
+        store,
+        workspace,
+        terminalTabs,
+        activeGroupId,
+        terminalAccessId,
+        terminalCount,
+        browserCount,
+        hostReady,
+        projectId: project?.id,
+      })
     },
     [
       activeGroupId,
       browserCount,
       hostReady,
       project?.id,
-      snapshot.creatingSession,
-      snapshot.projects,
-      snapshot.selectedProjectId,
+      snapshot,
       store,
       terminalAccessId,
       terminalCount,

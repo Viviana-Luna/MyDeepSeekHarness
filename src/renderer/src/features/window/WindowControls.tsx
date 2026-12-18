@@ -24,6 +24,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
+  formatShortcutDisplay,
+  resolveBrowserPlatform,
+  resolveShortcut,
+  type DesktopShortcutOverrides,
+  type ShortcutActionId,
+} from '../../../../shared/shortcuts.ts'
+import {
   windowClipStyle,
   type DesktopWindowAction,
   type DesktopWindowState,
@@ -50,6 +57,20 @@ function notifySnapshotListeners(): void {
   for (const listener of snapshotListeners) listener(sharedSnapshot)
 }
 
+function setRootStyleIfChanged(name: string, value: string): void {
+  const root = document.documentElement
+  if (root.style.getPropertyValue(name) !== value) {
+    root.style.setProperty(name, value)
+  }
+}
+
+function setRootDatasetIfChanged(key: string, value: string): void {
+  const root = document.documentElement
+  if (root.dataset[key] !== value) {
+    root.dataset[key] = value
+  }
+}
+
 function applyWindowClipToRoot(value: DesktopWindowState | null): void {
   if (value === null) return
   const bounds = document.body.getBoundingClientRect()
@@ -59,13 +80,10 @@ function applyWindowClipToRoot(value: DesktopWindowState | null): void {
     scale: window.devicePixelRatio,
   })
   for (const [key, pixel] of Object.entries(clip)) {
-    document.documentElement.style.setProperty(`--window-clip-${key}`, `${String(pixel)}px`)
+    setRootStyleIfChanged(`--window-clip-${key}`, `${String(pixel)}px`)
   }
   const outlineRadius = clip.radius > 0 ? clip.radius : Math.max(0, value.cornerRadius)
-  document.documentElement.style.setProperty(
-    '--window-outline-radius',
-    `${String(outlineRadius)}px`,
-  )
+  setRootStyleIfChanged('--window-outline-radius', `${String(outlineRadius)}px`)
 }
 
 function startSharedWindowSubscription(): void {
@@ -78,11 +96,12 @@ function startSharedWindowSubscription(): void {
   const update = (value: DesktopWindowState) => {
     if (!active) return
     sharedSnapshot = { state: value, readError: '' }
-    document.documentElement.dataset.canvasComposition = value.canvasComposition
-    document.documentElement.dataset.windowMaximized = String(value.maximized)
-    document.documentElement.dataset.windowFullscreen = String(value.fullscreen === true)
-    document.documentElement.dataset.windowSquare = String(
-      value.maximized || value.fullscreen === true || value.cornerRadius <= 0,
+    setRootDatasetIfChanged('canvasComposition', value.canvasComposition)
+    setRootDatasetIfChanged('windowMaximized', String(value.maximized))
+    setRootDatasetIfChanged('windowFullscreen', String(value.fullscreen === true))
+    setRootDatasetIfChanged(
+      'windowSquare',
+      String(value.maximized || value.fullscreen === true || value.cornerRadius <= 0),
     )
     applyWindowClipToRoot(value)
     notifySnapshotListeners()
@@ -143,6 +162,8 @@ export interface WindowMenuButtonProps {
   readonly className?: string | undefined
   /** 从开关菜单直接创建新标签或打开标签平铺总览的动作集合。 */
   readonly tabActions?: WindowMenuTabActions | undefined
+  /** 当前自定义快捷键覆写映射，用于在菜单项右侧渲染实时按键提示。 */
+  readonly shortcuts?: DesktopShortcutOverrides | undefined
   /** 从窗口菜单快速打开应用设置的回调。 */
   readonly onOpenSettings?: (() => void) | undefined
 }
@@ -153,39 +174,55 @@ function renderCreatableTabIcon(kind: CreatableWorkTabKind) {
   return <MessageSquare size={15} aria-hidden="true" />
 }
 
+function shortcutLabel(
+  actionId: ShortcutActionId,
+  shortcuts: DesktopShortcutOverrides | undefined,
+  platform: string,
+): string {
+  return formatShortcutDisplay(resolveShortcut(actionId, shortcuts, platform), platform)
+}
+
+function creatableTabShortcutId(kind: CreatableWorkTabKind): ShortcutActionId {
+  if (kind === 'terminal') return 'newTerminal'
+  if (kind === 'browser') return 'newBrowser'
+  return 'newSession'
+}
+
 function WindowMenuTabSection({
   tabActions,
-  isMac,
+  platform,
+  shortcuts,
   onDismiss,
 }: {
   readonly tabActions: WindowMenuTabActions
-  readonly isMac: boolean
+  readonly platform: string
+  readonly shortcuts: DesktopShortcutOverrides | undefined
   readonly onDismiss: () => void
 }) {
-  const newSessionShortcut = isMac ? '⌘T' : 'Ctrl+T'
-  const overviewShortcut = isMac ? '⌘⇧O' : 'Ctrl+Shift+O'
+  const overviewShortcut = shortcutLabel('tabOverview', shortcuts, platform)
   return (
     <>
-      {tabActions.items.map(item => (
-        <button
-          key={item.key}
-          type="button"
-          role="menuitem"
-          data-window-tab-action={`new-${item.key}`}
-          aria-label={item.label}
-          disabled={item.disabled}
-          onClick={() => {
-            onDismiss()
-            tabActions.onCreateTab(item.key)
-          }}
-        >
-          {renderCreatableTabIcon(item.key)}
-          <span>{item.label}</span>
-          {item.key === 'session' && (
-            <kbd className="window-app-menu__shortcut">{newSessionShortcut}</kbd>
-          )}
-        </button>
-      ))}
+      {tabActions.items.map(item => {
+        const hint = shortcutLabel(creatableTabShortcutId(item.key), shortcuts, platform)
+        return (
+          <button
+            key={item.key}
+            type="button"
+            role="menuitem"
+            data-window-tab-action={`new-${item.key}`}
+            aria-label={item.label}
+            disabled={item.disabled}
+            onClick={() => {
+              onDismiss()
+              tabActions.onCreateTab(item.key)
+            }}
+          >
+            {renderCreatableTabIcon(item.key)}
+            <span>{item.label}</span>
+            {hint !== '' && <kbd className="window-app-menu__shortcut">{hint}</kbd>}
+          </button>
+        )
+      })}
       {tabActions.onOpenOverview !== undefined && (
         <button
           type="button"
@@ -200,7 +237,9 @@ function WindowMenuTabSection({
         >
           <LayoutGrid size={15} aria-hidden="true" />
           <span>平铺选择标签</span>
-          <kbd className="window-app-menu__shortcut">{overviewShortcut}</kbd>
+          {overviewShortcut !== '' && (
+            <kbd className="window-app-menu__shortcut">{overviewShortcut}</kbd>
+          )}
         </button>
       )}
       <hr />
@@ -210,13 +249,15 @@ function WindowMenuTabSection({
 
 function WindowMenuSystemSection({
   state,
-  isMac,
+  platform,
+  shortcuts,
   onRunAction,
   onOpenSettings,
   onDismiss,
 }: {
   readonly state: DesktopWindowState | null
-  readonly isMac: boolean
+  readonly platform: string
+  readonly shortcuts: DesktopShortcutOverrides | undefined
   readonly onRunAction: (action: DesktopWindowAction) => void
   readonly onOpenSettings?: (() => void) | undefined
   readonly onDismiss: () => void
@@ -225,9 +266,9 @@ function WindowMenuSystemSection({
   const isFullscreen = state?.fullscreen === true
   const maximizeLabel = isMaximized ? '还原窗口' : '最大化窗口'
   const fullscreenLabel = isFullscreen ? '退出全屏' : '进入全屏'
-  const fullscreenShortcut = isMac ? '⌃⌘F' : 'F11'
-  const settingsShortcut = isMac ? '⌘,' : 'Ctrl+,'
-  const closeShortcut = isMac ? '⌘⇧W' : 'Alt+F4'
+  const fullscreenShortcut = shortcutLabel('toggleFullscreen', shortcuts, platform)
+  const settingsShortcut = shortcutLabel('openSettings', shortcuts, platform)
+  const closeShortcut = shortcutLabel('closeWindow', shortcuts, platform)
   return (
     <>
       <button
@@ -245,7 +286,9 @@ function WindowMenuSystemSection({
           <Maximize2 size={15} aria-hidden="true" />
         )}
         <span>{fullscreenLabel}</span>
-        <kbd className="window-app-menu__shortcut">{fullscreenShortcut}</kbd>
+        {fullscreenShortcut !== '' && (
+          <kbd className="window-app-menu__shortcut">{fullscreenShortcut}</kbd>
+        )}
       </button>
       <button
         type="button"
@@ -292,7 +335,9 @@ function WindowMenuSystemSection({
           >
             <Settings size={15} aria-hidden="true" />
             <span>应用设置</span>
-            <kbd className="window-app-menu__shortcut">{settingsShortcut}</kbd>
+            {settingsShortcut !== '' && (
+              <kbd className="window-app-menu__shortcut">{settingsShortcut}</kbd>
+            )}
           </button>
         </>
       )}
@@ -309,7 +354,7 @@ function WindowMenuSystemSection({
       >
         <Power size={15} aria-hidden="true" />
         <span>关闭窗口</span>
-        <kbd className="window-app-menu__shortcut">{closeShortcut}</kbd>
+        {closeShortcut !== '' && <kbd className="window-app-menu__shortcut">{closeShortcut}</kbd>}
       </button>
     </>
   )
@@ -411,7 +456,12 @@ function useWindowMenuHover(params: {
  * macOS 与 Windows 共用的工作台左上角开关式应用与窗口控制入口：
  * 支持悬停 1 秒自动展开或点击立即切换圆角毛玻璃面板，集中提供新建工作标签、平铺选择标签、进入/退出全屏、最大化/还原、最小化、应用设置与关闭窗口。
  */
-export function WindowMenuButton({ className, tabActions, onOpenSettings }: WindowMenuButtonProps) {
+export function WindowMenuButton({
+  className,
+  tabActions,
+  shortcuts,
+  onOpenSettings,
+}: WindowMenuButtonProps) {
   const { state, readError } = useSharedWindowState()
   const [open, setOpen] = useState(false)
   const [focusOnOpen, setFocusOnOpen] = useState(false)
@@ -435,7 +485,7 @@ export function WindowMenuButton({ className, tabActions, onOpenSettings }: Wind
     setOpen(false)
   }, [resetSource])
 
-  const isMac = document.documentElement.dataset.platform === 'darwin'
+  const platform = resolveBrowserPlatform()
   const error = actionError || readError
   const triggerClassName = className ? `window-menu-trigger ${className}` : 'window-menu-trigger'
 
@@ -493,11 +543,17 @@ export function WindowMenuButton({ className, tabActions, onOpenSettings }: Wind
         onDismiss={dismiss}
       >
         {tabActions !== undefined && (
-          <WindowMenuTabSection tabActions={tabActions} isMac={isMac} onDismiss={dismiss} />
+          <WindowMenuTabSection
+            tabActions={tabActions}
+            platform={platform}
+            shortcuts={shortcuts}
+            onDismiss={dismiss}
+          />
         )}
         <WindowMenuSystemSection
           state={state}
-          isMac={isMac}
+          platform={platform}
+          shortcuts={shortcuts}
           onRunAction={runAction}
           onOpenSettings={onOpenSettings}
           onDismiss={dismiss}

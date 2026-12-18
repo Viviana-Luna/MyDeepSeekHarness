@@ -55,6 +55,18 @@ export const DESKTOP_MARKDOWN_DEFAULT_VIEWS = ['preview', 'source'] as const
 /** Markdown 文档默认展示视图类型：预览视图或源码编辑视图。 */
 export type DesktopMarkdownDefaultView = (typeof DESKTOP_MARKDOWN_DEFAULT_VIEWS)[number]
 
+/** 关闭主窗口时的默认行为列表：每次询问、最小化到系统托盘或直接退出应用。 */
+export const DESKTOP_CLOSE_BEHAVIORS = ['ask', 'tray', 'quit'] as const
+
+/** 关闭主窗口时的行为配置类型。 */
+export type DesktopCloseBehavior = (typeof DESKTOP_CLOSE_BEHAVIORS)[number]
+
+/** 关闭主窗口确认弹窗回传给主进程的决策载荷。 */
+export interface DesktopClosePromptDecision {
+  readonly action: 'tray' | 'quit' | 'cancel'
+  readonly remember: boolean
+}
+
 /** 浮岛间隙的有效范围与官方默认值（单位：px），界面固定按默认值投影。 */
 export const DESKTOP_ISLAND_GAP_RANGE = Object.freeze({
   minimum: 5,

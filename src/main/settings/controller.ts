@@ -162,6 +162,7 @@ function removeSettingsIpcHandlers(): void {
   for (const channel of [
     DESKTOP_SETTINGS_CHANNELS.read,
     DESKTOP_SETTINGS_CHANNELS.update,
+    DESKTOP_SETTINGS_CHANNELS.shortcutCapture,
     DESKTOP_SETTINGS_CHANNELS.chooseBackground,
     DESKTOP_SETTINGS_CHANNELS.applyBackground,
     DESKTOP_SETTINGS_CHANNELS.cancelBackground,
@@ -177,11 +178,26 @@ export function installDesktopSettingsController(options: {
   isTrustedRendererPage: (url: string) => boolean
   verificationBackgroundPath?: string
   onPublished?: (snapshot: DesktopSettingsSnapshot) => void
+  onShortcutCaptureChanged?: (capturing: boolean) => void
 }): DesktopSettingsController {
-  const { window: win, store, assertSender, isTrustedRendererPage, onPublished } = options
+  const {
+    window: win,
+    store,
+    assertSender,
+    isTrustedRendererPage,
+    onPublished,
+    onShortcutCaptureChanged,
+  } = options
   const contents = win.webContents
   let pendingBackground: (PreparedBackgroundSelection & { expiresAt: number }) | undefined
   let pendingBackgroundExpiry: NodeJS.Timeout | undefined
+  let shortcutCapturing = false
+
+  const updateShortcutCapture = (capturing: boolean): void => {
+    if (shortcutCapturing === capturing) return
+    shortcutCapturing = capturing
+    onShortcutCaptureChanged?.(capturing)
+  }
 
   const clearPendingBackground = (selectionId?: string): boolean => {
     if (selectionId !== undefined && pendingBackground?.selection.id !== selectionId) return false
@@ -249,6 +265,15 @@ export function installDesktopSettingsController(options: {
       return publish(store.update(patch))
     })
   })
+  ipcMain.handle(DESKTOP_SETTINGS_CHANNELS.shortcutCapture, (event, capturing: unknown) => {
+    return settingsOperation(() => {
+      assertSender(event)
+      if (typeof capturing !== 'boolean') {
+        throw new DesktopSettingsValidationError('快捷键录制状态必须是布尔值')
+      }
+      updateShortcutCapture(capturing)
+    })
+  })
   ipcMain.handle(DESKTOP_SETTINGS_CHANNELS.chooseBackground, async (event, request: unknown) => {
     return asyncSettingsOperation(async () => {
       assertSender(event)
@@ -292,16 +317,25 @@ export function installDesktopSettingsController(options: {
     _isInPlace: boolean,
     isMainFrame: boolean,
   ): void => {
-    if (isMainFrame) clearPendingBackground()
+    if (isMainFrame) {
+      clearPendingBackground()
+      updateShortcutCapture(false)
+    }
+  }
+  const clearCaptureOnBlur = (): void => {
+    updateShortcutCapture(false)
   }
   contents.on('did-start-navigation', clearPendingBackgroundOnNavigation)
+  win.on('blur', clearCaptureOnBlur)
 
   return {
     requestOpen,
     publish,
     dispose: () => {
+      updateShortcutCapture(false)
       clearPendingBackground()
       removeSettingsIpcHandlers()
+      if (!win.isDestroyed()) win.removeListener('blur', clearCaptureOnBlur)
       if (!contents.isDestroyed()) {
         contents.removeListener('did-start-navigation', clearPendingBackgroundOnNavigation)
       }

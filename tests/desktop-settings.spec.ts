@@ -65,6 +65,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      closeBehavior: 'ask',
+      shortcuts: {},
       islandGap: 8,
       accentColor: '#4d6bfe',
       canvasTransparency: 0.32,
@@ -88,6 +90,8 @@ describe('Electron 自有桌面设置', () => {
         editorLigatures: true,
         editorAutoSave: false,
         editorMarkdownDefaultView: 'source',
+        closeBehavior: 'tray',
+        shortcuts: { newSession: 'ctrl+n', openWorkMode: null },
         islandGap: 14,
         accentColor: '#C45A84',
         canvasTransparency: 0.42,
@@ -104,6 +108,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: true,
       editorAutoSave: false,
       editorMarkdownDefaultView: 'source',
+      closeBehavior: 'tray',
+      shortcuts: { newSession: 'Control+N', openWorkMode: null },
       islandGap: 14,
       accentColor: '#c45a84',
       canvasTransparency: 0.42,
@@ -120,6 +126,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: true,
       editorAutoSave: false,
       editorMarkdownDefaultView: 'source',
+      closeBehavior: 'tray',
+      shortcuts: { newSession: 'Control+N', openWorkMode: null },
       islandGap: 14,
     })
     expect(store.update({ accentColor: '#c45a84' }).revision).toBe(1)
@@ -134,6 +142,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: true,
       editorAutoSave: false,
       editorMarkdownDefaultView: 'source',
+      closeBehavior: 'tray',
+      shortcuts: { newSession: 'Control+N', openWorkMode: null },
       islandGap: 14,
       accentColor: '#c45a84',
       canvasTransparency: 0.42,
@@ -196,6 +206,17 @@ describe('Electron 自有桌面设置', () => {
       '不支持字段',
     )
     expect(() => parseDesktopSettingsPatch({ contentScrimOpacity: 1.01 })).toThrow('0 到 1')
+    expect(parseDesktopSettingsPatch({ closeBehavior: 'quit' })).toEqual({ closeBehavior: 'quit' })
+    expect(() => parseDesktopSettingsPatch({ closeBehavior: 'hide' })).toThrow('ask、tray 或 quit')
+    expect(
+      parseDesktopSettingsPatch({
+        shortcuts: { sessionSearch: 'cmdorctrl+k', openWorkMode: null },
+      }),
+    ).toEqual({ shortcuts: { sessionSearch: 'CommandOrControl+K', openWorkMode: null } })
+    expect(() => parseDesktopSettingsPatch({ shortcuts: { missing: 'F2' } })).toThrow('不支持命令')
+    expect(() => parseDesktopSettingsPatch({ shortcuts: { newSession: 'A' } })).toThrow(
+      '快捷键组合无效',
+    )
     expect(() => parseDesktopBackgroundLayer('../secrets')).toThrow('背景目标')
   })
 
@@ -219,6 +240,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      closeBehavior: 'ask',
+      shortcuts: {},
       islandGap: 8,
       accentColor: '#c45a84',
       canvasTransparency: 0.42,
@@ -250,6 +273,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      closeBehavior: 'ask',
+      shortcuts: {},
       islandGap: 8,
       accentColor: '#112233',
       canvasTransparency: 0.58,
@@ -283,6 +308,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      closeBehavior: 'ask',
+      shortcuts: {},
       islandGap: 8,
       accentColor: '#345678',
       canvasTransparency: 0.41,
@@ -318,6 +345,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      closeBehavior: 'ask',
+      shortcuts: {},
       islandGap: 8,
       accentColor: '#345678',
     })
@@ -352,6 +381,8 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      closeBehavior: 'ask',
+      shortcuts: {},
       islandGap: 8,
       accentColor: '#8069d4',
       canvasTransparency: 0.36,

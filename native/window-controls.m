@@ -217,14 +217,201 @@ static napi_value CancelFileSheet(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static BOOL IsPlainCommandModifier(NSEventModifierFlags flags) {
+  NSEventModifierFlags relevant = NSEventModifierFlagCommand
+      | NSEventModifierFlagShift
+      | NSEventModifierFlagOption
+      | NSEventModifierFlagControl;
+  return (flags & relevant) == NSEventModifierFlagCommand;
+}
+
+static BOOL IsQKeyEvent(NSEvent *event) {
+  NSString *chars = event.charactersIgnoringModifiers;
+  return chars != nil && [chars.lowercaseString isEqualToString:@"q"];
+}
+
+@interface DSHCommandQMonitor : NSObject {
+  napi_env _env;
+  napi_ref _callbackRef;
+  id _eventMonitor;
+  id _resignObserver;
+  BOOL _holding;
+  unsigned short _heldKeyCode;
+}
+- (instancetype)initWithEnv:(napi_env)env callback:(napi_value)callback;
+- (BOOL)invokePhase:(const char *)phase;
+- (void)stop;
+@end
+
+@implementation DSHCommandQMonitor
+- (instancetype)initWithEnv:(napi_env)env callback:(napi_value)callback {
+  if ((self = [super init])) {
+    _env = env;
+    if (napi_create_reference(env, callback, 1, &_callbackRef) != napi_ok) {
+      _env = NULL;
+      _callbackRef = NULL;
+      return nil;
+    }
+    __weak DSHCommandQMonitor *weakSelf = self;
+    NSEventMask mask = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
+    _eventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
+                                                          handler:^NSEvent *(NSEvent *event) {
+      DSHCommandQMonitor *strongSelf = weakSelf;
+      if (!strongSelf) return event;
+      switch (event.type) {
+        case NSEventTypeKeyDown: {
+          if (!IsPlainCommandModifier(event.modifierFlags) || !IsQKeyEvent(event)) return event;
+          if (!strongSelf->_holding) {
+            if ([strongSelf invokePhase:"down"]) {
+              strongSelf->_holding = YES;
+              strongSelf->_heldKeyCode = event.keyCode;
+              return nil;
+            }
+            return event;
+          }
+          [strongSelf invokePhase:"repeat"];
+          return nil;
+        }
+        case NSEventTypeKeyUp: {
+          if (strongSelf->_holding
+              && (event.keyCode == strongSelf->_heldKeyCode || IsQKeyEvent(event))) {
+            strongSelf->_holding = NO;
+            [strongSelf invokePhase:"up"];
+            return nil;
+          }
+          return event;
+        }
+        case NSEventTypeFlagsChanged: {
+          if (strongSelf->_holding && (event.modifierFlags & NSEventModifierFlagCommand) == 0) {
+            strongSelf->_holding = NO;
+            [strongSelf invokePhase:"cancel"];
+          }
+          return event;
+        }
+        default:
+          return event;
+      }
+    }];
+    _resignObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSApplicationDidResignActiveNotification
+                    object:NSApp
+                     queue:NSOperationQueue.mainQueue
+                usingBlock:^(__unused NSNotification *note) {
+                  DSHCommandQMonitor *strongSelf = weakSelf;
+                  if (!strongSelf || !strongSelf->_holding) return;
+                  strongSelf->_holding = NO;
+                  [strongSelf invokePhase:"cancel"];
+                }];
+  }
+  return self;
+}
+
+- (BOOL)invokePhase:(const char *)phase {
+  if (_env == NULL || _callbackRef == NULL) return NO;
+  napi_handle_scope scope = NULL;
+  if (napi_open_handle_scope(_env, &scope) != napi_ok || scope == NULL) return NO;
+  BOOL handled = NO;
+  napi_value callback = NULL;
+  napi_value global = NULL;
+  napi_value arg = NULL;
+  napi_value result = NULL;
+  if (napi_get_reference_value(_env, _callbackRef, &callback) == napi_ok
+      && napi_get_global(_env, &global) == napi_ok
+      && napi_create_string_utf8(_env, phase, NAPI_AUTO_LENGTH, &arg) == napi_ok) {
+    napi_status callStatus = napi_call_function(_env, global, callback, 1, &arg, &result);
+    if (callStatus == napi_pending_exception) {
+      napi_value ignored = NULL;
+      napi_get_and_clear_last_exception(_env, &ignored);
+    } else if (callStatus == napi_ok && result != NULL) {
+      bool value = false;
+      if (napi_get_value_bool(_env, result, &value) == napi_ok) {
+        handled = value ? YES : NO;
+      }
+    }
+  }
+  napi_close_handle_scope(_env, scope);
+  return handled;
+}
+
+- (void)stop {
+  _holding = NO;
+  if (_eventMonitor != nil) {
+    [NSEvent removeMonitor:_eventMonitor];
+    _eventMonitor = nil;
+  }
+  if (_resignObserver != nil) {
+    [NSNotificationCenter.defaultCenter removeObserver:_resignObserver];
+    _resignObserver = nil;
+  }
+  if (_env != NULL && _callbackRef != NULL) {
+    napi_delete_reference(_env, _callbackRef);
+  }
+  _callbackRef = NULL;
+  _env = NULL;
+}
+
+- (void)dealloc {
+  [self stop];
+}
+@end
+
+static DSHCommandQMonitor *gCommandQMonitor = nil;
+
+static napi_value InstallCommandQMonitor(napi_env env, napi_callback_info info) {
+  if (![NSThread isMainThread]) {
+    napi_throw_error(env, NULL, "安装 Command+Q 监听器必须在主线程执行。");
+    return NULL;
+  }
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_valuetype type = napi_undefined;
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok
+      || argc != 1
+      || napi_typeof(env, argv[0], &type) != napi_ok
+      || type != napi_function) {
+    napi_throw_type_error(env, NULL, "安装 Command+Q 监听器需要提供回调函数。");
+    return NULL;
+  }
+  if (gCommandQMonitor != nil) {
+    [gCommandQMonitor stop];
+    gCommandQMonitor = nil;
+  }
+  DSHCommandQMonitor *monitor = [[DSHCommandQMonitor alloc] initWithEnv:env callback:argv[0]];
+  if (monitor == nil) {
+    napi_throw_error(env, NULL, "无法创建 Command+Q 监听器。");
+    return NULL;
+  }
+  gCommandQMonitor = monitor;
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+static napi_value UninstallCommandQMonitor(napi_env env, napi_callback_info info) {
+  (void)info;
+  if (![NSThread isMainThread]) {
+    napi_throw_error(env, NULL, "卸载 Command+Q 监听器必须在主线程执行。");
+    return NULL;
+  }
+  if (gCommandQMonitor != nil) {
+    [gCommandQMonitor stop];
+    gCommandQMonitor = nil;
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor methods[] = {
     {"compact", NULL, Compact, NULL, NULL, NULL, napi_default, NULL},
     {"readLayout", NULL, ReadLayout, NULL, NULL, NULL, napi_default, NULL},
     {"cancelDirectorySheet", NULL, CancelDirectorySheet, NULL, NULL, NULL, napi_default, NULL},
     {"cancelFileSheet", NULL, CancelFileSheet, NULL, NULL, NULL, napi_default, NULL},
+    {"installCommandQMonitor", NULL, InstallCommandQMonitor, NULL, NULL, NULL, napi_default, NULL},
+    {"uninstallCommandQMonitor", NULL, UninstallCommandQMonitor, NULL, NULL, NULL, napi_default, NULL},
   };
-  napi_define_properties(env, exports, 4, methods);
+  napi_define_properties(env, exports, 6, methods);
   return exports;
 }
 

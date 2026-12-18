@@ -2,11 +2,12 @@
  * 通用设置页：配置新会话默认的 Agent 预设与权限，以及界面配色、运行时语言和繁忙时 Enter 行为。
  * 运行在 renderer；主机设置通过 `mutate` 写入后台，外观配色直接同步至桌面设置 Store，不持有外部资源。
  */
-import { Modal, Switch } from 'antd'
+import { Modal } from 'antd'
 import { AlertTriangle, Monitor, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 
 import type {
+  DesktopCloseBehavior,
   DesktopColorScheme,
   DesktopMarkdownDefaultView,
 } from '../../../../shared/appearance.ts'
@@ -27,6 +28,7 @@ import {
   SettingRow,
   SettingsSection,
   SettingsSelect,
+  SettingsSwitch,
 } from './SettingsPrimitives.tsx'
 import { AppUpdatesSettingsSection } from '../updates/AppUpdatesSettingsSection.tsx'
 import './general-presets.css'
@@ -54,6 +56,12 @@ const COLOR_SCHEMES: readonly {
 
 function permissionLabel(value: string): string {
   return permissionPresetLabel(value, value)
+}
+
+function parseCloseBehaviorValue(value: string): DesktopCloseBehavior {
+  if (value === 'tray') return 'tray'
+  if (value === 'quit') return 'quit'
+  return 'ask'
 }
 
 function ColorSchemeSelector({
@@ -216,6 +224,7 @@ function InterfaceInputSection({
   colorScheme,
   editorAutoSave,
   editorMarkdownDefaultView,
+  closeBehavior,
   localeNamespace,
   locale,
   conversationNamespace,
@@ -224,12 +233,14 @@ function InterfaceInputSection({
   onSelectColorScheme,
   onToggleEditorAutoSave,
   onSelectMarkdownDefaultView,
+  onSelectCloseBehavior,
   onSelectLocale,
   onSelectBusyEnter,
 }: {
   readonly colorScheme: DesktopColorScheme | undefined
   readonly editorAutoSave: boolean
   readonly editorMarkdownDefaultView: DesktopMarkdownDefaultView
+  readonly closeBehavior: DesktopCloseBehavior
   readonly localeNamespace: HostSettingsNamespace | undefined
   readonly locale: string | undefined
   readonly conversationNamespace: HostSettingsNamespace | undefined
@@ -238,6 +249,7 @@ function InterfaceInputSection({
   onSelectColorScheme(scheme: DesktopColorScheme): void
   onToggleEditorAutoSave(enabled: boolean): void
   onSelectMarkdownDefaultView(view: DesktopMarkdownDefaultView): void
+  onSelectCloseBehavior(behavior: DesktopCloseBehavior): void
   onSelectLocale(value: string): void
   onSelectBusyEnter(value: string): void
 }) {
@@ -258,7 +270,7 @@ function InterfaceInputSection({
         title="自动保存文件"
         description="在内置编辑器停顿输入 1 秒后自动保存，切出标签或窗口失焦时立即保存；遇磁盘冲突自动暂停保护。"
       >
-        <Switch
+        <SettingsSwitch
           aria-label="自动保存文件"
           checked={editorAutoSave}
           onChange={onToggleEditorAutoSave}
@@ -278,6 +290,24 @@ function InterfaceInputSection({
           ]}
           onChange={value => {
             onSelectMarkdownDefaultView(value === 'source' ? 'source' : 'preview')
+          }}
+        />
+      </SettingRow>
+
+      <SettingRow
+        title="关闭窗口时"
+        description="点击左上角菜单「关闭窗口」或按下关闭窗口快捷键时的默认动作；托盘菜单仍可直接退出应用。"
+      >
+        <SettingsSelect
+          label="关闭窗口时"
+          value={closeBehavior}
+          options={[
+            { value: 'ask', label: '每次询问' },
+            { value: 'tray', label: '最小化到系统托盘' },
+            { value: 'quit', label: '退出整个应用' },
+          ]}
+          onChange={value => {
+            onSelectCloseBehavior(parseCloseBehaviorValue(value))
           }}
         />
       </SettingRow>
@@ -414,6 +444,7 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
         colorScheme={snapshot.settings?.colorScheme}
         editorAutoSave={snapshot.settings?.editorAutoSave ?? true}
         editorMarkdownDefaultView={snapshot.settings?.editorMarkdownDefaultView ?? 'preview'}
+        closeBehavior={snapshot.settings?.closeBehavior ?? 'ask'}
         localeNamespace={localeNamespace}
         locale={locale}
         conversationNamespace={conversationNamespace}
@@ -427,6 +458,9 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
         }}
         onSelectMarkdownDefaultView={view => {
           void store.updateSettings({ editorMarkdownDefaultView: view })
+        }}
+        onSelectCloseBehavior={behavior => {
+          void store.updateSettings({ closeBehavior: behavior })
         }}
         onSelectLocale={value => {
           if (localeNamespace === undefined) return

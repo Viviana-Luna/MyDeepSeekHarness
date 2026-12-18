@@ -13,6 +13,11 @@ import {
   type DesktopCanvasComposition,
   type DesktopWindowState,
 } from '../shared/window.ts'
+import {
+  matchElectronInput,
+  resolveShortcut,
+  type DesktopShortcutOverrides,
+} from '../shared/shortcuts.ts'
 import { installWindowBackground } from './window-background.ts'
 
 function readOptionalBounds(win: BrowserWindow): Rectangle | undefined {
@@ -38,11 +43,14 @@ function restoreBoundsIfChanged(win: BrowserWindow, target: Rectangle): void {
  * 且最大化态直接调用 `setFullScreen(true)` 会被系统忽略；由事件驱动状态机记录真实全屏态与还原矩形，
  * 避免全屏与最大化互相覆盖、反复缩放或还原后缩放热区失效。
  */
-function createWindowDisplayStateCoordinator(
-  win: BrowserWindow,
-  platform: string,
-  publish: () => void,
-) {
+function createWindowDisplayStateCoordinator(options: {
+  readonly win: BrowserWindow
+  readonly platform: string
+  readonly publish: () => void
+  readonly getShortcuts?: () => DesktopShortcutOverrides | undefined
+  readonly isShortcutCapturing?: () => boolean
+}) {
+  const { win, platform, publish, getShortcuts, isShortcutCapturing } = options
   let fullScreen = win.isFullScreen()
   let restoreMaximizedAfterFullScreen = false
   let normalBoundsBeforeFullScreen: Rectangle | undefined
@@ -132,18 +140,9 @@ function createWindowDisplayStateCoordinator(
     if (!transitioning) publish()
   }
   const handleBeforeInputEvent = (event: ElectronEvent, input: Input): void => {
-    if (
-      platform !== 'win32' ||
-      input.type !== 'keyDown' ||
-      input.key !== 'F11' ||
-      input.isAutoRepeat ||
-      input.alt ||
-      input.control ||
-      input.meta ||
-      input.shift
-    ) {
-      return
-    }
+    if (platform !== 'win32' || isShortcutCapturing?.() === true) return
+    const fullscreenShortcut = resolveShortcut('toggleFullscreen', getShortcuts?.(), platform)
+    if (!matchElectronInput(input, fullscreenShortcut, platform)) return
     event.preventDefault()
     if (typeof win.isFullScreenable === 'function' && !win.isFullScreenable()) return
     toggleFullScreen()
@@ -171,6 +170,8 @@ export function installWindowController(options: {
   isTrustedPage: (url: string) => boolean
   platform?: string
   osRelease?: string
+  getShortcuts?: () => DesktopShortcutOverrides | undefined
+  isShortcutCapturing?: () => boolean
 }) {
   const win = options.window
   const contents = win.webContents
@@ -264,7 +265,15 @@ export function installWindowController(options: {
     }
     publish()
   }
-  const displayState = createWindowDisplayStateCoordinator(win, platform, publish)
+  const displayState = createWindowDisplayStateCoordinator({
+    win,
+    platform,
+    publish,
+    ...(options.getShortcuts === undefined ? {} : { getShortcuts: options.getShortcuts }),
+    ...(options.isShortcutCapturing === undefined
+      ? {}
+      : { isShortcutCapturing: options.isShortcutCapturing }),
+  })
   const background = installWindowBackground(win, platform, error => {
     backdropFailed = true
     console.warn('Windows 背景裁剪不可用，已使用实色画布：', error)

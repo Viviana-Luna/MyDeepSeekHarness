@@ -31,6 +31,7 @@ import {
   previewUrlForProjectFile,
   type BrowserState,
 } from '../../shared/browser.ts'
+import type { DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 import {
   installBrowserPreviewProtocol,
   resolvePreviewFile,
@@ -42,6 +43,7 @@ interface BrowserControllerOptions {
   assertSender(event: IpcMainInvokeEvent): void
   resolveProjectDirectory?(projectId: unknown): string
   onTabActivated?(tabId: string): void
+  getShortcuts?(): DesktopShortcutOverrides | undefined
   onAltF4?(): void
   onToggleFullScreen?(): void
   readonly browserSession: Electron.Session
@@ -179,6 +181,7 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
         input,
         tabId,
         hostContents,
+        shortcuts: options.getShortcuts?.(),
         onAltF4: options.onAltF4,
         onToggleFullScreen: options.onToggleFullScreen,
       })
@@ -491,6 +494,7 @@ export function installBrowserController(options: {
   window: BrowserWindow
   assertSender(event: IpcMainInvokeEvent): void
   resolveProjectDirectory?(projectId: unknown): string
+  getShortcuts?(): DesktopShortcutOverrides | undefined
   onAltF4?(): void
   onToggleFullScreen?(): void
 }): EmbeddedBrowserController {
@@ -511,6 +515,7 @@ export function installBrowserController(options: {
     onTabActivated: tabId => {
       activeTabId = tabId
     },
+    ...(options.getShortcuts === undefined ? {} : { getShortcuts: options.getShortcuts }),
     ...(options.onAltF4 === undefined ? {} : { onAltF4: options.onAltF4 }),
     ...(options.onToggleFullScreen === undefined
       ? {}

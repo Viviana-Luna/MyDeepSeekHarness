@@ -129,7 +129,7 @@ export async function verifyStartupScreen(bridge: HostVerificationBridge): Promi
     const tolerance = process.platform === 'win32' ? 2 : 0
     const [startupWidth = 0, startupHeight = 0] = bridge.win.getSize()
     const hasQuitMenu = bridge.applicationMenu.items.some(item =>
-      item.submenu?.items.some(child => child.role === 'quit'),
+      item.submenu?.items.some(child => child.role === 'quit' || child.id === 'app-quit'),
     )
     const verified =
       light.theme === 'light' &&

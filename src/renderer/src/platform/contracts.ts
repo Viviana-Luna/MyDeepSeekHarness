@@ -1,10 +1,13 @@
 import type {
   DesktopCanvasColorScheme,
+  DesktopCloseBehavior,
+  DesktopClosePromptDecision,
   DesktopColorScheme,
   DesktopEditorLineHeight,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../../shared/appearance.ts'
+import type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 import type {
   DesktopDroppedImage,
   DesktopImageAttachment,
@@ -45,10 +48,13 @@ import type { DesktopUpdateState } from '../../../shared/updates.ts'
 
 export type BackgroundLayer = 'canvas' | 'sidebar' | 'content'
 export type {
+  DesktopCloseBehavior,
+  DesktopClosePromptDecision,
   DesktopEditorLineHeight,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../../shared/appearance.ts'
+export type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 export type {
   DesktopUpdateDownloadProgress,
   DesktopUpdateInfo,
@@ -79,6 +85,8 @@ export interface DesktopSettings {
   editorLigatures: boolean
   editorAutoSave?: boolean
   editorMarkdownDefaultView?: DesktopMarkdownDefaultView
+  closeBehavior?: DesktopCloseBehavior
+  shortcuts?: DesktopShortcutOverrides
   islandGap: number
   accentColor: string
   canvasTransparency: number
@@ -113,6 +121,7 @@ export interface DesktopSettingsApi {
   update(
     patch: Partial<Omit<DesktopSettings, 'version' | 'revision' | 'backgrounds'>>,
   ): Promise<DesktopSettings>
+  setShortcutCapture?(capturing: boolean): Promise<void>
   chooseBackground(request: {
     layer: BackgroundLayer
     targetAspectRatio: number
@@ -222,6 +231,8 @@ export interface DesktopLifecycleApi {
   setDocumentEdited(edited: boolean): Promise<void>
   resolveClose(decision: 'proceed' | 'cancel'): Promise<void>
   onCloseRequested(listener: () => void): () => void
+  resolveClosePrompt?(decision: DesktopClosePromptDecision): Promise<void>
+  onClosePromptRequested?(listener: () => void): () => void
 }
 
 export interface DesktopWindowApi {
@@ -314,7 +325,15 @@ export interface DesktopBridge {
   terminal?: DesktopTerminalApi
   onTabAction?: (
     listener: (event: {
-      action: 'close' | 'overview' | 'save' | 'new-session' | 'new-terminal' | 'new-browser'
+      action:
+        | 'close'
+        | 'overview'
+        | 'save'
+        | 'new-session'
+        | 'new-terminal'
+        | 'new-browser'
+        | 'session-search'
+        | 'open-work-mode'
       browserId?: string
     }) => void,
   ) => () => void

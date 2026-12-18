@@ -89,6 +89,7 @@ describe('sandbox preload 能力白名单', () => {
       'onChanged',
       'onOpenRequested',
       'read',
+      'setShortcutCapture',
       'update',
     ])
     expect(Object.isFrozen(api)).toBe(true)
@@ -142,8 +143,10 @@ describe('sandbox preload 能力白名单', () => {
     ])
     expect(Object.isFrozen(bridge.terminal)).toBe(true)
     expect(Object.keys(bridge.lifecycle).toSorted()).toEqual([
+      'onClosePromptRequested',
       'onCloseRequested',
       'resolveClose',
+      'resolveClosePrompt',
       'setDocumentEdited',
     ])
     expect(Object.isFrozen(bridge.lifecycle)).toBe(true)
@@ -175,6 +178,7 @@ describe('sandbox preload 能力白名单', () => {
     const apply = { selectionId: 'selection', crop: { x: 0, y: 0, width: 1, height: 1 } }
     await api.read?.()
     await api.update?.(patch)
+    await api.setShortcutCapture?.(true)
     await api.chooseBackground?.(choose)
     await api.applyBackground?.(apply)
     await api.cancelBackground?.('selection')
@@ -209,6 +213,7 @@ describe('sandbox preload 能力白名单', () => {
     await bridge.terminal.clipboard?.('paste')
     await bridge.lifecycle.setDocumentEdited?.(true)
     await bridge.lifecycle.resolveClose?.('cancel')
+    await bridge.lifecycle.resolveClosePrompt?.({ action: 'tray', remember: true })
     const task = {
       projectId: 'project',
       name: '开发',
@@ -245,6 +250,7 @@ describe('sandbox preload 能力白名单', () => {
     expect(invoke.mock.calls).toEqual([
       ['dsh-desktop:settings:read'],
       ['dsh-desktop:settings:update', patch],
+      ['dsh-desktop:settings:shortcut-capture', true],
       ['dsh-desktop:settings:choose-background', choose],
       ['dsh-desktop:settings:apply-background', apply],
       ['dsh-desktop:settings:cancel-background', 'selection'],
@@ -280,6 +286,7 @@ describe('sandbox preload 能力白名单', () => {
       ['dsh-desktop:terminal:clipboard', 'paste'],
       ['dsh-desktop:lifecycle:document-edited', true],
       ['dsh-desktop:lifecycle:close-decision', 'cancel'],
+      ['dsh-desktop:lifecycle:close-prompt-decision', { action: 'tray', remember: true }],
       ['dsh-desktop:project-tasks:list', 'project'],
       ['dsh-desktop:project-tasks:save', task],
       ['dsh-desktop:project-tasks:remove', 'task-1'],
@@ -311,6 +318,10 @@ describe('sandbox preload 能力白名单', () => {
     const stopTerminalChanged = bridge.terminal.onEvent?.(terminalChanged) as () => void
     const closeRequested = vi.fn()
     const stopCloseRequested = bridge.lifecycle.onCloseRequested?.(closeRequested) as () => void
+    const closePromptRequested = vi.fn()
+    const stopClosePromptRequested = bridge.lifecycle.onClosePromptRequested?.(
+      closePromptRequested,
+    ) as () => void
     const projectTaskEvent = vi.fn()
     const stopProjectTaskEvent = bridge.projectTasks.onEvent?.(projectTaskEvent) as () => void
     const snapshot = { revision: 3 }
@@ -325,6 +336,7 @@ describe('sandbox preload 能力白名单', () => {
     const terminalEvent = { type: 'data', terminalId: '终端-1', data: '完成' }
     listeners.get('dsh-desktop:terminal:event')?.({}, terminalEvent)
     listeners.get('dsh-desktop:lifecycle:close-requested')?.({})
+    listeners.get('dsh-desktop:lifecycle:close-prompt-requested')?.({})
     const taskEvent = { type: 'removed', projectId: 'project', taskId: 'task-1' }
     listeners.get('dsh-desktop:project-tasks:event')?.({}, taskEvent)
     expect(changed).toHaveBeenCalledWith(snapshot)
@@ -334,6 +346,7 @@ describe('sandbox preload 能力白名单', () => {
     expect(hostFrameChanged).toHaveBeenCalledWith(hostFrame)
     expect(terminalChanged).toHaveBeenCalledWith(terminalEvent)
     expect(closeRequested).toHaveBeenCalledOnce()
+    expect(closePromptRequested).toHaveBeenCalledOnce()
     expect(projectTaskEvent).toHaveBeenCalledWith(taskEvent)
     stopChanged()
     stopOpenRequested()
@@ -342,8 +355,9 @@ describe('sandbox preload 能力白名单', () => {
     stopHostFrameChanged()
     stopTerminalChanged()
     stopCloseRequested()
+    stopClosePromptRequested()
     stopProjectTaskEvent()
-    expect(removeListener).toHaveBeenCalledTimes(8)
+    expect(removeListener).toHaveBeenCalledTimes(9)
     await bridge.window.read?.()
     await bridge.window.act?.('toggle-maximize')
     expect(invoke.mock.calls.slice(-2)).toEqual([
@@ -355,7 +369,7 @@ describe('sandbox preload 能力白名单', () => {
     listeners.get('dsh-desktop:window:changed')?.({}, { maximized: true })
     expect(windowChanged).toHaveBeenCalledWith({ maximized: true })
     stopWindow()
-    expect(removeListener).toHaveBeenCalledTimes(9)
+    expect(removeListener).toHaveBeenCalledTimes(10)
     const projectEvent = vi.fn()
     const stopProjectEvent = bridge.projects.onEvent?.(projectEvent) as () => void
     const projectChangeEvent = {
@@ -368,7 +382,7 @@ describe('sandbox preload 能力白名单', () => {
     listeners.get('dsh-desktop:project:event')?.({}, projectChangeEvent)
     expect(projectEvent).toHaveBeenCalledWith(projectChangeEvent)
     stopProjectEvent()
-    expect(removeListener).toHaveBeenCalledTimes(10)
+    expect(removeListener).toHaveBeenCalledTimes(11)
     expect(() => bridge.projects.onEvent?.('不是函数')).toThrow('项目事件监听器必须是函数')
     expect(() => bridge.window.onChanged?.('不是函数')).toThrow('窗口状态监听器必须是函数')
     expect(() => api.onChanged?.('不是函数')).toThrow('设置监听器必须是函数')
@@ -379,6 +393,9 @@ describe('sandbox preload 能力白名单', () => {
     expect(() => bridge.terminal.onEvent?.('不是函数')).toThrow('终端监听器必须是函数')
     expect(() => bridge.lifecycle.onCloseRequested?.('不是函数')).toThrow(
       '关闭窗口监听器必须是函数',
+    )
+    expect(() => bridge.lifecycle.onClosePromptRequested?.('不是函数')).toThrow(
+      '关闭确认监听器必须是函数',
     )
     expect(() => bridge.projectTasks.onEvent?.('不是函数')).toThrow('项目任务监听器必须是函数')
     const tabAction = vi.fn()
