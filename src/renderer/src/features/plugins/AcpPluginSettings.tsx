@@ -3,10 +3,11 @@
  * 运行在 renderer；集中管理全局启停开关、引擎新增/编辑/探测与受控 MCP 外围能力开关。
  */
 import { Button, Checkbox, Switch } from 'antd'
-import { Bot, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { Bot, Download, LoaderCircle, Plus, RefreshCw, Settings2 } from 'lucide-react'
 import { useOptionalAcp } from '../acp/AcpProvider.tsx'
 import {
   ACP_TOOL_DOMAINS,
+  canAutoInstallAcpProfile,
   type AcpEngineProfile,
   type AcpProbeResult,
   type AcpToolDomain,
@@ -58,17 +59,50 @@ export function AcpBuiltinPluginRow({ onOpen }: { readonly onOpen: () => void })
   )
 }
 
+function renderEngineStatus(
+  profile: AcpEngineProfile,
+  probe: AcpProbeResult | undefined,
+  isInstalling: boolean,
+) {
+  if (isInstalling) {
+    return <small data-status="active">正在自动下载并安装官方 Antigravity CLI…</small>
+  }
+  if (!probe) return null
+  return (
+    <small data-status={probe.available ? 'active' : 'error'}>
+      {probe.available
+        ? `已就绪：${probe.agentName ?? profile.name}${probe.agentVersion ? ` ${probe.agentVersion}` : ''}`
+        : (probe.error ?? '未检测到可执行文件')}
+    </small>
+  )
+}
+
 function AcpEngineConfigCard(props: {
   readonly profile: AcpEngineProfile
   readonly probe: AcpProbeResult | undefined
   readonly enabled: boolean
   readonly isProbing: boolean
+  readonly isInstalling: boolean
   readonly busy: boolean
+  readonly onInstall?: () => void
   readonly onProbe: () => void
   readonly onEdit: () => void
   readonly onToggleDomain: (domain: AcpToolDomain) => void
 }) {
-  const { profile, probe, enabled, isProbing, busy, onProbe, onEdit, onToggleDomain } = props
+  const {
+    profile,
+    probe,
+    enabled,
+    isProbing,
+    isInstalling,
+    busy,
+    onInstall,
+    onProbe,
+    onEdit,
+    onToggleDomain,
+  } = props
+  const showInstall =
+    onInstall !== undefined && (isInstalling || canAutoInstallAcpProfile(profile, probe))
   return (
     <div className="acp-plugin-engine">
       <div className="acp-plugin-engine__head">
@@ -81,18 +115,25 @@ function AcpEngineConfigCard(props: {
           <small>
             命令：{profile.command} {profile.args.join(' ')}
           </small>
-          {probe && (
-            <small data-status={probe.available ? 'active' : 'error'}>
-              {probe.available
-                ? `已就绪：${probe.agentName ?? profile.name}${probe.agentVersion ? ` ${probe.agentVersion}` : ''}`
-                : (probe.error ?? '未检测到可执行文件')}
-            </small>
-          )}
+          {renderEngineStatus(profile, probe, isInstalling)}
         </div>
         <div className="acp-plugin-engine__actions">
+          {showInstall && (
+            <Button
+              type="primary"
+              size="small"
+              disabled={!enabled || isInstalling || isProbing}
+              icon={
+                isInstalling ? <LoaderCircle size={13} className="spin" /> : <Download size={13} />
+              }
+              onClick={onInstall}
+            >
+              {isInstalling ? '安装中…' : '自动安装'}
+            </Button>
+          )}
           <Button
             size="small"
-            disabled={!enabled || isProbing}
+            disabled={!enabled || isProbing || isInstalling}
             icon={<RefreshCw size={13} className={isProbing ? 'spin' : undefined} />}
             onClick={onProbe}
           >
@@ -207,7 +248,15 @@ export function AcpPluginSettings() {
             probe={acp.probes[profile.id]}
             enabled={acp.enabled}
             isProbing={acp.probingProfileId === profile.id}
+            isInstalling={acp.installingProfileId === profile.id}
             busy={acp.busy}
+            {...(acp.installBuiltinCli
+              ? {
+                  onInstall: () => {
+                    void acp.installBuiltinCli?.(profile.id)
+                  },
+                }
+              : {})}
             onProbe={() => {
               void acp.probeProfile(profile.id)
             }}

@@ -32,6 +32,7 @@ const ACP_FIELDS: Record<string, readonly string[]> = {
   status: [],
   setEnabled: ['enabled'],
   probeProfile: ['profileId'],
+  installBuiltinCli: ['profileId'],
   saveProfile: ['request'],
   removeProfile: ['id', 'revision'],
   listSessions: ['request'],

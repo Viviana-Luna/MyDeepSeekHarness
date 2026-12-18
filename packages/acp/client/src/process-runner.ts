@@ -93,6 +93,7 @@ function antigravityCommonCandidates(): string[] {
     const programFiles = process.env.ProgramFiles ?? ''
     const list = [
       join(localAppData, 'agy', 'bin', 'agy.exe'),
+      join(localAppData, 'Antigravity', 'bin', 'agy.exe'),
       join(localAppData, 'Programs', 'Antigravity', 'bin', 'agy.exe'),
       join(localAppData, 'Programs', 'Antigravity', 'bin', 'agy.cmd'),
       join(home, '.antigravity', 'bin', 'agy.exe'),
@@ -212,7 +213,8 @@ function waitForExitOrTimeout(waitExit: Promise<boolean>, timeoutMs: number): Pr
   })
 }
 
-function killProcessTree(pid: number | undefined, force: boolean): Promise<void> {
+/** 终止外部 CLI 子进程及其派生进程树（POSIX 进程组 / Windows taskkill /T）。 */
+export function killProcessTree(pid: number | undefined, force: boolean): Promise<void> {
   if (pid === undefined || pid <= 0) return Promise.resolve()
   if (process.platform === 'win32') {
     return new Promise(resolve => {

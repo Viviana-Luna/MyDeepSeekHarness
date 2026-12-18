@@ -36,7 +36,12 @@ function joinClasses(...names: readonly (string | undefined | false)[]): string 
   return names.filter(Boolean).join(' ')
 }
 
-function probeSummaryText(probe: AcpProbeResult | undefined, probing: boolean): string {
+function probeSummaryText(
+  probe: AcpProbeResult | undefined,
+  probing: boolean,
+  installing = false,
+): string {
+  if (installing) return '正在自动安装 CLI…'
   if (probing) return '正在探测…'
   if (probe?.available) {
     const label = probe.agentName ?? '已就绪'
@@ -81,6 +86,7 @@ export function AcpComposerBar(props: {
     acp.profiles.find(item => item.id === currentId) ?? selectableProfiles[0] ?? acp.profiles[0]
   const activeProbe = activeProfile ? acp.probes[activeProfile.id] : undefined
   const isProbing = activeProfile !== undefined && acp.probingProfileId === activeProfile.id
+  const isInstalling = activeProfile !== undefined && acp.installingProfileId === activeProfile.id
   const engineLabel = sessionProfileName ?? activeProfile?.name ?? 'ACP 引擎'
 
   const handleSelectProfile = (profile: AcpEngineProfile): void => {
@@ -104,14 +110,14 @@ export function AcpComposerBar(props: {
         type="button"
         className={joinClasses(barStyles.pill, 'acp-engine-pill')}
         aria-label="选择 ACP 引擎"
-        title={probeSummaryText(activeProbe, isProbing)}
+        title={probeSummaryText(activeProbe, isProbing, isInstalling)}
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(value => !value)}
       >
         <GlassControlLayer disabled={disabled} active={open} />
-        {isProbing ? (
+        {isProbing || isInstalling ? (
           <LoaderCircle className="spin" size={13} aria-hidden="true" />
         ) : (
           <Bot size={13} aria-hidden="true" />
@@ -119,7 +125,7 @@ export function AcpComposerBar(props: {
         <span className={barStyles.label}>
           <GlassTextSwap text={engineLabel} />
         </span>
-        {!isProbing && activeProbe && (
+        {!isProbing && !isInstalling && activeProbe && (
           <i
             className={activeProbe.available ? 'acp-dot acp-dot--ok' : 'acp-dot acp-dot--err'}
             aria-hidden="true"
@@ -149,6 +155,7 @@ export function AcpComposerBar(props: {
               const selected = profile.id === currentId
               const probe = acp.probes[profile.id]
               const probing = acp.probingProfileId === profile.id
+              const installing = acp.installingProfileId === profile.id
               return (
                 <button
                   key={profile.id}
@@ -161,7 +168,7 @@ export function AcpComposerBar(props: {
                   <span className="acp-menu-row">
                     <span className="acp-menu-row__main">
                       <strong>{profile.name}</strong>
-                      <small>{probeSummaryText(probe, probing)}</small>
+                      <small>{probeSummaryText(probe, probing, installing)}</small>
                     </span>
                     {selected && <Check size={14} aria-hidden="true" />}
                   </span>

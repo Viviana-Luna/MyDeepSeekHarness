@@ -4,6 +4,7 @@
  * 运行在 renderer；纯函数模块，无副作用。
  */
 import type {
+  AcpAvailableCommand,
   AcpModelQuota,
   AcpOptionItem,
   AcpProbeResult,
@@ -44,6 +45,22 @@ function isSameOptionItem(left: AcpOptionItem, right: AcpOptionItem): boolean {
   )
 }
 
+function isSameCommandList(
+  left: readonly AcpAvailableCommand[] | undefined,
+  right: readonly AcpAvailableCommand[] | undefined,
+): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined || left.length !== right.length) return false
+  return left.every((item, index) => {
+    const other = right[index]!
+    return (
+      item.name === other.name &&
+      item.description === other.description &&
+      (item.inputHint ?? null) === (other.inputHint ?? null)
+    )
+  })
+}
+
 function isSameCatalogContent(left: AcpProfileCatalog, right: AcpProfileCatalog): boolean {
   return (
     left.profileId === right.profileId &&
@@ -52,7 +69,8 @@ function isSameCatalogContent(left: AcpProfileCatalog, right: AcpProfileCatalog)
     left.defaultModeId === right.defaultModeId &&
     isSameOptionList(left.availableModels, right.availableModels) &&
     isSameOptionList(left.availableThoughtLevels ?? [], right.availableThoughtLevels ?? []) &&
-    isSameOptionList(left.availableModes, right.availableModes)
+    isSameOptionList(left.availableModes, right.availableModes) &&
+    isSameCommandList(left.availableCommands, right.availableCommands)
   )
 }
 
@@ -67,9 +85,12 @@ export function extractEventSummary(event: {
   return null
 }
 
-/** 从活动会话摘要构造对应引擎的模型与模式目录快照。 */
+/** 从活动会话摘要构造对应引擎的模型、模式与斜杠命令目录快照。 */
 export function catalogFromSummary(summary: AcpSessionSummary): AcpProfileCatalog | null {
-  if (summary.availableModels.length === 0 && summary.availableModes.length === 0) return null
+  const hasCommands = summary.availableCommands !== undefined
+  if (summary.availableModels.length === 0 && summary.availableModes.length === 0 && !hasCommands) {
+    return null
+  }
   return {
     profileId: summary.profileId,
     availableModels: summary.availableModels,
@@ -78,15 +99,19 @@ export function catalogFromSummary(summary: AcpSessionSummary): AcpProfileCatalo
     defaultThoughtLevelId: summary.currentThoughtLevelId ?? null,
     availableModes: summary.availableModes,
     defaultModeId: summary.currentModeId,
+    ...(summary.availableCommands !== undefined
+      ? { availableCommands: summary.availableCommands }
+      : {}),
     updatedAt: Date.now(),
   }
 }
 
-/** 从引擎探测结果构造对应引擎的模型与模式目录快照。 */
+/** 从引擎探测结果构造对应引擎的模型、模式与斜杠命令目录快照。 */
 export function catalogFromProbe(probe: AcpProbeResult): AcpProfileCatalog | null {
   const models = probe.availableModels ?? []
   const modes = probe.availableModes ?? []
-  if (models.length === 0 && modes.length === 0) return null
+  const hasCommands = probe.availableCommands !== undefined
+  if (models.length === 0 && modes.length === 0 && !hasCommands) return null
   return {
     profileId: probe.profileId,
     availableModels: models,
@@ -95,6 +120,9 @@ export function catalogFromProbe(probe: AcpProbeResult): AcpProfileCatalog | nul
     defaultThoughtLevelId: probe.defaultThoughtLevelId ?? null,
     availableModes: modes,
     defaultModeId: probe.defaultModeId ?? null,
+    ...(probe.availableCommands !== undefined
+      ? { availableCommands: probe.availableCommands }
+      : {}),
     updatedAt: probe.checkedAt,
   }
 }
@@ -120,6 +148,10 @@ export function mergeSingleCatalog(
   const incomingLevels = incoming.availableThoughtLevels ?? []
   const prevLevels = previous.availableThoughtLevels ?? []
   const keepPrevLevels = incomingLevels.length === 0 && prevLevels.length > 0
+  const availableCommands =
+    incoming.availableCommands !== undefined
+      ? incoming.availableCommands
+      : previous.availableCommands
   const merged: AcpProfileCatalog = {
     ...incoming,
     availableModels,
@@ -127,6 +159,7 @@ export function mergeSingleCatalog(
     defaultThoughtLevelId: keepPrevLevels
       ? (previous.defaultThoughtLevelId ?? null)
       : (incoming.defaultThoughtLevelId ?? null),
+    ...(availableCommands !== undefined ? { availableCommands } : {}),
   }
   return isSameCatalogContent(previous, merged) ? previous : merged
 }

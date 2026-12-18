@@ -37,6 +37,11 @@ function profileLaunchSignature(profile: AcpEngineProfile, args: readonly string
 const DEFAULT_IDLE_REAP_MS = 5 * 60_000
 const IDLE_SWEEP_INTERVAL_MS = 60_000
 
+/** 标识因本机缺少对应 ACP 可执行文件而无法建立连接的强类型错误，供前端自动安装判定使用。 */
+export class AcpExecutableNotFoundError extends Error {
+  readonly executableMissing = true
+}
+
 /** 单个已握手且可多会话复用的外部 ACP 引擎常驻连接。 */
 export class AcpEngineConnection {
   readonly profileId: string
@@ -373,9 +378,9 @@ export class AcpEnginePool {
     if (signal?.aborted) throw toAbortError(signal)
     if (this.disposeEpoch !== startEpoch) throw new Error('ACP 引擎连接已取消')
     if (!executablePath) {
-      throw new Error(
+      throw new AcpExecutableNotFoundError(
         profile.builtin === 'antigravity'
-          ? '未检测到本机 agy CLI（请先安装 Antigravity CLI 或在引擎设置中手动指定路径）'
+          ? '未检测到本机 agy CLI（支持自动安装官方 Antigravity CLI 或手动指定路径）'
           : `未找到可执行文件：${profile.command}`,
       )
     }

@@ -49,7 +49,9 @@ function shouldBatchSessionEvent(
     prev.currentModelId === next.currentModelId &&
     prev.currentModeId === next.currentModeId &&
     (prev.currentThoughtLevelId ?? null) === (next.currentThoughtLevelId ?? null) &&
-    Boolean(prev.turbo) === Boolean(next.turbo)
+    Boolean(prev.turbo) === Boolean(next.turbo) &&
+    (prev.availableCommands?.length ?? -1) === (next.availableCommands?.length ?? -1) &&
+    prev.availableCommands === next.availableCommands
   )
 }
 

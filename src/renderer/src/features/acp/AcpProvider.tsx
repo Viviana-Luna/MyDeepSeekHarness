@@ -14,10 +14,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { projectContainsPath } from '../../domain/project.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
-import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { AcpSessionStore, type AcpLiveSessionMeta } from './acp-session-store.ts'
 import {
@@ -25,6 +23,7 @@ import {
   type AcpEngineProfile,
   type AcpHistorySessionItem,
   type AcpImageAttachment,
+  type AcpInstallBuiltinResult,
   type AcpInteractionAnswerItem,
   type AcpLiveSessionState,
   type AcpProbeResult,
@@ -39,6 +38,8 @@ import {
   useAcpTurnActions,
   type StartNewAcpSessionOptions,
 } from './useAcpActions.ts'
+import { useAcpBuiltinInstall } from './useAcpBuiltinInstall.ts'
+import { useAcpProjectScope, useSyncActiveAcpProject } from './useAcpProjectScope.ts'
 import {
   useAcpEnableToggle,
   useAcpSessionSubscriptions,
@@ -65,6 +66,7 @@ export interface AcpContextValue {
   readonly activeSessionId: string | null
   readonly busy: boolean
   readonly probingProfileId: string | null
+  readonly installingProfileId?: string | null
   readonly error: string | null
   readonly profileModalOpen: boolean
   readonly editingProfile: AcpEngineProfile | null
@@ -80,6 +82,7 @@ export interface AcpContextValue {
   closeProfileModal(): void
   refreshStatus(): Promise<void>
   probeProfile(profileId: string): Promise<AcpProbeResult | null>
+  installBuiltinCli?(profileId: string): Promise<AcpInstallBuiltinResult | null>
   saveProfile(request: SaveAcpProfileRequest): Promise<boolean>
   removeProfile(id: string, revision: number): Promise<boolean>
   refreshHistory(): Promise<void>
@@ -236,94 +239,15 @@ function useAcpLocalState() {
   }
 }
 
-function matchesProjectSummary(
-  summary: AcpLiveSessionState['summary'],
-  project: WorkspaceSnapshot['projects'][number],
-): boolean {
-  if (summary.cwd && projectContainsPath(project, summary.cwd)) {
-    return true
-  }
-  return summary.projectId === project.id
-}
-
-function useAcpProjectScope(input: {
-  readonly projects: WorkspaceSnapshot['projects']
-  readonly workProject: WorkspaceSnapshot['workProject']
-  readonly selectedProjectId: string | null
-  readonly draftProjectId: string | null
-  readonly activeSessionIdRef: { readonly current: string | null }
-  readonly sessionStore: AcpSessionStore
-  readonly setDraftProjectId: (id: string | null) => void
-  readonly setActiveSessionId: (id: string | null) => void
-}) {
-  const {
-    projects,
-    workProject,
-    selectedProjectId,
-    draftProjectId,
-    activeSessionIdRef,
-    sessionStore,
-    setDraftProjectId,
-    setActiveSessionId,
-  } = input
-  const realProjects = useMemo(
-    () => projects.filter(item => item.source === 'workspace' || Boolean(item.cwd)),
-    [projects],
-  )
-  const availableSpaces = useMemo(
-    () => (workProject ? [workProject, ...realProjects] : realProjects),
-    [realProjects, workProject],
-  )
-  const focusedProject =
-    selectedProjectId !== null
-      ? availableSpaces.find(item => item.id === selectedProjectId)
-      : undefined
-
-  useEffect(() => {
-    if (!focusedProject) return
-    setDraftProjectId(focusedProject.id)
-    const currentId = activeSessionIdRef.current
-    if (!currentId) return
-    const allSessions = sessionStore.getAll()
-    const current = allSessions[currentId]
-    if (current && matchesProjectSummary(current.summary, focusedProject)) return
-    const sameProject = Object.values(allSessions).find(entry =>
-      matchesProjectSummary(entry.summary, focusedProject),
-    )
-    setActiveSessionId(sameProject?.summary.id ?? null)
-  }, [activeSessionIdRef, focusedProject, sessionStore, setActiveSessionId, setDraftProjectId])
-
-  const resolveActiveProject = useCallback(
-    (preferredProjectId?: string) => {
-      const targetId = preferredProjectId ?? focusedProject?.id ?? draftProjectId
-      const matched = targetId ? availableSpaces.find(item => item.id === targetId) : undefined
-      const current = matched ?? focusedProject ?? realProjects[0] ?? workProject ?? undefined
-      if (!current) return null
-      const workspaceId = current.source === 'workspace' ? current.workspaceId : null
-      return { projectId: current.id, workspaceId }
-    },
-    [availableSpaces, draftProjectId, focusedProject, realProjects, workProject],
-  )
-
-  const historyTargets = useMemo(() => {
-    const list = focusedProject ? [focusedProject] : availableSpaces
-    return list.map(item => ({
-      projectId: item.id,
-      workspaceId: item.source === 'workspace' ? item.workspaceId : null,
-    }))
-  }, [availableSpaces, focusedProject])
-
-  return { focusedProject, resolveActiveProject, historyTargets }
-}
-
 function useAssembleAcpContextValue(input: {
   readonly state: ReturnType<typeof useAcpLocalState>
   readonly setEnabled: (enabled: boolean) => Promise<boolean>
   readonly sync: ReturnType<typeof useAcpStatusSync>
+  readonly installer: ReturnType<typeof useAcpBuiltinInstall>
   readonly sessionActions: ReturnType<typeof useAcpSessionActions>
   readonly turnActions: ReturnType<typeof useAcpTurnActions>
 }): AcpContextValue {
-  const { state, setEnabled, sync, sessionActions, turnActions } = input
+  const { state, setEnabled, sync, installer, sessionActions, turnActions } = input
   return useMemo<AcpContextValue>(
     () => ({
       enabled: state.enabled,
@@ -343,6 +267,7 @@ function useAssembleAcpContextValue(input: {
       activeSessionId: state.activeSessionId,
       busy: state.busy,
       probingProfileId: state.probingProfileId,
+      installingProfileId: installer.installingProfileId,
       error: state.error,
       profileModalOpen: state.profileModalOpen,
       editingProfile: state.editingProfile,
@@ -357,6 +282,7 @@ function useAssembleAcpContextValue(input: {
       closeProfileModal: state.closeProfileModal,
       refreshStatus: sync.refreshStatus,
       probeProfile: sync.probeProfile,
+      installBuiltinCli: installer.installBuiltinCli,
       refreshHistory: sync.refreshHistory,
       ...sessionActions,
       ...turnActions,
@@ -379,6 +305,8 @@ function useAssembleAcpContextValue(input: {
       state.activeSessionId,
       state.busy,
       state.probingProfileId,
+      installer.installingProfileId,
+      installer.installBuiltinCli,
       state.error,
       state.profileModalOpen,
       state.editingProfile,
@@ -429,27 +357,12 @@ function useAcpProviderValue(): {
     sessionStore.setOrder(state.sessionOrder)
   }, [sessionStore, state.sessionOrder])
 
-  // 全部项目模式下将当前活动 ACP 会话（或草稿）的项目归属同步到工作台主状态，避免右侧栏串台到原生会话所属项目。
-  useEffect(() => {
-    const syncActiveAcpProject = (): void => {
-      const activeSummary = state.activeSessionId
-        ? sessionStore.getSession(state.activeSessionId)?.summary
-        : undefined
-      const projectId =
-        activeSummary?.projectId && activeSummary.projectId !== 'unassigned'
-          ? activeSummary.projectId
-          : state.draftProjectId
-      store.setActiveAcpProjectId?.(projectId ?? null)
-    }
-    syncActiveAcpProject()
-    return sessionStore.subscribeMeta(syncActiveAcpProject)
-  }, [sessionStore, state.activeSessionId, state.draftProjectId, store])
-
-  useEffect(() => {
-    return () => {
-      store.setActiveAcpProjectId?.(null)
-    }
-  }, [store])
+  useSyncActiveAcpProject({
+    sessionStore,
+    activeSessionId: state.activeSessionId,
+    draftProjectId: state.draftProjectId,
+    store,
+  })
 
   useAcpSessionSubscriptions({
     sessionOrder: state.sessionOrder,
@@ -547,7 +460,26 @@ function useAcpProviderValue(): {
     openNewDraft: sessionActions.openNewDraft,
   })
 
-  const value = useAssembleAcpContextValue({ state, setEnabled, sync, sessionActions, turnActions })
+  const installer = useAcpBuiltinInstall({
+    hostReady,
+    enabled: state.enabled,
+    inAcpView: snapshot.navigationView === 'acp' || snapshot.activeView === 'acp',
+    profiles: state.profiles,
+    probes: state.probes,
+    probingProfileId: state.probingProfileId,
+    setProbes: state.setProbes,
+    setCatalogs: state.setCatalogs,
+    setError: state.setError,
+  })
+
+  const value = useAssembleAcpContextValue({
+    state,
+    setEnabled,
+    sync,
+    installer,
+    sessionActions,
+    turnActions,
+  })
   return { value, sessionStore }
 }
 

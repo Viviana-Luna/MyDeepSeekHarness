@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
+  AcpAvailableCommand,
   AcpEngineProfile,
   AcpOptionItem,
   AcpSessionSummary,
@@ -14,6 +15,7 @@ import type {
   AcpTimelineItem,
   AcpToolDomain,
 } from '../types.d.ts'
+import { parseAvailableCommands } from './update-normalizer.ts'
 
 const SNAPSHOT_VERSION = 1
 const MAX_SNAPSHOT_FILES = 40
@@ -36,6 +38,7 @@ export interface CachedAcpSessionSnapshot {
   readonly availableThoughtLevels: AcpOptionItem[]
   readonly currentModeId: string | null
   readonly availableModes: AcpOptionItem[]
+  readonly availableCommands?: AcpAvailableCommand[]
   readonly usage: AcpSessionUsage | null
   readonly timeline: AcpTimelineItem[]
 }
@@ -81,6 +84,9 @@ function parseCachedSnapshot(
     availableModes: Array.isArray(raw.availableModes)
       ? (raw.availableModes as AcpOptionItem[])
       : [],
+    ...(Array.isArray(raw.availableCommands)
+      ? { availableCommands: parseAvailableCommands(raw.availableCommands) }
+      : {}),
     usage: isRecord(raw.usage) ? (raw.usage as unknown as AcpSessionUsage) : null,
     timeline: raw.timeline as AcpTimelineItem[],
   }
@@ -159,6 +165,9 @@ export function buildInitialSessionSummary(input: {
     availableThoughtLevels: cached ? structuredClone(cached.availableThoughtLevels) : [],
     currentModeId: cached?.currentModeId ?? null,
     availableModes: cached ? structuredClone(cached.availableModes) : [],
+    ...(cached?.availableCommands !== undefined
+      ? { availableCommands: structuredClone(cached.availableCommands) }
+      : {}),
     turbo: false,
     usage: cached?.usage ? structuredClone(cached.usage) : null,
     error: null,
@@ -185,6 +194,9 @@ export function buildCachedSessionSnapshot(
     availableThoughtLevels: summary.availableThoughtLevels ?? [],
     currentModeId: summary.currentModeId,
     availableModes: summary.availableModes,
+    ...(summary.availableCommands !== undefined
+      ? { availableCommands: summary.availableCommands }
+      : {}),
     usage: summary.usage ?? null,
     timeline: [...timeline],
   }

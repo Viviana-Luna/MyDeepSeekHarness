@@ -12,7 +12,12 @@ import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
 import { GlassControlLayer } from '../../../../../shared/ui/GlassControlSurface.tsx'
 import styles from './SessionPresetPicker.module.css'
 
-function probeSummaryText(probe: AcpProbeResult | undefined, probing: boolean): string {
+function probeSummaryText(
+  probe: AcpProbeResult | undefined,
+  probing: boolean,
+  installing = false,
+): string {
+  if (installing) return '正在自动安装 CLI…'
   if (probing) return '正在探测…'
   if (probe?.available) {
     const label = probe.agentName ?? '已就绪'
@@ -47,6 +52,7 @@ export function AcpPresetTrigger({
     acp.profiles[0]
   const activeProbe = activeProfile ? acp.probes[activeProfile.id] : undefined
   const isProbing = activeProfile !== undefined && acp.probingProfileId === activeProfile.id
+  const isInstalling = activeProfile !== undefined && acp.installingProfileId === activeProfile.id
   const triggerDisabled = disabled || acp.busy
   const triggerLabel = active ? (activeProfile?.name ?? 'ACP 智能体') : 'ACP 智能体'
 
@@ -86,13 +92,13 @@ export function AcpPresetTrigger({
         disabled={triggerDisabled}
         title={
           active
-            ? `当前 ACP 智能体：${triggerLabel}（${probeSummaryText(activeProbe, isProbing)}）`
+            ? `当前 ACP 智能体：${triggerLabel}（${probeSummaryText(activeProbe, isProbing, isInstalling)}）`
             : '选择 ACP 智能体开始对话'
         }
         onClick={handleToggle}
       >
         <GlassControlLayer disabled={triggerDisabled} active={active || open} />
-        {isProbing ? (
+        {isProbing || isInstalling ? (
           <LoaderCircle className={styles.acpSpinner} size={14} aria-hidden="true" />
         ) : (
           <Bot size={14} aria-hidden="true" />
@@ -100,7 +106,7 @@ export function AcpPresetTrigger({
         <span className={styles.acpTriggerLabel}>
           <GlassTextSwap text={triggerLabel} />
         </span>
-        {active && !isProbing && activeProbe && (
+        {active && !isProbing && !isInstalling && activeProbe && (
           <i
             className={activeProbe.available ? styles.acpDotOk : styles.acpDotErr}
             aria-hidden="true"
@@ -130,6 +136,7 @@ export function AcpPresetTrigger({
             const selected = active && profile.id === acp.selectedProfileId
             const probe = acp.probes[profile.id]
             const probing = acp.probingProfileId === profile.id
+            const installing = acp.installingProfileId === profile.id
             return (
               <button
                 key={profile.id}
@@ -140,7 +147,7 @@ export function AcpPresetTrigger({
               >
                 <span className={styles.acpOptionMain}>
                   <strong>{profile.name}</strong>
-                  <small>{probeSummaryText(probe, probing)}</small>
+                  <small>{probeSummaryText(probe, probing, installing)}</small>
                 </span>
                 {selected && <Check size={14} aria-hidden="true" />}
               </button>

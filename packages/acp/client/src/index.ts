@@ -13,6 +13,7 @@ import type {
   AcpEngineProfile,
   AcpHistorySessionItem,
   AcpImageAttachment,
+  AcpInstallBuiltinResult,
   AcpListSessionsRequest,
   AcpOpenSessionRequest,
   AcpProbeResult,
@@ -27,9 +28,10 @@ import type {
 import type { LiveAcpSessionClient } from './client.ts'
 import { AcpEnginePool } from './engine-pool.ts'
 import { assertAcpPromptPayload } from './image-attachments.ts'
+import { AcpBuiltinInstallCoordinator } from './installer.ts'
 import { assertAcpQueueUpdateRequest } from './prompt-queue.ts'
 import { getOptionalRuntimeService } from './mcp-injection.ts'
-import { deleteRemoteAcpSession, probeAcpProfile } from './probe.ts'
+import { probeAcpProfile } from './probe.ts'
 import {
   AcpStorage,
   assertProfileId,
@@ -43,6 +45,7 @@ import { clearExecutableProbeCache } from './process-runner.ts'
 import {
   AcpHistoryDebouncer,
   buildAcpCatalogSignature,
+  deleteOwnedAcpSession,
   resolveOwnedAcpHistoryEntry,
   streamAcpSessionEvents,
 } from './session-events.ts'
@@ -86,6 +89,7 @@ export class AcpService extends TypertRemoteService {
   private readonly enginePool = new AcpEnginePool()
   private readonly sessions = new Map<string, LiveAcpSessionClient>()
   private readonly openingSessions = new Map<string, Promise<AcpSessionSummary>>()
+  private readonly installer = new AcpBuiltinInstallCoordinator()
   private readonly probeCache = new Map<string, AcpProbeResult>()
   private readonly lastCatalogSignature = new Map<string, string>()
   private readonly lifetime = new AbortController()
@@ -206,6 +210,7 @@ export class AcpService extends TypertRemoteService {
   }
 
   private async closeOwned(): Promise<void> {
+    this.installer.cancelAll()
     this.openingSessions.clear()
     const active = [...this.sessions.values()]
     for (const client of active) this.scheduleSnapshotSave(client)
@@ -288,6 +293,34 @@ export class AcpService extends TypertRemoteService {
     const catalog = catalogFromProbeResult(result)
     if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
     return result
+  }
+
+  /** 为内置 Antigravity 引擎自动安装官方 `agy` CLI（同配置单飞去重），完成后立即探测并刷新缓存。 */
+  @Remote
+  async installBuiltinCli(
+    windowToken: string,
+    profileId: string,
+    signal: AbortSignal,
+  ): Promise<AcpInstallBuiltinResult> {
+    this.authorize(windowToken)
+    await this.assertEnabled()
+    assertProfileId(profileId)
+    const profiles = await this.storage.loadProfiles()
+    const profile = profiles.find(item => item.id === profileId)
+    if (!profile) throw new Error('指定的 ACP 引擎配置不存在')
+    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
+    return this.installer.run({
+      profile,
+      lifetimeSignal: this.lifetime.signal,
+      callerSignal: signal,
+      probeAfterInstall: async probeSignal => {
+        const probe = await probeAcpProfile(profile, cwd, probeSignal, this.enginePool)
+        this.probeCache.set(profile.id, probe)
+        const catalog = catalogFromProbeResult(probe)
+        if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
+        return probe
+      },
+    })
   }
 
   /** 新增或更新一条 ACP 引擎配置（内置 Antigravity 不可改名，允许调整路径与默认工具域）。 */
@@ -599,49 +632,14 @@ export class AcpService extends TypertRemoteService {
     this.authorize(windowToken)
     assertProfileId(request.profileId)
     if (request.sessionId !== null) assertAcpSessionId(request.sessionId)
-    let resolvedRemoteId = request.remoteSessionId
-    const matchingLive: [string, LiveAcpSessionClient][] = []
-    for (const [id, client] of this.sessions) {
-      const summary = client.getSummary()
-      const matchedById = request.sessionId !== null && id === request.sessionId
-      const matchedByRemote =
-        resolvedRemoteId !== null &&
-        summary.profileId === request.profileId &&
-        summary.remoteSessionId === resolvedRemoteId
-      if (matchedById || matchedByRemote) {
-        if (!resolvedRemoteId && summary.remoteSessionId) {
-          resolvedRemoteId = summary.remoteSessionId
-        }
-        matchingLive.push([id, client])
-      }
-    }
-    await Promise.allSettled(
-      matchingLive.map(async ([id, client]) => {
-        this.sessions.delete(id)
-        await client.close()
-      }),
-    )
-    if (resolvedRemoteId) {
-      const hadPendingHistory = this.historyDebouncer.cancel(request.profileId, resolvedRemoteId)
-      this.snapshotDebouncer.cancel(request.profileId, resolvedRemoteId)
-      const ownedByMydsh =
-        matchingLive.length > 0 ||
-        hadPendingHistory ||
-        (await this.storage.loadHistory()).some(
-          item => item.profileId === request.profileId && item.remoteSessionId === resolvedRemoteId,
-        )
-      await Promise.all([
-        this.storage.removeHistory(request.profileId, resolvedRemoteId),
-        this.storage.recordDeleted(request.profileId, resolvedRemoteId),
-        this.snapshotStore.remove(request.profileId, resolvedRemoteId),
-      ])
-      // 仅对确认归属 MyDSH 的会话执行远端清理，避免误删外部工具在同工作区产生的历史对话。
-      if (ownedByMydsh) {
-        const profiles = await this.storage.loadProfiles()
-        const profile = profiles.find(item => item.id === request.profileId)
-        if (profile) await deleteRemoteAcpSession(profile, resolvedRemoteId)
-      }
-    }
+    await deleteOwnedAcpSession({
+      request,
+      sessions: this.sessions,
+      historyDebouncer: this.historyDebouncer,
+      snapshotDebouncer: this.snapshotDebouncer,
+      snapshotStore: this.snapshotStore,
+      storage: this.storage,
+    })
     return true
   }
 

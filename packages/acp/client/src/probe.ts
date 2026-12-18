@@ -5,8 +5,18 @@
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
-import type { AcpAuthMethod, AcpEngineProfile, AcpProbeResult } from '../types.d.ts'
-import type { AcpEnginePool } from './engine-pool.ts'
+import type {
+  AcpAuthMethod,
+  AcpAvailableCommand,
+  AcpEngineProfile,
+  AcpProbeResult,
+} from '../types.d.ts'
+import {
+  AcpExecutableNotFoundError,
+  type AcpConnectionSessionHandler,
+  type AcpEngineConnection,
+  type AcpEnginePool,
+} from './engine-pool.ts'
 import { buildLaunchArgs } from './profiles.ts'
 import {
   buildSanitizedChildEnv,
@@ -17,10 +27,13 @@ import {
 } from './process-runner.ts'
 import { JsonRpcStdioTransport } from './protocol.ts'
 import {
+  normalizeSessionUpdate,
   parseInitializeResult,
   parseSessionMetadata,
   type ParsedSessionMetadata,
 } from './update-normalizer.ts'
+
+const PROBE_COMMANDS_SETTLE_MS = 120
 
 const execFileAsync = promisify(execFile)
 const SAFE_DELETE_REMOTE_ID_PATTERN = /^[0-9a-zA-Z][0-9a-zA-Z_-]{0,127}$/u
@@ -68,12 +81,93 @@ export function formatAcpAuthRequiredMessage(
   return `${profile.name} ACP 尚未完成认证，请先在终端完成对应 CLI 登录后重试`
 }
 
-async function discoverSessionCatalog(
-  transport: JsonRpcStdioTransport,
-  initInfo: ReturnType<typeof parseInitializeResult>,
-  profile: Pick<AcpEngineProfile, 'name' | 'builtin'>,
-  signal?: AbortSignal,
-): Promise<{ readonly catalog: ParsedSessionMetadata | null; readonly authError: string | null }> {
+function waitForProbeCommands(input: {
+  readonly alreadyReceived: () => boolean
+  readonly onSignalWait?: (wake: () => void) => () => void
+  readonly signal?: AbortSignal
+}): Promise<void> {
+  if (input.alreadyReceived() || input.signal?.aborted) return Promise.resolve()
+  return new Promise(resolve => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      input.signal?.removeEventListener('abort', finish)
+      unregister?.()
+      resolve()
+    }
+    const timer = setTimeout(finish, PROBE_COMMANDS_SETTLE_MS)
+    timer.unref?.()
+    input.signal?.addEventListener('abort', finish, { once: true })
+    const unregister = input.onSignalWait?.(finish)
+    if (input.alreadyReceived()) finish()
+  })
+}
+
+async function collectProbeSessionCommands(input: {
+  readonly remoteSessionId: string | null
+  readonly sharedConnection: AcpEngineConnection | undefined
+  readonly handleUpdate: (params: unknown) => void
+  readonly hasCommands: () => boolean
+  readonly setWakeWaiter: (wake: (() => void) | null) => void
+  readonly signal?: AbortSignal
+}): Promise<void> {
+  const { remoteSessionId, sharedConnection, handleUpdate, hasCommands, setWakeWaiter, signal } =
+    input
+  const probeHandler: AcpConnectionSessionHandler | null =
+    sharedConnection && remoteSessionId
+      ? {
+          onUpdate: handleUpdate,
+          onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
+          onConnectionLost: () => undefined,
+        }
+      : null
+  if (sharedConnection && remoteSessionId && probeHandler) {
+    sharedConnection.registerSession(remoteSessionId, probeHandler)
+  }
+  try {
+    await waitForProbeCommands({
+      alreadyReceived: hasCommands,
+      onSignalWait: wake => {
+        setWakeWaiter(wake)
+        return () => setWakeWaiter(null)
+      },
+      ...(signal ? { signal } : {}),
+    })
+  } finally {
+    if (sharedConnection && remoteSessionId && probeHandler) {
+      sharedConnection.unregisterSession(remoteSessionId, probeHandler)
+    }
+  }
+}
+
+async function discoverSessionCatalog(input: {
+  readonly transport: JsonRpcStdioTransport
+  readonly initInfo: ReturnType<typeof parseInitializeResult>
+  readonly profile: Pick<AcpEngineProfile, 'name' | 'builtin'>
+  readonly signal?: AbortSignal
+  readonly sharedConnection?: AcpEngineConnection
+}): Promise<{
+  readonly catalog: ParsedSessionMetadata | null
+  readonly availableCommands?: AcpAvailableCommand[]
+  readonly authError: string | null
+}> {
+  const { transport, initInfo, profile, signal, sharedConnection } = input
+  let commands: AcpAvailableCommand[] | undefined
+  let wakeWaiter: (() => void) | null = null
+  const handleUpdate = (params: unknown): void => {
+    const normalized = normalizeSessionUpdate(params)
+    if (normalized.kind === 'commands-updated') {
+      commands = normalized.commands
+      wakeWaiter?.()
+    }
+  }
+  if (!sharedConnection) {
+    transport.onNotification((method, params) => {
+      if (method === 'session/update') handleUpdate(params)
+    })
+  }
   try {
     // 仅在系统临时目录发起无 MCP 注入的空探测会话，避免向用户任何项目目录写入历史。
     const raw = await transport.request(
@@ -82,12 +176,26 @@ async function discoverSessionCatalog(
       { timeoutMs: INITIALIZE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
     )
     const meta = parseSessionMetadata(raw)
+    await collectProbeSessionCommands({
+      remoteSessionId: meta.remoteSessionId,
+      sharedConnection,
+      handleUpdate,
+      hasCommands: () => commands !== undefined,
+      setWakeWaiter: wake => {
+        wakeWaiter = wake
+      },
+      ...(signal ? { signal } : {}),
+    })
     if (initInfo.supportsClose && meta.remoteSessionId) {
       await transport
         .request('session/close', { sessionId: meta.remoteSessionId }, { timeoutMs: 2_000 })
         .catch(() => undefined)
     }
-    return { catalog: meta, authError: null }
+    return {
+      catalog: meta,
+      ...(commands !== undefined ? { availableCommands: commands } : {}),
+      authError: null,
+    }
   } catch (error) {
     if (isAcpAuthenticationError(error)) {
       return {
@@ -99,24 +207,26 @@ async function discoverSessionCatalog(
   }
 }
 
-function buildUnavailableProbe(
-  profile: AcpEngineProfile,
-  executablePath: string | null,
-  error: string,
-  checkedAt: number,
-): AcpProbeResult {
+function buildUnavailableProbe(input: {
+  readonly profile: AcpEngineProfile
+  readonly executablePath: string | null
+  readonly error: string
+  readonly checkedAt: number
+  readonly missingExecutable?: boolean
+}): AcpProbeResult {
   return {
-    profileId: profile.id,
+    profileId: input.profile.id,
     available: false,
-    executablePath,
+    executablePath: input.executablePath,
     agentName: null,
     agentVersion: null,
     protocolVersion: null,
     supportsLoad: false,
     supportsList: false,
     authMethods: [],
-    error,
-    checkedAt,
+    ...(input.missingExecutable ? { missingExecutable: true } : {}),
+    error: input.error,
+    checkedAt: input.checkedAt,
   }
 }
 
@@ -126,12 +236,13 @@ function buildProbeResult(input: {
   readonly initInfo: ReturnType<typeof parseInitializeResult>
   readonly discovery: {
     readonly catalog: ParsedSessionMetadata | null
+    readonly availableCommands?: AcpAvailableCommand[]
     readonly authError: string | null
   }
   readonly checkedAt: number
 }): AcpProbeResult {
   const { profileId, executablePath, initInfo, discovery, checkedAt } = input
-  const { catalog, authError } = discovery
+  const { catalog, availableCommands, authError } = discovery
   return {
     profileId,
     available: authError === null,
@@ -152,6 +263,7 @@ function buildProbeResult(input: {
           defaultModeId: catalog.currentModeId,
         }
       : {}),
+    ...(availableCommands !== undefined ? { availableCommands } : {}),
     error: authError,
     checkedAt,
   }
@@ -166,12 +278,13 @@ async function probeViaPool(input: {
 }): Promise<AcpProbeResult> {
   try {
     const conn = await input.pool.acquire(input.profile, input.cwd, input.signal)
-    const discovery = await discoverSessionCatalog(
-      conn.transport,
-      conn.initInfo,
-      input.profile,
-      input.signal,
-    )
+    const discovery = await discoverSessionCatalog({
+      transport: conn.transport,
+      initInfo: conn.initInfo,
+      profile: input.profile,
+      sharedConnection: conn,
+      ...(input.signal ? { signal: input.signal } : {}),
+    })
     return buildProbeResult({
       profileId: input.profile.id,
       executablePath: conn.executablePath,
@@ -181,7 +294,13 @@ async function probeViaPool(input: {
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return buildUnavailableProbe(input.profile, null, message, input.checkedAt)
+    return buildUnavailableProbe({
+      profile: input.profile,
+      executablePath: null,
+      error: message,
+      checkedAt: input.checkedAt,
+      missingExecutable: error instanceof AcpExecutableNotFoundError,
+    })
   }
 }
 
@@ -200,9 +319,15 @@ export async function probeAcpProfile(
   if (!executablePath) {
     const missingMessage =
       profile.builtin === 'antigravity'
-        ? '未检测到本机 agy CLI（请先安装 Antigravity CLI 或在引擎设置中手动指定路径）'
+        ? '未检测到本机 agy CLI（支持自动安装官方 Antigravity CLI 或手动指定路径）'
         : `未找到可执行文件：${profile.command}`
-    return buildUnavailableProbe(profile, null, missingMessage, checkedAt)
+    return buildUnavailableProbe({
+      profile,
+      executablePath: null,
+      error: missingMessage,
+      checkedAt,
+      missingExecutable: true,
+    })
   }
   let proc: ManagedAcpProcess | undefined
   let transport: JsonRpcStdioTransport | undefined
@@ -219,7 +344,12 @@ export async function probeAcpProfile(
       ...(signal ? { signal } : {}),
     })
     const parsed = parseInitializeResult(raw)
-    const discovery = await discoverSessionCatalog(transport, parsed, profile, signal)
+    const discovery = await discoverSessionCatalog({
+      transport,
+      initInfo: parsed,
+      profile,
+      ...(signal ? { signal } : {}),
+    })
     return buildProbeResult({
       profileId: profile.id,
       executablePath: proc.executablePath,
@@ -230,12 +360,12 @@ export async function probeAcpProfile(
   } catch (error) {
     const tail = proc?.stderrTail() ?? ''
     const base = error instanceof Error ? error.message : String(error)
-    return buildUnavailableProbe(
+    return buildUnavailableProbe({
       profile,
       executablePath,
-      tail ? `${base}（${tail.slice(0, 300)}）` : base,
+      error: tail ? `${base}（${tail.slice(0, 300)}）` : base,
       checkedAt,
-    )
+    })
   } finally {
     transport?.close('ACP 探测已结束')
     await proc?.close(500)

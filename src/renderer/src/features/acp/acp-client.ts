@@ -7,6 +7,7 @@ import type {
   AcpEngineProfile,
   AcpHistorySessionItem,
   AcpImageAttachment,
+  AcpInstallBuiltinResult,
   AcpInteractionAnswerItem,
   AcpProbeResult,
   AcpQueueAction,
@@ -30,6 +31,18 @@ export function setAcpEnabled(enabled: boolean): Promise<boolean> {
 /** 对指定引擎执行本机动态探测与 `initialize` 握手。 */
 export function probeAcpEngine(profileId: string, signal?: AbortSignal): Promise<AcpProbeResult> {
   return callRemote('mydshAcp/probeProfile', { profileId }, signal) as Promise<AcpProbeResult>
+}
+
+/** 自动安装内置 Antigravity CLI（`agy`）并在安装完成后立即执行探测。 */
+export function installBuiltinAcpCli(
+  profileId: string,
+  signal?: AbortSignal,
+): Promise<AcpInstallBuiltinResult> {
+  return callRemote(
+    'mydshAcp/installBuiltinCli',
+    { profileId },
+    signal,
+  ) as Promise<AcpInstallBuiltinResult>
 }
 
 /** 新增或更新 ACP 引擎配置。 */

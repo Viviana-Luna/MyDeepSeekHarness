@@ -69,6 +69,13 @@ export interface AcpAuthMethod {
   readonly description: string | null
 }
 
+/** ACP 服务端通过 `available_commands_update` 下发的单条斜杠命令定义。 */
+export interface AcpAvailableCommand {
+  readonly name: string
+  readonly description: string
+  readonly inputHint?: string | null
+}
+
 /** 对单个 ACP 引擎执行探测后的结果摘要。 */
 export interface AcpProbeResult {
   readonly profileId: string
@@ -86,11 +93,32 @@ export interface AcpProbeResult {
   readonly defaultThoughtLevelId?: string | null
   readonly availableModes?: readonly AcpOptionItem[]
   readonly defaultModeId?: string | null
+  readonly availableCommands?: readonly AcpAvailableCommand[]
+  readonly missingExecutable?: boolean
   readonly error: string | null
   readonly checkedAt: number
 }
 
-/** 单个 ACP 引擎缓存的模型、推理强度与权限模式目录（供新会话草稿阶段直接选择）。 */
+/** 自动安装内置 ACP CLI（当前支持 Antigravity `agy`）的结果摘要。 */
+export interface AcpInstallBuiltinResult {
+  readonly profileId: string
+  readonly installed: boolean
+  readonly executablePath: string
+  readonly probe: AcpProbeResult
+}
+
+/** 判断一条引擎配置与探测结果是否满足内置 Antigravity CLI 自动安装条件。 */
+export function canAutoInstallAcpProfile(
+  profile: Pick<AcpEngineProfile, 'builtin' | 'command'> | undefined,
+  probe: Pick<AcpProbeResult, 'available' | 'missingExecutable'> | undefined,
+): boolean {
+  if (!profile || profile.builtin !== 'antigravity') return false
+  const cmd = profile.command.trim().toLowerCase()
+  if (cmd !== 'agy' && cmd !== 'agy.exe') return false
+  return probe?.available === false && probe.missingExecutable === true
+}
+
+/** 单个 ACP 引擎缓存的模型、推理强度、权限模式与斜杠命令目录（供新会话草稿阶段直接使用）。 */
 export interface AcpProfileCatalog {
   readonly profileId: string
   readonly availableModels: readonly AcpOptionItem[]
@@ -99,6 +127,7 @@ export interface AcpProfileCatalog {
   readonly defaultThoughtLevelId?: string | null
   readonly availableModes: readonly AcpOptionItem[]
   readonly defaultModeId: string | null
+  readonly availableCommands?: readonly AcpAvailableCommand[]
   readonly updatedAt: number
 }
 
@@ -151,6 +180,7 @@ export interface AcpSessionSummary {
   readonly availableThoughtLevels?: readonly AcpOptionItem[]
   readonly currentModeId: string | null
   readonly availableModes: readonly AcpOptionItem[]
+  readonly availableCommands?: readonly AcpAvailableCommand[]
   readonly turbo?: boolean
   readonly usage?: AcpSessionUsage | null
   readonly error: string | null

@@ -230,6 +230,10 @@ export function dispatchNormalizedAcpUpdate(input: {
     if (nextUsage !== currentUsage) {
       updateSummary({ usage: nextUsage }, { persist: false })
     }
+    return
+  }
+  if (update.kind === 'commands-updated') {
+    updateSummary({ availableCommands: update.commands })
   }
 }
 

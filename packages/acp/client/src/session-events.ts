@@ -3,13 +3,16 @@
  * 从主服务编排文件拆出，保持各模块职责清晰且便于单独维护。
  */
 import type {
+  AcpDeleteSessionRequest,
   AcpHistorySessionItem,
   AcpProfileCatalog,
   AcpSessionEvent,
   AcpSessionSummary,
 } from '../types.d.ts'
 import type { LiveAcpSessionClient } from './client.ts'
+import { deleteRemoteAcpSession } from './probe.ts'
 import type { AcpStorage } from './profiles.ts'
+import type { AcpSnapshotDebouncer, AcpSnapshotStore } from './session-snapshots.ts'
 import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
 const noop = (): void => undefined
@@ -73,7 +76,7 @@ export class AcpHistoryDebouncer {
   }
 }
 
-/** 生成引擎模型与模式目录的去重签名，避免重复写盘。 */
+/** 生成引擎模型、模式与斜杠命令目录的去重签名，避免重复写盘。 */
 export function buildAcpCatalogSignature(catalog: AcpProfileCatalog): string {
   return JSON.stringify({
     m: catalog.availableModels,
@@ -82,6 +85,7 @@ export function buildAcpCatalogSignature(catalog: AcpProfileCatalog): string {
     dt: catalog.defaultThoughtLevelId,
     mo: catalog.availableModes,
     dmo: catalog.defaultModeId,
+    c: catalog.availableCommands,
   })
 }
 
@@ -187,6 +191,58 @@ export async function raceFastSessionOpen<T>(
       error => finish(() => reject(error)),
     )
   })
+}
+
+/** 彻底删除一条归属 MyDSH 的活动或历史 ACP 会话，关闭活动连接并清理本地索引、快照与远端历史。 */
+export async function deleteOwnedAcpSession(input: {
+  readonly request: AcpDeleteSessionRequest
+  readonly sessions: Map<string, LiveAcpSessionClient>
+  readonly historyDebouncer: AcpHistoryDebouncer
+  readonly snapshotDebouncer: AcpSnapshotDebouncer
+  readonly snapshotStore: AcpSnapshotStore
+  readonly storage: AcpStorage
+}): Promise<void> {
+  const { request, sessions, historyDebouncer, snapshotDebouncer, snapshotStore, storage } = input
+  let resolvedRemoteId = request.remoteSessionId
+  const matchingLive: [string, LiveAcpSessionClient][] = []
+  for (const [id, client] of sessions) {
+    const summary = client.getSummary()
+    const matchedById = request.sessionId !== null && id === request.sessionId
+    const matchedByRemote =
+      resolvedRemoteId !== null &&
+      summary.profileId === request.profileId &&
+      summary.remoteSessionId === resolvedRemoteId
+    if (matchedById || matchedByRemote) {
+      if (!resolvedRemoteId && summary.remoteSessionId) resolvedRemoteId = summary.remoteSessionId
+      matchingLive.push([id, client])
+    }
+  }
+  await Promise.allSettled(
+    matchingLive.map(async ([id, client]) => {
+      sessions.delete(id)
+      await client.close()
+    }),
+  )
+  if (!resolvedRemoteId) return
+  const hadPendingHistory = historyDebouncer.cancel(request.profileId, resolvedRemoteId)
+  snapshotDebouncer.cancel(request.profileId, resolvedRemoteId)
+  const ownedByMydsh =
+    matchingLive.length > 0 ||
+    hadPendingHistory ||
+    (await storage.loadHistory()).some(
+      item => item.profileId === request.profileId && item.remoteSessionId === resolvedRemoteId,
+    )
+  await Promise.all([
+    storage.removeHistory(request.profileId, resolvedRemoteId),
+    storage.recordDeleted(request.profileId, resolvedRemoteId),
+    snapshotStore.remove(request.profileId, resolvedRemoteId),
+  ])
+  // 仅对确认归属 MyDSH 的会话执行远端清理，避免误删外部工具在同工作区产生的历史对话。
+  if (ownedByMydsh) {
+    const profiles = await storage.loadProfiles()
+    const profile = profiles.find(item => item.id === request.profileId)
+    if (profile) await deleteRemoteAcpSession(profile, resolvedRemoteId)
+  }
 }
 
 /** 订阅单个活动 ACP 会话事件流：先发送首帧完整快照，再经 O(1) 有界队列转发并合并相邻高频事件。 */

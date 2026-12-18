@@ -454,8 +454,16 @@
   margin-left: auto;
 }
 
+.acp-empty-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .acp-pane .spin {
+  .acp-pane .spin,
+  .acp-empty-controls .spin {
     animation: none;
   }
 }

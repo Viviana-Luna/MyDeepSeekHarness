@@ -38,6 +38,13 @@ export interface AcpAuthMethod {
   description: string | null
 }
 
+/** ACP 服务端通过 `available_commands_update` 下发的单条斜杠命令定义。 */
+export interface AcpAvailableCommand {
+  name: string
+  description: string
+  inputHint?: string | null
+}
+
 /** 对单个 ACP 引擎执行可执行文件定位与 `initialize` 握手的探测结果。 */
 export interface AcpProbeResult {
   profileId: string
@@ -55,11 +62,21 @@ export interface AcpProbeResult {
   defaultThoughtLevelId?: string | null
   availableModes?: AcpOptionItem[]
   defaultModeId?: string | null
+  availableCommands?: AcpAvailableCommand[]
+  missingExecutable?: boolean
   error: string | null
   checkedAt: number
 }
 
-/** 单个 ACP 引擎缓存的模型、推理强度与权限模式目录（供新会话草稿阶段直接选择）。 */
+/** 自动安装内置 ACP CLI（当前支持 Antigravity `agy`）的结果摘要。 */
+export interface AcpInstallBuiltinResult {
+  profileId: string
+  installed: boolean
+  executablePath: string
+  probe: AcpProbeResult
+}
+
+/** 单个 ACP 引擎缓存的模型、推理强度、权限模式与斜杠命令目录（供新会话草稿阶段直接使用）。 */
 export interface AcpProfileCatalog {
   profileId: string
   availableModels: AcpOptionItem[]
@@ -68,6 +85,7 @@ export interface AcpProfileCatalog {
   defaultThoughtLevelId?: string | null
   availableModes: AcpOptionItem[]
   defaultModeId: string | null
+  availableCommands?: AcpAvailableCommand[]
   updatedAt: number
 }
 
@@ -120,6 +138,7 @@ export interface AcpSessionSummary {
   availableThoughtLevels?: AcpOptionItem[]
   currentModeId: string | null
   availableModes: AcpOptionItem[]
+  availableCommands?: AcpAvailableCommand[]
   turbo: boolean
   usage?: AcpSessionUsage | null
   error: string | null

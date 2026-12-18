@@ -5,6 +5,7 @@
  */
 import type {
   AcpAuthMethod,
+  AcpAvailableCommand,
   AcpImageAttachment,
   AcpModelQuota,
   AcpOptionItem,
@@ -79,6 +80,10 @@ export type NormalizedSessionUpdate =
       readonly kind: 'usage-update'
       readonly usage: Partial<AcpSessionUsage>
     }
+  | {
+      readonly kind: 'commands-updated'
+      readonly commands: AcpAvailableCommand[]
+    }
   | { readonly kind: 'ignore' }
 
 const MAX_PREVIEW_CHARS = 4_000
@@ -86,6 +91,8 @@ const MAX_DIFF_CHARS = 4_000
 // 已生成带行号 unified diff 时，oldText/newText 仅保留极短回退预览，将百次改文件会话快照体积压缩 80% 以上。
 const MAX_COMPACT_DIFF_FALLBACK_CHARS = 256
 const MAX_TOOL_DIFFS = 20
+const MAX_AVAILABLE_COMMANDS = 200
+const MAX_COMMAND_TEXT_CHARS = 400
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -523,7 +530,43 @@ export function normalizeSessionUpdate(params: unknown): NormalizedSessionUpdate
     const usage = parseSessionUsage(update)
     return usage ? { kind: 'usage-update', usage } : { kind: 'ignore' }
   }
+  if (kind === 'available_commands_update') {
+    const rawList = update.availableCommands ?? update.available_commands
+    if (!Array.isArray(rawList)) return { kind: 'ignore' }
+    return { kind: 'commands-updated', commands: parseAvailableCommands(rawList) }
+  }
   return { kind: 'ignore' }
+}
+
+function readCommandInputHint(entry: Record<string, unknown>): string {
+  const inputRecord = isRecord(entry.input) ? entry.input : null
+  if (inputRecord && typeof inputRecord.hint === 'string') return inputRecord.hint.trim()
+  if (typeof entry.inputHint === 'string') return entry.inputHint.trim()
+  return ''
+}
+
+/** 解析 ACP `available_commands_update` 载荷中的斜杠命令列表，过滤非法空白名并按名称去重保序。 */
+export function parseAvailableCommands(raw: unknown): AcpAvailableCommand[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: AcpAvailableCommand[] = []
+  for (const entry of raw) {
+    if (!isRecord(entry) || typeof entry.name !== 'string') continue
+    const trimmed = entry.name.trim().replace(/^\/+/u, '')
+    if (!trimmed || /\s/u.test(trimmed) || trimmed.length > 120) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const rawDesc = typeof entry.description === 'string' ? entry.description.trim() : ''
+    const rawHint = readCommandInputHint(entry)
+    result.push({
+      name: trimmed,
+      description: truncateText(rawDesc, MAX_COMMAND_TEXT_CHARS),
+      ...(rawHint ? { inputHint: truncateText(rawHint, MAX_COMMAND_TEXT_CHARS) } : {}),
+    })
+    if (result.length >= MAX_AVAILABLE_COMMANDS) break
+  }
+  return result
 }
 
 /** 解析 ACP `session/request_permission` 反向请求载荷。 */
