@@ -6,21 +6,31 @@
  */
 /* oxlint-disable no-await-in-loop -- 注册表写盘、工作区同步与会话逐条迁移必须严格串行以保持事务一致性。 */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { realpath as fsRealpath } from 'node:fs'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { readFileSync, realpath as fsRealpath } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { renameWithRetry } from '../filesystem/file-operations.ts'
 import {
   assertValidManagedProjectName,
   assertValidManagedProjectPathList,
-  MAX_PROJECT_PATHS,
   normalizeManagedProjectName,
   type DesktopManagedProject,
   type DesktopProjectDeleteResult,
   type DesktopProjectDeleteSessionAction,
 } from '../../shared/projects.ts'
-import { isRecord } from '../../shared/validation.ts'
+import { renameWithRetry } from '../filesystem/file-operations.ts'
+import {
+  allocateUniqueName,
+  allocateWorkspaceTitle,
+  canonicalizeExistingDirectory,
+  comparePathKey,
+  defaultProjectNameFromPath,
+  isSameNameTaken,
+  parseStoredProjectsDocument,
+  parseStoredProjectsDocumentDetailed,
+  resolveCanonicalKeyIfPresent,
+  resolveCanonicalKeySync,
+} from './project-registry-helpers.ts'
 
 const realpath = promisify(fsRealpath.native)
 const PROJECTS_SCHEMA_VERSION = 1
@@ -39,6 +49,7 @@ export interface ProjectRegistryWorkspaceView {
 export interface ProjectRegistrySessionHeaderView {
   readonly id: string
   readonly cwd?: string | undefined
+  readonly origin?: string | undefined
 }
 
 /** 项目注册表依赖的最小底层工作区注册接口，便于运行时注入与单测隔离。 */
@@ -72,117 +83,6 @@ interface StoredProjectsDocument {
   readonly projects: readonly DesktopManagedProject[]
 }
 
-function comparePathKey(target: string): string {
-  const normalized = resolve(target).replace(/[\\/]+$/u, '') || resolve(target)
-  return process.platform === 'win32' || process.platform === 'darwin'
-    ? normalized.toLowerCase()
-    : normalized
-}
-
-async function resolveCanonicalKeyIfPresent(rawPath: string): Promise<string> {
-  try {
-    return comparePathKey(await realpath(rawPath))
-  } catch {
-    return comparePathKey(rawPath)
-  }
-}
-
-async function canonicalizeExistingDirectory(rawPath: string): Promise<string> {
-  if (!isAbsolute(rawPath)) throw new Error(`项目路径必须是绝对路径：${rawPath}`)
-  let canonical: string
-  try {
-    canonical = await realpath(rawPath)
-  } catch {
-    throw new Error(`项目路径不存在或无法访问：${rawPath}`)
-  }
-  const info = await stat(canonical)
-  if (!info.isDirectory()) throw new Error(`项目路径不是文件夹：${rawPath}`)
-  return canonical
-}
-
-function defaultProjectNameFromPath(path: string): string {
-  return basename(path) || path
-}
-
-function parseStoredProject(entry: unknown): DesktopManagedProject | null {
-  if (!isRecord(entry)) return null
-  if (
-    typeof entry.id !== 'string' ||
-    !entry.id.trim() ||
-    typeof entry.name !== 'string' ||
-    !entry.name.trim() ||
-    !Array.isArray(entry.paths)
-  ) {
-    return null
-  }
-  const seen = new Set<string>()
-  const paths: string[] = []
-  for (const candidate of entry.paths) {
-    if (typeof candidate !== 'string' || !candidate.trim() || !isAbsolute(candidate.trim()))
-      continue
-    const trimmed = candidate.trim()
-    const key = comparePathKey(trimmed)
-    if (seen.has(key)) continue
-    seen.add(key)
-    paths.push(trimmed)
-    if (paths.length >= MAX_PROJECT_PATHS) break
-  }
-  if (paths.length === 0) return null
-  const now = new Date().toISOString()
-  return {
-    id: entry.id.trim(),
-    name: entry.name.trim(),
-    paths,
-    createdAt: typeof entry.createdAt === 'string' && entry.createdAt ? entry.createdAt : now,
-    updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt ? entry.updatedAt : now,
-  }
-}
-
-function allocateUniqueName(
-  preferred: string,
-  projects: readonly DesktopManagedProject[],
-  excludeProjectId?: string,
-): string {
-  const taken = new Set(
-    projects
-      .filter(project => project.id !== excludeProjectId)
-      .map(project => project.name.trim().toLowerCase()),
-  )
-  if (!taken.has(preferred.toLowerCase())) return preferred
-  for (let suffix = 2; suffix < 10_000; suffix += 1) {
-    const candidate = `${preferred} (${String(suffix)})`
-    if (!taken.has(candidate.toLowerCase())) return candidate
-  }
-  return `${preferred} (${randomBytes(2).toString('hex')})`
-}
-
-function allocateWorkspaceTitle(
-  projectName: string,
-  path: string,
-  isPrimary: boolean,
-  workspaces: readonly ProjectRegistryWorkspaceView[],
-): string {
-  const taken = new Set(workspaces.map(item => item.title.trim().toLowerCase()))
-  const base = isPrimary ? projectName : `${projectName} · ${defaultProjectNameFromPath(path)}`
-  if (!taken.has(base.toLowerCase())) return base
-  for (let suffix = 2; suffix < 10_000; suffix += 1) {
-    const candidate = `${base} (${String(suffix)})`
-    if (!taken.has(candidate.toLowerCase())) return candidate
-  }
-  return `${base} (${randomBytes(2).toString('hex')})`
-}
-
-function isSameNameTaken(
-  name: string,
-  projects: readonly DesktopManagedProject[],
-  excludeProjectId?: string,
-): boolean {
-  const lowered = name.toLowerCase()
-  return projects.some(
-    project => project.id !== excludeProjectId && project.name.trim().toLowerCase() === lowered,
-  )
-}
-
 /**
  * MyDSH 多路径项目注册表：通过串行操作队列维护持久化状态与内存路径索引。
  * 调用方可在 Runtime 启动时挂载并将 `resolveSiblingPaths` 接入沙箱策略。
@@ -193,6 +93,7 @@ export class ManagedProjectRegistry {
   private readonly sessionHost: ProjectRegistrySessionHost
   private projects: DesktopManagedProject[] = []
   private loaded = false
+  private dirty = false
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(options: ProjectRegistryOptions) {
@@ -203,16 +104,22 @@ export class ManagedProjectRegistry {
 
   /**
    * 同步返回某目录所属项目的其余配置路径，供沙箱策略在 `workspace-write` 模式下放行同项目多路径。
-   * 仅基于内存缓存查找，不执行磁盘 I/O。
+   * 若启动预热尚未完成，则按需同步读取本地 `projects.json` 兜底，避免首轮工具调用漏放行兄弟目录。
    */
   resolveSiblingPaths(cwd: string): readonly string[] {
-    if (!cwd || this.projects.length === 0) return []
-    const targetKey = comparePathKey(cwd)
-    const owner = this.projects.find(project =>
-      project.paths.some(path => comparePathKey(path) === targetKey),
-    )
+    if (!cwd) return []
+    const source = this.loaded ? this.projects : this.readColdProjectsSync()
+    if (source.length === 0) return []
+    const targetKey = resolveCanonicalKeySync(cwd)
+    const owner =
+      source.find(project => project.paths.some(path => comparePathKey(path) === targetKey)) ??
+      source.find(project =>
+        project.paths.some(path => resolveCanonicalKeySync(path) === targetKey),
+      )
     if (owner === undefined) return []
-    return owner.paths.filter(path => comparePathKey(path) !== targetKey)
+    return owner.paths.filter(
+      path => comparePathKey(path) !== targetKey && resolveCanonicalKeySync(path) !== targetKey,
+    )
   }
 
   /** 列出全部受管项目；自动接管尚未登记的既有 DSH 非 Work 工作区并持久化。 */
@@ -236,7 +143,11 @@ export class ManagedProjectRegistry {
       const name = requestedName
         ? this.requireUniqueExplicitName(requestedName)
         : allocateUniqueName(defaultProjectNameFromPath(canonicalPaths[0]!), this.projects)
-      await this.syncAddedWorkspaces(name, canonicalPaths, canonicalPaths[0]!)
+      const createdWorkspaceIds = await this.syncAddedWorkspaces(
+        name,
+        canonicalPaths,
+        canonicalPaths[0]!,
+      )
       const now = new Date().toISOString()
       const created: DesktopManagedProject = {
         id: randomUUID(),
@@ -245,8 +156,15 @@ export class ManagedProjectRegistry {
         createdAt: now,
         updatedAt: now,
       }
-      this.projects = [created, ...this.projects]
-      await this.persist()
+      const nextProjects = [created, ...this.projects]
+      try {
+        await this.persistSnapshot(nextProjects)
+      } catch (error) {
+        await this.rollbackWorkspaces(createdWorkspaceIds)
+        throw error
+      }
+      this.projects = nextProjects
+      this.dirty = false
       return { ...created, paths: [...created.paths] }
     })
   }
@@ -279,6 +197,7 @@ export class ManagedProjectRegistry {
         updatedAt: new Date().toISOString(),
       }
       this.projects = this.projects.map(project => (project.id === updated.id ? updated : project))
+      this.dirty = true
       await this.persist()
       return { ...updated, paths: [...updated.paths] }
     })
@@ -303,8 +222,10 @@ export class ManagedProjectRegistry {
         beforeProjectId === null
           ? remaining.length
           : remaining.findIndex(project => project.id === beforeProjectId)
-      this.projects = [...remaining.slice(0, insertAt), moving, ...remaining.slice(insertAt)]
-      await this.persist()
+      const nextProjects = [...remaining.slice(0, insertAt), moving, ...remaining.slice(insertAt)]
+      await this.persistSnapshot(nextProjects)
+      this.projects = nextProjects
+      this.dirty = false
       return this.projects.map(project => ({ ...project, paths: [...project.paths] }))
     })
   }
@@ -341,6 +262,7 @@ export class ManagedProjectRegistry {
       }
       await this.removeWorkspacesByPathKeys(pathKeys)
       this.projects = this.projects.filter(project => project.id !== target.id)
+      this.dirty = true
       await this.persist()
       return {
         projectId: target.id,
@@ -403,7 +325,18 @@ export class ManagedProjectRegistry {
       })
       changed = true
     }
-    if (changed) await this.persist()
+    if (changed || this.dirty) {
+      this.dirty = true
+      await this.persist()
+    }
+  }
+
+  private readColdProjectsSync(): DesktopManagedProject[] {
+    try {
+      return parseStoredProjectsDocument(readFileSync(this.filePath, 'utf8'))
+    } catch {
+      return []
+    }
   }
 
   private async readFromDisk(): Promise<DesktopManagedProject[]> {
@@ -414,28 +347,25 @@ export class ManagedProjectRegistry {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw error
     }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
+    const parsed = parseStoredProjectsDocumentDetailed(raw)
+    if (parsed.corrupt) {
+      // 保留损坏的原始 projects.json 副本，避免后续和解覆盖时丢失用户多路径配置现场。
+      const backupPath = `${this.filePath}.corrupt.${String(Date.now())}`
+      await rename(this.filePath, backupPath).catch(() => undefined)
       return []
     }
-    if (!isRecord(parsed) || !Array.isArray(parsed.projects)) return []
-    const seenIds = new Set<string>()
-    const result: DesktopManagedProject[] = []
-    for (const item of parsed.projects) {
-      const valid = parseStoredProject(item)
-      if (valid === null || seenIds.has(valid.id)) continue
-      seenIds.add(valid.id)
-      result.push(valid)
-    }
-    return result
+    return parsed.projects
   }
 
   private async persist(): Promise<void> {
+    await this.persistSnapshot(this.projects)
+    this.dirty = false
+  }
+
+  private async persistSnapshot(snapshot: readonly DesktopManagedProject[]): Promise<void> {
     const document: StoredProjectsDocument = {
       version: PROJECTS_SCHEMA_VERSION,
-      projects: this.projects,
+      projects: snapshot,
     }
     await mkdir(dirname(this.filePath), { recursive: true })
     const tempPath = `${this.filePath}.${randomBytes(6).toString('hex')}.tmp`
@@ -542,19 +472,38 @@ export class ManagedProjectRegistry {
     return keys
   }
 
+  private async rollbackWorkspaces(workspaceIds: readonly string[]): Promise<void> {
+    for (const id of workspaceIds) {
+      await this.workspaceHost.delete(id).catch(() => undefined)
+    }
+  }
+
   private async syncAddedWorkspaces(
     projectName: string,
     paths: readonly string[],
     primaryPath: string,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const primaryKey = comparePathKey(primaryPath)
-    for (const path of paths) {
-      const key = comparePathKey(path)
-      const currentWorkspaces = this.workspaceHost.list()
-      const exists = currentWorkspaces.some(ws => comparePathKey(ws.path) === key)
-      if (exists) continue
-      const title = allocateWorkspaceTitle(projectName, path, key === primaryKey, currentWorkspaces)
-      await this.workspaceHost.create(path, title)
+    const createdWorkspaceIds: string[] = []
+    try {
+      for (const path of paths) {
+        const key = comparePathKey(path)
+        const currentWorkspaces = this.workspaceHost.list()
+        const exists = currentWorkspaces.some(ws => comparePathKey(ws.path) === key)
+        if (exists) continue
+        const title = allocateWorkspaceTitle(
+          projectName,
+          path,
+          key === primaryKey,
+          currentWorkspaces,
+        )
+        const created = await this.workspaceHost.create(path, title)
+        createdWorkspaceIds.push(created.id)
+      }
+      return createdWorkspaceIds
+    } catch (error) {
+      await this.rollbackWorkspaces(createdWorkspaceIds)
+      throw error
     }
   }
 
@@ -603,7 +552,9 @@ export class ManagedProjectRegistry {
       for (const sessionId of workspace.sessionIds) collected.add(sessionId)
     }
     const storedHeaders = await this.sessionHost.listStoredHeaders()
+    const subagentIds = new Set<string>()
     for (const header of storedHeaders) {
+      if (header.origin === 'subagent') subagentIds.add(header.id)
       if (!header.cwd) continue
       const rawKey = comparePathKey(header.cwd)
       const canonicalKey = await resolveCanonicalKeyIfPresent(header.cwd)
@@ -611,7 +562,14 @@ export class ManagedProjectRegistry {
         collected.add(header.id)
       }
     }
-    return [...collected]
+    // 先处理普通主会话、再处理 subagent 子会话，避免删除或迁移期间活跃主会话继续派生/写入子会话。
+    const primaryIds: string[] = []
+    const childIds: string[] = []
+    for (const sessionId of collected) {
+      if (subagentIds.has(sessionId)) childIds.push(sessionId)
+      else primaryIds.push(sessionId)
+    }
+    return [...primaryIds, ...childIds]
   }
 
   private async ensureWorkWorkspace(workDirectory: string): Promise<ProjectRegistryWorkspaceView> {

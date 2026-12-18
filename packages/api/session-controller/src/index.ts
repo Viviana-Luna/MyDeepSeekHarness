@@ -7,7 +7,7 @@ import { errorChain } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-client-file-upload'
 import { canOpenNativePath, nativeFileManager, openNativePath, revealNativePath } from '@deepseek-ai/dsh-native-command'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence'
+import { SessionPersistenceNotFoundError, type SessionInspection } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -214,17 +214,26 @@ export class SessionController extends TypertRemoteService {
     this.ctx.emit('api-session/removed', sessionId)
   }
 
-  /** MyDSH 项目删除联动：先停止并释放会话，再把会话日志与 cwd 原子迁入目标工作区（如 Work）。 */
+  /** MyDSH 项目删除联动：先停止并释放会话，再把会话日志与 cwd 原子迁入目标工作区（如 Work）。未落盘的空白会话自动跳过落盘迁移并解绑旧工作区。 */
   async relocateSessionToWorkspace(
     sessionId: SessionId,
     targetWorkspaceId: WorkspaceId,
     targetCwd: string,
   ): Promise<void> {
     await this.ctx.workspaceRegistry.relocateSession(sessionId, targetWorkspaceId, () => this.agents.withReleasedSession(sessionId, async () => {
-      const nextHeader = await this.ctx.sessionPersistence.relocateCwd(sessionId, targetCwd)
-      await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
-      await this.ctx.sessionQuery.forgetSession(sessionId)
-      return nextHeader
+      try {
+        const nextHeader = await this.ctx.sessionPersistence.relocateCwd(sessionId, targetCwd)
+        await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
+        await this.ctx.sessionQuery.forgetSession(sessionId)
+        return nextHeader
+      } catch (error) {
+        if (error instanceof SessionPersistenceNotFoundError) {
+          await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
+          await this.ctx.sessionQuery.forgetSession(sessionId)
+          return null
+        }
+        throw error
+      }
     }))
     this.ctx.emit('api-session/removed', sessionId)
   }

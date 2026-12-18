@@ -418,8 +418,8 @@ export class ApiSessionAgentController {
     return handle.agent
   }
 
-  /** 归档或删除前停止自有 Agent、清空队列并等待写入结束；完成期间阻止重新激活。 */
-  async withReleasedSession(sessionId: SessionId, operation: () => Promise<void>): Promise<void> {
+  /** 归档、迁移或删除前停止自有 Agent、清空队列并等待写入结束；完成期间阻止重新激活并透传操作返回值。 */
+  async withReleasedSession<T>(sessionId: SessionId, operation: () => Promise<T>): Promise<T> {
     if (this.closing.has(sessionId)) throw new Error('会话正在归档或删除，请稍后再试')
     this.closing.add(sessionId)
     try {
@@ -434,7 +434,7 @@ export class ApiSessionAgentController {
       } else if (this.ctx.sessions.get(sessionId) !== undefined) {
         throw new Error('该会话仍被其他插件占用，无法归档或删除')
       }
-      await operation()
+      return await operation()
     } finally {
       this.closing.delete(sessionId)
     }

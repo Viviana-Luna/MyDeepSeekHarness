@@ -308,20 +308,26 @@ export class WorkspaceRegistry extends Service {
     })
   }
 
-  /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。 */
+  /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。未落盘空会话返回 `null` 时仅从旧工作区解绑。 */
   relocateSession(
     sessionId: SessionId,
     targetWorkspaceId: WorkspaceId,
-    relocate: () => Promise<SessionHeader>,
+    relocate: () => Promise<SessionHeader | null>,
   ): Promise<void> {
     return this.enqueueOperation(async () => {
       const target = this.entities.get(targetWorkspaceId)
       if (target === undefined) throw new Error(`目标工作区 "${targetWorkspaceId}" 不存在`)
       const nextHeader = await relocate()
-      await this.indexHeader(nextHeader)
       for (const entity of this.entities.values()) {
         if (entity.id !== targetWorkspaceId) await entity.detachSession(sessionId)
       }
+      if (nextHeader === null) {
+        this.headers.delete(sessionId)
+        this.sessionPaths.delete(sessionId)
+        this.invalidSessionPaths.delete(sessionId)
+        return
+      }
+      await this.indexHeader(nextHeader)
       if (nextHeader.origin !== 'subagent') {
         await target.attachSession(sessionId)
       }

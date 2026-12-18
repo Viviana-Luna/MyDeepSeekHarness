@@ -153,6 +153,53 @@ async function dispatchSpecialHostOperation(
   return { handled: false }
 }
 
+async function refreshProjectAccessAfterMutation(
+  options: Pick<
+    HostIpcControllerOptions,
+    'targetUrl' | 'supervisor' | 'runtimeStream' | 'liveStreams' | 'projectController'
+  >,
+  sessionCookie: string | undefined,
+  includeSessions: boolean,
+): Promise<void> {
+  try {
+    const signal = options.liveStreams.getController()?.signal
+    const [latestProjects, latestBaseline, latestSessions] = await Promise.all([
+      callDshHost(
+        options.targetUrl,
+        'listManagedProjects',
+        {},
+        options.supervisor.fetch,
+        sessionCookie,
+        signal,
+      ),
+      readDshWorkspaceBaseline({
+        openSocket: options.runtimeStream,
+        targetUrl: options.targetUrl,
+        ...(sessionCookie === undefined ? {} : { cookie: sessionCookie }),
+      }),
+      includeSessions
+        ? callDshHost(
+            options.targetUrl,
+            'listSessions',
+            {},
+            options.supervisor.fetch,
+            sessionCookie,
+            signal,
+          )
+        : Promise.resolve(null),
+    ])
+    // 同时刷新受管项目路径、底层工作区基线与（删除项目时的）会话列表，立即撤销已移除路径的文件访问授权。
+    await options.projectController.syncFromManagedProjects(latestProjects)
+    await options.projectController.syncFromWorkspaceBaseline(latestBaseline)
+    if (includeSessions && latestSessions !== null) {
+      await options.projectController.syncFromSessionsList(latestSessions)
+    }
+  } catch (refreshError) {
+    // 项目变更已在运行核心提交，后续授权目录同步失败不覆盖本次变更结果，留给下一次刷新补齐。
+    console.warn('项目变更后同步授权目录失败：', refreshError)
+  }
+}
+
 async function invokeHostCall(
   options: HostIpcControllerOptions,
   mutable: HostIpcMutableState,
@@ -192,15 +239,11 @@ async function invokeHostCall(
       operation === 'updateManagedProject' ||
       operation === 'deleteManagedProject'
     ) {
-      const latestProjects = await callDshHost(
-        targetUrl,
-        'listManagedProjects',
-        {},
-        supervisor.fetch,
+      await refreshProjectAccessAfterMutation(
+        options,
         state.sessionCookie,
-        liveStreams.getController()?.signal,
+        operation === 'deleteManagedProject',
       )
-      await projectController.syncFromManagedProjects(latestProjects)
     }
     if (operation === 'listSessions') await projectController.syncFromSessionsList(value)
     return value

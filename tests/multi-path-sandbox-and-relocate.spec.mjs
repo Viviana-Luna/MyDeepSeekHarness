@@ -3,11 +3,12 @@
  * 覆盖 writableRoots / Seatbelt / bwrap / Landlock 的 additionalWorkspaceRoots 传播、
  * SandboxPolicy 多根目录提供方注注册与上下文渲染，以及 JsonlSessionPersistence.relocateCwd 的原子迁移与错误路径。
  */
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ApiSessionAgentController } from '../packages/api/session-controller/lib/agent.js'
 import { writableRoots } from '../packages/sandbox/sandbox/lib/roots.js'
 import {
   bwrapProfileArgs,
@@ -17,6 +18,7 @@ import {
 import { SandboxPolicyService } from '../packages/sandbox/sandbox-policy/lib/index.js'
 import { SESSION_FORMAT_VERSION, SessionId } from '../packages/core/session/lib/index.js'
 import { SessionPersistenceNotFoundError } from '../packages/session/session-persistence/lib/index.js'
+import { sessionDir } from '../packages/session/session-persistence-jsonl/lib/format.js'
 import JsonlSessionPersistence from '../packages/session/session-persistence-jsonl/lib/index.js'
 import { SessionProjectionRegistry } from '../packages/session/session-projection/lib/index.js'
 
@@ -75,6 +77,39 @@ describe('多路径项目沙箱与会话原子迁移', () => {
         additionalWorkspaceRoots: [repoB],
       }),
     ).toEqual([])
+
+    // 不存在的附加路径应被 bwrap 与 Landlock 自动过滤，避免破坏健康主目录的沙箱启动。
+    const missingExtra = join(root, 'missing-secondary')
+    const mixedPolicy = {
+      mode: 'workspace-write',
+      workspaceRoot: repoA,
+      additionalWorkspaceRoots: [repoB, missingExtra],
+    }
+    expect(bwrapProfileArgs(mixedPolicy)).toContain(repoB)
+    expect(bwrapProfileArgs(mixedPolicy)).not.toContain(missingExtra)
+    const landlockMixed = landlockProfileArgs(mixedPolicy).join(' ')
+    expect(landlockMixed).toContain(repoB)
+    expect(landlockMixed).not.toContain(missingExtra)
+  })
+
+  it('ApiSessionAgentController.withReleasedSession 透传操作返回值，避免 relocateSession 收到 undefined', async () => {
+    const fakeCtx = {
+      on: () => () => undefined,
+      typert: {
+        lookups: { configure: () => undefined },
+        contexts: { configureHost: () => undefined },
+      },
+      agents: { get: () => undefined },
+      sessions: { get: () => undefined },
+      workspaceRegistry: { archivedSessionIds: [] },
+    }
+    const controller = new ApiSessionAgentController(fakeCtx)
+    const expected = { id: SessionId('sess-return-check'), cwd: workDir }
+    const actual = await controller.withReleasedSession(
+      SessionId('sess-return-check'),
+      async () => expected,
+    )
+    expect(actual).toBe(expected)
   })
 
   it('SandboxPolicy 通过 workspaceRootsProvider 合并同项目兄弟目录，注销后恢复单路径', async () => {
@@ -160,10 +195,53 @@ describe('多路径项目沙箱与会话原子迁移', () => {
       expect(entries).toHaveLength(1)
       expect(entries[0]?.header.cwd).toBe(workDir)
 
-      // 不存在的会话应明确抛出 SessionPersistenceNotFoundError。
+      // 不存在的会话应明确抛出 SessionPersistenceNotFoundError，相对路径应直接拒绝。
       await expect(
         ctx.sessionPersistence.relocateCwd(SessionId('sess-missing'), workDir),
       ).rejects.toThrow(SessionPersistenceNotFoundError)
+      await expect(ctx.sessionPersistence.relocateCwd(id, 'relative/work')).rejects.toThrow(
+        '绝对路径',
+      )
+
+      // 模拟崩溃残留：源目录同时存在旧日志与 .relocating 标记且新目录已发布时，发现逻辑以无标记的新目录为准不报双副本错。
+      const crashedId = SessionId('sess-relocate-crash')
+      const h2 = await ctx.sessionPersistence.create({
+        id: crashedId,
+        version: SESSION_FORMAT_VERSION,
+        createdAt: createdAt + 10,
+        isSeeded: false,
+        delegationDepth: 0,
+        cwd: repoA,
+        agentPreset: 'standard',
+      })
+      await h2.flush()
+      await h2.close()
+      const oldDir = sessionDir(sessionStoreDir, repoA, crashedId)
+      await ctx.sessionPersistence.relocateCwd(crashedId, workDir)
+      await mkdir(oldDir, { recursive: true })
+      await writeFile(join(oldDir, '.relocating'), JSON.stringify({ targetCwd: workDir }) + '\n')
+      await writeFile(
+        join(oldDir, 'v3.jsonl'),
+        JSON.stringify({
+          version: SESSION_FORMAT_VERSION,
+          id: crashedId,
+          createdAt: createdAt + 10,
+          isSeeded: false,
+          delegationDepth: 0,
+          cwd: repoA,
+          agentPreset: 'standard',
+        }) + '\n',
+      )
+      const afterCrashList = await ctx.sessionPersistence.list()
+      const recoveredEntries = afterCrashList.filter(item => item.header.id === crashedId)
+      expect(recoveredEntries).toHaveLength(1)
+      expect(recoveredEntries[0]?.header.cwd).toBe(workDir)
+      const recoveredHandle = await ctx.sessionPersistence.open(crashedId)
+      try {
+        expect(recoveredHandle.header.cwd).toBe(workDir)
+      } finally {
+        await recoveredHandle.close()
+      }
     } finally {
       await ctx.fiber.dispose()
     }

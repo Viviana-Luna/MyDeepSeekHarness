@@ -119,43 +119,18 @@ async function resolveDroppedFilesRequest(
   })
 }
 
-/** 安装项目目录缓存与工作区 IPC 处理器。 */
-export function installProjectIpcController(
-  options: ProjectIpcControllerOptions,
-): ProjectIpcController {
-  const { window, assertSender, runtimeCall } = options
-  let projects: readonly DesktopProject[] = []
-  let projectSessions: unknown = { items: [] }
-  let projectRoots: string[] = []
-  let managedProjectRoots: string[] = []
-
-  const resolveProjectDirectory = (id: unknown): string => {
-    const project = projects.find(item => item.id === id)
-    if (!project) throw new Error('项目不存在或尚未取得访问授权')
-    return project.cwd
-  }
-
-  const synchronizeProjects = async (): Promise<void> => {
-    const mergedRoots = [
-      ...new Set([...projectRoots, ...managedProjectRoots, ...(options.extraRoots?.() ?? [])]),
-    ]
-    projects = (await runtimeCall('mydshWorkspace/sync', {
-      sessions: { items: extractSessionSyncItems(projectSessions) },
-      roots: mergedRoots,
-    })) as DesktopProject[]
-  }
-
-  const callGitAi = createGitAiController({
-    window,
-    call: (projectId, operation, payload) =>
-      runtimeCall('mydshWorkspace/call', { projectId, operation, payload }),
-  })
-
+function registerProjectIpcHandlers(params: {
+  readonly assertSender: (event: IpcMainInvokeEvent) => void
+  readonly getProjects: () => readonly DesktopProject[]
+  readonly resolveProjectDirectory: (id: unknown) => string
+  readonly callGitAi: ReturnType<typeof createGitAiController>
+  readonly runtimeCall: ProjectIpcControllerOptions['runtimeCall']
+}): void {
+  const { assertSender, getProjects, resolveProjectDirectory, callGitAi, runtimeCall } = params
   ipcMain.handle(PROJECT_CHANNELS.list, event => {
     assertSender(event)
-    return projects
+    return getProjects()
   })
-
   ipcMain.handle(PROJECT_CHANNELS.call, async (event, operation: unknown, payload: unknown) => {
     assertSender(event)
     return executeProjectOperation({
@@ -166,7 +141,6 @@ export function installProjectIpcController(
       runtimeCall,
     })
   })
-
   ipcMain.handle(
     DESKTOP_FILE_REFERENCE_CHANNELS.resolveDroppedFiles,
     async (event, request: unknown) => {
@@ -174,6 +148,51 @@ export function installProjectIpcController(
       return resolveDroppedFilesRequest(runtimeCall, request)
     },
   )
+}
+
+/** 安装项目目录缓存与工作区 IPC 处理器。 */
+export function installProjectIpcController(
+  options: ProjectIpcControllerOptions,
+): ProjectIpcController {
+  const { window, assertSender, runtimeCall } = options
+  let projects: readonly DesktopProject[] = []
+  let projectSessions: unknown = { items: [] }
+  let projectRoots: string[] = []
+  let managedProjectRoots: string[] = []
+  let syncGeneration = 0
+
+  const resolveProjectDirectory = (id: unknown): string => {
+    const project = projects.find(item => item.id === id)
+    if (!project) throw new Error('项目不存在或尚未取得访问授权')
+    return project.cwd
+  }
+
+  const synchronizeProjects = async (): Promise<void> => {
+    const generation = ++syncGeneration
+    const mergedRoots = [
+      ...new Set([...projectRoots, ...managedProjectRoots, ...(options.extraRoots?.() ?? [])]),
+    ]
+    const next = (await runtimeCall('mydshWorkspace/sync', {
+      sessions: { items: extractSessionSyncItems(projectSessions) },
+      roots: mergedRoots,
+    })) as DesktopProject[]
+    if (generation !== syncGeneration) return
+    projects = next
+  }
+
+  const callGitAi = createGitAiController({
+    window,
+    call: (projectId, operation, payload) =>
+      runtimeCall('mydshWorkspace/call', { projectId, operation, payload }),
+  })
+
+  registerProjectIpcHandlers({
+    assertSender,
+    getProjects: () => projects,
+    resolveProjectDirectory,
+    callGitAi,
+    runtimeCall,
+  })
 
   return {
     getProjects: () => projects,
@@ -193,6 +212,7 @@ export function installProjectIpcController(
       await synchronizeProjects()
     },
     clearCache() {
+      syncGeneration += 1
       projects = []
       projectSessions = { items: [] }
       projectRoots = []

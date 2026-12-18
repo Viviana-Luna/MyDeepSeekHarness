@@ -14,7 +14,7 @@ import {
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
 import { open, mkdir, readdir, realpath, link, rm, stat, lstat, truncate } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { randomBytes } from 'node:crypto'
@@ -64,6 +64,9 @@ export type { JsonlCompression } from './format.ts'
 const COLD_LOG_MEMO_MAX_ENTRIES = 2
 
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
+/** 迁移进行中源目录标记文件：目标日志落盘前若崩溃仅留源目录；目标落盘后源清理前若崩溃，发现逻辑据此跳过旧源目录避免双副本报错。 */
+const RELOCATING_MARKER_FILE = '.relocating'
+const MAX_LEASE_REVALIDATE_ATTEMPTS = 4
 /**
  * Internal scheduling constant, not deployment configuration: balance
  * frame-boundary event-loop yields against `setImmediate` overhead. One frame
@@ -296,21 +299,54 @@ class JsonlSessionPersistence extends SessionPersistence {
 
   // --- SessionPersistence service API ---
 
+  /** 校验会话目录真实位于本存储根下且无符号链接越界，防止跨目录误删或误迁。 */
+  private async assertSessionDirectoryContained(directory: string, verb: string): Promise<void> {
+    const root = await realpath(this.root)
+    for (const path of [dirname(directory), directory]) {
+      const info = await lstat(path)
+      if (!info.isDirectory() || info.isSymbolicLink()) {
+        throw new Error(`会话存储目录无效，无法${verb}`)
+      }
+    }
+    if (dirname(await realpath(dirname(directory))) !== root) {
+      throw new Error('会话目录不在运行核心的数据目录内')
+    }
+  }
+
+  /** 在获取目录内核锁后复核该目录仍为会话权威位置，若并发迁移已移走则释放旧锁并重试。 */
+  private async acquireAuthoritativeLease(
+    id: SessionId,
+    signal: AbortSignal | undefined,
+    validateContainedVerb?: string,
+  ): Promise<{ readonly selected: ResolvedJsonlGeneration; readonly lease: SessionWriteLease } | undefined> {
+    for (let attempt = 0; attempt < MAX_LEASE_REVALIDATE_ATTEMPTS; attempt += 1) {
+      const selected = await this.findLog(id, signal)
+      if (selected === undefined) return undefined
+      const directory = dirname(selected.sourcePath)
+      if (validateContainedVerb !== undefined) {
+        await this.assertSessionDirectoryContained(directory, validateContainedVerb)
+      }
+      const lease = await this.acquireLease(id, undefined, directory)
+      const rechecked = await this.findLog(id, signal)
+      if (rechecked !== undefined && dirname(rechecked.sourcePath) === directory) {
+        return { selected: rechecked, lease }
+      }
+      await lease.release()
+      if (rechecked === undefined) return undefined
+    }
+    throw new Error(`会话 "${id}" 存储位置持续并发变更，请稍后重试`)
+  }
+
   /** 在同进程写入声明与内核锁内删除全部日志代际，锁文件保留以维持跨进程互斥。 */
   override async delete(id: SessionId): Promise<void> {
     this.tracker.claimWrite(id)
     let lease: SessionWriteLease | undefined
     try {
-      const selected = await this.findLog(id)
-      if (selected === undefined) return
+      const acquired = await this.acquireAuthoritativeLease(id, undefined, '永久删除')
+      if (acquired === undefined) return
+      lease = acquired.lease
+      const { selected } = acquired
       const directory = dirname(selected.sourcePath)
-      const root = await realpath(this.root)
-      for (const path of [dirname(directory), directory]) {
-        const info = await lstat(path)
-        if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('会话存储目录无效，无法永久删除')
-      }
-      if (dirname(await realpath(dirname(directory))) !== root) throw new Error('会话目录不在运行核心的数据目录内')
-      lease = await this.acquireLease(id, undefined, directory)
       // 先核对头部身份；旧代际先删，最后删除当前可读代际，避免旧日志重新出现。
       await this.stat(id)
       const files = (await readdir(directory)).filter(file => file !== 'session.lock')
@@ -325,28 +361,21 @@ class JsonlSessionPersistence extends SessionPersistence {
 
   /**
    * 在写入声明与源目录内核锁内把会话原子迁移到新工作目录（含历史代际解码与身份复核）。
-   * 新目录日志落盘并校验通过后才删除源目录旧文件，任意阶段失败都保留原日志完整。
+   * 写目标前在源目录落盘 `.relocating` 标记：即使目标写入后进程中断，发现逻辑也能以无标记的目标目录为准，
+   * 避免双副本阻断读取；目标校验通过后再清理源目录全部代际与标记文件。
    */
   override async relocateCwd(id: SessionId, nextCwd: string): Promise<SessionHeader> {
-    if (!nextCwd) throw new Error('迁移目标目录不能为空')
+    if (!nextCwd || !isAbsolute(nextCwd)) throw new Error('迁移目标目录必须是绝对路径')
     await this.ensureRootEncoding()
     this.tracker.claimWrite(id)
     let lease: SessionWriteLease | undefined
+    let targetLease: SessionWriteLease | undefined
     try {
-      const selected = await this.findLog(id)
-      if (selected === undefined) throw new SessionPersistenceNotFoundError(id)
+      const acquired = await this.acquireAuthoritativeLease(id, undefined, '迁移会话')
+      if (acquired === undefined) throw new SessionPersistenceNotFoundError(id)
+      lease = acquired.lease
+      const { selected } = acquired
       const sourceDir = dirname(selected.sourcePath)
-      const root = await realpath(this.root)
-      for (const path of [dirname(sourceDir), sourceDir]) {
-        const info = await lstat(path)
-        if (!info.isDirectory() || info.isSymbolicLink()) {
-          throw new Error('会话存储目录无效，无法迁移会话')
-        }
-      }
-      if (dirname(await realpath(dirname(sourceDir))) !== root) {
-        throw new Error('会话目录不在运行核心的数据目录内')
-      }
-      lease = await this.acquireLease(id, undefined, sourceDir)
       const stored = await this.requireStoredLog(id)
       if (stored.meta.cwd === nextCwd) return stored.meta
       const nextMeta: SessionHeader = { ...stored.meta, cwd: nextCwd }
@@ -355,15 +384,40 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (sourceDir === targetDir || await this.sameFile(sourceDir, targetDir)) {
         throw new Error('目标目录与源会话存储路径相同，无法原地迁移')
       }
-      await this.materialize(nextMeta, stored.inheritedEventCount, stored.events)
-      const verified = await this.readGenerationHeader(
-        { sourcePath: targetPath, sourceVersion: SESSION_FORMAT_VERSION, currentPath: targetPath },
-        id,
-      )
-      if (verified === undefined || verified.cwd !== nextCwd) {
-        throw new Error(`迁移后的会话 "${id}" 头校验失败`)
+      await mkdir(targetDir, { recursive: true })
+      targetLease = await this.acquireLease(id, undefined, targetDir)
+      const markerPath = join(sourceDir, RELOCATING_MARKER_FILE)
+      const markerHandle = await open(markerPath, 'w')
+      try {
+        await markerHandle.writeFile(JSON.stringify({ targetCwd: nextCwd }) + '\n', 'utf8')
+        await markerHandle.sync()
+      } finally {
+        await markerHandle.close()
       }
-      // 新位置已持久化且通过身份校验，再按旧代际优先顺序清理源目录文件，保留 lock 文件维持跨进程互斥。
+      await this.syncDirPosix(sourceDir)
+      try {
+        await this.materialize(nextMeta, stored.inheritedEventCount, stored.events)
+      } catch (error) {
+        if (!(await this.exists(targetPath))) {
+          await rm(markerPath, { force: true }).catch(() => undefined)
+        }
+        throw error
+      }
+      let verified: SessionHeader | undefined
+      try {
+        verified = await this.readGenerationHeader(
+          { sourcePath: targetPath, sourceVersion: SESSION_FORMAT_VERSION, currentPath: targetPath },
+          id,
+        )
+        if (verified === undefined || verified.cwd !== nextCwd) {
+          throw new Error(`迁移后的会话 "${id}" 头校验失败`)
+        }
+      } catch (verifyError) {
+        await rm(targetPath, { force: true }).catch(() => undefined)
+        await rm(markerPath, { force: true }).catch(() => undefined)
+        throw verifyError
+      }
+      // 新位置已持久化且通过身份校验，再按旧代际优先顺序清理源目录文件（含 .relocating 标记），保留 lock 文件维持跨进程互斥。
       const files = (await readdir(sourceDir)).filter(file => file !== 'session.lock')
       files.sort((a, b) => Number(join(sourceDir, a) === selected.sourcePath) - Number(join(sourceDir, b) === selected.sourcePath))
       for (const file of files) await rm(join(sourceDir, file), { force: true })
@@ -372,7 +426,11 @@ class JsonlSessionPersistence extends SessionPersistence {
       this.migrationPreparations.delete(id)
       return nextMeta
     } finally {
-      try { await lease?.release() } finally { this.tracker.releaseClaim(id) }
+      try {
+        await targetLease?.release()
+      } finally {
+        try { await lease?.release() } finally { this.tracker.releaseClaim(id) }
+      }
     }
   }
 
@@ -445,9 +503,9 @@ class JsonlSessionPersistence extends SessionPersistence {
     this.tracker.claimWrite(id)
     let lease: SessionWriteLease | undefined
     try {
-      const resolved = await this.findLog(id, options?.signal)
-      if (resolved === undefined) throw new SessionPersistenceNotFoundError(id)
-      lease = await this.acquireLease(id, undefined, dirname(resolved.currentPath))
+      const acquired = await this.acquireAuthoritativeLease(id, options?.signal)
+      if (acquired === undefined) throw new SessionPersistenceNotFoundError(id)
+      lease = acquired.lease
       const prepared = await this.requireStoredLog(id, options?.signal)
       options?.signal?.throwIfAborted()
       let stored: CurrentStoredLog
@@ -1056,8 +1114,7 @@ class JsonlSessionPersistence extends SessionPersistence {
     signal?.throwIfAborted()
     await this.ensureRootEncoding()
     signal?.throwIfAborted()
-    const artifacts: Array<{ header: SessionHeader; path: string }> = []
-    const ids = new Set<SessionId>()
+    const byId = new Map<SessionId, Array<{ header: SessionHeader; path: string; relocating: boolean }>>()
     for (const project of await this.listProjectDirs(signal)) {
       signal?.throwIfAborted()
       for (const dir of await this.listSessionDirs(project, signal)) {
@@ -1074,12 +1131,25 @@ class JsonlSessionPersistence extends SessionPersistence {
           throw error
         }
         if (header === undefined) continue
-        if (ids.has(header.id)) {
-          throw new Error(`duplicate JSONL session id "${header.id}" appears in multiple project directories`)
-        }
-        ids.add(header.id)
-        artifacts.push({ header, path: selected.sourcePath })
+        const relocating = await this.exists(join(dir, RELOCATING_MARKER_FILE))
+        const bucket = byId.get(header.id)
+        const entry = { header, path: selected.sourcePath, relocating }
+        if (bucket === undefined) byId.set(header.id, [entry])
+        else bucket.push(entry)
       }
+    }
+    const artifacts: Array<{ header: SessionHeader; path: string }> = []
+    for (const [id, candidates] of byId) {
+      if (candidates.length === 1) {
+        const only = candidates[0]!
+        artifacts.push({ header: only.header, path: only.path })
+        continue
+      }
+      const authoritative = candidates.filter(candidate => !candidate.relocating)
+      if (authoritative.length !== 1) {
+        throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
+      }
+      artifacts.push({ header: authoritative[0]!.header, path: authoritative[0]!.path })
     }
     signal?.throwIfAborted()
     return artifacts
@@ -1498,6 +1568,16 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (selected !== undefined) matches.push(selected)
     }
     if (matches.length > 1) {
+      const authoritative: ResolvedJsonlGeneration[] = []
+      for (const match of matches) {
+        if (!(await this.exists(join(dirname(match.sourcePath), RELOCATING_MARKER_FILE)))) {
+          authoritative.push(match)
+        }
+      }
+      if (authoritative.length === 1) {
+        signal?.throwIfAborted()
+        return authoritative[0]
+      }
       throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
     }
     signal?.throwIfAborted()

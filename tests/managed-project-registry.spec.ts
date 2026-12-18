@@ -2,7 +2,7 @@
  * 多路径受管项目注册表单元测试：覆盖旧工作区兼容接管、单项目多路径增改校验、
  * 移除路径防回魂、兄弟路径沙箱解析，以及删除项目时「永久删除会话」与「迁入 Work」两条完整路径。
  */
-import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -254,5 +254,87 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     expect(hosts.relocated.every(item => item.targetCwd === workDir)).toBe(true)
     expect(result.archivedSessionIds).toEqual(['sess-archived-backend'])
     expect(await registry.list(workDir)).toEqual([])
+  })
+
+  it('冷启动预热前 resolveSiblingPaths 同步读取落盘配置，部分路径建库失败时自动回滚已建工作区', async () => {
+    const hosts = createFakeHosts()
+    const writer = new ManagedProjectRegistry({
+      dataDirectory: dataDir,
+      workspaceHost: hosts.workspaceHost,
+      sessionHost: hosts.sessionHost,
+    })
+    await writer.create({
+      name: 'MyHoney',
+      paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+
+    // 全新实例未调用 list() 预热前即可同步返回兄弟目录供沙箱放行。
+    const coldReader = new ManagedProjectRegistry({
+      dataDirectory: dataDir,
+      workspaceHost: hosts.workspaceHost,
+      sessionHost: hosts.sessionHost,
+    })
+    expect(coldReader.resolveSiblingPaths(repoFrontend)).toEqual([repoBackend])
+
+    // 第二个路径创建工作区失败时，必须回滚第一个路径刚创建的工作区。
+    const failingHosts = createFakeHosts()
+    let calls = 0
+    const origCreate = failingHosts.workspaceHost.create
+    failingHosts.workspaceHost.create = async (path, title) => {
+      calls += 1
+      if (calls === 2) throw new Error('模拟第二个工作区注册失败')
+      return origCreate(path, title)
+    }
+    const failingRegistry = new ManagedProjectRegistry({
+      dataDirectory: join(rootDir, 'data-rollback'),
+      workspaceHost: failingHosts.workspaceHost,
+      sessionHost: failingHosts.sessionHost,
+    })
+    await expect(
+      failingRegistry.create({
+        name: 'RollbackCase',
+        paths: [repoFrontend, repoBackend],
+        workDirectory: workDir,
+      }),
+    ).rejects.toThrow('模拟第二个工作区注册失败')
+    expect(failingHosts.workspaces).toHaveLength(0)
+  })
+
+  it('损坏的 projects.json 自动备份留档、符号链接路径正常匹配兄弟目录且删除先停主会话后停子代理', async () => {
+    const corruptDataDir = join(rootDir, 'data-corrupt')
+    await mkdir(corruptDataDir, { recursive: true })
+    await writeFile(join(corruptDataDir, 'projects.json'), '{not-valid-json', 'utf8')
+
+    const hosts = createFakeHosts()
+    const registry = new ManagedProjectRegistry({
+      dataDirectory: corruptDataDir,
+      workspaceHost: hosts.workspaceHost,
+      sessionHost: hosts.sessionHost,
+    })
+    expect(await registry.list(workDir)).toEqual([])
+    const entries = await readdir(corruptDataDir)
+    expect(entries.some(name => name.startsWith('projects.json.corrupt.'))).toBe(true)
+
+    const project = await registry.create({
+      name: 'MyHoney',
+      paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+    const symlinkPath = join(rootDir, 'frontend-link')
+    await symlink(repoFrontend, symlinkPath)
+    expect(registry.resolveSiblingPaths(symlinkPath)).toEqual([repoBackend])
+
+    hosts.storedHeaders.push(
+      { id: 'sess-subagent-1', cwd: repoFrontend, origin: 'subagent' },
+      { id: 'sess-primary-1', cwd: repoFrontend, origin: 'user' },
+    )
+    const deleted = await registry.delete({
+      projectId: project.id,
+      sessionAction: 'delete-sessions',
+      workDirectory: workDir,
+    })
+    expect(deleted.affectedSessionIds).toEqual(['sess-primary-1', 'sess-subagent-1'])
+    expect(hosts.deletedSessionIds).toEqual(['sess-primary-1', 'sess-subagent-1'])
   })
 })

@@ -140,7 +140,7 @@ export declare class WorkspaceRegistry extends Service {
     /** 串行永久删除任意会话（含活跃与已归档状态）；清理持久化后再更新工作区记账与归档集合。 */
     deleteSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void>;
     /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。 */
-    relocateSession(sessionId: SessionId, targetWorkspaceId: WorkspaceId, relocate: () => Promise<SessionHeader>): Promise<void>;
+    relocateSession(sessionId: SessionId, targetWorkspaceId: WorkspaceId, relocate: () => Promise<SessionHeader | null>): Promise<void>;
     /**
      * Whether a session is live, header-indexed, or present in a fresh
      * persistence listing. Only a definite miss returns false — a failing

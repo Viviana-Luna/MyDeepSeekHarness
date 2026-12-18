@@ -274,8 +274,8 @@ export class LocalSandboxProvider extends SandboxProvider {
    */
   /** Standing workspace-write SID grants keyed by canonical workspace root, freed on dispose. */
   private readonly workspaceGrants = new Map<string, AclWriteGrant>()
-  /** Already-applied additional project-root grant keys (`workspaceRoot\0extraRoot`). */
-  private readonly workspaceExtraGrants = new Set<string>()
+  /** 可撤销的同项目附加目录 NTFS 授权（key 为 `workspaceRoot\0extraRoot`），路径移除或提供方退出时立即释放。 */
+  private readonly workspaceExtraGrants = new Map<string, AclWriteGrant>()
   private readonly tempCapabilities = new Map<string, AclTempCapability>()
 
   constructor(ctx: Context, config: Config) {
@@ -436,16 +436,35 @@ export class LocalSandboxProvider extends SandboxProvider {
       }
       this.workspaceGrants.set(workspaceRoot, workspaceGrant)
     }
+    const activeExtraKeys = new Set<string>()
     for (const extraRoot of additionalWorkspaceRoots) {
       if (extraRoot === workspaceRoot) continue
       const grantKey = `${workspaceRoot}\0${extraRoot}`
+      activeExtraKeys.add(grantKey)
       if (this.workspaceExtraGrants.has(grantKey)) continue
+      let extraGrant: AclWriteGrant | undefined
       try {
         assertTempRootOutsideWorkspace(extraRoot, tmpdir())
-        workspaceGrant.add(extraRoot, true)
-        this.workspaceExtraGrants.add(grantKey)
+        extraGrant = AclWriteGrant.create(writeSid)
+        // 附加目录采用可撤销授权（standing = false），避免路径移出项目后永久保留 NTFS 写入权限。
+        extraGrant.add(extraRoot, false)
+        this.workspaceExtraGrants.set(grantKey, extraGrant)
       } catch {
-        // 额外项目路径若在磁盘上暂不可用或不存在则跳过授权，避免阻塞主路径会话运行。
+        try {
+          extraGrant?.dispose()
+        } catch {
+          // 忽略失败附加目录的清理异常，避免阻塞主路径会话运行。
+        }
+      }
+    }
+    const prefix = `${workspaceRoot}\0`
+    for (const [grantKey, staleGrant] of [...this.workspaceExtraGrants.entries()]) {
+      if (!grantKey.startsWith(prefix) || activeExtraKeys.has(grantKey)) continue
+      this.workspaceExtraGrants.delete(grantKey)
+      try {
+        staleGrant.dispose()
+      } catch (error) {
+        this.ctx.logger.warn(`sandbox-local: failed to revoke stale extra-root ACL grant: ${String(error)}`)
       }
     }
     const key = JSON.stringify([String(sessionId), workspaceRoot])
@@ -491,9 +510,19 @@ export class LocalSandboxProvider extends SandboxProvider {
    * OS temp hygiene (or manual removal) eventually reclaims it.
    */
   private revokeAclGrants(): void {
-    if (this.workspaceGrants.size === 0 && this.tempCapabilities.size === 0) return
+    if (
+      this.workspaceGrants.size === 0 &&
+      this.workspaceExtraGrants.size === 0 &&
+      this.tempCapabilities.size === 0
+    ) {
+      return
+    }
     const failures: unknown[] = []
-    for (const grant of [...this.workspaceGrants.values(), ...[...this.tempCapabilities.values()].map(capability => capability.grant)]) {
+    for (const grant of [
+      ...this.workspaceGrants.values(),
+      ...this.workspaceExtraGrants.values(),
+      ...[...this.tempCapabilities.values()].map(capability => capability.grant),
+    ]) {
       try {
         grant.dispose()
       } catch (error) {

@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis'
+import { Service, type Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import '@deepseek-ai/dsh-api-session-controller'
@@ -129,8 +129,10 @@ export class MydshProjectsRemote extends TypertRemoteService {
     ctx.effect(() => () => {
       unregisterSandboxRoots()
     })
-    // 启动后立即预热项目注册表缓存，确保首轮对话触发沙箱解析时可同步命中多路径配置。
-    void this.registry.list(this.workDirectory).catch(() => undefined)
+  }
+  protected async [Service.init](): Promise<void> {
+    // 在 Cordis 服务启动阶段完成项目注册表预热，避免构造函数悬空异步并与 workspaceRegistry 就绪时序对齐。
+    await this.registry.list(this.workDirectory).catch(() => undefined)
   }
   @Remote
   list(): Promise<readonly DesktopManagedProject[]> {

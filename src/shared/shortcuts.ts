@@ -498,6 +498,8 @@ function keyFromKeyboardEvent(event: {
   readonly key: string
   readonly code?: string
 }): string | null {
+  const fromKey = normalizeMainKey(event.key)
+  if (fromKey !== null) return fromKey
   if (typeof event.code === 'string') {
     if (event.code.startsWith('Key') && event.code.length === 4) {
       return event.code.slice(3).toUpperCase()
@@ -509,7 +511,7 @@ function keyFromKeyboardEvent(event: {
     const mappedCode = CODE_KEY_FALLBACK[event.code]
     if (mappedCode !== undefined) return mappedCode
   }
-  return normalizeMainKey(event.key)
+  return null
 }
 
 /** 判断浏览器 `KeyboardEvent` 是否命中指定的快捷键 Accelerator。 */

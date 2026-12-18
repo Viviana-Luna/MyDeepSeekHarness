@@ -233,6 +233,8 @@ static BOOL IsQKeyEvent(NSEvent *event) {
 @interface DSHCommandQMonitor : NSObject {
   napi_env _env;
   napi_ref _callbackRef;
+  napi_async_context _asyncContext;
+  BOOL _cleanupHookRegistered;
   id _eventMonitor;
   id _resignObserver;
   BOOL _holding;
@@ -240,8 +242,19 @@ static BOOL IsQKeyEvent(NSEvent *event) {
 }
 - (instancetype)initWithEnv:(napi_env)env callback:(napi_value)callback;
 - (BOOL)invokePhase:(const char *)phase;
+- (void)stopFromCleanupHook:(BOOL)fromCleanupHook;
 - (void)stop;
 @end
+
+static DSHCommandQMonitor *gCommandQMonitor = nil;
+
+static void OnEnvCleanupCommandQMonitor(void *arg) {
+  DSHCommandQMonitor *monitor = (__bridge DSHCommandQMonitor *)arg;
+  if (monitor != nil) {
+    [monitor stopFromCleanupHook:YES];
+    if (gCommandQMonitor == monitor) gCommandQMonitor = nil;
+  }
+}
 
 @implementation DSHCommandQMonitor
 - (instancetype)initWithEnv:(napi_env)env callback:(napi_value)callback {
@@ -251,6 +264,20 @@ static BOOL IsQKeyEvent(NSEvent *event) {
       _env = NULL;
       _callbackRef = NULL;
       return nil;
+    }
+    napi_value resourceName = NULL;
+    if (napi_create_string_utf8(env, "mydsh.command_q_monitor", NAPI_AUTO_LENGTH, &resourceName)
+            != napi_ok
+        || napi_async_init(env, NULL, resourceName, &_asyncContext) != napi_ok) {
+      _asyncContext = NULL;
+      napi_delete_reference(env, _callbackRef);
+      _callbackRef = NULL;
+      _env = NULL;
+      return nil;
+    }
+    if (napi_add_env_cleanup_hook(env, OnEnvCleanupCommandQMonitor, (__bridge void *)self)
+        == napi_ok) {
+      _cleanupHookRegistered = YES;
     }
     __weak DSHCommandQMonitor *weakSelf = self;
     NSEventMask mask = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
@@ -307,7 +334,7 @@ static BOOL IsQKeyEvent(NSEvent *event) {
 }
 
 - (BOOL)invokePhase:(const char *)phase {
-  if (_env == NULL || _callbackRef == NULL) return NO;
+  if (_env == NULL || _callbackRef == NULL || _asyncContext == NULL) return NO;
   napi_handle_scope scope = NULL;
   if (napi_open_handle_scope(_env, &scope) != napi_ok || scope == NULL) return NO;
   BOOL handled = NO;
@@ -318,7 +345,9 @@ static BOOL IsQKeyEvent(NSEvent *event) {
   if (napi_get_reference_value(_env, _callbackRef, &callback) == napi_ok
       && napi_get_global(_env, &global) == napi_ok
       && napi_create_string_utf8(_env, phase, NAPI_AUTO_LENGTH, &arg) == napi_ok) {
-    napi_status callStatus = napi_call_function(_env, global, callback, 1, &arg, &result);
+    // 使用 napi_make_callback 确保 AppKit 事件回调后正常冲刷 V8 微任务队列与异步钩子上下文。
+    napi_status callStatus =
+        napi_make_callback(_env, _asyncContext, global, callback, 1, &arg, &result);
     if (callStatus == napi_pending_exception) {
       napi_value ignored = NULL;
       napi_get_and_clear_last_exception(_env, &ignored);
@@ -333,7 +362,7 @@ static BOOL IsQKeyEvent(NSEvent *event) {
   return handled;
 }
 
-- (void)stop {
+- (void)stopFromCleanupHook:(BOOL)fromCleanupHook {
   _holding = NO;
   if (_eventMonitor != nil) {
     [NSEvent removeMonitor:_eventMonitor];
@@ -343,19 +372,35 @@ static BOOL IsQKeyEvent(NSEvent *event) {
     [NSNotificationCenter.defaultCenter removeObserver:_resignObserver];
     _resignObserver = nil;
   }
-  if (_env != NULL && _callbackRef != NULL) {
-    napi_delete_reference(_env, _callbackRef);
-  }
-  _callbackRef = NULL;
+  napi_env env = _env;
+  napi_ref callbackRef = _callbackRef;
+  napi_async_context asyncContext = _asyncContext;
+  BOOL cleanupHookRegistered = _cleanupHookRegistered;
   _env = NULL;
+  _callbackRef = NULL;
+  _asyncContext = NULL;
+  _cleanupHookRegistered = NO;
+  if (env != NULL) {
+    if (cleanupHookRegistered && !fromCleanupHook) {
+      napi_remove_env_cleanup_hook(env, OnEnvCleanupCommandQMonitor, (__bridge void *)self);
+    }
+    if (asyncContext != NULL) {
+      napi_async_destroy(env, asyncContext);
+    }
+    if (callbackRef != NULL) {
+      napi_delete_reference(env, callbackRef);
+    }
+  }
+}
+
+- (void)stop {
+  [self stopFromCleanupHook:NO];
 }
 
 - (void)dealloc {
   [self stop];
 }
 @end
-
-static DSHCommandQMonitor *gCommandQMonitor = nil;
 
 static napi_value InstallCommandQMonitor(napi_env env, napi_callback_info info) {
   if (![NSThread isMainThread]) {

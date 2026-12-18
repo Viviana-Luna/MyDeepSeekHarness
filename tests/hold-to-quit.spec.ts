@@ -150,4 +150,51 @@ describe('macOS 长按 ⌘Q 退出状态机', () => {
     expect(onTriggerQuit).toHaveBeenCalledTimes(1)
     machine.dispose()
   })
+
+  it('长按计时期间若状态切为禁用（如进入快捷键录制），到期后仅隐藏 HUD 不触发退出', () => {
+    let enabled = true
+    const states: HoldToQuitHudState[] = []
+    const onTriggerQuit = vi.fn()
+    const machine = createHoldToQuitStateMachine({
+      isEnabled: () => enabled,
+      onStateChange: state => states.push(state),
+      onTriggerQuit,
+    })
+
+    expect(machine.handleNativeEvent('down')).toBe(true)
+    enabled = false
+    vi.advanceTimersByTime(HOLD_TO_QUIT_DURATION_MS)
+    expect(onTriggerQuit).not.toHaveBeenCalled()
+    expect(states.at(-1)).toEqual({ phase: 'hidden', durationMs: 0 })
+    machine.dispose()
+  })
+
+  it('触发退出后若退出被弹窗阻塞，持续按住期间 repeat 保持锁存不重复弹 HUD，松手后也不显示短按提示', () => {
+    const states: HoldToQuitHudState[] = []
+    const onTriggerQuit = vi.fn()
+    const machine = createHoldToQuitStateMachine({
+      isEnabled: () => true,
+      onStateChange: state => states.push(state),
+      onTriggerQuit,
+    })
+
+    expect(machine.handleNativeEvent('down')).toBe(true)
+    vi.advanceTimersByTime(HOLD_TO_QUIT_DURATION_MS)
+    expect(onTriggerQuit).toHaveBeenCalledTimes(1)
+    const countAfterTrigger = states.length
+
+    // 持续按住产生的 repeat 必须被锁存吞掉，不得重新进入 holding 或再次触发退出。
+    expect(machine.handleNativeEvent('repeat')).toBe(true)
+    expect(machine.handleNativeEvent('repeat')).toBe(true)
+    vi.advanceTimersByTime(HOLD_TO_QUIT_DURATION_MS * 2)
+    expect(onTriggerQuit).toHaveBeenCalledTimes(1)
+    expect(states).toHaveLength(countAfterTrigger)
+
+    // 松手清除锁存但不应弹出短按 hint，随后再次按下可重新开始完整长按周期。
+    expect(machine.handleNativeEvent('up')).toBe(true)
+    expect(states).toHaveLength(countAfterTrigger)
+    expect(machine.handleNativeEvent('down')).toBe(true)
+    expect(states.at(-1)).toEqual({ phase: 'holding', durationMs: HOLD_TO_QUIT_DURATION_MS })
+    machine.dispose()
+  })
 })

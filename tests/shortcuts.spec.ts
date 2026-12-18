@@ -133,6 +133,37 @@ describe('desktop shortcuts registry', () => {
     ).toBe(false)
 
     expect(
+      matchKeyboardEvent(
+        {
+          key: 'a',
+          code: 'KeyQ',
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+          isComposing: false,
+        },
+        'Control+A',
+        'win32',
+      ),
+    ).toBe(true)
+    expect(
+      matchKeyboardEvent(
+        {
+          key: '+',
+          code: 'Equal',
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: true,
+          isComposing: false,
+        },
+        'Control+Shift+Plus',
+        'win32',
+      ),
+    ).toBe(true)
+
+    expect(
       matchElectronInput(
         {
           type: 'keyDown',

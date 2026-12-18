@@ -70,6 +70,7 @@ interface HoldToQuitOverlay {
 interface MachineState {
   disposed: boolean
   holding: boolean
+  latched: boolean
   fallbackArmed: boolean
   holdTimer: unknown
   lingerTimer: unknown
@@ -131,10 +132,18 @@ function createMachineState(): MachineState {
   return {
     disposed: false,
     holding: false,
+    latched: false,
     fallbackArmed: false,
     holdTimer: null,
     lingerTimer: null,
   }
+}
+
+function resetMachineFlags(state: MachineState, clearTimer: (handle: unknown) => void): void {
+  clearMachineTimers(state, clearTimer)
+  state.holding = false
+  state.latched = false
+  state.fallbackArmed = false
 }
 
 function defaultSetTimer(callback: () => void, ms: number): unknown {
@@ -159,8 +168,7 @@ export function createHoldToQuitStateMachine(
 
   const startHolding = (): boolean => {
     if (state.disposed || !options.isEnabled()) return false
-    clearMachineTimers(state, clearTimer)
-    state.fallbackArmed = false
+    resetMachineFlags(state, clearTimer)
     state.holding = true
     options.onStateChange({ phase: 'holding', durationMs: holdDurationMs })
     state.holdTimer = setTimer(() => {
@@ -168,12 +176,19 @@ export function createHoldToQuitStateMachine(
       if (state.disposed) return
       state.holding = false
       emitHidden()
+      if (!options.isEnabled()) return
+      // 退出触发后锁存本次按键周期，防止关闭确认弹窗阻塞退出期间系统自动重复事件反复重开 HUD。
+      state.latched = true
       options.onTriggerQuit()
     }, holdDurationMs)
     return true
   }
 
   const cancelHolding = (): boolean => {
+    if (state.latched) {
+      state.latched = false
+      return true
+    }
     if (!state.holding) return false
     state.holding = false
     clearMachineTimers(state, clearTimer)
@@ -189,15 +204,13 @@ export function createHoldToQuitStateMachine(
     handleNativeEvent(phase) {
       if (state.disposed) return false
       if (phase === 'down') return startHolding()
-      if (phase === 'repeat') return state.holding ? true : startHolding()
+      if (phase === 'repeat') return state.holding || state.latched ? true : startHolding()
       return cancelHolding()
     },
     handleMenuQuitClick(triggeredByAccelerator) {
       if (state.disposed) return
       if (!triggeredByAccelerator || (options.isEnabled() && state.fallbackArmed)) {
-        clearMachineTimers(state, clearTimer)
-        state.holding = false
-        state.fallbackArmed = false
+        resetMachineFlags(state, clearTimer)
         emitHidden()
         options.onTriggerQuit()
         return
@@ -215,9 +228,7 @@ export function createHoldToQuitStateMachine(
     dispose() {
       if (state.disposed) return
       state.disposed = true
-      state.holding = false
-      state.fallbackArmed = false
-      clearMachineTimers(state, clearTimer)
+      resetMachineFlags(state, clearTimer)
       emitHidden()
     },
   }

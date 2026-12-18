@@ -4,9 +4,16 @@
  * @module @deepseek-ai/dsh-sandbox-local/profiles
  */
 
+import { existsSync } from 'node:fs'
 import { grantArgs as landlockGrantArgs } from '@deepseek-ai/node-addon-system/landlock-run'
 import { writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
+
+function existingAdditionalRoots(policy: SandboxPolicy): string[] {
+  return (policy.additionalWorkspaceRoots ?? []).filter(
+    root => root !== policy.workspaceRoot && existsSync(root),
+  )
+}
 
 /**
  * Build the bwrap profile arguments for one file-effect policy.
@@ -17,7 +24,7 @@ export function bwrapProfileArgs(policy: SandboxPolicy): string[] {
   const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent']
   if (policy.mode === 'workspace-write') {
     args.push('--tmpfs', '/tmp')
-    for (const root of new Set([policy.workspaceRoot, ...(policy.additionalWorkspaceRoots ?? [])])) {
+    for (const root of new Set([policy.workspaceRoot, ...existingAdditionalRoots(policy)])) {
       args.push('--bind', root, root)
     }
   }
@@ -32,7 +39,7 @@ export function bwrapProfileArgs(policy: SandboxPolicy): string[] {
 export function landlockProfileArgs(policy: SandboxPolicy): string[] {
   const readWrite = ['/dev/null']
   if (policy.mode === 'workspace-write') {
-    readWrite.push('/tmp', ...new Set([policy.workspaceRoot, ...(policy.additionalWorkspaceRoots ?? [])]))
+    readWrite.push('/tmp', ...new Set([policy.workspaceRoot, ...existingAdditionalRoots(policy)]))
   }
   return landlockGrantArgs({ readOnly: ['/'], readWrite })
 }
