@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from 'react'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { normalizeProjectPath } from '../../domain/project.ts'
 import {
   parseDirectoryListing,
   parseContentSearchResult,
@@ -107,6 +108,7 @@ interface ProjectWorkspaceState {
   revealOutlineLine(line: number): void
   resolveUnsavedChanges(choice: 'save' | 'discard' | 'cancel'): Promise<void>
   selectProject(projectId: string | null): void
+  selectProjectPath(projectId: string, cwd: string): void
   navigateProjectTab(projectId: string, action: () => void): void
   selectSession(sessionId: string, showAllProjects?: boolean): void
   selectSessionTab(sessionId: string): void
@@ -1475,6 +1477,28 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     [queueUnsavedAction, snapshot.activeView, snapshot.selectedProjectId, store],
   )
 
+  const selectProjectPath = useCallback(
+    (targetProjectId: string, cwd: string) => {
+      const currentCwd = workspaceProject?.cwd
+      const samePath =
+        targetProjectId === projectId &&
+        currentCwd !== undefined &&
+        normalizeProjectPath(currentCwd) === normalizeProjectPath(cwd)
+      if (!hasDirtyDocuments || targetProjectId !== projectId || samePath) {
+        store.selectProjectPath(targetProjectId, cwd)
+        return
+      }
+      queueUnsavedAction({
+        kind: 'navigation',
+        reason: '切换项目路径',
+        run: () => {
+          store.selectProjectPath(targetProjectId, cwd)
+        },
+      })
+    },
+    [hasDirtyDocuments, projectId, queueUnsavedAction, store, workspaceProject?.cwd],
+  )
+
   const navigateProjectTab = useCallback(
     (targetProjectId: string, action: () => void) => {
       const run = () => {
@@ -1809,6 +1833,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       revealOutlineLine,
       resolveUnsavedChanges,
       selectProject,
+      selectProjectPath,
       navigateProjectTab,
       selectSession,
       selectSessionTab,
@@ -1876,6 +1901,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       revealOutlineLine,
       resolveUnsavedChanges,
       selectProject,
+      selectProjectPath,
       navigateProjectTab,
       selectSession,
       selectSessionTab,

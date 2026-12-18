@@ -11,6 +11,7 @@ import {
   projectPathsOf,
   type ProjectSummary,
 } from '../../domain/project.ts'
+import { useOptionalProjectWorkspace } from '../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useOptionalSelectedCodeProject } from '../../hooks/useWorkspaceSelector.ts'
 import { AnchoredMenu } from './AnchoredMenu.tsx'
 import './project-path-switcher.css'
@@ -32,6 +33,7 @@ export function ProjectPathSwitcher({
   readonly className?: string
 }) {
   const { project: selectedProject, store } = useOptionalSelectedCodeProject()
+  const workspace = useOptionalProjectWorkspace()
   const project = explicitProject ?? selectedProject
   const [open, setOpen] = useState(false)
   const anchorRef = useRef<HTMLButtonElement>(null)
@@ -103,7 +105,11 @@ export function ProjectPathSwitcher({
               aria-checked={checked}
               className="project-path-switcher__option"
               onClick={() => {
-                store.selectProjectPath(project.id, entry.cwd)
+                if (typeof workspace?.selectProjectPath === 'function') {
+                  workspace.selectProjectPath(project.id, entry.cwd)
+                } else {
+                  store.selectProjectPath(project.id, entry.cwd)
+                }
                 setOpen(false)
               }}
             >

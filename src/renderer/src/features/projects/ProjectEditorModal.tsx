@@ -4,7 +4,7 @@
  */
 import { Modal } from 'antd'
 import { ArrowDown, ArrowUp, FolderPlus, Star, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MAX_PROJECT_NAME_LENGTH, MAX_PROJECT_PATHS } from '../../../../shared/projects.ts'
 import {
   formatProjectDisplayPath,
@@ -193,11 +193,17 @@ export function ProjectEditorModal({
   const [picking, setPicking] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const operationRef = useRef(0)
+  const projectRef = useRef(project)
+  projectRef.current = project
+  const editingProjectId = project?.id ?? null
 
   useEffect(() => {
-    if (mode === 'edit' && project !== null) {
-      setName(project.name)
-      setPaths(projectPathsOf(project).map(entry => entry.cwd))
+    operationRef.current += 1
+    const targetProject = projectRef.current
+    if (mode === 'edit' && targetProject !== null) {
+      setName(targetProject.name)
+      setPaths(projectPathsOf(targetProject).map(entry => entry.cwd))
     } else if (mode === 'create') {
       setName('')
       setPaths([])
@@ -205,33 +211,37 @@ export function ProjectEditorModal({
     setPicking(false)
     setSaving(false)
     setError(null)
-  }, [mode, project])
+  }, [mode, editingProjectId])
 
   const open = mode !== null && (mode === 'create' || project !== null)
 
   const handleAddPath = async () => {
     if (picking || saving || paths.length >= MAX_PROJECT_PATHS) return
+    const op = operationRef.current
     setPicking(true)
     setError(null)
     try {
       const picked = await onPickDirectory()
-      if (picked === null) return
+      if (picked === null || operationRef.current !== op) return
       const pickedKey = normalizeProjectPath(picked)
-      if (paths.some(existing => normalizeProjectPath(existing) === pickedKey)) {
-        setError('该目录已在当前项目的路径列表中')
-        return
-      }
+      let duplicated = false
       setPaths(current => {
-        const next = [...current, picked]
-        if (mode === 'create' && current.length === 0 && name.trim() === '') {
-          setName(basenameOf(picked))
+        if (current.some(existing => normalizeProjectPath(existing) === pickedKey)) {
+          duplicated = true
+          return current
         }
-        return next
+        if (mode === 'create' && current.length === 0) {
+          setName(prev => (prev.trim() === '' ? basenameOf(picked) : prev))
+        }
+        return [...current, picked]
       })
+      if (duplicated) setError('该目录已在当前项目的路径列表中')
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '选择目录失败，请重试')
+      if (operationRef.current === op) {
+        setError(caught instanceof Error ? caught.message : '选择目录失败，请重试')
+      }
     } finally {
-      setPicking(false)
+      if (operationRef.current === op) setPicking(false)
     }
   }
 

@@ -210,6 +210,7 @@ function buildWorkProjectSummary(options: {
     ...(typeof workWorkspacePath === 'string' && workWorkspacePath.trim() !== ''
       ? { cwd: workWorkspacePath, displayPath: displayPath(workWorkspacePath) }
       : { displayPath: '通用工作空间' }),
+    sessionIds: matchedSessions.map(item => item.sessionId),
     sessionCount: matchedSessions.length,
     lastActivity: matchedSessions.reduce(
       (latest, session) => Math.max(latest, session.updatedAt),

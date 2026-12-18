@@ -4,7 +4,7 @@
  */
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { sessionTitle } from '../../domain/session.ts'
-import { sessionsForProject } from '../../domain/project.ts'
+import { projectPathsOf, sessionsForProject } from '../../domain/project.ts'
 import {
   useOptionalProjectWorkspace,
   useProjectWorkspace,
@@ -92,7 +92,11 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
     terminalTabs?.terminalGroups?.findLast(item => item.tabs.length > 0)?.projectAccessId ??
     null
   for (const group of terminalTabs?.terminalGroups ?? []) {
-    const owner = projects.find(item => item.projectAccessId === group.projectAccessId)
+    const owner = projects.find(
+      item =>
+        item.projectAccessId === group.projectAccessId ||
+        projectPathsOf(item).some(entry => entry.projectAccessId === group.projectAccessId),
+    )
     if (owner === undefined) continue
     for (const tab of group.tabs)
       resources.push({

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { groupArchivedSessionsByProject } from '../src/renderer/src/domain/archived-sessions.ts'
 import type { ProjectSummary } from '../src/renderer/src/domain/project.ts'
 import type { SessionSummary } from '../src/renderer/src/domain/session.ts'
+import { ProjectEditorModal } from '../src/renderer/src/features/projects/ProjectEditorModal.tsx'
 import { ArchivedSessionsSettings } from '../src/renderer/src/features/settings/ArchivedSessionsSettings.tsx'
 import { ProjectsSettings } from '../src/renderer/src/features/settings/ProjectsSettings.tsx'
 import { ProjectPathSwitcher } from '../src/renderer/src/shared/ui/ProjectPathSwitcher.tsx'
@@ -225,5 +226,36 @@ describe('项目管理与按项目分组归档界面', () => {
       'proj-myhoney',
       '/Users/luna/project/MyHoney-api',
     )
+  })
+
+  it('编辑项目弹窗在后台刷新产生同 ID 新对象引用时保留用户未保存修改', () => {
+    const onPickDirectory = vi.fn(async () => null)
+    const onCancel = vi.fn()
+    const onSubmit = vi.fn(async () => undefined)
+    const { rerender } = render(
+      <ProjectEditorModal
+        mode="edit"
+        project={MULTI_PATH_PROJECT}
+        onPickDirectory={onPickDirectory}
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+      />,
+    )
+    const input = screen.getByLabelText('项目名称') as HTMLInputElement
+    expect(input.value).toBe('MyHoney')
+    fireEvent.change(input, { target: { value: 'MyHoney 编辑中' } })
+    expect(input.value).toBe('MyHoney 编辑中')
+
+    // 模拟后台 refreshSessions 生成同 ID 的全新 ProjectSummary 对象。
+    rerender(
+      <ProjectEditorModal
+        mode="edit"
+        project={{ ...MULTI_PATH_PROJECT, lastActivity: MULTI_PATH_PROJECT.lastActivity + 5_000 }}
+        onPickDirectory={onPickDirectory}
+        onCancel={onCancel}
+        onSubmit={onSubmit}
+      />,
+    )
+    expect((screen.getByLabelText('项目名称') as HTMLInputElement).value).toBe('MyHoney 编辑中')
   })
 })

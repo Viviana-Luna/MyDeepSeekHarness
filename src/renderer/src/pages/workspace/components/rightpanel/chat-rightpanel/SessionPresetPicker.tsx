@@ -4,7 +4,7 @@
  * 运行在 renderer；仅维护异步请求代次，避免过期响应覆写当前会话状态。
  */
 import { useEffect, useRef, useState } from 'react'
-import { WORK_PROJECT_ID } from '../../../../../domain/project.ts'
+import { projectPathsOf, WORK_PROJECT_ID } from '../../../../../domain/project.ts'
 import { normalizeAcpComparablePath } from '../../../../../features/acp/acp-types.ts'
 import { useOptionalProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { resolveSessionProjectId } from '../../../../../features/project-workspace/workspace-project.ts'
@@ -34,8 +34,8 @@ function resolvePresetProjectId(
     ) {
       return WORK_PROJECT_ID
     }
-    const matched = projects.find(
-      item => item.cwd && normalizeAcpComparablePath(item.cwd) === target,
+    const matched = projects.find(item =>
+      projectPathsOf(item).some(entry => normalizeAcpComparablePath(entry.cwd) === target),
     )
     if (matched) return matched.id
   }
@@ -211,7 +211,7 @@ export function SessionPresetPicker({
           store,
           snapshot,
           session,
-          currentPreset,
+          currentPreset: selected,
           agentPreset,
           draftReady,
           resolvedProjectId,

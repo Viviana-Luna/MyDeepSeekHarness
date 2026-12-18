@@ -257,12 +257,14 @@ export function selectSourceControlWorkspace(snapshot: WorkspaceSnapshot) {
 export function fetchInitialSourceControl(options: {
   readonly callProject: (method: 'gitSummary' | 'gitGraph') => Promise<unknown>
   readonly isCurrent: () => boolean
+  readonly isGraphCurrent?: () => boolean
   readonly onSummary: (summary: GitSummary) => void
   readonly onGraph: (graph: GitCommit[]) => void
   readonly onError: (message: string) => void
   readonly onFinally: () => void
   readonly scheduleGraph: (run: () => void) => void
 }): void {
+  const graphCurrent = options.isGraphCurrent ?? options.isCurrent
   void options
     .callProject('gitSummary')
     .then(parseGitSummary)
@@ -270,12 +272,12 @@ export function fetchInitialSourceControl(options: {
       if (!options.isCurrent()) return
       options.onSummary(summary)
       options.scheduleGraph(() => {
-        if (!options.isCurrent()) return
+        if (!graphCurrent()) return
         void options
           .callProject('gitGraph')
           .then(parseGitGraph)
           .then(graph => {
-            if (options.isCurrent()) options.onGraph(graph)
+            if (graphCurrent()) options.onGraph(graph)
           })
           .catch(() => undefined)
       })

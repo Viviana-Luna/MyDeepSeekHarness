@@ -213,7 +213,7 @@ export function buildArchiveAndFilterSessionProbe(sessionId: string): string {
       const row = document.querySelector('.settings-archive-list [data-session-id=' + JSON.stringify(sessionId) + ']')
       const search = document.querySelector('input[aria-label="搜索已归档会话"]')
       if (row && search instanceof HTMLInputElement) {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, owner?.title ?? '未分组')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, owner?.title ?? '未归属')
         search.dispatchEvent(new Event('input', { bubbles: true }))
         let ready = false
         for (let filterAttempt = 0; filterAttempt < 40; filterAttempt += 1) {

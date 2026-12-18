@@ -43,10 +43,12 @@ export function ProjectActionDialog({
   readonly onRemove: (projectId: string) => Promise<boolean>
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const invocationRef = useRef(0)
   const [title, setTitle] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
+    invocationRef.current += 1
     setTitle(project?.name ?? '')
     setSaving(false)
   }, [action, project?.id, project?.name])
@@ -59,15 +61,22 @@ export function ProjectActionDialog({
   }, [action, project, onClose])
 
   const close = () => {
+    invocationRef.current += 1
     closeModal(dialogRef.current, onClose)
   }
   const submit = async () => {
     if (project === undefined || action === null || saving) return
+    const token = invocationRef.current
     setSaving(true)
-    const completed =
-      action === 'rename' ? await onRename(project.id, title) : await onRemove(project.id)
-    setSaving(false)
-    if (completed) close()
+    try {
+      const completed =
+        action === 'rename' ? await onRename(project.id, title) : await onRemove(project.id)
+      if (invocationRef.current !== token) return
+      setSaving(false)
+      if (completed) close()
+    } catch {
+      if (invocationRef.current === token) setSaving(false)
+    }
   }
 
   return (
@@ -165,15 +174,17 @@ export function SessionRenameDialog({
   readonly onRename: (sessionId: string, title: string) => Promise<boolean>
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const invocationRef = useRef(0)
   const [title, setTitle] = useState('')
   const [saving, setSaving] = useState(false)
 
   const sessionId = session?.sessionId
   const currentTitle = session === undefined ? '' : sessionTitle(session)
   useEffect(() => {
+    invocationRef.current += 1
     setTitle(currentTitle)
     setSaving(false)
-  }, [sessionId, currentTitle])
+  }, [sessionId])
 
   useEffect(() => {
     const dialog = dialogRef.current
@@ -183,14 +194,21 @@ export function SessionRenameDialog({
   }, [session, onClose])
 
   const close = () => {
+    invocationRef.current += 1
     closeModal(dialogRef.current, onClose)
   }
   const submit = async () => {
     if (session === undefined || saving) return
+    const token = invocationRef.current
     setSaving(true)
-    const completed = await onRename(session.sessionId, title)
-    setSaving(false)
-    if (completed) close()
+    try {
+      const completed = await onRename(session.sessionId, title)
+      if (invocationRef.current !== token) return
+      setSaving(false)
+      if (completed) close()
+    } catch {
+      if (invocationRef.current === token) setSaving(false)
+    }
   }
 
   return (

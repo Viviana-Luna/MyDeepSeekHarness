@@ -1248,12 +1248,20 @@ export class WorkspaceStore {
       }
       const workWorkspacePath = parseWorkWorkspacePath(workInfo) ?? this.snapshot.workWorkspacePath
       if (managedProjects !== null) this.managedProjectsSupported = true
+      const effectiveManagedProjects =
+        managedProjects !== null
+          ? managedProjects
+          : this.managedProjectsSupported && this.snapshot.managedProjects.length > 0
+            ? this.snapshot.managedProjects
+            : null
       const derived =
         workspaceBaseline.kind === 'available'
           ? deriveWorkspaceSpaces({
               sessions,
               workspaces,
-              ...(managedProjects === null ? {} : { managedProjects }),
+              ...(effectiveManagedProjects === null
+                ? {}
+                : { managedProjects: effectiveManagedProjects }),
               activePathsByProject: this.snapshot.activePathsByProject,
               registeredProjects: registered,
               workWorkspacePath,
@@ -1307,10 +1315,14 @@ export class WorkspaceStore {
               : null
       const sessionChanged = selectedSessionId !== this.snapshot.selectedSessionId
       const targetHomeMode = this.sessionHomeModeId
+      const preserveCurrentView =
+        this.sessionTabsInitialized &&
+        this.snapshot.activeView !== targetHomeMode &&
+        this.snapshot.activeView !== 'trajectory'
       this.set({
         sessions,
         projects,
-        managedProjects: managedProjects ?? [],
+        managedProjects: effectiveManagedProjects ?? [],
         workWorkspacePath,
         workProject,
         orphanSessions,
@@ -1354,7 +1366,7 @@ export class WorkspaceStore {
         loadingSessions: false,
         ...(sessionChanged
           ? {
-              ...this.viewTransitionPatch(targetHomeMode),
+              ...(preserveCurrentView ? {} : this.viewTransitionPatch(targetHomeMode)),
               ...this.rightLayoutPatch(selectedSessionId),
             }
           : {}),
@@ -1886,13 +1898,17 @@ export class WorkspaceStore {
       )
       return
     }
-    const newSessionProjectId = targetProject?.id ?? null
+    const newSessionProjectId = targetProject?.id ?? (inWorkMode ? WORK_PROJECT_ID : null)
     const preservedDraft =
       newSessionProjectId !== null && newSessionProjectId === this.snapshot.newSessionProjectId
         ? this.snapshot.newSessionDraft
         : ''
+    if (newSessionProjectId !== null && !isWorkSpaceSelected(newSessionProjectId)) {
+      this.lastCodeProjectId = newSessionProjectId
+    }
     this.historyGeneration += 1
     this.set({
+      selectedProjectId: newSessionProjectId ?? this.snapshot.selectedProjectId,
       selectedSessionId: null,
       newSessionProjectId,
       newSessionDraft: preservedDraft,
@@ -1918,6 +1934,7 @@ export class WorkspaceStore {
       ...this.rightLayoutPatch(null),
       error: null,
     })
+    if (newSessionProjectId !== null) persistProjectId(this.storage, newSessionProjectId)
   }
 
   /** 切换当前会话并回到对话，恢复其右侧现场、队列和命令状态。 */
@@ -3085,11 +3102,13 @@ export class WorkspaceStore {
     sessionAction: DesktopProjectDeleteSessionAction,
   ): Promise<DesktopProjectDeleteResult | null> {
     if (this.snapshot.workspaceCapability !== 'available') return null
+    const hostGeneration = this.hostGeneration
     try {
       const result = (await this.bridge.host.call('deleteManagedProject', {
         projectId,
         sessionAction,
       })) as DesktopProjectDeleteResult
+      if (hostGeneration !== this.hostGeneration) return null
       const affectedSet = new Set(result.affectedSessionIds)
       for (const sessionId of affectedSet) {
         this.sessionHistories.delete(sessionId)
@@ -3145,8 +3164,7 @@ export class WorkspaceStore {
     if (path === null) return false
     if (typeof path !== 'string' || path === '') throw new Error('运行核心返回了无效的项目目录')
     if (this.managedProjectsSupported) {
-      await this.createManagedProject({ paths: [path] })
-      return true
+      return (await this.createManagedProject({ paths: [path] })) !== null
     }
     const result = parseDesktopWorkspaceCreateResult(
       await this.bridge.host.call('createWorkspace', { path }),
@@ -3161,11 +3179,12 @@ export class WorkspaceStore {
     if (project?.source !== 'workspace' || title.trim() === '') return false
     if (project.managedProjectId !== undefined) {
       try {
-        await this.updateManagedProject({
-          projectId: project.managedProjectId,
-          name: title.trim(),
-        })
-        return true
+        return (
+          (await this.updateManagedProject({
+            projectId: project.managedProjectId,
+            name: title.trim(),
+          })) !== null
+        )
       } catch {
         return false
       }
@@ -3389,12 +3408,28 @@ export class WorkspaceStore {
       (beforeSessionId !== undefined && !project.sessionIds.includes(beforeSessionId))
     )
       return false
+    // 多路径项目下各路径对应独立的底层 Workspace，必须向会话真实所属的 Workspace 提交重排。
+    const ownerWorkspace = this.snapshot.workspaces.find(ws => ws.sessionIds.includes(sessionId))
+    const targetWorkspaceId = ownerWorkspace?.workspaceId ?? project.workspaceId
+    let effectiveBeforeSessionId = beforeSessionId
+    if (
+      beforeSessionId !== undefined &&
+      ownerWorkspace !== undefined &&
+      !ownerWorkspace.sessionIds.includes(beforeSessionId)
+    ) {
+      const anchorIndex = project.sessionIds.indexOf(beforeSessionId)
+      effectiveBeforeSessionId = project.sessionIds
+        .slice(anchorIndex + 1)
+        .find(candidate => candidate !== sessionId && ownerWorkspace.sessionIds.includes(candidate))
+    }
     try {
       parseDesktopWorkspaceChangeResult(
         await this.bridge.host.call('reorderWorkspaceSession', {
-          workspaceId: project.workspaceId,
+          workspaceId: targetWorkspaceId,
           sessionId,
-          ...(beforeSessionId === undefined ? {} : { beforeSessionId }),
+          ...(effectiveBeforeSessionId === undefined
+            ? {}
+            : { beforeSessionId: effectiveBeforeSessionId }),
         }),
       )
       await this.refreshSessions()

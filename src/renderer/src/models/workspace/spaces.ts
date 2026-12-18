@@ -96,8 +96,9 @@ export function applyActivePathToProjects(
     if (project.id !== projectId) return project
     const entry = projectPathsOf(project).find(item => normalizeProjectPath(item.cwd) === targetKey)
     if (entry === undefined) return project
+    const { projectAccessId: _droppedAccess, ...rest } = project
     return {
-      ...project,
+      ...rest,
       cwd: entry.cwd,
       activeCwd: entry.cwd,
       ...(entry.projectAccessId === undefined ? {} : { projectAccessId: entry.projectAccessId }),

@@ -54,6 +54,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   projectIdRef.current = projectId
   const projectGenerationRef = useRef(0)
   const sourceControlRequestGeneration = useRef(0)
+  const graphRequestGeneration = useRef(0)
   const mutationGenerationRef = useRef(0)
   const activeLoadingCountRef = useRef(0)
   const deferredGraphTimerRef = useRef<number | null>(null)
@@ -131,6 +132,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const projectGeneration = ++projectGenerationRef.current
     const requestGeneration = ++sourceControlRequestGeneration.current
+    const graphGeneration = ++graphRequestGeneration.current
     mutationGenerationRef.current += 1
     activeLoadingCountRef.current = 0
     clearDeferredGraphTimer()
@@ -153,6 +155,8 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
       isCurrent: () =>
         sourceControlRequestGeneration.current === requestGeneration &&
         projectIdRef.current === projectId,
+      isGraphCurrent: () =>
+        graphRequestGeneration.current === graphGeneration && projectIdRef.current === projectId,
       onSummary: summary => setSummaryByProject([projectId, summary]),
       onGraph: setGitGraph,
       onError: setError,
@@ -168,6 +172,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
       clearDeferredGraphTimer()
       projectGenerationRef.current += 1
       sourceControlRequestGeneration.current += 1
+      graphRequestGeneration.current += 1
       mutationGenerationRef.current += 1
       activeLoadingCountRef.current = 0
     }
@@ -175,6 +180,7 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     const requestGeneration = ++sourceControlRequestGeneration.current
+    graphRequestGeneration.current += 1
     const requestProjectId = projectId
     const loadingGeneration = beginLoading()
     clearDeferredGraphTimer()

@@ -40,6 +40,7 @@ const workspaceStoreMock = vi.hoisted(() => ({
 
 vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider.tsx', () => ({
   useProjectWorkspace: useProjectWorkspaceMock,
+  useOptionalProjectWorkspace: () => null,
 }))
 vi.mock('../src/renderer/src/features/source-control/SourceControlProvider.tsx', () => ({
   useSourceControl: useSourceControlMock,
