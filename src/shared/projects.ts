@@ -12,11 +12,12 @@ export const MAX_PROJECT_PATHS = 24
 /** 项目删除时对项目内会话（含活跃与已归档）的处理策略。 */
 export type DesktopProjectDeleteSessionAction = 'delete-sessions' | 'move-to-work'
 
-/** 后台持久化的受管项目记录：以稳定 ID 为单位聚合一个或多个本地目录路径。 */
+/** 后台持久化的受管项目记录：项目本身独立持有 `sessionIds` 会话归属，并聚合一个或多个本地目录路径。 */
 export interface DesktopManagedProject {
   readonly id: string
   readonly name: string
   readonly paths: readonly string[]
+  readonly sessionIds: readonly string[]
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -44,6 +45,13 @@ export interface DesktopProjectDeleteInput {
 export interface DesktopProjectReorderInput {
   readonly projectId: string
   readonly beforeProjectId: string | null
+}
+
+/** 调整受管项目内部会话显示顺序的输入参数。 */
+export interface DesktopProjectReorderSessionInput {
+  readonly projectId: string
+  readonly sessionId: string
+  readonly beforeSessionId: string | null
 }
 
 /** 删除受管项目后的结构化执行结果。 */

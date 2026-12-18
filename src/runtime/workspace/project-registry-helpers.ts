@@ -61,7 +61,23 @@ export function defaultProjectNameFromPath(path: string): string {
   return basename(path) || path
 }
 
-function parseStoredProject(entry: unknown): DesktopManagedProject | null {
+function parseSessionIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const candidate of raw) {
+    if (typeof candidate !== 'string') continue
+    const trimmed = candidate.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+  return result
+}
+
+function parseStoredProject(
+  entry: unknown,
+): { readonly project: DesktopManagedProject; readonly legacySessionMigration: boolean } | null {
   if (!isRecord(entry)) return null
   if (
     typeof entry.id !== 'string' ||
@@ -86,43 +102,114 @@ function parseStoredProject(entry: unknown): DesktopManagedProject | null {
   }
   if (paths.length === 0) return null
   const now = new Date().toISOString()
+  const hasExplicitSessionIds = Array.isArray(entry.sessionIds)
   return {
-    id: entry.id.trim(),
-    name: entry.name.trim(),
-    paths,
-    createdAt: typeof entry.createdAt === 'string' && entry.createdAt ? entry.createdAt : now,
-    updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt ? entry.updatedAt : now,
+    project: {
+      id: entry.id.trim(),
+      name: entry.name.trim(),
+      paths,
+      sessionIds: hasExplicitSessionIds ? parseSessionIdList(entry.sessionIds) : [],
+      createdAt: typeof entry.createdAt === 'string' && entry.createdAt ? entry.createdAt : now,
+      updatedAt: typeof entry.updatedAt === 'string' && entry.updatedAt ? entry.updatedAt : now,
+    },
+    legacySessionMigration: !hasExplicitSessionIds,
   }
 }
 
-/** 解析 `projects.json` 原文并附带文档是否损坏的标记，便于启动期备份损坏文件。 */
+/** 解析 `projects.json` 原文并附带文档损坏与旧版会话归属迁移标记。 */
 export function parseStoredProjectsDocumentDetailed(raw: string): {
   readonly projects: DesktopManagedProject[]
   readonly corrupt: boolean
+  readonly legacySessionMigrationIds: string[]
 } {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return { projects: [], corrupt: true }
+    return { projects: [], corrupt: true, legacySessionMigrationIds: [] }
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.projects)) {
-    return { projects: [], corrupt: true }
+    return { projects: [], corrupt: true, legacySessionMigrationIds: [] }
   }
   const seenIds = new Set<string>()
   const result: DesktopManagedProject[] = []
+  const legacySessionMigrationIds: string[] = []
   for (const item of parsed.projects) {
     const valid = parseStoredProject(item)
-    if (valid === null || seenIds.has(valid.id)) continue
-    seenIds.add(valid.id)
-    result.push(valid)
+    if (valid === null || seenIds.has(valid.project.id)) continue
+    seenIds.add(valid.project.id)
+    result.push(valid.project)
+    if (valid.legacySessionMigration) legacySessionMigrationIds.push(valid.project.id)
   }
-  return { projects: result, corrupt: false }
+  return { projects: result, corrupt: false, legacySessionMigrationIds }
 }
 
 /** 解析 `projects.json` 原文并过滤畸形或重复项。 */
 export function parseStoredProjectsDocument(raw: string): DesktopManagedProject[] {
   return parseStoredProjectsDocumentDetailed(raw).projects
+}
+
+/** 返回受管项目对象的浅拷贝，隔离调用方对路径与会话数组的外部修改。 */
+export function cloneManagedProject(project: DesktopManagedProject): DesktopManagedProject {
+  return { ...project, paths: [...project.paths], sessionIds: [...project.sessionIds] }
+}
+
+/** 递归归集隶属于指定主会话集合的全部 subagent 子代理会话 ID。 */
+export function collectOwnedSubagentIds(
+  ownedSessionIds: ReadonlySet<string>,
+  storedHeaders: readonly {
+    readonly id: string
+    readonly origin?: string | undefined
+    readonly parentSession?: string | undefined
+  }[],
+): string[] {
+  const expanded = new Set<string>(ownedSessionIds)
+  const subagents: string[] = []
+  let added = true
+  while (added) {
+    added = false
+    for (const header of storedHeaders) {
+      if (header.origin !== 'subagent' || expanded.has(header.id)) continue
+      if (header.parentSession !== undefined && expanded.has(header.parentSession)) {
+        expanded.add(header.id)
+        subagents.push(header.id)
+        added = true
+      }
+    }
+  }
+  return subagents
+}
+
+/** 将新创建或分叉的会话插入项目会话顺序列表（分叉会话紧贴父会话，新会话置顶）。 */
+export function insertProjectSessionId(
+  sessionIds: readonly string[],
+  sessionId: string,
+  sourceSessionId?: string,
+): string[] {
+  if (sessionIds.includes(sessionId)) return [...sessionIds]
+  if (sourceSessionId !== undefined) {
+    const index = sessionIds.indexOf(sourceSessionId)
+    if (index >= 0) {
+      return [...sessionIds.slice(0, index), sessionId, ...sessionIds.slice(index)]
+    }
+  }
+  return [sessionId, ...sessionIds]
+}
+
+/** 按指定锚点调整项目内部会话列表顺序，`beforeSessionId === null` 时移至末尾。 */
+export function reorderProjectSessionIds(
+  sessionIds: readonly string[],
+  sessionId: string,
+  beforeSessionId: string | null,
+): string[] {
+  if (!sessionIds.includes(sessionId)) throw new Error('目标会话不属于该项目')
+  if (beforeSessionId !== null && !sessionIds.includes(beforeSessionId)) {
+    throw new Error('排序锚点会话不属于该项目')
+  }
+  if (beforeSessionId === sessionId) return [...sessionIds]
+  const remaining = sessionIds.filter(id => id !== sessionId)
+  const insertAt = beforeSessionId === null ? remaining.length : remaining.indexOf(beforeSessionId)
+  return [...remaining.slice(0, insertAt), sessionId, ...remaining.slice(insertAt)]
 }
 
 function clampProjectName(raw: string, suffix: string = ''): string {

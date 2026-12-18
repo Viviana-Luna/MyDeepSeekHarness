@@ -275,24 +275,6 @@ function formatSummaryDisplayPath(paths: readonly ProjectPathEntry[]): string {
     : first.displayPath
 }
 
-function collectManagedSessionIds(
-  pathEntries: readonly ProjectPathEntry[],
-  workspacesByPath: ReadonlyMap<string, DesktopWorkspaceView>,
-): string[] {
-  const ordered: string[] = []
-  const seen = new Set<string>()
-  for (const entry of pathEntries) {
-    const workspace = workspacesByPath.get(normalizeProjectPath(entry.cwd))
-    if (workspace === undefined) continue
-    for (const sessionId of workspace.sessionIds) {
-      if (seen.has(sessionId)) continue
-      seen.add(sessionId)
-      ordered.push(sessionId)
-    }
-  }
-  return ordered
-}
-
 function buildManagedProjectSummary(options: {
   readonly managed: DesktopManagedProject
   readonly sessionsById: ReadonlyMap<string, SessionSummary>
@@ -320,7 +302,8 @@ function buildManagedProjectSummary(options: {
       ? undefined
       : pathEntries.find(entry => normalizeProjectPath(entry.cwd) === normalizedActive)) ??
     pathEntries[0]!
-  const orderedSessionIds = collectManagedSessionIds(pathEntries, workspacesByPath)
+  // 会话严格归属于受管项目自身持久化的 sessionIds，不再按路径聚合无关会话。
+  const orderedSessionIds = [...managed.sessionIds]
   const visibleSessions = orderedSessionIds.flatMap(id => {
     const session = sessionsById.get(id)
     return session === undefined ? [] : [session]

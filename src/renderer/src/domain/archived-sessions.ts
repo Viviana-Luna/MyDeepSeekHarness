@@ -70,7 +70,10 @@ function buildArchivedBuckets(options: {
     }
     const ownerProject =
       projectSessionOwners.get(sessionId) ??
-      projects.find(project => projectContainsPath(project, session.cwd))
+      projects.find(
+        project =>
+          project.managedProjectId === undefined && projectContainsPath(project, session.cwd),
+      )
     if (ownerProject !== undefined) {
       push(ownerProject.id, session)
       continue

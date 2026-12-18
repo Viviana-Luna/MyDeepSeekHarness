@@ -66,17 +66,34 @@ function hasPromptContent(content: readonly PromptContentCandidate[]): boolean {
   return content.some(part => part.type !== 'text' || part.text.trim().length > 0)
 }
 
+/** 工作区会话归属生命周期钩子事件，供上层多路径项目管理同步项目级会话归属。 */
+export type WorkspaceSessionHookEvent =
+  | {
+      readonly kind: 'create' | 'fork'
+      readonly workspacePath: string
+      readonly sessionId: SessionId
+      readonly sourceSessionId?: SessionId | undefined
+    }
+  | {
+      readonly kind: 'delete'
+      readonly sessionId: SessionId
+    }
+
 /** Implements Session business commands delegated by the Session Controller Remote service. */
 export class SessionCommandController {
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
    * @param agents - sole owner of create, resume, and Session-local model selection.
    * @param defaultCwd - project directory used when create names neither a Workspace nor a cwd.
+   * @param onWorkspaceSessionEvent - optional hook notified after a session attaches to a workspace.
    */
   constructor(
     private readonly ctx: Context,
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
+    private readonly onWorkspaceSessionEvent?: (
+      event: WorkspaceSessionHookEvent,
+    ) => Promise<void> | void,
   ) {}
 
   /**
@@ -120,6 +137,11 @@ export class SessionCommandController {
           { sessionId, workspaceId: workspace.id },
         )
       }
+      await this.onWorkspaceSessionEvent?.({
+        kind: 'create',
+        workspacePath: workspace.path,
+        sessionId,
+      })
     }
     const agentPreset = this.agents.presetForSession(adopted.session)
     return { sessionId, ...(agentPreset === undefined ? {} : { agentPreset }) }
@@ -287,6 +309,12 @@ export class SessionCommandController {
           { sessionId: childId, workspaceId: workspace.id },
         )
       }
+      await this.onWorkspaceSessionEvent?.({
+        kind: 'fork',
+        workspacePath: workspace.path,
+        sessionId: childId,
+        sourceSessionId: source.header.id,
+      })
     }
     return { sessionId: childId }
   }

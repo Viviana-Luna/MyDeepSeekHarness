@@ -8,7 +8,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { groupArchivedSessionsByProject } from '../src/renderer/src/domain/archived-sessions.ts'
-import type { ProjectSummary } from '../src/renderer/src/domain/project.ts'
+import { deriveWorkspaceSpaces, type ProjectSummary } from '../src/renderer/src/domain/project.ts'
 import type { SessionSummary } from '../src/renderer/src/domain/session.ts'
 import { ProjectEditorModal } from '../src/renderer/src/features/projects/ProjectEditorModal.tsx'
 import { ArchivedSessionsSettings } from '../src/renderer/src/features/settings/ArchivedSessionsSettings.tsx'
@@ -188,14 +188,18 @@ describe('项目管理与按项目分组归档界面', () => {
     expect(screen.queryByText('后端接口联调')).toBeNull()
   })
 
-  it('项目管理页展示多路径项目并支持在删除项目时选择归入 Work 或永久删除全部会话', async () => {
+  it('项目管理页第一级仅显示项目名与编辑按钮，点击编辑后在弹窗中查看路径并触发删除确认', async () => {
     render(<ProjectsSettings />)
     expect(screen.getByText('MyHoney')).toBeTruthy()
-    expect(screen.getByText('2 个路径')).toBeTruthy()
-    expect(screen.getByText('MyHoney-web')).toBeTruthy()
+    // 第一级列表克制简洁，不直接平铺路径明细或放多个操作按钮。
+    expect(screen.queryByText('MyHoney-web')).toBeNull()
+    expect(screen.queryByRole('button', { name: '删除项目: MyHoney' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑项目: MyHoney' }))
+    expect(await screen.findByText('MyHoney-web')).toBeTruthy()
     expect(screen.getByText('MyHoney-api')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '删除项目: MyHoney' }))
+    fireEvent.click(screen.getByRole('button', { name: '删除项目' }))
     expect(await screen.findByText(/删除项目「MyHoney」/)).toBeTruthy()
 
     // 默认选中「归入 Work」，切换为「同时删除项目内全部会话」并确认提交。
@@ -208,6 +212,61 @@ describe('项目管理与按项目分组归档界面', () => {
         'delete-sessions',
       )
     })
+  })
+
+  it('deriveWorkspaceSpaces 对受管项目严格按项目级 sessionIds 投影，不吸收同路径下未归属会话', () => {
+    const derived = deriveWorkspaceSpaces({
+      sessions: [
+        {
+          sessionId: 'sess-owned',
+          title: '本项目会话',
+          cwd: '/Users/luna/project/MyHoney-web',
+          updatedAt: 2_000,
+          running: false,
+          blank: false,
+        },
+        {
+          sessionId: 'sess-foreign',
+          title: '目录里其他旧会话',
+          cwd: '/Users/luna/project/MyHoney-api',
+          updatedAt: 1_000,
+          running: false,
+          blank: false,
+        },
+      ],
+      workspaces: [
+        {
+          workspaceId: 'ws-web',
+          path: '/Users/luna/project/MyHoney-web',
+          title: 'MyHoney',
+          sessionIds: ['sess-owned'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          workspaceId: 'ws-api',
+          path: '/Users/luna/project/MyHoney-api',
+          title: 'MyHoney-api',
+          sessionIds: ['sess-foreign'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      managedProjects: [
+        {
+          id: 'proj-myhoney',
+          name: 'MyHoney',
+          paths: ['/Users/luna/project/MyHoney-web', '/Users/luna/project/MyHoney-api'],
+          sessionIds: ['sess-owned'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    })
+    expect(derived.projects).toHaveLength(1)
+    expect(derived.projects[0]?.source).toBe('workspace')
+    expect(derived.projects[0]?.sessionIds).toEqual(['sess-owned'])
+    expect(derived.orphanSessions.map(item => item.sessionId)).toEqual(['sess-foreign'])
   })
 
   it('多路径切换器在单路径项目自动隐藏，多路径项目可切换活动路径', () => {

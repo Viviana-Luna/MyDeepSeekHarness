@@ -67,6 +67,20 @@ export function parseReorderManagedProjectArgument(
   return { projectId, beforeProjectId }
 }
 
+/** 校验调整受管项目内部会话排序位置的参数。 */
+export function parseReorderManagedProjectSessionArgument(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  rejectUnexpectedFields(value, ['projectId', 'sessionId', 'beforeSessionId'], '排序项目会话请求')
+  const projectId = boundedString(value.projectId, 'projectId')
+  const sessionId = boundedString(value.sessionId, 'sessionId')
+  const beforeSessionId =
+    value.beforeSessionId === null || value.beforeSessionId === undefined
+      ? null
+      : boundedString(value.beforeSessionId, 'beforeSessionId')
+  return { projectId, sessionId, beforeSessionId }
+}
+
 /** 校验删除受管项目及会话处理策略（永久删除或迁入 Work）的参数。 */
 export function parseDeleteManagedProjectArgument(
   value: Record<string, unknown>,
@@ -100,7 +114,10 @@ export function parseDesktopManagedProject(value: unknown): DesktopManagedProjec
     }
     paths.push(item)
   }
-  return { id, name, paths, createdAt, updatedAt }
+  const sessionIds = Array.isArray(value.sessionIds)
+    ? value.sessionIds.map(item => boundedString(item, 'sessionId'))
+    : []
+  return { id, name, paths, sessionIds, createdAt, updatedAt }
 }
 
 /** 校验受管项目列表返回值。 */

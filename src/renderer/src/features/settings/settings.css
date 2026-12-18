@@ -791,8 +791,24 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--negative) 20%, transparent);
 }
 .settings-glass-input__native {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  appearance: none;
   color: var(--text);
   font-size: inherit;
+}
+.settings-glass-input__native:focus,
+.settings-glass-input__native:focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
 }
 .settings-glass-input__native::placeholder {
   color: var(--faint);

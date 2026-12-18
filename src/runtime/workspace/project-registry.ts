@@ -6,13 +6,11 @@
  */
 /* oxlint-disable no-await-in-loop -- 注册表写盘、工作区同步与会话逐条迁移必须严格串行以保持事务一致性。 */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFileSync, realpath as fsRealpath } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { promisify } from 'node:util'
 import {
   assertValidManagedProjectName,
-  assertValidManagedProjectPathList,
   normalizeManagedProjectName,
   type DesktopManagedProject,
   type DesktopProjectDeleteResult,
@@ -21,19 +19,28 @@ import {
 import { renameWithRetry } from '../filesystem/file-operations.ts'
 import {
   allocateUniqueName,
-  allocateWorkspaceTitle,
-  canonicalizeExistingDirectory,
+  cloneManagedProject,
+  collectOwnedSubagentIds,
   comparePathKey,
   defaultProjectNameFromPath,
+  insertProjectSessionId,
   isSameNameTaken,
   parseStoredProjectsDocument,
   parseStoredProjectsDocumentDetailed,
+  reorderProjectSessionIds,
   resolveCanonicalKeyIfPresent,
   resolveCanonicalKeySync,
 } from './project-registry-helpers.ts'
+import {
+  collectProjectPathKeys,
+  ensureWorkWorkspace,
+  removeWorkspacesByPathKeys,
+  rollbackWorkspaces,
+  syncAddedWorkspaces,
+  validateProjectPaths,
+} from './project-registry-paths.ts'
 
-const realpath = promisify(fsRealpath.native)
-const PROJECTS_SCHEMA_VERSION = 1
+const PROJECTS_SCHEMA_VERSION = 2
 
 /** 底层工作区实体的最小结构视图，避免运行时注册表耦合上游品牌类型。 */
 export interface ProjectRegistryWorkspaceView {
@@ -45,11 +52,12 @@ export interface ProjectRegistryWorkspaceView {
   readonly updatedAt: string
 }
 
-/** 已持久化会话头的最小结构视图，仅用于按路径归集受影响会话。 */
+/** 已持久化会话头的最小结构视图，用于按项目归属收集受影响会话与子代理。 */
 export interface ProjectRegistrySessionHeaderView {
   readonly id: string
   readonly cwd?: string | undefined
   readonly origin?: string | undefined
+  readonly parentSession?: string | undefined
 }
 
 /** 项目注册表依赖的最小底层工作区注册接口，便于运行时注入与单测隔离。 */
@@ -92,6 +100,8 @@ export class ManagedProjectRegistry {
   private readonly workspaceHost: ProjectRegistryWorkspaceHost
   private readonly sessionHost: ProjectRegistrySessionHost
   private projects: DesktopManagedProject[] = []
+  private readonly legacySessionMigrationIds = new Set<string>()
+  private readonly deletingSessionIds = new Set<string>()
   private loaded = false
   private dirty = false
   private queue: Promise<unknown> = Promise.resolve()
@@ -126,11 +136,11 @@ export class ManagedProjectRegistry {
   list(workDirectory?: string): Promise<readonly DesktopManagedProject[]> {
     return this.enqueue(async () => {
       await this.ensureLoadedAndReconciled(workDirectory)
-      return this.projects.map(project => ({ ...project, paths: [...project.paths] }))
+      return this.projects.map(cloneManagedProject)
     })
   }
 
-  /** 创建新项目并为其配置的全部路径注册底层 DSH Workspace。 */
+  /** 创建新项目并为其配置的全部路径注册底层 DSH Workspace；新项目默认拥有独立的空会话列表。 */
   create(input: {
     readonly name?: string | undefined
     readonly paths: readonly string[]
@@ -138,21 +148,27 @@ export class ManagedProjectRegistry {
   }): Promise<DesktopManagedProject> {
     return this.enqueue(async () => {
       await this.ensureLoadedAndReconciled(input.workDirectory)
-      const canonicalPaths = await this.validateNewPaths(input.paths, input.workDirectory)
+      const canonicalPaths = await validateProjectPaths({
+        projects: this.projects,
+        rawPaths: input.paths,
+        workDirectory: input.workDirectory,
+      })
       const requestedName = normalizeManagedProjectName(input.name ?? '')
       const name = requestedName
         ? this.requireUniqueExplicitName(requestedName)
         : allocateUniqueName(defaultProjectNameFromPath(canonicalPaths[0]!), this.projects)
-      const createdWorkspaceIds = await this.syncAddedWorkspaces(
-        name,
-        canonicalPaths,
-        canonicalPaths[0]!,
-      )
+      const createdWorkspaceIds = await syncAddedWorkspaces({
+        workspaceHost: this.workspaceHost,
+        projectName: name,
+        paths: canonicalPaths,
+        primaryPath: canonicalPaths[0]!,
+      })
       const now = new Date().toISOString()
       const created: DesktopManagedProject = {
         id: randomUUID(),
         name,
         paths: canonicalPaths,
+        sessionIds: [],
         createdAt: now,
         updatedAt: now,
       }
@@ -160,16 +176,19 @@ export class ManagedProjectRegistry {
       try {
         await this.persistSnapshot(nextProjects)
       } catch (error) {
-        await this.rollbackWorkspaces(createdWorkspaceIds)
+        await rollbackWorkspaces(this.workspaceHost, createdWorkspaceIds)
         throw error
       }
       this.projects = nextProjects
       this.dirty = false
-      return { ...created, paths: [...created.paths] }
+      return cloneManagedProject(created)
     })
   }
 
-  /** 更新项目名称和/或路径列表；新增路径自动注册底层工作区，移除路径同步清理底层工作区防回魂。 */
+  /**
+   * 更新项目名称和/或路径列表；新增路径仅扩展目录与沙箱边界不吸收旧会话，
+   * 移除路径时自动将落在该路径下的本项目会话迁回新主路径，保证会话始终跟着项目走。
+   */
   update(input: {
     readonly projectId: string
     readonly name?: string | undefined
@@ -188,18 +207,117 @@ export class ManagedProjectRegistry {
       const nextPaths =
         input.paths === undefined
           ? [...current.paths]
-          : await this.validateUpdatedPaths(current, input.paths, input.workDirectory)
+          : await validateProjectPaths({
+              projects: this.projects,
+              rawPaths: input.paths,
+              current,
+              workDirectory: input.workDirectory,
+            })
       await this.reconcileProjectPathWorkspaces(current, nextName, nextPaths)
       const updated: DesktopManagedProject = {
         ...current,
         name: nextName,
         paths: nextPaths,
+        sessionIds: [...current.sessionIds],
         updatedAt: new Date().toISOString(),
       }
       this.projects = this.projects.map(project => (project.id === updated.id ? updated : project))
       this.dirty = true
       await this.persist()
-      return { ...updated, paths: [...updated.paths] }
+      return cloneManagedProject(updated)
+    })
+  }
+
+  /** 将在某项目路径下新创建或分叉的会话登记到所属项目名下，维护会话严格归属项目。 */
+  attachSessionForWorkspacePath(input: {
+    readonly workspacePath: string
+    readonly sessionId: string
+    readonly sourceSessionId?: string | undefined
+    readonly workDirectory?: string | undefined
+  }): Promise<void> {
+    return this.enqueue(async () => {
+      await this.ensureLoadedAndReconciled(input.workDirectory)
+      const target = await this.findProjectForSessionAttach(
+        input.workspacePath,
+        input.sourceSessionId,
+      )
+      if (target === undefined) return
+      const nextProjects = this.projects.map(project => {
+        if (project.id === target.id) {
+          return {
+            ...project,
+            sessionIds: insertProjectSessionId(
+              project.sessionIds,
+              input.sessionId,
+              input.sourceSessionId,
+            ),
+            updatedAt: new Date().toISOString(),
+          }
+        }
+        if (!project.sessionIds.includes(input.sessionId)) return project
+        return {
+          ...project,
+          sessionIds: project.sessionIds.filter(id => id !== input.sessionId),
+        }
+      })
+      await this.persistSnapshot(nextProjects)
+      this.projects = nextProjects
+      this.dirty = false
+    })
+  }
+
+  /** 将已永久删除的会话从所属项目名下移除；正在执行项目整体删除时跳过以避免重入死锁。 */
+  detachSession(sessionId: string): Promise<void> {
+    if (this.deletingSessionIds.has(sessionId)) return Promise.resolve()
+    return this.enqueue(async () => {
+      if (!this.loaded) {
+        this.projects = await this.readFromDisk()
+        this.loaded = true
+      }
+      if (!this.projects.some(project => project.sessionIds.includes(sessionId))) return
+      const nextProjects = this.projects.map(project =>
+        project.sessionIds.includes(sessionId)
+          ? {
+              ...project,
+              sessionIds: project.sessionIds.filter(id => id !== sessionId),
+              updatedAt: new Date().toISOString(),
+            }
+          : project,
+      )
+      await this.persistSnapshot(nextProjects)
+      this.projects = nextProjects
+      this.dirty = false
+    })
+  }
+
+  /** 在受管项目内部按指定锚点调整会话显示顺序并持久化，支持跨路径会话自由排序。 */
+  reorderSession(input: {
+    readonly projectId: string
+    readonly sessionId: string
+    readonly beforeSessionId: string | null
+    readonly workDirectory?: string | undefined
+  }): Promise<DesktopManagedProject> {
+    return this.enqueue(async () => {
+      await this.ensureLoadedAndReconciled(input.workDirectory)
+      const target = this.projects.find(project => project.id === input.projectId)
+      if (target === undefined) throw new Error('目标项目不存在')
+      const nextSessionIds = reorderProjectSessionIds(
+        target.sessionIds,
+        input.sessionId,
+        input.beforeSessionId,
+      )
+      const updated: DesktopManagedProject = {
+        ...target,
+        sessionIds: nextSessionIds,
+        updatedAt: new Date().toISOString(),
+      }
+      const nextProjects = this.projects.map(project =>
+        project.id === updated.id ? updated : project,
+      )
+      await this.persistSnapshot(nextProjects)
+      this.projects = nextProjects
+      this.dirty = false
+      return cloneManagedProject(updated)
     })
   }
 
@@ -216,7 +334,7 @@ export class ManagedProjectRegistry {
       if (beforeProjectId !== null && !this.projects.some(item => item.id === beforeProjectId)) {
         throw new Error('排序锚点项目不存在')
       }
-      if (beforeProjectId === projectId) return [...this.projects]
+      if (beforeProjectId === projectId) return this.projects.map(cloneManagedProject)
       const remaining = this.projects.filter(project => project.id !== projectId)
       const insertAt =
         beforeProjectId === null
@@ -226,14 +344,14 @@ export class ManagedProjectRegistry {
       await this.persistSnapshot(nextProjects)
       this.projects = nextProjects
       this.dirty = false
-      return this.projects.map(project => ({ ...project, paths: [...project.paths] }))
+      return this.projects.map(cloneManagedProject)
     })
   }
 
   /**
-   * 删除受管项目并按用户策略处理项目内全部会话（含活跃、已归档与子代理会话）：
-   * - `delete-sessions`：停止并永久删除全部会话；
-   * - `move-to-work`：停止并原子将全部会话迁入 Work 目录（保留原归档态）。
+   * 删除受管项目并按用户策略处理项目名下的全部会话（含活跃、已归档及子代理会话）：
+   * - `delete-sessions`：停止并永久删除该项目拥有的全部会话；
+   * - `move-to-work`：停止并原子将该项目拥有的全部会话迁入 Work 目录（保留原归档态）。
    */
   delete(input: {
     readonly projectId: string
@@ -244,23 +362,28 @@ export class ManagedProjectRegistry {
       await this.ensureLoadedAndReconciled(input.workDirectory)
       const target = this.projects.find(project => project.id === input.projectId)
       if (target === undefined) throw new Error('目标项目不存在')
-      const pathKeys = await this.collectProjectPathKeys(target.paths)
-      const affectedSessionIds = await this.collectAffectedSessionIds(pathKeys)
-      if (input.sessionAction === 'delete-sessions') {
-        for (const sessionId of affectedSessionIds) {
-          await this.sessionHost.deleteSession(sessionId)
+      const pathKeys = await collectProjectPathKeys(target.paths)
+      const affectedSessionIds = await this.collectOwnedDeleteSessionIds(target)
+      for (const sessionId of affectedSessionIds) this.deletingSessionIds.add(sessionId)
+      try {
+        if (input.sessionAction === 'delete-sessions') {
+          for (const sessionId of affectedSessionIds) {
+            await this.sessionHost.deleteSession(sessionId)
+          }
+        } else {
+          const workWorkspace = await ensureWorkWorkspace(this.workspaceHost, input.workDirectory)
+          for (const sessionId of affectedSessionIds) {
+            await this.sessionHost.relocateSessionToWorkspace(
+              sessionId,
+              workWorkspace.id,
+              workWorkspace.path,
+            )
+          }
         }
-      } else {
-        const workWorkspace = await this.ensureWorkWorkspace(input.workDirectory)
-        for (const sessionId of affectedSessionIds) {
-          await this.sessionHost.relocateSessionToWorkspace(
-            sessionId,
-            workWorkspace.id,
-            workWorkspace.path,
-          )
-        }
+      } finally {
+        for (const sessionId of affectedSessionIds) this.deletingSessionIds.delete(sessionId)
       }
-      await this.removeWorkspacesByPathKeys(pathKeys)
+      await removeWorkspacesByPathKeys(this.workspaceHost, pathKeys)
       this.projects = this.projects.filter(project => project.id !== target.id)
       this.dirty = true
       await this.persist()
@@ -299,19 +422,29 @@ export class ManagedProjectRegistry {
       workDirectory !== undefined && workDirectory.trim() !== ''
         ? await resolveCanonicalKeyIfPresent(workDirectory)
         : null
+    const allWorkspaces = this.workspaceHost.list()
     const claimedKeys = new Set<string>()
+    const claimedSessionIds = new Set<string>()
+    for (const workspace of allWorkspaces) {
+      if (workKey !== null && comparePathKey(workspace.path) === workKey) {
+        for (const id of workspace.sessionIds) claimedSessionIds.add(id)
+      }
+    }
     for (const project of this.projects) {
+      for (const sessionId of project.sessionIds) claimedSessionIds.add(sessionId)
       for (const path of project.paths) {
         claimedKeys.add(comparePathKey(path))
         claimedKeys.add(await resolveCanonicalKeyIfPresent(path))
       }
     }
-    let changed = false
-    for (const workspace of this.workspaceHost.list()) {
+    let changed = await this.migrateLegacyProjectSessions(allWorkspaces, claimedSessionIds)
+    for (const workspace of allWorkspaces) {
       const wsKey = comparePathKey(workspace.path)
       if (workKey !== null && wsKey === workKey) continue
       if (claimedKeys.has(wsKey)) continue
       claimedKeys.add(wsKey)
+      const adoptedSessions = workspace.sessionIds.filter(id => !claimedSessionIds.has(id))
+      for (const id of adoptedSessions) claimedSessionIds.add(id)
       const uniqueName = allocateUniqueName(
         normalizeManagedProjectName(workspace.title) || defaultProjectNameFromPath(workspace.path),
         this.projects,
@@ -320,6 +453,7 @@ export class ManagedProjectRegistry {
         id: workspace.id,
         name: uniqueName,
         paths: [workspace.path],
+        sessionIds: adoptedSessions,
         createdAt: workspace.createdAt,
         updatedAt: workspace.updatedAt,
       })
@@ -329,6 +463,50 @@ export class ManagedProjectRegistry {
       this.dirty = true
       await this.persist()
     }
+  }
+
+  private async migrateLegacyProjectSessions(
+    allWorkspaces: readonly ProjectRegistryWorkspaceView[],
+    claimedSessionIds: Set<string>,
+  ): Promise<boolean> {
+    if (this.legacySessionMigrationIds.size === 0) return false
+    // 仅对旧版 v1 projects.json 做一次性会话归属迁移，此后项目独立持有 sessionIds。
+    let changed = false
+    for (let idx = 0; idx < this.projects.length; idx += 1) {
+      const project = this.projects[idx]!
+      if (!this.legacySessionMigrationIds.has(project.id)) continue
+      const pathKeys = await collectProjectPathKeys(project.paths)
+      const matchingWorkspaces = allWorkspaces.filter(ws => pathKeys.has(comparePathKey(ws.path)))
+      const migrated = matchingWorkspaces
+        .flatMap(ws => ws.sessionIds)
+        .filter(id => {
+          if (claimedSessionIds.has(id)) return false
+          claimedSessionIds.add(id)
+          return true
+        })
+      this.projects[idx] = { ...project, sessionIds: migrated }
+      changed = true
+    }
+    this.legacySessionMigrationIds.clear()
+    return changed
+  }
+
+  private async findProjectForSessionAttach(
+    workspacePath: string,
+    sourceSessionId?: string,
+  ): Promise<DesktopManagedProject | undefined> {
+    if (sourceSessionId !== undefined) {
+      const bySource = this.projects.find(project => project.sessionIds.includes(sourceSessionId))
+      if (bySource !== undefined) return bySource
+    }
+    const targetKey = await resolveCanonicalKeyIfPresent(workspacePath)
+    for (const project of this.projects) {
+      for (const path of project.paths) {
+        if (comparePathKey(path) === targetKey) return project
+        if ((await resolveCanonicalKeyIfPresent(path)) === targetKey) return project
+      }
+    }
+    return undefined
   }
 
   private readColdProjectsSync(): DesktopManagedProject[] {
@@ -358,6 +536,8 @@ export class ManagedProjectRegistry {
       }
       return []
     }
+    this.legacySessionMigrationIds.clear()
+    for (const id of parsed.legacySessionMigrationIds) this.legacySessionMigrationIds.add(id)
     return parsed.projects
   }
 
@@ -382,141 +562,12 @@ export class ManagedProjectRegistry {
     }
   }
 
-  private async validateNewPaths(
-    rawPaths: readonly string[],
-    workDirectory?: string,
-  ): Promise<string[]> {
-    const trimmed = assertValidManagedProjectPathList(rawPaths)
-    const workKey =
-      workDirectory !== undefined && workDirectory.trim() !== ''
-        ? await resolveCanonicalKeyIfPresent(workDirectory)
-        : null
-    const ownerByKey = await this.buildPathOwnerIndex()
-    const seen = new Set<string>()
-    const resolved: string[] = []
-    for (const raw of trimmed) {
-      const canonical = await canonicalizeExistingDirectory(raw)
-      const key = comparePathKey(canonical)
-      if (workKey !== null && key === workKey) {
-        throw new Error('不能将内置 Work 目录添加为代码项目路径')
-      }
-      if (seen.has(key)) throw new Error(`项目路径重复：${canonical}`)
-      const owner = ownerByKey.get(key)
-      if (owner !== undefined) {
-        throw new Error(`路径已被项目「${owner.name}」使用：${canonical}`)
-      }
-      seen.add(key)
-      resolved.push(canonical)
-    }
-    return resolved
-  }
-
-  private async validateUpdatedPaths(
-    current: DesktopManagedProject,
-    rawPaths: readonly string[],
-    workDirectory?: string,
-  ): Promise<string[]> {
-    const trimmed = assertValidManagedProjectPathList(rawPaths)
-    const workKey =
-      workDirectory !== undefined && workDirectory.trim() !== ''
-        ? await resolveCanonicalKeyIfPresent(workDirectory)
-        : null
-    const existingKeys = await this.collectProjectPathKeys(current.paths)
-    const ownerByKey = await this.buildPathOwnerIndex(current.id)
-    const seen = new Set<string>()
-    const resolved: string[] = []
-    for (const raw of trimmed) {
-      const rawKey = comparePathKey(raw)
-      const canonical = existingKeys.has(rawKey)
-        ? await this.tryCanonicalizeExisting(raw)
-        : await canonicalizeExistingDirectory(raw)
-      const key = comparePathKey(canonical)
-      if (workKey !== null && key === workKey) {
-        throw new Error('不能将内置 Work 目录添加为代码项目路径')
-      }
-      if (seen.has(key)) throw new Error(`项目路径重复：${canonical}`)
-      const owner = ownerByKey.get(key)
-      if (owner !== undefined) {
-        throw new Error(`路径已被项目「${owner.name}」使用：${canonical}`)
-      }
-      seen.add(key)
-      resolved.push(canonical)
-    }
-    return resolved
-  }
-
-  private async tryCanonicalizeExisting(rawPath: string): Promise<string> {
-    try {
-      return await realpath(rawPath)
-    } catch {
-      return rawPath
-    }
-  }
-
-  private async buildPathOwnerIndex(
-    excludeProjectId?: string,
-  ): Promise<Map<string, DesktopManagedProject>> {
-    const owners = new Map<string, DesktopManagedProject>()
-    for (const project of this.projects) {
-      if (project.id === excludeProjectId) continue
-      for (const path of project.paths) {
-        owners.set(comparePathKey(path), project)
-        owners.set(await resolveCanonicalKeyIfPresent(path), project)
-      }
-    }
-    return owners
-  }
-
-  private async collectProjectPathKeys(paths: readonly string[]): Promise<Set<string>> {
-    const keys = new Set<string>()
-    for (const path of paths) {
-      keys.add(comparePathKey(path))
-      keys.add(await resolveCanonicalKeyIfPresent(path))
-    }
-    return keys
-  }
-
-  private async rollbackWorkspaces(workspaceIds: readonly string[]): Promise<void> {
-    for (const id of workspaceIds) {
-      await this.workspaceHost.delete(id).catch(() => undefined)
-    }
-  }
-
-  private async syncAddedWorkspaces(
-    projectName: string,
-    paths: readonly string[],
-    primaryPath: string,
-  ): Promise<string[]> {
-    const primaryKey = comparePathKey(primaryPath)
-    const createdWorkspaceIds: string[] = []
-    try {
-      for (const path of paths) {
-        const key = comparePathKey(path)
-        const currentWorkspaces = this.workspaceHost.list()
-        const exists = currentWorkspaces.some(ws => comparePathKey(ws.path) === key)
-        if (exists) continue
-        const title = allocateWorkspaceTitle(
-          projectName,
-          path,
-          key === primaryKey,
-          currentWorkspaces,
-        )
-        const created = await this.workspaceHost.create(path, title)
-        createdWorkspaceIds.push(created.id)
-      }
-      return createdWorkspaceIds
-    } catch (error) {
-      await this.rollbackWorkspaces(createdWorkspaceIds)
-      throw error
-    }
-  }
-
   private async reconcileProjectPathWorkspaces(
     current: DesktopManagedProject,
     nextName: string,
     nextPaths: readonly string[],
   ): Promise<void> {
-    const nextKeys = await this.collectProjectPathKeys(nextPaths)
+    const nextKeys = await collectProjectPathKeys(nextPaths)
     const removedKeys = new Set<string>()
     for (const oldPath of current.paths) {
       const key = comparePathKey(oldPath)
@@ -526,9 +577,6 @@ export class ManagedProjectRegistry {
         removedKeys.add(canonicalKey)
       }
     }
-    if (removedKeys.size > 0) {
-      await this.removeWorkspacesByPathKeys(removedKeys)
-    }
     const existingNextPaths: string[] = []
     for (const path of nextPaths) {
       try {
@@ -537,51 +585,62 @@ export class ManagedProjectRegistry {
         // 既有路径在磁盘上已被外部删除时跳过重新注册，允许用户正常改名或调整其余路径。
       }
     }
+    // 先确保新主路径工作区就绪，再把落在已移除路径上的本项目会话迁回主路径，最后删除已移除路径工作区。
     if (existingNextPaths.length > 0) {
-      await this.syncAddedWorkspaces(nextName, existingNextPaths, nextPaths[0]!)
+      await syncAddedWorkspaces({
+        workspaceHost: this.workspaceHost,
+        projectName: nextName,
+        paths: existingNextPaths,
+        primaryPath: nextPaths[0]!,
+      })
+    }
+    if (removedKeys.size > 0) {
+      await this.relocateSessionsOffRemovedPaths(current, existingNextPaths[0], removedKeys)
+      await removeWorkspacesByPathKeys(this.workspaceHost, removedKeys)
     }
   }
 
-  private async removeWorkspacesByPathKeys(pathKeys: ReadonlySet<string>): Promise<void> {
-    const targets = this.workspaceHost.list().filter(ws => pathKeys.has(comparePathKey(ws.path)))
-    for (const workspace of targets) {
-      await this.workspaceHost.delete(workspace.id)
-    }
-  }
-
-  private async collectAffectedSessionIds(pathKeys: ReadonlySet<string>): Promise<string[]> {
-    const collected = new Set<string>()
-    for (const workspace of this.workspaceHost.list()) {
-      if (!pathKeys.has(comparePathKey(workspace.path))) continue
-      for (const sessionId of workspace.sessionIds) collected.add(sessionId)
-    }
+  private async relocateSessionsOffRemovedPaths(
+    project: DesktopManagedProject,
+    primaryPath: string | undefined,
+    removedKeys: ReadonlySet<string>,
+  ): Promise<void> {
+    if (primaryPath === undefined || project.sessionIds.length === 0) return
+    const primaryKey = await resolveCanonicalKeyIfPresent(primaryPath)
+    const primaryWorkspace = this.workspaceHost
+      .list()
+      .find(ws => comparePathKey(ws.path) === primaryKey)
+    if (primaryWorkspace === undefined) return
+    const ownedSet = new Set(project.sessionIds)
     const storedHeaders = await this.sessionHost.listStoredHeaders()
-    const subagentIds = new Set<string>()
-    for (const header of storedHeaders) {
-      if (header.origin === 'subagent') subagentIds.add(header.id)
-      if (!header.cwd) continue
-      const rawKey = comparePathKey(header.cwd)
-      const canonicalKey = await resolveCanonicalKeyIfPresent(header.cwd)
-      if (pathKeys.has(rawKey) || pathKeys.has(canonicalKey)) {
-        collected.add(header.id)
-      }
+    const subagentIds = collectOwnedSubagentIds(ownedSet, storedHeaders)
+    const headerById = new Map(storedHeaders.map(header => [header.id, header]))
+    const removedWsSessionIds = new Set<string>()
+    for (const workspace of this.workspaceHost.list()) {
+      if (!removedKeys.has(comparePathKey(workspace.path))) continue
+      for (const id of workspace.sessionIds) removedWsSessionIds.add(id)
     }
-    // 先处理普通主会话、再处理 subagent 子会话，避免删除或迁移期间活跃主会话继续派生/写入子会话。
-    const primaryIds: string[] = []
-    const childIds: string[] = []
-    for (const sessionId of collected) {
-      if (subagentIds.has(sessionId)) childIds.push(sessionId)
-      else primaryIds.push(sessionId)
+    for (const sessionId of [...project.sessionIds, ...subagentIds]) {
+      const header = headerById.get(sessionId)
+      const onRemovedHeader =
+        header?.cwd !== undefined &&
+        (removedKeys.has(comparePathKey(header.cwd)) ||
+          removedKeys.has(await resolveCanonicalKeyIfPresent(header.cwd)))
+      if (!onRemovedHeader && !removedWsSessionIds.has(sessionId)) continue
+      await this.sessionHost.relocateSessionToWorkspace(
+        sessionId,
+        primaryWorkspace.id,
+        primaryWorkspace.path,
+      )
     }
-    return [...primaryIds, ...childIds]
   }
 
-  private async ensureWorkWorkspace(workDirectory: string): Promise<ProjectRegistryWorkspaceView> {
-    await mkdir(workDirectory, { recursive: true })
-    const canonicalWork = await realpath(workDirectory)
-    const workKey = comparePathKey(canonicalWork)
-    const existing = this.workspaceHost.list().find(ws => comparePathKey(ws.path) === workKey)
-    if (existing !== undefined) return existing
-    return this.workspaceHost.create(canonicalWork, 'Work')
+  private async collectOwnedDeleteSessionIds(target: DesktopManagedProject): Promise<string[]> {
+    const ownedPrimary = [...new Set(target.sessionIds)]
+    if (ownedPrimary.length === 0) return []
+    const storedHeaders = await this.sessionHost.listStoredHeaders()
+    const subagentIds = collectOwnedSubagentIds(new Set(ownedPrimary), storedHeaders)
+    // 先处理普通主会话、再处理隶属于这些主会话的 subagent 子代理，不影响同目录无关会话。
+    return [...ownedPrimary, ...subagentIds]
   }
 }

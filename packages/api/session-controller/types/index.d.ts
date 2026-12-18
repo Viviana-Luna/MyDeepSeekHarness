@@ -32,8 +32,22 @@ export interface SessionControllerInternals {
     /** Native handoff availability probe. */
     readonly canOpenPath?: () => boolean;
 }
+/** 工作区会话归属生命周期钩子事件，供上层多路径项目管理同步项目级会话归属。 */
+export type WorkspaceSessionHookEvent =
+    | {
+        readonly kind: 'create' | 'fork';
+        readonly workspacePath: string;
+        readonly sessionId: SessionId;
+        readonly sourceSessionId?: SessionId | undefined;
+    }
+    | {
+        readonly kind: 'delete';
+        readonly sessionId: SessionId;
+    };
 /** Host service backing the generated `ctx.remote.session` namespace. */
 export declare class SessionController extends TypertRemoteService {
+    /** 注册工作区会话创建、分叉与永久删除钩子，供受管多路径项目注册表维护项目级会话归属。 */
+    registerWorkspaceSessionHook(hook: (event: WorkspaceSessionHookEvent) => Promise<void> | void): () => void;
     /** 停止并归档会话，保留历史和项目关联。 */
     archiveSession(sessionId: SessionId): Promise<void>;
     /** 停止并永久删除已归档会话。 */

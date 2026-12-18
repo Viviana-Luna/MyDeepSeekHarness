@@ -93,7 +93,7 @@ function ProjectEditorPathList({
             <SettingsButton
               variant="ghost"
               aria-label={`移除路径 ${basenameOf(path)}`}
-              title={paths.length <= 1 ? '项目至少保留一个路径' : '移除路径'}
+              {...(paths.length <= 1 ? {} : { title: '移除路径' })}
               disabled={saving || paths.length <= 1}
               icon={<Trash2 size={13} aria-hidden="true" />}
               onClick={() => {
@@ -165,7 +165,7 @@ function ProjectEditorFormBody({
         />
 
         <p className="project-editor-modal__hint">
-          首个路径为主路径；配置多个路径后，对话列表会自动聚合该项目所有路径的会话，文件/Git/终端支持切换活动路径，且
+          首个路径为主路径；会话始终归属该项目，增删路径不会吸走或丢失项目会话；文件/Git/终端支持切换活动路径，且
           Agent 在项目内修改权限下可同时读写全部路径。
         </p>
       </div>
@@ -179,24 +179,67 @@ function ProjectEditorFormBody({
   )
 }
 
-/** 创建或编辑多路径项目的模态对话框。 */
-export function ProjectEditorModal({
+function ProjectEditorFooter({
   mode,
-  project,
-  onPickDirectory,
+  saving,
+  saveDisabled,
+  onRequestDelete,
   onCancel,
-  onSubmit,
+  onSave,
 }: {
+  readonly mode: 'create' | 'edit' | null
+  readonly saving: boolean
+  readonly saveDisabled: boolean
+  readonly onRequestDelete?: (() => void) | undefined
+  readonly onCancel: () => void
+  readonly onSave: () => void
+}) {
+  return (
+    <div className="project-editor-modal__footer">
+      {mode === 'edit' && onRequestDelete !== undefined && (
+        <SettingsButton
+          variant="danger"
+          disabled={saving}
+          icon={<Trash2 size={13} aria-hidden="true" />}
+          onClick={onRequestDelete}
+        >
+          删除项目
+        </SettingsButton>
+      )}
+      <div className="project-editor-modal__footer-actions">
+        <SettingsButton variant="subtle" disabled={saving} onClick={onCancel}>
+          取消
+        </SettingsButton>
+        <SettingsButton variant="primary" disabled={saveDisabled} loading={saving} onClick={onSave}>
+          {mode === 'edit' ? '保存更改' : '创建项目'}
+        </SettingsButton>
+      </div>
+    </div>
+  )
+}
+
+interface ProjectEditorModalProps {
   readonly mode: 'create' | 'edit' | null
   readonly project: ProjectSummary | null
   readonly onPickDirectory: () => Promise<string | null>
+  readonly onRequestDelete?: (() => void) | undefined
   readonly onCancel: () => void
   readonly onSubmit: (payload: {
     readonly projectId?: string | undefined
     readonly name: string
     readonly paths: readonly string[]
   }) => Promise<void>
-}) {
+}
+
+/** 创建或编辑多路径项目的模态对话框。 */
+export function ProjectEditorModal({
+  mode,
+  project,
+  onPickDirectory,
+  onRequestDelete,
+  onCancel,
+  onSubmit,
+}: ProjectEditorModalProps) {
   const [name, setName] = useState('')
   const [paths, setPaths] = useState<string[]>([])
   const [picking, setPicking] = useState(false)
@@ -302,18 +345,25 @@ export function ProjectEditorModal({
       centered
       destroyOnHidden
       width={560}
-      okText={mode === 'edit' ? '保存更改' : '创建项目'}
-      cancelText="取消"
-      okButtonProps={{ disabled: paths.length === 0 || (mode === 'edit' && name.trim() === '') }}
-      confirmLoading={saving}
       mask={{ closable: !saving }}
       keyboard={!saving}
       onCancel={() => {
         if (!saving) onCancel()
       }}
-      onOk={() => {
-        void handleSave()
-      }}
+      footer={
+        <ProjectEditorFooter
+          mode={mode}
+          saving={saving}
+          saveDisabled={paths.length === 0 || (mode === 'edit' && name.trim() === '')}
+          onRequestDelete={onRequestDelete}
+          onCancel={() => {
+            if (!saving) onCancel()
+          }}
+          onSave={() => {
+            void handleSave()
+          }}
+        />
+      }
     >
       <ProjectEditorFormBody
         name={name}

@@ -73,10 +73,14 @@ export function parseManagedProjectsResult(
       (item): item is string => typeof item === 'string' && item !== '',
     )
     if (paths.length === 0) continue
+    const sessionIds = Array.isArray(record.sessionIds)
+      ? record.sessionIds.filter((item): item is string => typeof item === 'string' && item !== '')
+      : []
     result.push({
       id: record.id,
       name: record.name,
       paths,
+      sessionIds,
       createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
       updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : '',
     })
@@ -182,7 +186,10 @@ export function findSessionOwnerSpace(options: {
     if (workProject !== null && projectContainsPath(workProject, session.cwd)) {
       return workProject
     }
-    return projects.find(project => projectContainsPath(project, session.cwd))
+    return projects.find(
+      project =>
+        project.managedProjectId === undefined && projectContainsPath(project, session.cwd),
+    )
   }
   return undefined
 }

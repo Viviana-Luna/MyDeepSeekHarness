@@ -192,6 +192,22 @@
   color: var(--muted);
 }
 
+.project-editor-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding-top: 4px;
+}
+
+.project-editor-modal__footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .project-path-badge {
   flex: none;
   font-style: normal;

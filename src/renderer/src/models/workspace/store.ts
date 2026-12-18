@@ -3408,7 +3408,21 @@ export class WorkspaceStore {
       (beforeSessionId !== undefined && !project.sessionIds.includes(beforeSessionId))
     )
       return false
-    // 多路径项目下各路径对应独立的底层 Workspace，必须向会话真实所属的 Workspace 提交重排。
+    if (project.managedProjectId !== undefined) {
+      try {
+        await this.bridge.host.call('reorderManagedProjectSession', {
+          projectId: project.managedProjectId,
+          sessionId,
+          beforeSessionId: beforeSessionId ?? null,
+        })
+        await this.refreshSessions()
+        return true
+      } catch (error) {
+        this.set({ error: errorMessage(error) })
+        return false
+      }
+    }
+    // 兼容非受管工作区与 Work 空间：向会话所属底层 Workspace 提交重排。
     const ownerWorkspace = this.snapshot.workspaces.find(ws => ws.sessionIds.includes(sessionId))
     const targetWorkspaceId = ownerWorkspace?.workspaceId ?? project.workspaceId
     let effectiveBeforeSessionId = beforeSessionId

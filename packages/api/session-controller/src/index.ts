@@ -16,7 +16,7 @@ import {
   inspectApiSession,
   type ApiSessionAgentResult,
 } from './agent.ts'
-import { SessionCommandController } from './commands.ts'
+import { SessionCommandController, type WorkspaceSessionHookEvent } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
@@ -57,6 +57,7 @@ import type {
 } from './types.ts'
 
 export type * from './types.ts'
+export type { WorkspaceSessionHookEvent } from './commands.ts'
 export { ApiSessionNotFound } from './agent.ts'
 export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
@@ -114,6 +115,9 @@ export class SessionController extends TypertRemoteService {
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly canOpenPath: () => boolean
   private readonly promotions = new Set<Promise<void>>()
+  private readonly workspaceSessionHooks = new Set<
+    (event: WorkspaceSessionHookEvent) => Promise<void> | void
+  >()
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
@@ -124,7 +128,9 @@ export class SessionController extends TypertRemoteService {
     super(ctx, 'sessionController', { namespace: 'session' })
     installModelSelectionProjection(ctx)
     this.agents = new ApiSessionAgentController(ctx)
-    this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
+    this.commands = new SessionCommandController(ctx, this.agents, process.cwd(), event =>
+      this.notifyWorkspaceSessionHooks(event),
+    )
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
       const result = await this.agents.resolveAgent(sessionId)
       if ('error' in result) throw result.error
@@ -187,6 +193,26 @@ export class SessionController extends TypertRemoteService {
     void task.finally(() => { this.promotions.delete(task) })
   }
 
+  /** 注册工作区会话创建、分叉与永久删除钩子，供受管多路径项目注册表维护项目级会话归属。 */
+  registerWorkspaceSessionHook(
+    hook: (event: WorkspaceSessionHookEvent) => Promise<void> | void,
+  ): () => void {
+    this.workspaceSessionHooks.add(hook)
+    return () => {
+      this.workspaceSessionHooks.delete(hook)
+    }
+  }
+
+  private async notifyWorkspaceSessionHooks(event: WorkspaceSessionHookEvent): Promise<void> {
+    for (const hook of [...this.workspaceSessionHooks]) {
+      try {
+        await hook(event)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`session-controller: workspace session hook failed: ${errorChain(error)}`)
+      }
+    }
+  }
+
   /** MyDSH 归档会先停止并释放会话，保留已写入的历史和项目关联。 */
   async archiveSession(sessionId: SessionId): Promise<void> {
     await this.agents.withReleasedSession(sessionId, () => this.ctx.workspaceRegistry.archiveSession(sessionId))
@@ -201,6 +227,7 @@ export class SessionController extends TypertRemoteService {
       await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
       await this.ctx.sessionQuery.forgetSession(sessionId)
     }))
+    await this.notifyWorkspaceSessionHooks({ kind: 'delete', sessionId })
     this.ctx.emit('api-session/removed', sessionId)
   }
 
@@ -211,6 +238,7 @@ export class SessionController extends TypertRemoteService {
       await this.ctx.get('sessionProjectionCache')?.deleteSession(sessionId)
       await this.ctx.sessionQuery.forgetSession(sessionId)
     }))
+    await this.notifyWorkspaceSessionHooks({ kind: 'delete', sessionId })
     this.ctx.emit('api-session/removed', sessionId)
   }
 

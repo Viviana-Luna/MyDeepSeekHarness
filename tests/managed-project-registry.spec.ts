@@ -182,7 +182,7 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     expect(reloaded[0]?.paths).toEqual([repoFrontend])
   })
 
-  it('删除项目选择「同时删除会话」时一并永久删除所有路径下的活跃与已归档会话', async () => {
+  it('删除项目选择「同时删除会话」时仅删除项目名下全部会话与子代理，不误删同目录无关会话', async () => {
     const hosts = createFakeHosts()
     const registry = new ManagedProjectRegistry({
       dataDirectory: dataDir,
@@ -194,11 +194,27 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
       paths: [repoFrontend, repoBackend],
       workDirectory: workDir,
     })
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoFrontend,
+      sessionId: 'sess-active-web',
+      workDirectory: workDir,
+    })
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoBackend,
+      sessionId: 'sess-archived-backend',
+      workDirectory: workDir,
+    })
     hosts.archivedSessionIds.push('sess-archived-backend')
     hosts.storedHeaders.push(
       { id: 'sess-active-web', cwd: repoFrontend },
       { id: 'sess-archived-backend', cwd: repoBackend },
-      { id: 'sess-subagent-web', cwd: repoFrontend },
+      {
+        id: 'sess-subagent-web',
+        cwd: repoFrontend,
+        origin: 'subagent',
+        parentSession: 'sess-active-web',
+      },
+      { id: 'sess-foreign-same-dir', cwd: repoFrontend },
       { id: 'sess-unrelated', cwd: repoOther },
     )
 
@@ -218,11 +234,12 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
       'sess-archived-backend',
       'sess-subagent-web',
     ])
+    expect(hosts.deletedSessionIds).not.toContain('sess-foreign-same-dir')
     expect(result.archivedSessionIds).toEqual([])
     expect(await registry.list(workDir)).toEqual([])
   })
 
-  it('删除项目选择「归入 Work」时将全部活跃与已归档会话迁移到 Work 并保留归档标记', async () => {
+  it('删除项目选择「归入 Work」时将项目名下全部活跃与已归档会话迁移到 Work 并保留归档标记', async () => {
     const hosts = createFakeHosts()
     const registry = new ManagedProjectRegistry({
       dataDirectory: dataDir,
@@ -232,6 +249,16 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     const project = await registry.create({
       name: 'MyHoney',
       paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoFrontend,
+      sessionId: 'sess-active-web',
+      workDirectory: workDir,
+    })
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoBackend,
+      sessionId: 'sess-archived-backend',
       workDirectory: workDir,
     })
     hosts.archivedSessionIds.push('sess-archived-backend')
@@ -254,6 +281,64 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     expect(hosts.relocated.every(item => item.targetCwd === workDir)).toBe(true)
     expect(result.archivedSessionIds).toEqual(['sess-archived-backend'])
     expect(await registry.list(workDir)).toEqual([])
+  })
+
+  it('会话严格跟随项目：新增路径不吸收目录旧会话，移除路径保留会话并迁回主路径，且支持跨路径重排', async () => {
+    const hosts = createFakeHosts()
+    const registry = new ManagedProjectRegistry({
+      dataDirectory: dataDir,
+      workspaceHost: hosts.workspaceHost,
+      sessionHost: hosts.sessionHost,
+    })
+    const project = await registry.create({
+      name: 'MyHoney',
+      paths: [repoFrontend],
+      workDirectory: workDir,
+    })
+    expect(project.sessionIds).toEqual([])
+
+    // 给项目新增第二个路径，即便该目录下存在历史旧会话也不得被自动吸入。
+    hosts.storedHeaders.push({ id: 'sess-old-backend', cwd: repoBackend })
+    const expanded = await registry.update({
+      projectId: project.id,
+      paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+    expect(expanded.sessionIds).toEqual([])
+
+    // 在两个路径下新建会话均归属到该项目名下，并支持跨路径自由调整顺序。
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoFrontend,
+      sessionId: 'sess-web-1',
+      workDirectory: workDir,
+    })
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoBackend,
+      sessionId: 'sess-api-1',
+      workDirectory: workDir,
+    })
+    hosts.storedHeaders.push(
+      { id: 'sess-web-1', cwd: repoFrontend },
+      { id: 'sess-api-1', cwd: repoBackend },
+    )
+    const reordered = await registry.reorderSession({
+      projectId: project.id,
+      sessionId: 'sess-web-1',
+      beforeSessionId: 'sess-api-1',
+      workDirectory: workDir,
+    })
+    expect(reordered.sessionIds).toEqual(['sess-web-1', 'sess-api-1'])
+
+    // 移除次级路径后，项目会话不脱管不丢失，且原本落在次级路径的会话自动迁回主路径。
+    const shrunk = await registry.update({
+      projectId: project.id,
+      paths: [repoFrontend],
+      workDirectory: workDir,
+    })
+    expect(shrunk.sessionIds).toEqual(['sess-web-1', 'sess-api-1'])
+    expect(hosts.relocated).toEqual([
+      expect.objectContaining({ sessionId: 'sess-api-1', targetCwd: repoFrontend }),
+    ])
   })
 
   it('冷启动预热前 resolveSiblingPaths 同步读取落盘配置，部分路径建库失败时自动回滚已建工作区', async () => {
@@ -325,8 +410,18 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     await symlink(repoFrontend, symlinkPath)
     expect(registry.resolveSiblingPaths(symlinkPath)).toEqual([repoBackend])
 
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoFrontend,
+      sessionId: 'sess-primary-1',
+      workDirectory: workDir,
+    })
     hosts.storedHeaders.push(
-      { id: 'sess-subagent-1', cwd: repoFrontend, origin: 'subagent' },
+      {
+        id: 'sess-subagent-1',
+        cwd: repoFrontend,
+        origin: 'subagent',
+        parentSession: 'sess-primary-1',
+      },
       { id: 'sess-primary-1', cwd: repoFrontend, origin: 'user' },
     )
     const deleted = await registry.delete({

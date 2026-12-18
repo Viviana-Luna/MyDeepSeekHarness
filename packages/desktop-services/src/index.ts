@@ -126,7 +126,22 @@ export class MydshProjectsRemote extends TypertRemoteService {
     const unregisterSandboxRoots = ctx.sandboxPolicy.registerWorkspaceRootsProvider(cwd =>
       this.registry.resolveSiblingPaths(cwd),
     )
+    const unregisterSessionHook = ctx.sessionController.registerWorkspaceSessionHook(
+      async event => {
+        if (event.kind === 'delete') {
+          await this.registry.detachSession(event.sessionId)
+          return
+        }
+        await this.registry.attachSessionForWorkspacePath({
+          workspacePath: event.workspacePath,
+          sessionId: event.sessionId,
+          sourceSessionId: event.sourceSessionId,
+          workDirectory: this.workDirectory,
+        })
+      },
+    )
     ctx.effect(() => () => {
+      unregisterSessionHook()
       unregisterSandboxRoots()
     })
   }
@@ -165,6 +180,19 @@ export class MydshProjectsRemote extends TypertRemoteService {
     beforeProjectId: string | null,
   ): Promise<readonly DesktopManagedProject[]> {
     return this.registry.reorder(projectId, beforeProjectId, this.workDirectory)
+  }
+  @Remote
+  reorderSession(
+    projectId: string,
+    sessionId: string,
+    beforeSessionId: string | null,
+  ): Promise<DesktopManagedProject> {
+    return this.registry.reorderSession({
+      projectId,
+      sessionId,
+      beforeSessionId,
+      workDirectory: this.workDirectory,
+    })
   }
   @Remote
   delete(
