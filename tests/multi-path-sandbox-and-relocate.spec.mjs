@@ -242,6 +242,14 @@ describe('多路径项目沙箱与会话原子迁移', () => {
       } finally {
         await recoveredHandle.close()
       }
+      // 永久删除曾发生迁移中断的会话时，必须一并清掉源目录遗留的 .relocating 副本，防止旧副本复活。
+      await ctx.sessionPersistence.delete(crashedId)
+      expect((await ctx.sessionPersistence.list()).some(item => item.header.id === crashedId)).toBe(
+        false,
+      )
+      await expect(ctx.sessionPersistence.open(crashedId)).rejects.toThrow(
+        SessionPersistenceNotFoundError,
+      )
     } finally {
       await ctx.fiber.dispose()
     }

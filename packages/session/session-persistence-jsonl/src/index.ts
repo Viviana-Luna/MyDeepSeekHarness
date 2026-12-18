@@ -327,7 +327,13 @@ class JsonlSessionPersistence extends SessionPersistence {
         await this.assertSessionDirectoryContained(directory, validateContainedVerb)
       }
       const lease = await this.acquireLease(id, undefined, directory)
-      const rechecked = await this.findLog(id, signal)
+      let rechecked: ResolvedJsonlGeneration | undefined
+      try {
+        rechecked = await this.findLog(id, signal)
+      } catch (error) {
+        await lease.release().catch(() => undefined)
+        throw error
+      }
       if (rechecked !== undefined && dirname(rechecked.sourcePath) === directory) {
         return { selected: rechecked, lease }
       }
@@ -335,6 +341,48 @@ class JsonlSessionPersistence extends SessionPersistence {
       if (rechecked === undefined) return undefined
     }
     throw new Error(`会话 "${id}" 存储位置持续并发变更，请稍后重试`)
+  }
+
+  /** 按非标记日志先删、同步后再移除 `.relocating` 标记的顺序清空指定会话目录，避免中断后残留无标记旧副本。 */
+  private async purgeSessionDirectory(
+    directory: string,
+    selectedSourcePath: string | undefined,
+  ): Promise<void> {
+    const entries = (await readdir(directory)).filter(file => file !== 'session.lock')
+    const hasMarker = entries.includes(RELOCATING_MARKER_FILE)
+    const nonMarker = entries.filter(file => file !== RELOCATING_MARKER_FILE)
+    if (selectedSourcePath !== undefined) {
+      nonMarker.sort(
+        (a, b) => Number(join(directory, a) === selectedSourcePath) - Number(join(directory, b) === selectedSourcePath),
+      )
+    }
+    for (const file of nonMarker) await rm(join(directory, file), { force: true })
+    await this.syncDirPosix(directory)
+    if (hasMarker) {
+      await rm(join(directory, RELOCATING_MARKER_FILE), { force: true })
+      await this.syncDirPosix(directory)
+    }
+  }
+
+  /** 清理因历史迁移中断而残留的 `.relocating` 源副本，避免删除权威目标后旧源副本重新复活。 */
+  private async purgeSupersededRelocatingCopies(
+    id: SessionId,
+    authoritativeDir: string,
+  ): Promise<void> {
+    for (const project of await this.listProjectDirs()) {
+      const dir = join(project, encodeSegment(id))
+      if (dir === authoritativeDir || await this.sameFile(dir, authoritativeDir)) continue
+      if (!(await this.exists(join(dir, RELOCATING_MARKER_FILE)))) continue
+      const candidate = await this.resolveGenerationInDirectory(dir)
+      if (candidate === undefined) continue
+      await this.assertSessionDirectoryContained(dir, '永久删除')
+      const staleLease = await this.acquireLease(id, undefined, dir)
+      try {
+        await this.purgeSessionDirectory(dir, candidate.sourcePath)
+      } finally {
+        await staleLease.release()
+      }
+    }
   }
 
   /** 在同进程写入声明与内核锁内删除全部日志代际，锁文件保留以维持跨进程互斥。 */
@@ -347,12 +395,10 @@ class JsonlSessionPersistence extends SessionPersistence {
       lease = acquired.lease
       const { selected } = acquired
       const directory = dirname(selected.sourcePath)
-      // 先核对头部身份；旧代际先删，最后删除当前可读代际，避免旧日志重新出现。
+      // 先核对头部身份，再先清理已提交迁移遗留的 `.relocating` 旧源副本，最后删除权威目标目录，确保崩溃也不会让旧副本复活。
       await this.stat(id)
-      const files = (await readdir(directory)).filter(file => file !== 'session.lock')
-      files.sort((a, b) => Number(join(directory, a) === selected.sourcePath) - Number(join(directory, b) === selected.sourcePath))
-      for (const file of files) await rm(join(directory, file), { force: true })
-      await this.syncDirPosix(directory)
+      await this.purgeSupersededRelocatingCopies(id, directory)
+      await this.purgeSessionDirectory(directory, selected.sourcePath)
       this.coldLogMemo.delete(id)
     } finally {
       try { await lease?.release() } finally { this.tracker.releaseClaim(id) }
@@ -417,11 +463,8 @@ class JsonlSessionPersistence extends SessionPersistence {
         await rm(markerPath, { force: true }).catch(() => undefined)
         throw verifyError
       }
-      // 新位置已持久化且通过身份校验，再按旧代际优先顺序清理源目录文件（含 .relocating 标记），保留 lock 文件维持跨进程互斥。
-      const files = (await readdir(sourceDir)).filter(file => file !== 'session.lock')
-      files.sort((a, b) => Number(join(sourceDir, a) === selected.sourcePath) - Number(join(sourceDir, b) === selected.sourcePath))
-      for (const file of files) await rm(join(sourceDir, file), { force: true })
-      await this.syncDirPosix(sourceDir)
+      // 新位置已持久化且通过身份校验，先删除全部源日志代际并落盘同步，最后再删除 `.relocating` 标记，保留 lock 文件维持跨进程互斥。
+      await this.purgeSessionDirectory(sourceDir, selected.sourcePath)
       this.coldLogMemo.delete(id)
       this.migrationPreparations.delete(id)
       return nextMeta

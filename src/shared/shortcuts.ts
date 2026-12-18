@@ -514,6 +514,16 @@ function keyFromKeyboardEvent(event: {
   return null
 }
 
+function matchesShortcutMainKey(
+  event: { readonly key: string; readonly code?: string },
+  expectedKey: string,
+): boolean {
+  const primary = keyFromKeyboardEvent(event)
+  if (primary === expectedKey) return true
+  // US 等键盘按 Shift+= 会产出 key='+' 且 code='Equal'，兼容 Control+Shift+= 绑定同时保持其他布局逻辑键优先。
+  return expectedKey === '=' && event.code === 'Equal' && primary === 'Plus'
+}
+
 /** 判断浏览器 `KeyboardEvent` 是否命中指定的快捷键 Accelerator。 */
 export function matchKeyboardEvent(
   event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & {
@@ -534,7 +544,7 @@ export function matchKeyboardEvent(
   ) {
     return false
   }
-  return keyFromKeyboardEvent(event) === parsed.key
+  return matchesShortcutMainKey(event, parsed.key)
 }
 
 /** 判断 Electron 主进程 `before-input-event` 输入事件是否命中指定的快捷键 Accelerator。 */
@@ -564,7 +574,7 @@ export function matchElectronInput(
   ) {
     return false
   }
-  return keyFromKeyboardEvent(input) === parsed.key
+  return matchesShortcutMainKey(input, parsed.key)
 }
 
 const MODIFIER_ONLY_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph'])

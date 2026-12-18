@@ -195,6 +195,22 @@ describe('desktop shortcuts registry', () => {
         'win32',
       ),
     ).toBe(false)
+    // US 键盘按 Ctrl+Shift+= 产出 key='+' 且 code='Equal'，应同时兼容 Control+Shift+Plus 与 Control+Shift+=。
+    expect(
+      matchKeyboardEvent(
+        {
+          key: '+',
+          code: 'Equal',
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: true,
+          isComposing: false,
+        },
+        'Control+Shift+=',
+        'win32',
+      ),
+    ).toBe(true)
   })
 
   it('从键盘录键事件生成规范 Accelerator 并反映录键标志态', () => {

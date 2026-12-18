@@ -161,42 +161,61 @@ async function refreshProjectAccessAfterMutation(
   sessionCookie: string | undefined,
   includeSessions: boolean,
 ): Promise<void> {
-  try {
-    const signal = options.liveStreams.getController()?.signal
-    const [latestProjects, latestBaseline, latestSessions] = await Promise.all([
-      callDshHost(
-        options.targetUrl,
-        'listManagedProjects',
-        {},
-        options.supervisor.fetch,
-        sessionCookie,
-        signal,
-      ),
-      readDshWorkspaceBaseline({
-        openSocket: options.runtimeStream,
-        targetUrl: options.targetUrl,
-        ...(sessionCookie === undefined ? {} : { cookie: sessionCookie }),
-      }),
-      includeSessions
-        ? callDshHost(
-            options.targetUrl,
-            'listSessions',
-            {},
-            options.supervisor.fetch,
-            sessionCookie,
-            signal,
-          )
-        : Promise.resolve(null),
-    ])
-    // 同时刷新受管项目路径、底层工作区基线与（删除项目时的）会话列表，立即撤销已移除路径的文件访问授权。
-    await options.projectController.syncFromManagedProjects(latestProjects)
-    await options.projectController.syncFromWorkspaceBaseline(latestBaseline)
-    if (includeSessions && latestSessions !== null) {
-      await options.projectController.syncFromSessionsList(latestSessions)
+  const signal = options.liveStreams.getController()?.signal
+  const [managedResult, baselineResult, sessionsResult] = await Promise.allSettled([
+    callDshHost(
+      options.targetUrl,
+      'listManagedProjects',
+      {},
+      options.supervisor.fetch,
+      sessionCookie,
+      signal,
+    ),
+    readDshWorkspaceBaseline({
+      openSocket: options.runtimeStream,
+      targetUrl: options.targetUrl,
+      ...(sessionCookie === undefined ? {} : { cookie: sessionCookie }),
+    }),
+    includeSessions
+      ? callDshHost(
+          options.targetUrl,
+          'listSessions',
+          {},
+          options.supervisor.fetch,
+          sessionCookie,
+          signal,
+        )
+      : Promise.resolve(null),
+  ])
+  // 各项同步彼此隔离，单次会话读取失败不得阻断受管项目与工作区基线撤销已移除路径的文件访问授权。
+  if (managedResult.status === 'fulfilled') {
+    try {
+      await options.projectController.syncFromManagedProjects(managedResult.value)
+    } catch (error) {
+      console.warn('项目变更后同步受管项目授权目录失败：', error)
     }
-  } catch (refreshError) {
-    // 项目变更已在运行核心提交，后续授权目录同步失败不覆盖本次变更结果，留给下一次刷新补齐。
-    console.warn('项目变更后同步授权目录失败：', refreshError)
+  } else {
+    console.warn('项目变更后读取受管项目列表失败：', managedResult.reason)
+  }
+  if (baselineResult.status === 'fulfilled') {
+    try {
+      await options.projectController.syncFromWorkspaceBaseline(baselineResult.value)
+    } catch (error) {
+      console.warn('项目变更后同步工作区授权目录失败：', error)
+    }
+  } else {
+    console.warn('项目变更后读取工作区基线失败：', baselineResult.reason)
+  }
+  if (includeSessions) {
+    if (sessionsResult.status === 'fulfilled' && sessionsResult.value !== null) {
+      try {
+        await options.projectController.syncFromSessionsList(sessionsResult.value)
+      } catch (error) {
+        console.warn('项目删除后同步会话授权目录失败：', error)
+      }
+    } else if (sessionsResult.status === 'rejected') {
+      console.warn('项目删除后读取会话列表失败：', sessionsResult.reason)
+    }
   }
 }
 

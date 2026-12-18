@@ -44,14 +44,17 @@ export function ProjectActionDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const invocationRef = useRef(0)
+  const projectNameRef = useRef(project?.name ?? '')
+  projectNameRef.current = project?.name ?? ''
   const [title, setTitle] = useState('')
   const [saving, setSaving] = useState(false)
 
+  // 仅在切换弹窗动作或目标项目 ID 时作废在途提交，避免重命名成功回刷 project.name 误把当前提交判为过期。
   useEffect(() => {
     invocationRef.current += 1
-    setTitle(project?.name ?? '')
+    setTitle(projectNameRef.current)
     setSaving(false)
-  }, [action, project?.id, project?.name])
+  }, [action, project?.id])
 
   useEffect(() => {
     const dialog = dialogRef.current

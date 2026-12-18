@@ -349,9 +349,13 @@ export class ManagedProjectRegistry {
     }
     const parsed = parseStoredProjectsDocumentDetailed(raw)
     if (parsed.corrupt) {
-      // 保留损坏的原始 projects.json 副本，避免后续和解覆盖时丢失用户多路径配置现场。
+      // 保留损坏的原始 projects.json 副本；若备份失败则抛出异常并维持未加载态，避免后续和解覆写丢失原始文件。
       const backupPath = `${this.filePath}.corrupt.${String(Date.now())}`
-      await rename(this.filePath, backupPath).catch(() => undefined)
+      try {
+        await rename(this.filePath, backupPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
       return []
     }
     return parsed.projects

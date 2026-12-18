@@ -19,6 +19,15 @@ function basenameOf(path: string): string {
   return path.split(/[\\/]/u).findLast(segment => segment !== '') ?? path
 }
 
+function reorderPathList(current: readonly string[], index: number, targetIndex: number): string[] {
+  if (targetIndex < 0 || targetIndex >= current.length || index === targetIndex) return [...current]
+  const next = [...current]
+  const [moved] = next.splice(index, 1)
+  if (moved === undefined) return [...current]
+  next.splice(targetIndex, 0, moved)
+  return next
+}
+
 function ProjectEditorPathList({
   paths,
   saving,
@@ -194,6 +203,8 @@ export function ProjectEditorModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const operationRef = useRef(0)
+  const pathsRef = useRef(paths)
+  pathsRef.current = paths
   const projectRef = useRef(project)
   projectRef.current = project
   const editingProjectId = project?.id ?? null
@@ -202,9 +213,12 @@ export function ProjectEditorModal({
     operationRef.current += 1
     const targetProject = projectRef.current
     if (mode === 'edit' && targetProject !== null) {
+      const initialPaths = projectPathsOf(targetProject).map(entry => entry.cwd)
+      pathsRef.current = initialPaths
       setName(targetProject.name)
-      setPaths(projectPathsOf(targetProject).map(entry => entry.cwd))
+      setPaths(initialPaths)
     } else if (mode === 'create') {
+      pathsRef.current = []
       setName('')
       setPaths([])
     }
@@ -224,18 +238,17 @@ export function ProjectEditorModal({
       const picked = await onPickDirectory()
       if (picked === null || operationRef.current !== op) return
       const pickedKey = normalizeProjectPath(picked)
-      let duplicated = false
-      setPaths(current => {
-        if (current.some(existing => normalizeProjectPath(existing) === pickedKey)) {
-          duplicated = true
-          return current
-        }
-        if (mode === 'create' && current.length === 0) {
-          setName(prev => (prev.trim() === '' ? basenameOf(picked) : prev))
-        }
-        return [...current, picked]
-      })
-      if (duplicated) setError('该目录已在当前项目的路径列表中')
+      const currentPaths = pathsRef.current
+      if (currentPaths.some(existing => normalizeProjectPath(existing) === pickedKey)) {
+        setError('该目录已在当前项目的路径列表中')
+        return
+      }
+      const nextPaths = [...currentPaths, picked]
+      pathsRef.current = nextPaths
+      setPaths(nextPaths)
+      if (mode === 'create' && currentPaths.length === 0) {
+        setName(prev => (prev.trim() === '' ? basenameOf(picked) : prev))
+      }
     } catch (caught) {
       if (operationRef.current === op) {
         setError(caught instanceof Error ? caught.message : '选择目录失败，请重试')
@@ -246,14 +259,7 @@ export function ProjectEditorModal({
   }
 
   const movePath = (index: number, targetIndex: number) => {
-    if (targetIndex < 0 || targetIndex >= paths.length || index === targetIndex) return
-    setPaths(current => {
-      const next = [...current]
-      const [moved] = next.splice(index, 1)
-      if (moved === undefined) return current
-      next.splice(targetIndex, 0, moved)
-      return next
-    })
+    setPaths(current => reorderPathList(current, index, targetIndex))
   }
 
   const removePath = (index: number) => {

@@ -19,6 +19,25 @@ export {
   type WorkTabGroup,
 } from './work-tab-groups.ts'
 
+function resolveActiveTerminalAccessId(
+  project: ReturnType<ReturnType<typeof useWorkspaceStore>['selectedProject']>,
+  terminalTabs: ReturnType<typeof useWorkspaceTabs>,
+): string | null {
+  const selectedAccessId = terminalTabs?.activeTerminalProjectAccessId ?? null
+  if (project !== undefined && selectedAccessId !== null) {
+    const belongsToProject =
+      project.projectAccessId === selectedAccessId ||
+      projectPathsOf(project).some(entry => entry.projectAccessId === selectedAccessId)
+    if (belongsToProject) return selectedAccessId
+  }
+  return (
+    project?.projectAccessId ??
+    selectedAccessId ??
+    terminalTabs?.terminalGroups?.findLast(item => item.tabs.length > 0)?.projectAccessId ??
+    null
+  )
+}
+
 function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWorkspace>): WorkTab[] {
   const snapshot = useWorkspaceSnapshot()
   const store = useWorkspaceStore()
@@ -86,11 +105,7 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
       })
     }
   }
-  const activeTerminalAccessId =
-    project?.projectAccessId ??
-    terminalTabs?.activeTerminalProjectAccessId ??
-    terminalTabs?.terminalGroups?.findLast(item => item.tabs.length > 0)?.projectAccessId ??
-    null
+  const activeTerminalAccessId = resolveActiveTerminalAccessId(project, terminalTabs)
   for (const group of terminalTabs?.terminalGroups ?? []) {
     const owner = projects.find(
       item =>
