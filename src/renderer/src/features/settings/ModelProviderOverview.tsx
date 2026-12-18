@@ -2,7 +2,7 @@
  * 模型设置总览子组件：包含会话默认值卡片、提供商卡片与移除提供商确认弹窗。
  * 运行在 renderer；均为纯展示与交互回调组件，不包含持久化副作用。
  */
-import { Button, Modal, Tooltip } from 'antd'
+import { Modal, Tooltip } from 'antd'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import { Fragment } from 'react'
 import type { ModelCatalogModel, ModelProviderGroup } from '../../domain/session-controls.ts'
@@ -16,7 +16,13 @@ import {
 } from './model-provider-meta.ts'
 import { readProviderLocalMeta } from './model-vendor-presets.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
-import { SettingsSection, SettingsSelect, StatusDot } from './SettingsPrimitives.tsx'
+import {
+  SettingRow,
+  SettingsButton,
+  SettingsSection,
+  SettingsSelect,
+  StatusDot,
+} from './SettingsPrimitives.tsx'
 import {
   namespaceOf,
   parseModelSelection,
@@ -103,89 +109,81 @@ export function SessionDefaultsSection({
     saving !== null ||
     groups.length === 0
 
+  const defaultModelDescription =
+    current === null ? (
+      '尚未设置默认模型。'
+    ) : (
+      <span className="models-default-meta">
+        <span>{providerName}</span>
+        <span className="models-default-meta__sep" aria-hidden="true">
+          ·
+        </span>
+        <code className="models-code-pill">{current.model}</code>
+      </span>
+    )
+
   return (
     <SettingsSection title="会话默认值" description="仅影响随后新建的会话。">
-      <div className="models-defaults-card">
-        <div className="settings-row">
-          <div className="settings-row__copy">
-            <strong>默认模型</strong>
-            {current === null ? (
-              <small>尚未设置默认模型。</small>
-            ) : (
-              <small className="models-default-meta">
-                <span>{providerName}</span>
-                <span className="models-default-meta__sep" aria-hidden="true">
-                  ·
-                </span>
-                <code className="models-code-pill">{current.model}</code>
-              </small>
-            )}
-          </div>
-          <div className="settings-row__control">
-            <SettingsSelect
-              label="新会话默认模型"
-              value={selectedKey}
-              disabled={disabledDefaultModel}
-              placeholder="选择默认模型"
-              options={modelOptions}
-              onChange={value => {
-                const next = decodeModelKey(value)
-                if (next === null || defaultNamespace === undefined) return
-                void mutate(
-                  defaultNamespace.ns,
-                  [
-                    { op: 'set', path: ['provider'], value: next.provider },
-                    { op: 'set', path: ['model'], value: next.model },
-                    { op: 'unset', path: ['reasoningEffort'] },
-                  ],
-                  'default-model',
-                )
-              }}
-            />
-          </div>
-        </div>
+      <SettingRow title="默认模型" description={defaultModelDescription}>
+        <SettingsSelect
+          label="新会话默认模型"
+          value={selectedKey}
+          disabled={disabledDefaultModel}
+          placeholder="选择默认模型"
+          options={modelOptions}
+          onChange={value => {
+            const next = decodeModelKey(value)
+            if (next === null || defaultNamespace === undefined) return
+            void mutate(
+              defaultNamespace.ns,
+              [
+                { op: 'set', path: ['provider'], value: next.provider },
+                { op: 'set', path: ['model'], value: next.model },
+                { op: 'unset', path: ['reasoningEffort'] },
+              ],
+              'default-model',
+            )
+          }}
+        />
+      </SettingRow>
 
-        {current !== null && selectedModel?.reasoning !== undefined && (
-          <div className="settings-row">
-            <div className="settings-row__copy">
-              <strong>默认推理强度</strong>
-              <small>仅适用于当前默认模型；留空时使用提供商默认值。</small>
-            </div>
-            <div className="settings-row__control">
-              <SettingsSelect
-                label="新会话默认推理强度"
-                value={current.reasoningEffort ?? ''}
-                disabled={
-                  defaultNamespace === undefined || document?.writable !== true || saving !== null
-                }
-                options={[
-                  {
-                    value: '',
-                    label:
-                      selectedModel.reasoning.defaultEffort === undefined
-                        ? '模型默认'
-                        : `模型默认（${selectedModel.reasoning.defaultEffort}）`,
-                  },
-                  ...selectedModel.reasoning.efforts.map(effort => ({
-                    value: effort.id,
-                    label: effort.name,
-                  })),
-                ]}
-                onChange={value => {
-                  if (defaultNamespace === undefined) return
-                  void mutate(
-                    defaultNamespace.ns,
-                    value === ''
-                      ? [{ op: 'unset', path: ['reasoningEffort'] }]
-                      : [{ op: 'set', path: ['reasoningEffort'], value }],
-                    'default-reasoning',
-                  )
-                }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
+      {current !== null && selectedModel?.reasoning !== undefined && (
+        <SettingRow
+          title="默认推理强度"
+          description="仅适用于当前默认模型；留空时使用提供商默认值。"
+        >
+          <SettingsSelect
+            label="新会话默认推理强度"
+            value={current.reasoningEffort ?? ''}
+            disabled={
+              defaultNamespace === undefined || document?.writable !== true || saving !== null
+            }
+            options={[
+              {
+                value: '',
+                label:
+                  selectedModel.reasoning.defaultEffort === undefined
+                    ? '模型默认'
+                    : `模型默认（${selectedModel.reasoning.defaultEffort}）`,
+              },
+              ...selectedModel.reasoning.efforts.map(effort => ({
+                value: effort.id,
+                label: effort.name,
+              })),
+            ]}
+            onChange={value => {
+              if (defaultNamespace === undefined) return
+              void mutate(
+                defaultNamespace.ns,
+                value === ''
+                  ? [{ op: 'unset', path: ['reasoningEffort'] }]
+                  : [{ op: 'set', path: ['reasoningEffort'], value }],
+                'default-reasoning',
+              )
+            }}
+          />
+        </SettingRow>
+      )}
     </SettingsSection>
   )
 }
@@ -284,10 +282,9 @@ export function ProviderOverviewCard({
       {removable && (
         <div className="models-provider-card__side">
           <Tooltip title="移除提供商">
-            <Button
-              size="small"
-              type="text"
-              danger
+            <SettingsButton
+              variant="danger"
+              shape="circle"
               className="models-card-delete-btn"
               aria-label={`删除 ${provider.displayName}`}
               disabled={blocked}

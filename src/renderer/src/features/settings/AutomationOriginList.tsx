@@ -2,10 +2,10 @@
  * 浏览器网站规则管理块：运行在 renderer，提供整宽的网站来源输入、批量解析去重与圆角芯片列表。
  * 纯校验逻辑复用 `src/shared/automation.ts` 的 `normalizeOriginRule`，不直接读写主进程配置。
  */
-import { Button, Input } from 'antd'
 import { AlertCircle, Plus, ShieldBan, X } from 'lucide-react'
 import { useState, type ClipboardEvent } from 'react'
 import { normalizeOriginRule } from '../../../../shared/automation.ts'
+import { SettingsButton, SettingsInput } from './SettingsPrimitives.tsx'
 
 const MAX_ORIGIN_COUNT = 100
 const ORIGIN_SPLIT_PATTERN = /[\r\n,，;；\s]+/u
@@ -159,28 +159,29 @@ export function AutomationOriginList({
         </div>
 
         <div className="automation-origin-input-row">
-          <Input
-            allowClear
+          <SettingsInput
+            clearable
             aria-label={inputAriaLabel}
             placeholder={placeholder}
             status={error !== null ? 'error' : ''}
             value={draft}
             disabled={saving}
             onPaste={handlePaste}
-            onChange={event => {
-              setDraft(event.target.value)
+            onValueChange={next => {
+              setDraft(next)
               if (error !== null) setError(null)
             }}
             onPressEnter={handleAdd}
           />
-          <Button
+          <SettingsButton
+            variant="subtle"
             aria-label={addButtonAriaLabel}
             icon={<Plus size={14} aria-hidden="true" />}
             disabled={saving || !draft.trim()}
             onClick={handleAdd}
           >
             添加
-          </Button>
+          </SettingsButton>
         </div>
 
         {error !== null && (

@@ -10,6 +10,7 @@ import { buildAcpDisplayEntries } from '../src/renderer/src/features/acp/acp-tur
 import { AcpMessageList } from '../src/renderer/src/features/acp/AcpMessageList.tsx'
 import type { AcpTimelineItem } from '../src/renderer/src/features/acp/acp-types.ts'
 import { splitMarkdownBlocks } from '../src/renderer/src/features/conversation/markdown-blocks.ts'
+import { ConversationFrame } from '../src/renderer/src/features/conversation/ConversationFrame.tsx'
 import { ToolCardBody } from '../src/renderer/src/features/conversation/tool-card/ToolCardBody.tsx'
 import {
   buildAcpToolViewModel,
@@ -478,5 +479,115 @@ describe('Markdown 块拆分、状态切片与投影引用稳定化', () => {
     expect(trace[0]?.records[0]?.status).toBe('interrupted')
     expect(trace[0]?.records[0]?.output).toBe('半截流式内容')
     expect(accentContrastColor('#0000ff')).toBe('#ffffff')
+  })
+
+  it('工具卡片内容默认锁定内部滚动，仅在点击内容后开启并在移出、外部点击或按 Escape 时收回', () => {
+    const onOpenFile = vi.fn()
+    const model = buildNativeToolViewModel({
+      type: 'tool',
+      seq: 1,
+      latestSeq: 2,
+      time: 100,
+      endTime: 200,
+      turn: 1,
+      callId: 'call-scroll-lock',
+      name: 'bash',
+      summary: 'cat long.log',
+      argumentsText: JSON.stringify({ command: 'cat long.log' }),
+      resultText: Array.from({ length: 40 }, (_, index) => `line ${String(index + 1)}`).join('\n'),
+      status: 'settled',
+      isError: false,
+    })
+
+    const { container } = render(
+      <ToolCardBody model={model} onOpenFile={onOpenFile} headerActionsInSummary />,
+    )
+    const cardBody = container.firstElementChild as HTMLElement
+    const viewport = container.querySelector<HTMLElement>('[data-tool-scroll-viewport="true"]')!
+    expect(cardBody.dataset.toolScrollActive).toBe('false')
+
+    Object.defineProperty(viewport, 'scrollHeight', { configurable: true, value: 520 })
+    Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 180 })
+    fireEvent.pointerEnter(cardBody)
+    expect(cardBody.dataset.hasOverflow).toBe('true')
+    expect(container.textContent).toContain('点击后可滚动')
+
+    const toolModelWithButton = buildAcpToolViewModel(
+      {
+        kind: 'tool',
+        id: 'tool-edit-scroll',
+        toolCallId: 'tc-scroll',
+        title: 'File /repo/src/demo.ts',
+        toolKind: 'edit',
+        status: 'completed',
+        inputPreview: null,
+        outputText: null,
+        diffs: [
+          {
+            path: '/repo/src/demo.ts',
+            oldText: 'const a = 1',
+            newText: 'const a = 2',
+            patch: ['@@ -1,1 +1,1 @@', '-const a = 1', '+const a = 2'].join('\n'),
+            additions: 1,
+            deletions: 1,
+          },
+        ],
+        updatedAt: 1_000,
+      },
+      '/repo',
+    )
+    const editView = render(<ToolCardBody model={toolModelWithButton} onOpenFile={onOpenFile} />)
+    const editBody = editView.container.firstElementChild as HTMLElement
+    const openFileBtn = editView.getByRole('button', { name: /src\/demo\.ts/u })
+    fireEvent.pointerDown(openFileBtn, { button: 0 })
+    fireEvent.focus(openFileBtn)
+    fireEvent.click(openFileBtn)
+    expect(onOpenFile).toHaveBeenCalledWith('src/demo.ts', 1)
+    expect(editBody.dataset.toolScrollActive).toBe('false')
+
+    fireEvent.pointerDown(viewport, { button: 0 })
+    expect(cardBody.dataset.toolScrollActive).toBe('true')
+    expect(container.textContent).not.toContain('点击后可滚动')
+
+    fireEvent.mouseLeave(cardBody, { buttons: 1 })
+    expect(cardBody.dataset.toolScrollActive).toBe('true')
+
+    fireEvent.mouseLeave(cardBody, { buttons: 0 })
+    expect(cardBody.dataset.toolScrollActive).toBe('false')
+
+    fireEvent.pointerDown(viewport, { button: 0 })
+    expect(cardBody.dataset.toolScrollActive).toBe('true')
+    fireEvent.pointerDown(document.body, { button: 0 })
+    expect(cardBody.dataset.toolScrollActive).toBe('false')
+
+    fireEvent.pointerDown(viewport, { button: 0 })
+    expect(cardBody.dataset.toolScrollActive).toBe('true')
+    fireEvent.keyDown(cardBody, { key: 'Escape' })
+    expect(cardBody.dataset.toolScrollActive).toBe('false')
+  })
+
+  it('对话内容宽度拖拽条在非拖拽状态下可将滚轮滚动透传给对话视图', () => {
+    const { container } = render(
+      <ConversationFrame width={760} onWidthChange={() => undefined}>
+        <div className="workspace-view" style={{ height: '300px' }}>
+          对话正文内容
+        </div>
+      </ConversationFrame>,
+    )
+    const scrollView = container.querySelector<HTMLElement>('.workspace-view')!
+    let currentScrollTop = 40
+    Object.defineProperty(scrollView, 'scrollHeight', { configurable: true, value: 900 })
+    Object.defineProperty(scrollView, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(scrollView, 'scrollTop', {
+      configurable: true,
+      get: () => currentScrollTop,
+      set: (value: number) => {
+        currentScrollTop = value
+      },
+    })
+
+    const handle = screen.getByRole('separator', { name: '调整对话内容宽度（右侧）' })
+    fireEvent.wheel(handle, { deltaY: 120, deltaMode: 0 })
+    expect(scrollView.scrollTop).toBe(160)
   })
 })

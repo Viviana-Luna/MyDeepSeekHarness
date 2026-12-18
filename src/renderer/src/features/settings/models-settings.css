@@ -500,6 +500,7 @@
   gap: 8px;
 }
 
+.models-secret-row > .settings-input-host,
 .models-secret-row > .ant-input-affix-wrapper {
   flex: 1;
   min-width: 0;
@@ -933,6 +934,11 @@
   gap: 8px;
 }
 
+.models-discovery-toolbar > .settings-input-host {
+  flex: 1;
+  min-width: 0;
+}
+
 .models-search-icon {
   color: var(--faint);
 }
@@ -1054,6 +1060,7 @@
   gap: 10px;
 }
 
+.models-add-toolbar > .settings-input-host,
 .models-vendor-search {
   flex: 1 1 220px;
   min-width: 0;
@@ -1224,6 +1231,7 @@
   gap: 9px;
 }
 
+.models-name-with-brand > .settings-input-host,
 .models-name-with-brand > .ant-input,
 .models-name-with-brand > .ant-input-affix-wrapper {
   flex: 1;

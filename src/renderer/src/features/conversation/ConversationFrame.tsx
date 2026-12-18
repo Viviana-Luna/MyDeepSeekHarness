@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type ReactNode,
   type RefObject,
+  type WheelEvent as ReactWheelEvent,
 } from 'react'
 import { CONVERSATION_WIDTH_RANGE, clampConversationWidth } from '../../domain/panel-layout.ts'
 import styles from './ConversationView.module.css'
@@ -83,6 +84,31 @@ function useDebouncedAvailableWidth(frame: RefObject<HTMLDivElement | null>): {
   return {
     available,
     liveAvailable: () => availableRef.current || frame.current?.clientWidth || available,
+  }
+}
+
+const WHEEL_DELTA_LINE = 1
+const WHEEL_DELTA_PAGE = 2
+
+function normalizeWheelDelta(delta: number, deltaMode: number, pageSize: number): number {
+  if (deltaMode === WHEEL_DELTA_LINE) return delta * 16
+  if (deltaMode === WHEEL_DELTA_PAGE) return delta * pageSize
+  return delta
+}
+
+function forwardHandleWheel(
+  frame: HTMLDivElement | null,
+  event: ReactWheelEvent<HTMLDivElement>,
+): void {
+  const scrollView = frame?.querySelector<HTMLElement>('.workspace-view') ?? null
+  if (scrollView === null) return
+  const deltaY = normalizeWheelDelta(event.deltaY, event.deltaMode, scrollView.clientHeight)
+  if (deltaY !== 0 && scrollView.scrollHeight > scrollView.clientHeight) {
+    scrollView.scrollTop += deltaY
+  }
+  const deltaX = normalizeWheelDelta(event.deltaX, event.deltaMode, scrollView.clientWidth)
+  if (deltaX !== 0 && scrollView.scrollWidth > scrollView.clientWidth) {
+    scrollView.scrollLeft += deltaX
   }
 }
 
@@ -202,6 +228,9 @@ export function ConversationFrame({
             onPointerCancel={() => {
               drag.current = null
               setDraft(null)
+            }}
+            onWheel={event => {
+              if (drag.current === null) forwardHandleWheel(frame.current, event)
             }}
             onKeyDown={event => {
               if (event.key === 'Escape') {

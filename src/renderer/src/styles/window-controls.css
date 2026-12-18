@@ -434,3 +434,44 @@
     outline-color: Highlight;
   }
 }
+
+.window-close-confirm {
+  display: grid;
+  gap: 16px;
+}
+
+.window-close-confirm__desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-control);
+  line-height: 1.55;
+}
+
+.window-close-confirm__remember {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+}
+
+.window-close-confirm__remember small {
+  padding-left: 24px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.window-close-confirm__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.window-close-confirm__primary-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

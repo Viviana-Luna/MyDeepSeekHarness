@@ -9,6 +9,7 @@ import { writeClipboard } from '../clipboard.ts'
 import convStyles from '../ConversationView.module.css'
 import type { ToolCardField, ToolCardViewModel } from './tool-view-model.ts'
 import { ToolDiffView } from './ToolDiffView.tsx'
+import { useToolScrollLock } from './useToolScrollLock.ts'
 import styles from './ToolCard.module.css'
 
 function useCopyAction() {
@@ -43,6 +44,7 @@ function OutputBlock({
         <div
           className={`${styles.outputPre} ${convStyles.toolResult}`}
           data-tool-result="true"
+          data-tool-scroll-viewport="true"
           data-error={isError || undefined}
         >
           {pluginResult}
@@ -57,6 +59,7 @@ function OutputBlock({
       <pre
         className={`${styles.outputPre} ${convStyles.toolResult}`}
         data-tool-result="true"
+        data-tool-scroll-viewport="true"
         data-error={isError || undefined}
       >
         {text}
@@ -84,7 +87,9 @@ function FieldsView({ fields }: { readonly fields: readonly ToolCardField[] }) {
       {multiline.map(field => (
         <div key={field.key} className={styles.multilineField}>
           <div className={styles.sectionLabel}>{field.key}</div>
-          <pre className={styles.multilinePre}>{field.value}</pre>
+          <pre className={styles.multilinePre} data-tool-scroll-viewport="true">
+            {field.value}
+          </pre>
         </div>
       ))}
     </div>
@@ -103,7 +108,7 @@ function RawPayloadView({
   readonly pluginResult?: ReactNode
 }) {
   return (
-    <dl className={convStyles.toolBody}>
+    <dl className={convStyles.toolBody} data-tool-scroll-viewport="true">
       {rawInput !== null && (
         <div>
           <dt>输入</dt>
@@ -256,6 +261,7 @@ function TerminalBody({
                 ? `${styles.terminalCmdPre} ${styles.terminalCmdPreCompact}`
                 : styles.terminalCmdPre
             }
+            data-tool-scroll-viewport="true"
           >
             <span className={styles.terminalPrompt} aria-hidden="true">
               ${' '}
@@ -381,7 +387,9 @@ function renderStructuredBody(input: {
         model.rawInput !== null && (
           <div className={styles.section}>
             <div className={styles.sectionLabel}>输入</div>
-            <pre className={styles.multilinePre}>{model.rawInput}</pre>
+            <pre className={styles.multilinePre} data-tool-scroll-viewport="true">
+              {model.rawInput}
+            </pre>
           </div>
         )
       )}
@@ -412,6 +420,7 @@ export function ToolCardBody({
   readonly headerActionsInSummary?: boolean | undefined
 }) {
   const [internalShowRaw, setInternalShowRaw] = useState(false)
+  const { ref, active, hasOverflow, scopeProps } = useToolScrollLock<HTMLDivElement>()
   const showRaw = controlledShowRaw ?? internalShowRaw
   const toggleRaw = onToggleRaw ?? (() => setInternalShowRaw(value => !value))
   const hasRaw = model.rawInput !== null || model.rawOutput !== null
@@ -429,7 +438,7 @@ export function ToolCardBody({
   }
 
   return (
-    <div className={styles.cardBody} data-tool-category={model.category}>
+    <div ref={ref} className={styles.cardBody} data-tool-category={model.category} {...scopeProps}>
       {!headerActionsInSummary && hasRaw && hasStructuredContent && (
         <div className={styles.toolbar}>
           <button
@@ -452,6 +461,11 @@ export function ToolCardBody({
         />
       ) : (
         renderStructuredBody({ model, onOpenFile, pluginResult, headerActionsInSummary })
+      )}
+      {!active && hasOverflow && (
+        <span className={styles.scrollHint} aria-hidden="true">
+          点击后可滚动
+        </span>
       )}
     </div>
   )

@@ -2,14 +2,16 @@
 
 /* ==================== 设置原语：纵向堆叠行 ==================== */
 
-.settings-row[data-layout='vertical'] {
+.settings-row[data-layout='vertical'],
+.settings-row--vertical {
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 12px;
-  padding: 16px 0;
+  padding: 16px 18px;
 }
 
-.settings-row[data-layout='vertical'] .settings-row__control {
+.settings-row[data-layout='vertical'] .settings-row__control,
+.settings-row--vertical .settings-row__control {
   justify-content: stretch;
 }
 
@@ -362,6 +364,7 @@
   gap: 2px;
 }
 
+.gp-preset-action-btn.settings-glass-btn,
 .gp-preset-action-btn.ant-btn {
   display: inline-flex;
   width: 28px;
@@ -373,15 +376,18 @@
   color: var(--muted);
 }
 
+.gp-preset-action-btn.settings-glass-btn:hover:not(:disabled),
 .gp-preset-action-btn.ant-btn:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-hover);
 }
 
+.gp-preset-action-btn--danger.settings-glass-btn,
 .gp-preset-action-btn--danger.ant-btn {
   color: var(--muted);
 }
 
+.gp-preset-action-btn--danger.settings-glass-btn:hover:not(:disabled),
 .gp-preset-action-btn--danger.ant-btn:hover:not(:disabled) {
   color: var(--negative);
   background: color-mix(in srgb, var(--negative) 12%, transparent);
@@ -606,6 +612,7 @@
   gap: 8px;
 }
 
+.gp-plugin-field__control .settings-input-host,
 .gp-plugin-field__control .ant-input-affix-wrapper,
 .gp-plugin-field__control .ant-input-number,
 .gp-plugin-field__control > .ant-input {
@@ -634,6 +641,7 @@
   padding: 0 11px !important;
 }
 
+.gp-plugin-reset-btn.settings-glass-btn,
 .gp-plugin-reset-btn.ant-btn {
   display: inline-flex;
   width: 32px;
@@ -646,6 +654,7 @@
   color: var(--muted);
 }
 
+.gp-plugin-reset-btn.settings-glass-btn:hover:not(:disabled),
 .gp-plugin-reset-btn.ant-btn:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-hover);

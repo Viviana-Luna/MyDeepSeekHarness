@@ -2,7 +2,6 @@
  * 外观设置页：管理界面字体、步进字号、主题色与缩放胶囊常驻偏好。
  * 运行在 renderer；设置变更经工作台 Store 写入 Electron 主进程并即时投影到界面。
  */
-import { Switch } from 'antd'
 import { Check, Minus, Palette, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
@@ -20,6 +19,7 @@ import {
   SettingRow,
   SettingsSection,
   SettingsSelect,
+  SettingsSwitch,
 } from './SettingsPrimitives.tsx'
 
 const NUMERIC_DRAFT = /^\s*-?\d+(?:\.\d+)?\s*$/u
@@ -312,7 +312,7 @@ export function AppearanceSettings() {
           title="缩放胶囊常驻"
           description="默认只在浮岛间隙悬停、键盘聚焦或拖动时显示；开启后始终显示。"
         >
-          <Switch
+          <SettingsSwitch
             aria-label="缩放胶囊常驻"
             checked={snapshot.panelCapsulesPersistent}
             onChange={checked => {

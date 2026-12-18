@@ -22,6 +22,7 @@ const EXCLUDED_ANCESTOR_SELECTOR = [
   '[data-no-elastic-press]',
   '[data-glass-host]',
   '[data-glass-popup]',
+  '[data-glass-field-popup]',
   '.window-controls',
   '.session-tab',
   '.panel-divider',
@@ -61,6 +62,7 @@ const EXCLUDED_SELF_SELECTOR = [
 const TINT_TARGET_SELECTOR = [
   '.ant-btn:not(.ant-btn-icon-only):not(.ant-btn-circle):not(.ant-btn-round)',
   '.settings-button',
+  '[data-settings-button]',
   '.settings-dialog__actions > button',
   '.project-action-dialog__frame > footer button',
   '.ant-modal-footer button',

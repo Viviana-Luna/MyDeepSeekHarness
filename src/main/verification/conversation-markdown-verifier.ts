@@ -65,7 +65,15 @@ const MARKDOWN_TABLE_SCRIPT = `(() => {
   })
   const userBubble = document.querySelector('#conversation-view [data-conversation-seq="2"] > div')
   const userShadow = userBubble && getComputedStyle(userBubble).boxShadow
-  const userRaised = Boolean(userShadow && userShadow !== 'none' && !userShadow.includes('inset'))
+  const userRaised = Boolean(
+    (userBubble?.hasAttribute('data-glass-ready') &&
+      userBubble.querySelector('canvas') !== null &&
+      [...userBubble.children].some(child => {
+        const s = getComputedStyle(child).boxShadow
+        return Boolean(s && s !== 'none')
+      })) ||
+      (userShadow && userShadow !== 'none' && !userShadow.includes('inset')),
+  )
   const send = document.querySelector('.send-button')
   const sendRecessed = Boolean(send && getComputedStyle(send).boxShadow.split('inset').length === 3)
   const quoteStyle = getComputedStyle(quote)

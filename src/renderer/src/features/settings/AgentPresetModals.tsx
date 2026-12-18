@@ -2,12 +2,13 @@
  * Agent 预设弹窗组：提供只读定义预览弹窗、复制预设表单弹窗与删除确认弹窗。
  * 运行在 renderer；复制反馈定时器在弹窗关闭或组件卸载时清理。
  */
-import { Button, Input, Modal } from 'antd'
+import { Modal } from 'antd'
 import { AlertTriangle, Check, Copy } from 'lucide-react'
+import { GlassForm } from 'my-liquid-glass-ui'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentPresetEntry } from './settings-model.ts'
-import { CapabilityNotice } from './SettingsPrimitives.tsx'
+import { CapabilityNotice, SettingsButton, SettingsInput } from './SettingsPrimitives.tsx'
 
 /** 运行核心返回的单个 Agent 预设只读文档结构。 */
 export interface PresetDocument {
@@ -125,7 +126,7 @@ export function PresetViewerModal({
           <span className="gp-viewer-readonly-tag">只读</span>
         </div>
       }
-      footer={<Button onClick={onClose}>关闭</Button>}
+      footer={<SettingsButton onClick={onClose}>关闭</SettingsButton>}
       onCancel={onClose}
     >
       {viewer !== null && (
@@ -144,9 +145,8 @@ export function PresetViewerModal({
                 <code>{viewer.agentPreset}</code>
                 <span>{lineCount} 行</span>
               </div>
-              <Button
-                size="small"
-                type={copied ? 'primary' : 'default'}
+              <SettingsButton
+                variant={copied ? 'primary' : 'subtle'}
                 icon={
                   copied ? (
                     <Check size={13} aria-hidden="true" />
@@ -159,7 +159,7 @@ export function PresetViewerModal({
                 }}
               >
                 {copied ? '已复制' : '复制内容'}
-              </Button>
+              </SettingsButton>
             </div>
             <pre className="gp-viewer-code-scroll">
               <code>{viewer.content}</code>
@@ -232,7 +232,9 @@ export function PresetCopyModal({
       onCancel={onCancel}
       onOk={submitCopy}
     >
-      <form
+      <GlassForm
+        as="form"
+        surface="field"
         className="gp-copy-modal-form"
         onSubmit={event => {
           event.preventDefault()
@@ -245,7 +247,7 @@ export function PresetCopyModal({
 
         <div className="gp-form-field">
           <label htmlFor="preset-copy-id">预设 ID</label>
-          <Input
+          <SettingsInput
             id="preset-copy-id"
             value={copyId}
             placeholder="my-preset"
@@ -253,8 +255,8 @@ export function PresetCopyModal({
             disabled={busy}
             autoComplete="off"
             spellCheck={false}
-            onChange={event => {
-              setCopyId(sanitizePresetId(event.target.value))
+            onValueChange={next => {
+              setCopyId(sanitizePresetId(next))
             }}
           />
           <small
@@ -266,15 +268,13 @@ export function PresetCopyModal({
 
         <div className="gp-form-field">
           <label htmlFor="preset-copy-name">显示名称（可选）</label>
-          <Input
+          <SettingsInput
             id="preset-copy-name"
             value={copyName}
             maxLength={160}
             placeholder="留空则使用预设 ID"
             disabled={busy}
-            onChange={event => {
-              setCopyName(event.target.value)
-            }}
+            onValueChange={setCopyName}
           />
         </div>
 
@@ -283,7 +283,7 @@ export function PresetCopyModal({
             {error}
           </CapabilityNotice>
         )}
-      </form>
+      </GlassForm>
     </Modal>
   )
 }

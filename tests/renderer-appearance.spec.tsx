@@ -376,10 +376,10 @@ describe('AppearanceSettings 外观设置页', () => {
     })
   })
 
-  it('缩放胶囊常驻使用 Ant Design Switch，主题色更新当前色值胶囊与选中态', async () => {
+  it('缩放胶囊常驻使用液态玻璃开关，主题色更新当前色值胶囊与选中态', async () => {
     const { updateMock } = await renderAppearanceSettings(settings({ accentColor: '#4d6bfe' }))
     const capsuleSwitch = screen.getByRole('switch', { name: '缩放胶囊常驻' })
-    expect(capsuleSwitch.className).toContain('ant-switch')
+    expect(capsuleSwitch.hasAttribute('data-glass-host')).toBe(true)
     expect(capsuleSwitch.getAttribute('aria-checked')).toBe('false')
 
     fireEvent.click(capsuleSwitch)

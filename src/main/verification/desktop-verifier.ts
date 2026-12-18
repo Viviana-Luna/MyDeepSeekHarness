@@ -251,10 +251,10 @@ export async function emulateVerificationMedia(
 }
 
 const POPUP_CONTAINER_SELECTOR =
-  '[data-anchored-menu], .settings-dialog, .session-search-dialog, .ant-modal, .ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown, .ant-popover'
+  '[data-anchored-menu], [data-glass-field-popup], [data-glass-popup], .settings-dialog, .session-search-dialog, .ant-modal, .ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown, .ant-popover'
 
 const LEAVING_ANCESTOR_SELECTOR =
-  '.ant-modal, .ant-modal-wrap, .ant-modal-mask, [role="dialog"], [data-anchored-menu], .settings-dialog, .session-search-dialog, .ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown, .ant-popover'
+  '.ant-modal, .ant-modal-wrap, .ant-modal-mask, [role="dialog"], [data-anchored-menu], [data-glass-field-popup], [data-glass-popup], .settings-dialog, .session-search-dialog, .ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown, .ant-popover'
 
 function buildTargetCandidateHelperScript(selector: string): string {
   return `

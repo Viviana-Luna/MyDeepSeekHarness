@@ -7,7 +7,8 @@
 // @vitest-environment jsdom
 
 import { Provider } from '@umijs/max'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { GlassForm } from 'my-liquid-glass-ui'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DESKTOP_FONT_SIZE_RANGE, DESKTOP_ISLAND_GAP_RANGE } from '../src/shared/appearance.ts'
@@ -16,6 +17,12 @@ import {
   GlassModelReasoningCard,
   mapChoicesToGlassReasoning,
 } from '../src/renderer/src/features/composer/GlassModelReasoningCard.tsx'
+import {
+  SettingsButton,
+  SettingsInput,
+  SettingsSelect,
+  SettingsSwitch,
+} from '../src/renderer/src/features/settings/SettingsPrimitives.tsx'
 import useWorkspaceModel from '../src/renderer/src/models/workspace.ts'
 import type { DesktopBridge, DesktopSettings } from '../src/renderer/src/platform/contracts.ts'
 import { classifyGlobalPressTarget } from '../src/renderer/src/shared/ui/elasticPressGlobal.ts'
@@ -75,6 +82,11 @@ function createAppearanceBridge(colorScheme: 'dark' | 'light'): DesktopBridge {
 
 beforeEach(() => {
   window.localStorage.clear()
+  // jsdom 未实现原生的 Popover Top Layer，显式展开 [popover][data-open] 以便无障碍角色查询命中。
+  const style = document.createElement('style')
+  style.dataset.testPopover = 'true'
+  style.textContent = '[popover][data-open]{display:block!important;}'
+  document.head.appendChild(style)
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(prefers-color-scheme: dark)',
     media: query,
@@ -87,14 +99,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  document.head.querySelector('style[data-test-popover="true"]')?.remove()
   delete window.dshDesktop
   delete document.documentElement.dataset.mlgTheme
   document.documentElement.style.removeProperty('--mlg-accent')
   vi.unstubAllGlobals()
 })
 
-describe('my-liquid-glass-ui 宿主底座与模型推理卡接入', () => {
-  it('全局弹性按压委托自动避让 [data-glass-host] 与 [data-glass-popup] 内部按钮', () => {
+describe('my-liquid-glass-ui 宿主底座、设置克制表单与模型推理卡接入', () => {
+  it('全局弹性按压委托自动避让 [data-glass-host]、[data-glass-popup] 与 [data-glass-field-popup]，并识别设置按钮轻压层', () => {
     render(
       <div>
         <button type="button" data-glass-host="">
@@ -103,6 +116,10 @@ describe('my-liquid-glass-ui 宿主底座与模型推理卡接入', () => {
         <div data-glass-popup="">
           <button type="button">玻璃浮层按钮</button>
         </div>
+        <div data-glass-field-popup="">
+          <button type="button">字段弹层按钮</button>
+        </div>
+        <SettingsButton variant="subtle">设置克制按钮</SettingsButton>
         <button type="button">普通按钮</button>
       </div>,
     )
@@ -111,9 +128,85 @@ describe('my-liquid-glass-ui 宿主底座与模型推理卡接入', () => {
     expect(
       classifyGlobalPressTarget(screen.getByRole('button', { name: '玻璃浮层按钮' })),
     ).toBeNull()
+    expect(
+      classifyGlobalPressTarget(screen.getByRole('button', { name: '字段弹层按钮' })),
+    ).toBeNull()
+    const settingsButton = screen.getByRole('button', { name: '设置克制按钮' })
+    expect(settingsButton.hasAttribute('data-glass-host')).toBe(false)
+    expect(classifyGlobalPressTarget(settingsButton)?.kind).toBe('tint')
     expect(classifyGlobalPressTarget(screen.getByRole('button', { name: '普通按钮' }))?.kind).toBe(
       'elastic',
     )
+  })
+
+  it('SettingsSelect 在 GlassForm 下使用克制字段表面，按 Esc 仅收起列表不冒泡到外层', async () => {
+    const onEscapeParent = vi.fn()
+    const onChange = vi.fn()
+    render(
+      <div
+        onKeyDown={event => {
+          if (event.key === 'Escape') onEscapeParent()
+        }}
+      >
+        <GlassForm surface="field">
+          <SettingsSelect
+            label="测试选择"
+            value="a"
+            options={[
+              { value: 'a', label: '选项 A' },
+              { value: 'b', label: '选项 B' },
+            ]}
+            onChange={onChange}
+          />
+          <SettingsInput aria-label="测试输入框" value="hello" clearable onValueChange={() => {}} />
+        </GlassForm>
+      </div>,
+    )
+
+    const trigger = screen.getByRole('combobox', { name: '测试选择' })
+    expect(trigger.hasAttribute('data-glass-host')).toBe(false)
+    expect(trigger.classList.contains('settings-select')).toBe(true)
+    expect(
+      screen.getByRole('textbox', { name: '测试输入框' }).closest('[data-glass-host]'),
+    ).toBeNull()
+
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', keyCode: 40 })
+    const listbox = await screen.findByRole('listbox')
+    expect(listbox.closest('[data-glass-field-popup]')).toBeTruthy()
+    fireEvent.keyDown(document.activeElement ?? trigger, { key: 'Escape', keyCode: 27 })
+    await waitFor(() => {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    })
+    expect(onEscapeParent).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown', keyCode: 40 })
+    fireEvent.click(await screen.findByRole('option', { name: '选项 B' }))
+    expect(onChange).toHaveBeenCalledWith('b')
+  })
+
+  it('SettingsSwitch 保留原始开关引用并在受控父级拒绝修改时自动回弹', async () => {
+    const rejectedChange = vi.fn()
+    const view = render(
+      <SettingsSwitch aria-label="回弹测试开关" checked={true} onChange={rejectedChange} />,
+    )
+
+    const toggle = screen.getByRole('switch', { name: '回弹测试开关' })
+    expect(toggle.hasAttribute('data-glass-host')).toBe(true)
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(toggle)
+    expect(rejectedChange).toHaveBeenCalledWith(false)
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true')
+    })
+
+    view.rerender(
+      <SettingsSwitch aria-label="回弹测试开关" checked={false} onChange={rejectedChange} />,
+    )
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+    })
   })
 
   it('mapChoicesToGlassReasoning 为默认档与重复/自定义档位分配唯一键并保持回传无损', () => {

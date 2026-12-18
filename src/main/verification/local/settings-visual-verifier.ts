@@ -2,7 +2,7 @@
  * 无障碍媒体降级、透明画布像素合成、原生圆角裁剪与多尺寸响应式布局验收器。
  */
 import { writeFileSync } from 'node:fs'
-import { nativeTheme, screen } from 'electron'
+import { nativeTheme, screen, type BrowserWindow } from 'electron'
 import {
   captureVerifiedPage,
   clickTrustedElement,
@@ -402,6 +402,29 @@ async function verifyLargeAndMediumResponsiveLayouts(state: LocalVerifyState): P
   })
 }
 
+async function dismissOpenGlassSelectPopup(win: BrowserWindow): Promise<void> {
+  const hasOpenPopup = (await win.webContents.executeJavaScript(
+    `document.querySelector('[data-glass-field-popup][data-open], [data-glass-popup][data-open]') !== null`,
+  )) as boolean
+  if (!hasOpenPopup) return
+  // Select 浮层默认消费首次外部点击，关闭设置弹窗前先用 Esc 收起当前展开的列表。
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+  const closed = (await win.webContents.executeJavaScript(`(async () => {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const openPopup = document.querySelector('[data-glass-field-popup][data-open], [data-glass-popup][data-open]')
+      if (openPopup === null) return true
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    return false
+  })()`)) as boolean
+  if (!closed) throw new Error('窄窗口设置页下拉弹层未能通过 Escape 收起')
+  const dialogStillOpen = (await win.webContents.executeJavaScript(
+    `document.querySelector('.settings-dialog[role="dialog"]') !== null`,
+  )) as boolean
+  if (!dialogStillOpen) throw new Error('收起设置下拉弹层时误关闭了外层设置弹窗')
+}
+
 async function verifyNarrowViewportAndRightIslandTabs(state: LocalVerifyState): Promise<void> {
   const readingsSessionId = (await state.bridge.win.webContents.executeJavaScript(
     `document.querySelector('.work-tab-panel:not([hidden]) .composer-card')?.dataset.sessionId ?? null`,
@@ -457,6 +480,7 @@ async function verifyNarrowViewportAndRightIslandTabs(state: LocalVerifyState): 
     state.bridge.artifactPath(state.narrowCapture),
     (await captureVerifiedPage(state.bridge.win)).toPNG(),
   )
+  await dismissOpenGlassSelectPopup(state.bridge.win)
   const narrowSettingsClosePresent = (await state.bridge.win.webContents.executeJavaScript(
     `document.querySelector('.settings-dialog button[aria-label="关闭设置"]') instanceof HTMLButtonElement`,
   )) as boolean

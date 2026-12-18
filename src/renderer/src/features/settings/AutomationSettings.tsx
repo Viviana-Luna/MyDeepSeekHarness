@@ -2,7 +2,6 @@
  * 设置中心「浏览器与桌面操控」配置页：运行在 renderer，管理内置浏览器、外置浏览器与系统桌面操控策略。
  * 通过受控桌面桥 `window.dshDesktop.automation` 读取与保存策略，并在组件卸载时释放状态订阅。
  */
-import { Button } from 'antd'
 import { AlertCircle, CheckCircle2, RefreshCw, ShieldAlert, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -13,7 +12,7 @@ import {
 } from '../../../../shared/automation.ts'
 import { EmbeddedBrowserSection, ExternalBrowserSection } from './AutomationBrowserSections.tsx'
 import { ComputerUseSection } from './AutomationComputerUseSection.tsx'
-import { CapabilityNotice } from './SettingsPrimitives.tsx'
+import { CapabilityNotice, SettingsButton } from './SettingsPrimitives.tsx'
 import './automation-settings.css'
 
 type AutomationBridge = NonNullable<NonNullable<typeof window.dshDesktop>['automation']>
@@ -59,17 +58,15 @@ function TakeoverAlertBanner({
           </p>
         </div>
       </div>
-      <Button
+      <SettingsButton
         className="automation-takeover-banner__action"
-        danger
-        type="primary"
-        size="small"
+        variant="danger"
         loading={stopping}
         icon={<Square size={12} aria-hidden="true" />}
         onClick={onStop}
       >
         立即停止
-      </Button>
+      </SettingsButton>
     </div>
   )
 }
@@ -96,10 +93,9 @@ function FeedbackBanner({
         )}
         <span>{feedback.text}</span>
       </div>
-      <Button
+      <SettingsButton
         className="automation-feedback-banner__close"
-        type="text"
-        size="small"
+        variant="ghost"
         aria-label="关闭提示"
         icon={<X size={14} aria-hidden="true" />}
         onClick={onClose}
@@ -294,13 +290,12 @@ export function AutomationSettings() {
 
           {!controller.status && !controller.loading && (
             <div className="automation-retry-bar">
-              <Button
-                size="small"
+              <SettingsButton
                 icon={<RefreshCw size={13} aria-hidden="true" />}
                 onClick={() => void controller.reload()}
               >
                 重新加载设置
-              </Button>
+              </SettingsButton>
             </div>
           )}
 

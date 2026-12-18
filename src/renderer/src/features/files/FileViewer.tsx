@@ -15,7 +15,15 @@ import {
 } from 'react'
 import { isBrowserPreviewablePath } from '../../../../shared/browser.ts'
 import { isMarkdownDocument } from '../../../../shared/file-language.ts'
+import {
+  formatShortcutDisplay,
+  isShortcutRecordingActive,
+  matchKeyboardEvent,
+  resolveBrowserPlatform,
+  resolveShortcut,
+} from '../../../../shared/shortcuts.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { useOptionalDesktopShortcuts } from '../../hooks/useWorkspaceSelector.ts'
 import { useProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import type { ProjectFile } from '../project-workspace/project-types.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
@@ -107,6 +115,7 @@ function FileStatusBar({
   cursor,
   isMarkdown,
   markdownView,
+  markdownShortcutHint,
   canPreviewInBrowser,
   onChangeMarkdownView,
   onOpenInBrowser,
@@ -115,6 +124,7 @@ function FileStatusBar({
   readonly cursor: { readonly line: number; readonly column: number }
   readonly isMarkdown: boolean
   readonly markdownView: MarkdownViewMode
+  readonly markdownShortcutHint: string
   readonly canPreviewInBrowser: boolean
   onChangeMarkdownView(mode: MarkdownViewMode): void
   onOpenInBrowser(): void
@@ -154,7 +164,7 @@ function FileStatusBar({
                 data-markdown-view="preview"
                 aria-label="预览模式"
                 aria-pressed={markdownView === 'preview'}
-                title="预览（Ctrl / ⌘ + Shift + V）"
+                title={markdownShortcutHint === '' ? '预览' : `预览（${markdownShortcutHint}）`}
                 onClick={() => {
                   onChangeMarkdownView('preview')
                 }}
@@ -182,7 +192,7 @@ function FileStatusBar({
                 data-markdown-view="source"
                 aria-label="源码模式"
                 aria-pressed={markdownView === 'source'}
-                title="源码（Ctrl / ⌘ + Shift + V）"
+                title={markdownShortcutHint === '' ? '源码' : `源码（${markdownShortcutHint}）`}
                 onClick={() => {
                   onChangeMarkdownView('source')
                 }}
@@ -242,7 +252,11 @@ function FileStatusBar({
 export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
   const workspace = useProjectWorkspace()
   const store = useWorkspaceStore()
+  const shortcuts = useOptionalDesktopShortcuts()
   const tabs = useWorkspaceTabs()
+  const platform = resolveBrowserPlatform()
+  const toggleMarkdownShortcut = resolveShortcut('toggleMarkdownView', shortcuts, platform)
+  const markdownShortcutHint = formatShortcutDisplay(toggleMarkdownShortcut, platform)
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const [markdownModes, setMarkdownModes] = useState<Record<string, MarkdownViewMode>>({})
   const lastNavigationTokenRef = useRef<number | null>(null)
@@ -310,10 +324,8 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (
       !isMarkdown ||
-      (!event.metaKey && !event.ctrlKey) ||
-      !event.shiftKey ||
-      event.altKey ||
-      event.key.toLowerCase() !== 'v'
+      isShortcutRecordingActive() ||
+      !matchKeyboardEvent(event.nativeEvent, toggleMarkdownShortcut, platform)
     ) {
       return
     }
@@ -417,6 +429,7 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
         cursor={cursor}
         isMarkdown={isMarkdown}
         markdownView={markdownView}
+        markdownShortcutHint={markdownShortcutHint}
         canPreviewInBrowser={canPreviewInBrowser}
         onChangeMarkdownView={updateMarkdownView}
         onOpenInBrowser={openInBrowser}

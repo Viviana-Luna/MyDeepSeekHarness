@@ -40,7 +40,15 @@ export const CONVERSATION_PRESENTATION_PROBE = `(async () => {
           && sendButton.getBoundingClientRect().width === sendButton.getBoundingClientRect().height,
         typography: parseFloat(getComputedStyle(heading).fontSize) === body + 3
           && parseFloat(getComputedStyle(think).fontSize) === body - 1,
-        handleOpacity: getComputedStyle(document.querySelector('[aria-label="调整对话内容宽度（右侧）"]'), '::before').opacity,
+        ...(() => {
+          const handle = document.querySelector('[aria-label="调整对话内容宽度（右侧）"]')
+          const bounds = handle?.getBoundingClientRect()
+          return {
+            handleOpacity: handle ? getComputedStyle(handle, '::before').opacity : '0',
+            handleHeight: bounds ? Math.round(bounds.height) : 0,
+            handleWidth: bounds ? Math.round(bounds.width) : 0,
+          }
+        })(),
       }
     }
     await new Promise(resolve => setTimeout(resolve, 25))

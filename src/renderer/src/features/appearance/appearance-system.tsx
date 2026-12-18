@@ -5,10 +5,17 @@
 import { ConfigProvider, theme, type ThemeConfig } from 'antd'
 import zhCN from 'antd/es/locale/zh_CN.js'
 import { GlassProvider } from 'my-liquid-glass-ui'
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 
 import { DESKTOP_FONT_SIZE_RANGE, DESKTOP_ISLAND_GAP_RANGE } from '../../../../shared/appearance.ts'
-import { useWorkspaceSnapshot } from '../../hooks/useWorkspace.ts'
+import { useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import type { DesktopFontFamily, DesktopSettings } from '../../platform/contracts.ts'
 
 /** 固定默认画布不透明度（对应 32% 默认透明度），不再受旧版自定义滑块配置影响。 */
@@ -94,6 +101,24 @@ export function accentContrastColor(accentColor: string): '#ffffff' | '#000000' 
   return contrastRatio(accentColor, light) >= contrastRatio(accentColor, dark) ? light : dark
 }
 
+function setStylePropertyIfChanged(root: HTMLElement, name: string, value: string): void {
+  if (root.style.getPropertyValue(name) !== value) {
+    root.style.setProperty(name, value)
+  }
+}
+
+function removeStylePropertyIfPresent(root: HTMLElement, name: string): void {
+  if (root.style.getPropertyValue(name) !== '') {
+    root.style.removeProperty(name)
+  }
+}
+
+function setDatasetIfChanged(root: HTMLElement, key: string, value: string): void {
+  if (root.dataset[key] !== value) {
+    root.dataset[key] = value
+  }
+}
+
 /**
  * 将桌面外观设置写入目标根节点的数据属性与 CSS 变量。
  * 历史版本中已移除的画布配色、透明度、遮罩、浮岛间隙与背景图片字段会兼容接收但固定投影为官方默认值。
@@ -103,27 +128,30 @@ export function applyAppearance(
   root: HTMLElement = document.documentElement,
 ): void {
   if (settings === null) return
-  root.dataset.colorScheme = settings.colorScheme
-  root.dataset.canvasColorScheme = 'follow-interface'
-  root.style.colorScheme = settings.colorScheme === 'system' ? 'dark light' : settings.colorScheme
-  root.style.setProperty('--accent', settings.accentColor)
-  root.style.setProperty('--accent-contrast', accentContrastColor(settings.accentColor))
+  setDatasetIfChanged(root, 'colorScheme', settings.colorScheme)
+  setDatasetIfChanged(root, 'canvasColorScheme', 'follow-interface')
+  const nextColorScheme = settings.colorScheme === 'system' ? 'dark light' : settings.colorScheme
+  if (root.style.colorScheme !== nextColorScheme) {
+    root.style.colorScheme = nextColorScheme
+  }
+  setStylePropertyIfChanged(root, '--accent', settings.accentColor)
+  setStylePropertyIfChanged(root, '--accent-contrast', accentContrastColor(settings.accentColor))
   // 已下线的背景透明度、画布配色、遮罩与浮岛间隙固定采用官方基线，防止旧配置残留影响可读性。
-  root.style.setProperty('--canvas-alpha', FIXED_CANVAS_ALPHA)
-  root.style.setProperty('--canvas-layer-bg', 'var(--canvas-bg)')
-  root.style.setProperty('--scrim-alpha', FIXED_SCRIM_ALPHA)
-  root.style.setProperty('--font-ui', FONT_PRESETS[settings.fontFamily].cssValue)
+  setStylePropertyIfChanged(root, '--canvas-alpha', FIXED_CANVAS_ALPHA)
+  setStylePropertyIfChanged(root, '--canvas-layer-bg', 'var(--canvas-bg)')
+  setStylePropertyIfChanged(root, '--scrim-alpha', FIXED_SCRIM_ALPHA)
+  setStylePropertyIfChanged(root, '--font-ui', FONT_PRESETS[settings.fontFamily].cssValue)
   // 代码排版由内置样式统一决定；兼容读取的旧设置不再覆盖代码区域。
-  root.style.removeProperty('--code-editor-font-size')
-  root.style.removeProperty('--code-editor-line-height')
-  root.style.removeProperty('--code-editor-font-ligatures')
-  root.style.setProperty('--window-gap', FIXED_ISLAND_GAP)
-  root.style.setProperty('--window-edge', FIXED_ISLAND_GAP)
+  removeStylePropertyIfPresent(root, '--code-editor-font-size')
+  removeStylePropertyIfPresent(root, '--code-editor-line-height')
+  removeStylePropertyIfPresent(root, '--code-editor-font-ligatures')
+  setStylePropertyIfChanged(root, '--window-gap', FIXED_ISLAND_GAP)
+  setStylePropertyIfChanged(root, '--window-edge', FIXED_ISLAND_GAP)
   for (const [name, value] of Object.entries(fontSizeVariables(settings.fontSize))) {
-    root.style.setProperty(name, `${String(value)}px`)
+    setStylePropertyIfChanged(root, name, `${String(value)}px`)
   }
   for (const layer of ['canvas', 'sidebar', 'content'] as const) {
-    root.style.setProperty(`--${layer}-image`, 'none')
+    setStylePropertyIfChanged(root, `--${layer}-image`, 'none')
   }
 }
 
@@ -134,12 +162,15 @@ const GLASS_PROVIDER_STYLE: CSSProperties = { display: 'contents' }
 
 /** 外观主题提供者：用唯一一份设置同时驱动工作台 CSS 变量与 Ant Design 弹层主题。 */
 export function AppearanceSystem({ children }: { children: ReactNode }) {
-  const settings = useWorkspaceSnapshot().settings
+  const settings = useWorkspaceSelector(snapshot => snapshot.settings)
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia('(prefers-color-scheme: dark)').matches,
   )
   // 首帧禁用动效，使 Ant Design 从首次挂载就保留 MotionProvider；偏好变化不再重建终端等工作区。
   const [reducedMotion, setReducedMotion] = useState(true)
+  const [systemReducedMotion, setSystemReducedMotion] = useState(
+    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
 
   useEffect(() => {
     const dark = window.matchMedia('(prefers-color-scheme: dark)')
@@ -147,6 +178,7 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
     const update = () => {
       setSystemDark(dark.matches)
       setReducedMotion(motion.matches)
+      setSystemReducedMotion(motion.matches)
     }
     update()
     dark.addEventListener('change', update)
@@ -161,15 +193,13 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
     ((settings?.colorScheme ?? 'system') === 'system' && systemDark)
   const accentColor = settings?.accentColor ?? ACCENT_PRESETS[0].value
 
-  useEffect(() => {
-    applyAppearance(settings)
-  }, [settings])
-
-  useEffect(() => {
-    // 仅同步液态玻璃专属主题属性与强调色，保留 applyAppearance 对 root.style.colorScheme 的单一所有权。
-    document.documentElement.dataset.mlgTheme = isDark ? 'dark' : 'light'
-    document.documentElement.style.setProperty('--mlg-accent', accentColor)
-  }, [accentColor, isDark])
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    applyAppearance(settings, root)
+    // 合并主题与强调色写入，避免启动期连续触发根节点 MutationObserver 导致液态玻璃层多次全量重绘。
+    setDatasetIfChanged(root, 'mlgTheme', isDark ? 'dark' : 'light')
+    setStylePropertyIfChanged(root, '--mlg-accent', accentColor)
+  }, [accentColor, isDark, settings])
 
   const antTheme = useMemo<ThemeConfig>(() => {
     const baseFontSize = settings?.fontSize ?? DESKTOP_FONT_SIZE_RANGE.default
@@ -213,7 +243,7 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
     <ConfigProvider locale={zhCN} theme={antTheme} button={ANT_BUTTON_CONFIG}>
       <GlassProvider
         theme={isDark ? 'dark' : 'light'}
-        tempo={reducedMotion ? 'quick' : 'default'}
+        tempo={systemReducedMotion ? 'quick' : 'default'}
         accentColor={accentColor}
         syncDocumentRoot={false}
         style={GLASS_PROVIDER_STYLE}

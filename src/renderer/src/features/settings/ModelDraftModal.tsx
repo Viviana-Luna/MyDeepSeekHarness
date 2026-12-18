@@ -2,8 +2,9 @@
  * 单条模型草稿编辑弹窗：以厚玻璃弹窗形式新增或修改模型参数，并支持思考程度配置与扩展字段保留。
  * 运行在 renderer；仅维护临时表单草稿，不直接发起 Host 写入。
  */
-import { Button, Checkbox, Input, Modal, Segmented, Select } from 'antd'
+import { Checkbox, Modal, Segmented } from 'antd'
 import { ChevronRight } from 'lucide-react'
+import { GlassForm } from 'my-liquid-glass-ui'
 import { useState } from 'react'
 import type { ModelDraft } from './ModelCatalogEditor.tsx'
 import {
@@ -16,6 +17,7 @@ import {
   type ReasoningMode,
   type ThinkingLevelKey,
 } from './model-provider-meta.ts'
+import { SettingsButton, SettingsInput, SettingsSelect } from './SettingsPrimitives.tsx'
 
 /** 单条模型编辑弹窗参数。 */
 export interface ModelDraftModalProps {
@@ -51,15 +53,14 @@ function ModelModalityField({
       <div className="models-field__label">
         <span>输入能力</span>
         {modalities !== undefined && (
-          <Button
-            type="link"
-            size="small"
+          <SettingsButton
+            variant="ghost"
             className="models-inline-reset"
             disabled={disabled}
             onClick={onReset}
           >
             恢复默认能力
-          </Button>
+          </SettingsButton>
         )}
       </div>
       <div className="models-modality-box">
@@ -134,15 +135,14 @@ function ReasoningWireMappings({
                 <span>{option.label}</span>
                 <code>{option.key}</code>
               </span>
-              <Input
-                size="small"
+              <SettingsInput
                 className="models-mono-input"
                 aria-label={`${option.label}参数映射值`}
                 disabled={disabled}
                 value={wireValues[option.key] ?? ''}
                 placeholder={option.key === 'off' ? '留空表示不传参数' : option.key}
-                onChange={event => {
-                  onChangeWire(option.key, event.target.value)
+                onValueChange={next => {
+                  onChangeWire(option.key, next)
                 }}
               />
             </label>
@@ -236,19 +236,19 @@ function ModelReasoningField({
 
             <div className="models-field">
               <div className="models-field__label">
-                <label htmlFor="model-draft-thinking-format">思考参数格式</label>
+                <span>思考参数格式</span>
                 <span className="models-field__optional">可选，留空自动识别</span>
               </div>
-              <Select<string>
-                id="model-draft-thinking-format"
+              <SettingsSelect
                 allowClear
-                aria-label="思考参数格式"
+                clearLabel="自动识别（留空默认）"
+                label="思考参数格式"
                 placeholder="自动识别（留空默认）"
-                value={thinkingFormat}
+                value={thinkingFormat ?? ''}
                 disabled={disabled || (formatUnsupported && thinkingFormat === null)}
                 options={[...formatOptions]}
                 onChange={value => {
-                  onChangeFormat(value ?? null)
+                  onChangeFormat(value === '' ? null : value)
                 }}
               />
               {formatUnsupported && (
@@ -300,7 +300,7 @@ function ModelBasicFields({
             <span>模型 ID</span>
             <span className="models-field__required">必填</span>
           </label>
-          <Input
+          <SettingsInput
             id="model-draft-id"
             className="models-mono-input"
             autoFocus
@@ -308,9 +308,7 @@ function ModelBasicFields({
             disabled={disabled}
             value={id}
             placeholder="例如 deepseek-chat 或 gpt-4.1"
-            onChange={event => {
-              onChangeId(event.target.value)
-            }}
+            onValueChange={onChangeId}
           />
         </div>
         <div className="models-field">
@@ -318,15 +316,13 @@ function ModelBasicFields({
             <span>显示名称</span>
             <span className="models-field__optional">可选</span>
           </label>
-          <Input
+          <SettingsInput
             id="model-draft-name"
             aria-label="模型显示名称"
             disabled={disabled}
             value={name}
             placeholder="留空时默认使用模型 ID"
-            onChange={event => {
-              onChangeName(event.target.value)
-            }}
+            onValueChange={onChangeName}
           />
         </div>
       </div>
@@ -336,30 +332,26 @@ function ModelBasicFields({
           <label className="models-field__label" htmlFor="model-draft-context">
             <span>上下文窗口</span>
           </label>
-          <Input
+          <SettingsInput
             id="model-draft-context"
             aria-label="上下文窗口"
             disabled={disabled}
             value={contextText}
             placeholder="默认，如 128K / 1M"
-            onChange={event => {
-              onChangeContext(event.target.value)
-            }}
+            onValueChange={onChangeContext}
           />
         </div>
         <div className="models-field">
           <label className="models-field__label" htmlFor="model-draft-max-tokens">
             <span>最大输出</span>
           </label>
-          <Input
+          <SettingsInput
             id="model-draft-max-tokens"
             aria-label="最大输出"
             disabled={disabled}
             value={maxTokensText}
             placeholder="默认，如 8K / 64K"
-            onChange={event => {
-              onChangeMaxTokens(event.target.value)
-            }}
+            onValueChange={onChangeMaxTokens}
           />
         </div>
       </div>
@@ -459,7 +451,7 @@ function ModelDraftFormBody({
   }
 
   return (
-    <div className="models-modal-form">
+    <GlassForm surface="field" className="models-modal-form">
       <ModelBasicFields
         id={id}
         name={name}
@@ -505,12 +497,14 @@ function ModelDraftFormBody({
       )}
 
       <div className="models-modal-footer">
-        <Button onClick={onCancel}>取消</Button>
-        <Button type="primary" disabled={disabled} onClick={handleSubmit}>
+        <SettingsButton variant="subtle" onClick={onCancel}>
+          取消
+        </SettingsButton>
+        <SettingsButton variant="primary" disabled={disabled} onClick={handleSubmit}>
           {mode === 'add' ? '添加模型' : '保存修改'}
-        </Button>
+        </SettingsButton>
       </div>
-    </div>
+    </GlassForm>
   )
 }
 

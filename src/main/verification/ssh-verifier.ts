@@ -85,39 +85,33 @@ async function verifySoleSshTopbar(
   tabName: string,
 ): Promise<void> {
   const js = (source: string) => win.webContents.executeJavaScript(source)
-  // 1. 切换到左侧「全部项目」（selectedProjectId === null）。
+  // 1. 切换到无项目通用 Work 空间。
   const currentProjectTitle = (await js(
     `document.querySelector('.project-selector__title')?.textContent?.trim() ?? ''`,
   )) as string
-  if (currentProjectTitle !== '全部项目') {
+  if (currentProjectTitle !== 'Work') {
     await clickTrustedElement(win, '.project-selector')
     const menuReady = await pollRenderer<boolean>(win, {
-      probe: `[...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')].some(node => node.checkVisibility() && node.textContent.includes('全部项目'))`,
+      probe: `[...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')].some(node => node.checkVisibility() && node.querySelector('strong')?.textContent?.trim() === 'Work')`,
       condition: 'state === true',
       timeoutMs: 2_000,
     })
-    if (!menuReady.ok) throw new Error('项目选择器菜单未显示「全部项目」选项')
+    if (!menuReady.ok) throw new Error('工作区菜单未显示「Work」选项')
     await js(
-      `[...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')].find(node => node.checkVisibility() && node.textContent.includes('全部项目')).click()`,
+      `[...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')].find(node => node.checkVisibility() && node.querySelector('strong')?.textContent?.trim() === 'Work').click()`,
     )
-    const allProjectsReady = await pollRenderer<boolean>(win, {
-      probe: `document.querySelector('.project-selector__title')?.textContent?.trim() === '全部项目'`,
+    const workModeReady = await pollRenderer<boolean>(win, {
+      probe: `document.querySelector('.project-selector__title')?.textContent?.trim() === 'Work'`,
       condition: 'state === true',
       timeoutMs: 2_000,
     })
-    if (!allProjectsReady.ok) throw new Error('未能切换到「全部项目」模式')
+    if (!workModeReady.ok) throw new Error('未能切换到「Work」对话')
   }
-  // 先切到既有项目对话并将其关闭，使 selectedSessionId 与 selectedProject() 真正归空。
+  // 关闭当前可见分组的已有会话标签，使顶栏只保留窗口级 SSH 标签。
   const existingSession = (await js(
-    `Boolean(document.querySelector('.session-chrome [data-work-tab="session"]'))`,
+    `Boolean(document.querySelector('.session-chrome .session-tab:not([data-work-tab="ssh"])'))`,
   )) as boolean
   if (existingSession) {
-    await clickTrustedElement(win, '.session-chrome [data-work-tab="session"]')
-    await pollRenderer<boolean>(win, {
-      probe: `document.querySelector('.session-chrome [data-work-tab="session"]')?.getAttribute('aria-selected') === 'true'`,
-      condition: 'state === true',
-      timeoutMs: 2_000,
-    })
     await js(`(() => {
       for (const tab of [...document.querySelectorAll('.session-chrome .session-tab:not([data-work-tab="ssh"])')]) {
         tab.parentElement?.querySelector('.session-tab-close')?.click()
@@ -134,9 +128,11 @@ async function verifySoleSshTopbar(
     timeoutMs: 3_000,
   })
   if (!onlySshBefore.ok) {
-    throw new Error(`清空既有项目标签后未进入仅剩 SSH 标签状态：${JSON.stringify(onlySshBefore)}`)
+    throw new Error(
+      `清空既有非 SSH 标签后未进入仅剩 SSH 标签状态：${JSON.stringify(onlySshBefore)}`,
+    )
   }
-  // 2. 在「全部项目」下新建 1 个无项目对话标签并切回 SSH，构造「无项目对话 + SSH」双标签状态。
+  // 2. 在「Work」模式下新建 1 个 Work 对话标签并切回 SSH，构造「Work + SSH」双标签状态。
   await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
   const newMenuReady = await pollRenderer<boolean>(win, {
     probe: `[...document.querySelectorAll('[role="menuitem"]')].some(node => node.checkVisibility() && node.textContent.includes('新聊天'))`,
@@ -154,7 +150,7 @@ async function verifySoleSshTopbar(
       const hasSession = Boolean(document.querySelector('.session-chrome [data-work-tab="session"]'))
       const hasSsh = Boolean(document.querySelector(${JSON.stringify(shellTab(tabName))}))
       return {
-        ok: count === 2 && groupLabel === '无项目对话' && hasSession && hasSsh,
+        ok: count === 2 && groupLabel === 'Work' && hasSession && hasSsh,
         count,
         groupLabel,
         hasSession,
@@ -165,7 +161,7 @@ async function verifySoleSshTopbar(
     timeoutMs: 4_000,
   })
   if (!twoTabsReady.ok) {
-    throw new Error(`未能构造无项目对话与 SSH 共存的双标签状态：${JSON.stringify(twoTabsReady)}`)
+    throw new Error(`未能构造 Work 对话与 SSH 共存的双标签状态：${JSON.stringify(twoTabsReady)}`)
   }
   await clickTrustedElement(win, shellTab(tabName))
   const sshActiveAgain = await pollRenderer<boolean>(win, {
@@ -174,7 +170,7 @@ async function verifySoleSshTopbar(
     timeoutMs: 2_000,
   })
   if (!sshActiveAgain.ok) throw new Error('切回 SSH 标签后未能保持选中态')
-  // 3. 关闭无项目对话标签，真实复现「全部项目下仅剩 1 个活跃 SSH 标签」路径。
+  // 3. 关闭 Work 对话标签，真实复现「Work 空间关闭对话后仅剩 1 个活跃 SSH 标签」路径。
   await js(`(() => {
     for (const tab of [...document.querySelectorAll('.session-chrome .session-tab:not([data-work-tab="ssh"])')]) {
       tab.parentElement?.querySelector('.session-tab-close')?.click()
@@ -268,7 +264,7 @@ async function verifySoleSshTopbar(
     })
     if (!polled.ok) {
       throw new Error(
-        `全部项目下仅剩单个 SSH 标签时的顶栏布局或液态玻璃验收失败（${width} ${scheme}）：${JSON.stringify(polled)}`,
+        `Work 空间关闭对话仅剩单个 SSH 标签时的顶栏布局或液态玻璃验收失败（${width} ${scheme}）：${JSON.stringify(polled)}`,
       )
     }
     await capture(`verify-ssh-sole-tab-${width}-${scheme}.png`)

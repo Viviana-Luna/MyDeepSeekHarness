@@ -1,6 +1,7 @@
 /* 统一语义工具卡片样式：单层外框 + 1px 极细水平分割线，零内嵌套框，支持明暗主题与无障碍降级。 */
 
 .cardBody {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -8,9 +9,10 @@
   margin: 0;
   border-top: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
   color: var(--text-secondary, var(--muted, #989ba4));
+  outline: none;
 }
 
-.cardBody > * + * {
+.cardBody > :not(.scrollHint) + :not(.scrollHint) {
   border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
@@ -198,7 +200,7 @@
 
 .diffScroll {
   max-height: 340px;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .diffLines {
@@ -346,7 +348,7 @@
   margin: 0;
   padding: 2px 12px 9px;
   max-height: 160px;
-  overflow: auto;
+  overflow: hidden;
   color: var(--text);
   font: 400 12px/1.55 var(--font-mono);
   white-space: pre-wrap;
@@ -422,7 +424,7 @@
   margin: 0;
   padding: 0;
   max-height: 280px;
-  overflow: auto;
+  overflow: hidden;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -498,14 +500,61 @@
   padding: 8px 12px;
 }
 
+.cardBody[data-tool-scroll-active='true']
+  :is(.diffScroll, .terminalCmdPre, .outputPre, .multilinePre) {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.cardBody[data-tool-scroll-active='true'][data-has-overflow='true'] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.scrollHint {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 2;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  color: var(--text-tertiary, var(--faint));
+  font-size: 10.5px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.cardBody[data-has-overflow='true'][data-tool-scroll-active='false']:hover .scrollHint {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scrollHint {
+    transition: none;
+  }
+}
+
 @media (forced-colors: active) {
   .cardBody,
-  .cardBody > * + *,
+  .cardBody > :not(.scrollHint) + :not(.scrollHint),
   .diffCard + .diffCard,
   .diffHeader,
   .fieldsWrap > * + *,
   .fieldRow + .fieldRow {
     border-color: CanvasText;
+  }
+  .cardBody[data-tool-scroll-active='true'][data-has-overflow='true'] {
+    box-shadow: none;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .scrollHint {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
   }
   .miniButton {
     border: 1px solid CanvasText;

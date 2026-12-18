@@ -109,6 +109,7 @@ dialog,
 .ant-popover,
 [data-glass-host],
 [data-glass-popup],
+[data-glass-field-popup],
 [role='option'],
 [role='menuitem'] {
   -webkit-app-region: no-drag;

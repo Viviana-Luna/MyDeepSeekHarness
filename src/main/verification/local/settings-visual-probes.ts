@@ -449,24 +449,24 @@ export const NARROW_SETTINGS_DIALOG_FITS_PROBE = `(async () => {
   const settingsContent = settingsDialog.querySelector('.settings-content')
   if (!(settingsContent instanceof HTMLElement)) return false
   let fontFamily = settingsDialog.querySelector('[role="combobox"][aria-label="界面字体"]')
-  if (!(fontFamily instanceof HTMLInputElement)) {
+  if (!(fontFamily instanceof HTMLButtonElement)) {
     const appearance = [...settingsDialog.querySelectorAll('.settings-nav__items > [role="menuitem"]')]
       .find(button => button.textContent?.trim() === '外观')
     if (appearance instanceof HTMLElement) appearance.click()
     fontFamily = await waitFor(() => {
       const candidate = settingsDialog.querySelector('[role="combobox"][aria-label="界面字体"]')
-      return candidate instanceof HTMLInputElement ? candidate : null
+      return candidate instanceof HTMLButtonElement ? candidate : null
     })
   }
-  if (!(fontFamily instanceof HTMLInputElement)) return false
+  if (!(fontFamily instanceof HTMLButtonElement)) return false
   await Promise.allSettled(settingsDialog.getAnimations({ subtree: true })
     .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
     .map(animation => animation.finished))
   fontFamily.focus()
-  fontFamily.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  fontFamily.click()
   const popup = await waitFor(() => {
     const listbox = document.getElementById(fontFamily.getAttribute('aria-controls') ?? '')
-    const candidate = listbox?.closest('.ant-select-dropdown')
+    const candidate = listbox?.closest('[data-glass-field-popup], [data-glass-popup]')
     if (!(candidate instanceof HTMLElement) || !candidate.checkVisibility() || inMotion(candidate)) return null
     const running = candidate.getAnimations({ subtree: true })
       .some(animation => animation.playState !== 'finished' && animation.effect?.getComputedTiming().iterations !== Infinity)

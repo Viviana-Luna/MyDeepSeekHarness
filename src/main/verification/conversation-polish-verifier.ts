@@ -55,8 +55,13 @@ async function verifyStreamingAppearance(win: BrowserWindow, options: Conversati
           }
           input.focus()
           const controls = [...card.querySelectorAll('.composer-tools button, button[title^="模型："]'), stop]
-          const recessed = controls.length >= 5 && controls.every(button =>
-            getComputedStyle(button).boxShadow.split('inset').length === 3)
+          const recessed = controls.length >= 5 && controls.every(button => {
+            if (button.hasAttribute('data-glass-host')) {
+              return (button.hasAttribute('data-glass-ready') && button.querySelector('canvas') !== null)
+                || getComputedStyle(button).boxShadow.split('inset').length === 3
+            }
+            return getComputedStyle(button).boxShadow.split('inset').length === 3
+          })
           const cursorContent = getComputedStyle(text, '::after').content
           const cursorAnim = getComputedStyle(text, '::after').animationName
           const stopBefore = getComputedStyle(stop, '::before').content
@@ -324,7 +329,7 @@ async function verifyRunningSteps(win: BrowserWindow, options: ConversationPolis
         ok: Boolean(preview && preview.checkVisibility()
           && preview.textContent.includes('-原有说明') && preview.textContent.includes('+更新说明')
           && row?.querySelector('summary')?.textContent.includes('README.md')
-          && rowBounds && inputBounds && inputBounds.left > rowBounds.left && inputBounds.right < rowBounds.right),
+          && rowBounds && inputBounds && inputBounds.left >= rowBounds.left && inputBounds.right <= rowBounds.right),
         hasPreview: Boolean(preview), visible: preview?.checkVisibility() ?? false,
         rowBounds: rowBounds?.toJSON() ?? null, inputBounds: inputBounds?.toJSON() ?? null,
       }

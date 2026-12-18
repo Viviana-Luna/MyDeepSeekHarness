@@ -214,6 +214,9 @@ async function verifyConversationWidthHandleResize(state: LocalVerifyState): Pro
     !state.defaultPresentation.typography ||
     state.defaultPresentation.height !== 112 ||
     state.widePresentation.handleOpacity !== '0' ||
+    Number(state.widePresentation.handleHeight) <= 0 ||
+    Number(state.widePresentation.handleHeight) > 180 ||
+    Number(state.widePresentation.handleWidth) > 12 ||
     Number(state.resizedPresentation.handleOpacity) === 0 ||
     state.resizedPresentation.width <= state.widePresentation.width
   ) {

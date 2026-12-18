@@ -1,92 +1,86 @@
 /**
- * 设置中心公共原语：提供分组区块、设置项行、下拉选择器、能力提示条与状态圆点。
+ * 设置中心公共原语：提供分组区块、设置项行、可复用卡片面板、状态提示条、状态圆点及统一表单控件导出。
  * 运行在 renderer，供各设置分类页复用；不持有后台连接或需要手动释放的资源。
  */
-import { Select, type SelectProps } from 'antd'
-import type { ReactNode } from 'react'
+import { GlassFormRow, GlassFormSection, GlassPanel } from 'my-liquid-glass-ui'
+import type { HTMLAttributes, ReactNode } from 'react'
+import { joinSettingClasses } from './SettingsFormControls.tsx'
 
-/** 设置下拉选择器的单个选项数据结构，支持可选分组标签与禁用态。 */
-export interface SettingsSelectOption {
-  readonly value: string
-  readonly label: string
-  readonly group?: string
-  readonly disabled?: boolean
+export {
+  SettingsButton,
+  SettingsInput,
+  SettingsPasswordInput,
+  SettingsSelect,
+  SettingsSwitch,
+  type SettingsButtonProps,
+  type SettingsButtonVariant,
+  type SettingsInputProps,
+  type SettingsSelectOption,
+  type SettingsSelectProps,
+  type SettingsSwitchProps,
+} from './SettingsFormControls.tsx'
+
+/** 设置中心分组容器属性；支持标准内凹分组卡（`'card'`）与无外框分组（`'bare'`）。 */
+export interface SettingsSectionProps {
+  readonly title?: string
+  readonly description?: string
+  readonly action?: ReactNode
+  readonly surface?: 'card' | 'bare'
+  readonly layout?: 'rows' | 'grid' | 'stack'
+  readonly className?: string
+  readonly bodyClassName?: string
+  readonly children: ReactNode
 }
 
-/**
- * 渲染设置中心统一下拉选择器；把扁平的分组选项列表转换为 Ant Design Select 结构。
- * 展开、定位、键盘导航与焦点恢复由组件库自身管理。
- */
-export function SettingsSelect({
-  label,
-  value,
-  options,
-  placeholder = '请选择',
-  disabled = false,
-  onChange,
-}: {
-  label: string
-  value: string
-  options: readonly SettingsSelectOption[]
-  placeholder?: string
-  disabled?: boolean
-  onChange(value: string): void
-}) {
-  // 只转换设置目录的分组结构；展开、定位、键盘与焦点由 Ant Design 负责。
-  const selectOptions: NonNullable<SelectProps<string>['options']> = []
-  for (const option of options) {
-    if (option.group === undefined) {
-      selectOptions.push(option)
-      continue
-    }
-    const previous = selectOptions.at(-1)
-    if (previous?.label === option.group && previous.options !== undefined) {
-      previous.options.push(option)
-    } else {
-      selectOptions.push({ label: option.group, options: [option] })
-    }
-  }
-
-  return (
-    <Select<string>
-      className="settings-select"
-      aria-label={label}
-      value={options.some(option => option.value === value) ? value : null}
-      options={selectOptions}
-      placeholder={placeholder}
-      disabled={disabled || options.length === 0}
-      showSearch={false}
-      virtual={false}
-      onChange={onChange}
-    />
-  )
-}
-
-/** 渲染设置页的分组卡片容器，可选展示标题与说明文案。 */
+/** 渲染设置页的分组区块，卡片态委托给 `GlassFormSection` 统一内凹表面与行分隔节奏。 */
 export function SettingsSection({
   title,
   description,
+  action,
+  surface = 'card',
+  layout = 'rows',
+  className,
+  bodyClassName,
   children,
-}: {
-  title?: string
-  description?: string
-  children: ReactNode
-}) {
+}: SettingsSectionProps) {
+  if (surface === 'bare') {
+    return (
+      <section className={joinSettingClasses('settings-section', className)}>
+        {(title !== undefined || description !== undefined || action !== undefined) && (
+          <div className="settings-section__header-row">
+            <header className="settings-section__header">
+              {title !== undefined && <h3>{title}</h3>}
+              {description !== undefined && <p>{description}</p>}
+            </header>
+            {action !== undefined && <div className="settings-section__action">{action}</div>}
+          </div>
+        )}
+        <div className={joinSettingClasses('settings-section__body', bodyClassName)}>
+          {children}
+        </div>
+      </section>
+    )
+  }
+
   return (
-    <section className="settings-section">
-      {(title !== undefined || description !== undefined) && (
-        <header className="settings-section__header">
-          {title !== undefined && <h3>{title}</h3>}
-          {description !== undefined && <p>{description}</p>}
-        </header>
+    <GlassFormSection
+      title={title}
+      description={description}
+      action={action}
+      layout={layout}
+      className={joinSettingClasses('settings-section', className)}
+      bodyClassName={joinSettingClasses(
+        'settings-section__body settings-section__body--card',
+        bodyClassName,
       )}
-      <div className="settings-section__body">{children}</div>
-    </section>
+    >
+      {children}
+    </GlassFormSection>
   )
 }
 
 /**
- * 渲染分组卡片中的单条设置项；支持左右双列（默认）或上下堆叠（`layout="vertical"`）排布。
+ * 渲染分组卡片中的单条设置项；基于 `GlassFormRow` 并支持左右双列（默认）或上下堆叠（`layout="vertical"`）排布。
  */
 export function SettingRow({
   title,
@@ -95,20 +89,60 @@ export function SettingRow({
   warning,
   layout,
 }: {
-  title: string
-  description?: string
-  children: ReactNode
-  warning?: boolean
-  layout?: 'horizontal' | 'vertical'
+  readonly title: string
+  readonly description?: ReactNode
+  readonly children: ReactNode
+  readonly warning?: boolean
+  readonly layout?: 'horizontal' | 'vertical'
 }) {
+  const rowClasses = joinSettingClasses(
+    'settings-row',
+    layout === 'vertical' && 'settings-row--vertical',
+    warning === true && 'settings-row--warning',
+  )
+
   return (
-    <div className="settings-row" data-warning={warning || undefined} data-layout={layout}>
-      <div className="settings-row__copy">
-        <strong>{title}</strong>
-        {description !== undefined && <small>{description}</small>}
-      </div>
+    <GlassFormRow
+      label={<strong>{title}</strong>}
+      description={description}
+      align={layout === 'vertical' ? 'start' : 'center'}
+      className={rowClasses}
+    >
       <div className="settings-row__control">{children}</div>
-    </div>
+    </GlassFormRow>
+  )
+}
+
+/** 设置中心轻量面板属性，对应 v0.3.0 的 `GlassPanel`。 */
+export interface SettingsPanelProps extends HTMLAttributes<HTMLDivElement> {
+  readonly padding?: 'none' | 'sm' | 'md'
+  readonly subtle?: boolean
+  readonly highlighted?: boolean
+  readonly 'data-tone'?: string
+  readonly children: ReactNode
+}
+
+/** 渲染设置中心内层辅助卡片面板，自动与 MyDSH 语义色及高对比度降级对齐。 */
+export function SettingsPanel({
+  padding = 'md',
+  subtle = false,
+  highlighted = false,
+  className,
+  children,
+  ...rest
+}: SettingsPanelProps) {
+  return (
+    <GlassPanel
+      padding={padding}
+      subtle={subtle}
+      highlighted={highlighted}
+      data-subtle={subtle ? 'true' : undefined}
+      data-highlighted={highlighted ? 'true' : undefined}
+      className={joinSettingClasses('settings-panel', className)}
+      {...rest}
+    >
+      {children}
+    </GlassPanel>
   )
 }
 
@@ -118,23 +152,29 @@ export function CapabilityNotice({
   children,
   tone = 'neutral',
 }: {
-  title: string
-  children: ReactNode
-  tone?: 'neutral' | 'warning' | 'error'
+  readonly title: string
+  readonly children: ReactNode
+  readonly tone?: 'neutral' | 'warning' | 'error'
 }) {
   return (
-    <div
+    <SettingsPanel
+      padding="sm"
+      subtle
       className="settings-capability"
       data-tone={tone}
       role={tone === 'error' ? 'alert' : 'status'}
     >
       <strong>{title}</strong>
       <p>{children}</p>
-    </div>
+    </SettingsPanel>
   )
 }
 
 /** 渲染 7px 状态指示圆点，仅用于视觉辅助，不进入无障碍朗读树。 */
-export function StatusDot({ state }: { state: 'positive' | 'negative' | 'neutral' | 'warning' }) {
+export function StatusDot({
+  state,
+}: {
+  readonly state: 'positive' | 'negative' | 'neutral' | 'warning'
+}) {
   return <span className="settings-status-dot" data-state={state} aria-hidden="true" />
 }

@@ -2,7 +2,7 @@
  * ChatGPT 订阅设置页：管理 OpenAI 官方账号授权、连接状态、可用模型目录和用量入口。
  * 运行在 renderer；轮询和触发操作依赖后台 `chatgpt/*` Remote 契约，组件卸载时中止未完成请求。
  */
-import { Button, Modal } from 'antd'
+import { Modal } from 'antd'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -18,7 +18,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import type { ChatGPTStatus } from '../../../../../packages/llm/llm-chatgpt/types.d.ts'
 import { callRemote } from '../../plugins/sdk.ts'
-import { SettingsSection, StatusDot } from './SettingsPrimitives.tsx'
+import { SettingsButton, SettingsPanel, SettingsSection, StatusDot } from './SettingsPrimitives.tsx'
 
 const USAGE_URL = 'https://chatgpt.com/settings/usage'
 const PRIVACY_URL = 'https://openai.com/policies/privacy-policy/'
@@ -150,10 +150,11 @@ function ChatGPTConnectionCard({
 
   return (
     <SettingsSection
+      surface="bare"
       title="账号连接"
       description="通过 OpenAI 官方登录流程，授权 MyDSH 使用你的 ChatGPT 订阅。"
     >
-      <div className="chatgpt-hero-card" data-tone={visual.tone}>
+      <SettingsPanel padding="none" className="chatgpt-hero-card" data-tone={visual.tone}>
         <div className="chatgpt-status-header">
           <div className="chatgpt-status-emblem" data-tone={visual.tone} aria-hidden="true">
             {visual.tone === 'connected' ? (
@@ -185,8 +186,8 @@ function ChatGPTConnectionCard({
           </div>
           {status !== null && (
             <div className="chatgpt-status-actions">
-              <Button
-                type="primary"
+              <SettingsButton
+                variant="primary"
                 disabled={busy || waiting}
                 loading={busy && !waiting}
                 onClick={() => {
@@ -194,26 +195,28 @@ function ChatGPTConnectionCard({
                 }}
               >
                 {primaryLabel}
-              </Button>
+              </SettingsButton>
               {status.registered && !status.connected && (
-                <Button
+                <SettingsButton
+                  variant="subtle"
                   disabled={busy || waiting}
                   onClick={() => {
                     onAct('forget')
                   }}
                 >
                   移除本机账号注册
-                </Button>
+                </SettingsButton>
               )}
               {status.connected && (
-                <Button
+                <SettingsButton
+                  variant="subtle"
                   disabled={busy || waiting}
                   onClick={() => {
                     onAct('disconnect')
                   }}
                 >
                   断开连接
-                </Button>
+                </SettingsButton>
               )}
             </div>
           )}
@@ -238,9 +241,9 @@ function ChatGPTConnectionCard({
                   <ExternalLink size={13} aria-hidden="true" />
                 </a>
               )}
-              <Button size="small" onClick={onCancel}>
+              <SettingsButton variant="subtle" onClick={onCancel}>
                 取消授权
-              </Button>
+              </SettingsButton>
             </div>
           </div>
         )}
@@ -288,7 +291,7 @@ function ChatGPTConnectionCard({
             </a>
           </div>
         </div>
-      </div>
+      </SettingsPanel>
     </SettingsSection>
   )
 }
@@ -305,24 +308,22 @@ function ChatGPTModelsSection({
   onRefresh(): void
 }) {
   return (
-    <section className="settings-section">
-      <header className="settings-section__header-row">
-        <div className="settings-section__header">
-          <h3>账号模型</h3>
-          <p>
-            目录来自当前账号；连接后可在通用模型选择器中选择。支持文本与工具调用；图片输入仅对目录明确支持图片的模型开放。
-          </p>
-        </div>
-        <Button
-          size="small"
+    <SettingsSection
+      surface="bare"
+      title="账号模型"
+      description="目录来自当前账号；连接后可在通用模型选择器中选择。支持文本与工具调用；图片输入仅对目录明确支持图片的模型开放。"
+      action={
+        <SettingsButton
+          variant="subtle"
           icon={<RotateCw size={13} aria-hidden="true" />}
           disabled={busy || waiting}
           onClick={onRefresh}
         >
           刷新模型目录
-        </Button>
-      </header>
-      <div className="chatgpt-model-card">
+        </SettingsButton>
+      }
+    >
+      <SettingsPanel padding="none" className="chatgpt-model-card">
         {models.length === 0 ? (
           <div className="chatgpt-model-empty" role="status">
             <Cpu size={18} aria-hidden="true" />
@@ -350,8 +351,8 @@ function ChatGPTModelsSection({
             ))}
           </ul>
         )}
-      </div>
-    </section>
+      </SettingsPanel>
+    </SettingsSection>
   )
 }
 
@@ -465,10 +466,11 @@ export function ChatGPTSettings({ embedded = false }: { readonly embedded?: bool
       )}
 
       <SettingsSection
+        surface="bare"
         title="订阅用量"
         description="用量和应用限额由 ChatGPT 管理。断开连接会撤销当前登录并清除本机令牌，保留注册信息以便下次登录。"
       >
-        <div className="chatgpt-usage-card">
+        <SettingsPanel padding="none" className="chatgpt-usage-card">
           <div className="chatgpt-usage-copy">
             <strong>ChatGPT 用量与授权管理</strong>
             <small>在 OpenAI 账号页查看应用限额、使用记录，或随时撤销 MyDSH 的访问授权。</small>
@@ -482,7 +484,7 @@ export function ChatGPTSettings({ embedded = false }: { readonly embedded?: bool
             <span>管理 ChatGPT 用量与 MyDSH 访问权限</span>
             <ArrowUpRight size={13} aria-hidden="true" />
           </a>
-        </div>
+        </SettingsPanel>
       </SettingsSection>
     </div>
   )

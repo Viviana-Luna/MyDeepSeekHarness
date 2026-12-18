@@ -55,7 +55,7 @@ export function ToolPatchPreview({
   return (
     <section className={styles.preview} aria-label="请求的文件补丁预览">
       <div className={styles.header}>请求的文件补丁</div>
-      <pre>
+      <pre data-tool-scroll-viewport="true">
         {shown.map((line, index) => (
           <span key={index} data-kind={lineKind(line)}>
             {line || ' '}

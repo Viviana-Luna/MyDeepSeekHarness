@@ -3,11 +3,16 @@
  * 供「添加供应商」与「编辑供应商」共用，按「供应商标识 → 名称与备注 → 官网链接 → 接口格式 → API Key（含获取链接）→ Base URL → 模型配置」排布。
  * 运行在 renderer；API Key 仅由外层提交至本机私有凭据文件，不回显明文。
  */
-import { Button, Input, Select } from 'antd'
 import { ExternalLink, Trash2 } from 'lucide-react'
 import { ModelCatalogEditor } from './ModelCatalogEditor.tsx'
 import { asString, describeCredentialBadge, formatApiProtocol } from './model-provider-meta.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
+import {
+  SettingsButton,
+  SettingsInput,
+  SettingsPasswordInput,
+  SettingsSelect,
+} from './SettingsPrimitives.tsx'
 import type { ModelProviderFormState } from './useModelProviderForm.ts'
 
 /** 统一供应商表单字段属性。 */
@@ -59,15 +64,15 @@ function ProviderIdentitySection({
           </span>
           {!form.custom && <code className="models-code-pill">{form.keyRef}</code>}
         </label>
-        <Input
+        <SettingsInput
           id="provider-field-id"
           className="models-mono-input"
           aria-label="提供商 ID"
           value={form.route}
           disabled={!form.custom || form.blocked}
           placeholder="例如 bai-ling 或 my-gateway"
-          onChange={event => {
-            if (form.custom) form.setRoute(event.target.value)
+          onValueChange={next => {
+            if (form.custom) form.setRoute(next)
           }}
         />
         <small className="models-field__hint">
@@ -89,14 +94,14 @@ function ProviderIdentitySection({
               baseURL={form.baseURL || websiteUrl}
               size="md"
             />
-            <Input
+            <SettingsInput
               id="provider-field-name"
               aria-label="提供商显示名称"
               value={nameValue}
               disabled={!form.declared || form.blocked}
               placeholder="例如 BaiLing 或我的网关"
-              onChange={event => {
-                if (form.declared) form.setField('displayName', event.target.value)
+              onValueChange={next => {
+                if (form.declared) form.setField('displayName', next)
               }}
             />
           </div>
@@ -106,15 +111,13 @@ function ProviderIdentitySection({
           <label className="models-field__label" htmlFor="provider-field-note">
             <span>备注</span>
           </label>
-          <Input
+          <SettingsInput
             id="provider-field-note"
             aria-label="提供商备注"
             value={note}
             disabled={form.busy}
             placeholder="例如：公司专用账号"
-            onChange={event => {
-              onChangeNote(event.target.value)
-            }}
+            onValueChange={onChangeNote}
           />
         </div>
       </div>
@@ -123,15 +126,13 @@ function ProviderIdentitySection({
         <label className="models-field__label" htmlFor="provider-field-website">
           <span>官网链接</span>
         </label>
-        <Input
+        <SettingsInput
           id="provider-field-website"
           aria-label="官网链接"
           value={websiteUrl}
           disabled={form.busy}
           placeholder="https://..."
-          onChange={event => {
-            onChangeWebsiteUrl(event.target.value)
-          }}
+          onValueChange={onChangeWebsiteUrl}
         />
       </div>
     </>
@@ -168,22 +169,22 @@ function ProviderConnectionSection({
     <>
       {!form.isDeepSeek && form.protocols.length > 0 && (
         <div className="models-field">
-          <label className="models-field__label" htmlFor="provider-field-protocol">
+          <div className="models-field__label">
             <span>接口格式</span>
-          </label>
-          <Select<string>
-            id="provider-field-protocol"
-            aria-label="API 协议"
+          </div>
+          <SettingsSelect
+            label="API 协议"
             placeholder="选择接口格式"
-            value={form.declared ? form.api || null : form.explicitApi || null}
+            value={form.declared ? form.api : form.explicitApi}
             allowClear={!form.declared}
+            clearLabel="默认（自动识别）"
             disabled={form.blocked}
             options={form.protocols.map(value => ({
               value,
               label: formatApiProtocol(value),
             }))}
             onChange={value => {
-              form.setField('api', value)
+              form.setField('api', value === '' ? undefined : value)
             }}
           />
         </div>
@@ -207,7 +208,7 @@ function ProviderConnectionSection({
           )}
         </div>
         <div className="models-secret-row">
-          <Input.Password
+          <SettingsPasswordInput
             id="provider-field-api-key"
             aria-label={keyAriaLabel}
             autoComplete="off"
@@ -215,19 +216,17 @@ function ProviderConnectionSection({
             value={form.key}
             disabled={readOnly || form.busy || form.credential?.writable === false}
             placeholder={keyPlaceholder}
-            onChange={event => {
-              form.setKey(event.target.value)
-            }}
+            onValueChange={form.setKey}
           />
           {canRemoveKey && (
-            <Button
-              danger
+            <SettingsButton
+              variant="danger"
               disabled={form.busy || readOnly}
               icon={<Trash2 size={14} aria-hidden="true" />}
               onClick={onOpenRemoveKey}
             >
               移除密钥
-            </Button>
+            </SettingsButton>
           )}
         </div>
         <small className="models-field__hint">{credBadge.helperText}</small>
@@ -238,15 +237,15 @@ function ProviderConnectionSection({
           <span>Base URL {form.custom && <i className="models-required-star">*</i>}</span>
           {!form.declared && <span className="models-field__optional">留空使用官方默认地址</span>}
         </label>
-        <Input
+        <SettingsInput
           id="provider-field-base-url"
-          allowClear={!form.custom}
+          clearable={!form.custom}
           aria-label="API 地址"
           value={asString(form.draft.baseURL)}
           disabled={form.blocked}
           placeholder={asString(form.effective.baseURL) || 'https://api.example.com/v1'}
-          onChange={event => {
-            form.setField('baseURL', event.target.value)
+          onValueChange={next => {
+            form.setField('baseURL', next)
           }}
         />
       </div>

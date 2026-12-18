@@ -2,11 +2,13 @@
  * 模型拉取结果选择弹窗：展示从服务端点发现的可用模型，支持搜索、全选/反选与去重导入。
  * 运行在 renderer；仅维护临时勾选集合，确认后将选中模型交回父组件草稿。
  */
-import { Button, Checkbox, Input, Modal } from 'antd'
+import { Checkbox, Modal } from 'antd'
 import { Cpu, Search } from 'lucide-react'
+import { GlassForm } from 'my-liquid-glass-ui'
 import { useState } from 'react'
 import type { ModelDraft } from './ModelCatalogEditor.tsx'
 import { formatTokenCount } from './model-provider-meta.ts'
+import { SettingsButton, SettingsInput } from './SettingsPrimitives.tsx'
 
 /** 发现模型选择弹窗参数。 */
 export interface ModelDiscoveryModalProps {
@@ -166,33 +168,31 @@ function DiscoveryModalBody({
   }
 
   return (
-    <div className="models-discovery-modal">
+    <GlassForm surface="field" className="models-discovery-modal">
       <div className="models-discovery-toolbar">
-        <Input
-          allowClear
-          prefix={<Search size={14} className="models-search-icon" aria-hidden="true" />}
+        <SettingsInput
+          clearable
+          start={<Search size={14} className="models-search-icon" aria-hidden="true" />}
           aria-label="搜索发现的模型"
           placeholder="搜索模型名称或 ID"
           value={search}
-          onChange={event => {
-            setSearch(event.target.value)
-          }}
+          onValueChange={setSearch}
         />
         <div className="models-discovery-batch">
-          <Button
-            size="small"
+          <SettingsButton
+            variant="subtle"
             disabled={disabled || selectableFiltered.length === 0}
             onClick={selectAllFiltered}
           >
             全选
-          </Button>
-          <Button
-            size="small"
+          </SettingsButton>
+          <SettingsButton
+            variant="subtle"
             disabled={disabled || selectableFiltered.length === 0}
             onClick={invertFiltered}
           >
             反选
-          </Button>
+          </SettingsButton>
         </div>
       </div>
 
@@ -203,9 +203,11 @@ function DiscoveryModalBody({
           已选 <strong>{selected.size}</strong> 个模型
         </span>
         <div className="models-modal-footer__actions">
-          <Button onClick={onCancel}>取消</Button>
-          <Button
-            type="primary"
+          <SettingsButton variant="subtle" onClick={onCancel}>
+            取消
+          </SettingsButton>
+          <SettingsButton
+            variant="primary"
             disabled={disabled || selected.size === 0}
             onClick={() => {
               onConfirm(
@@ -214,10 +216,10 @@ function DiscoveryModalBody({
             }}
           >
             添加所选模型
-          </Button>
+          </SettingsButton>
         </div>
       </div>
-    </div>
+    </GlassForm>
   )
 }
 

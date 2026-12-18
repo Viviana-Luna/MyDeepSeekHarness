@@ -2,7 +2,6 @@
  * 模型设置页：按「提供商 → 模型」两级结构管理默认模型、提供商配置与凭据。
  * 运行在 renderer；通过工作台 Store 与设置中心回调完成配置读写，不直接操作本地凭据文件。
  */
-import { Button } from 'antd'
 import { Plus, Server } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
@@ -21,7 +20,7 @@ import {
   formatEndpointHost,
   isProviderRemovable,
 } from './model-provider-meta.ts'
-import { CapabilityNotice } from './SettingsPrimitives.tsx'
+import { CapabilityNotice, SettingsButton, SettingsPanel } from './SettingsPrimitives.tsx'
 import {
   namespaceOf,
   providerKeyRef,
@@ -119,14 +118,14 @@ function ConfiguredProvidersSection({
           </div>
           <p>点击提供商配置 API 密钥、端点与模型。</p>
         </div>
-        <Button
-          type="primary"
+        <SettingsButton
+          variant="primary"
           icon={<Plus size={14} aria-hidden="true" />}
           disabled={blocked || !canAddAny}
           onClick={onAdd}
         >
           添加提供商
-        </Button>
+        </SettingsButton>
       </header>
 
       <div className="models-provider-list">
@@ -164,13 +163,13 @@ function ConfiguredProvidersSection({
         })}
 
         {configured.length === 0 && (
-          <div className="models-empty-card" role="status">
+          <SettingsPanel className="models-empty-card" role="status">
             <span className="models-empty-card__badge" aria-hidden="true">
               <Server size={20} />
             </span>
             <strong>尚未配置提供商</strong>
             <small>点击右上角“添加提供商”添加内置提供商或自定义提供商。</small>
-          </div>
+          </SettingsPanel>
         )}
       </div>
     </section>

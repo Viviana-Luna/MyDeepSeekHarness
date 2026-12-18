@@ -4,6 +4,13 @@
  * 使快捷键在切换左侧栏或折叠导航时持续生效；卸载时移除文档级键盘监听。
  */
 import { useEffect } from 'react'
+import {
+  isShortcutRecordingActive,
+  matchKeyboardEvent,
+  resolveBrowserPlatform,
+  resolveShortcut,
+} from '../../../../shared/shortcuts.ts'
+import { useOptionalDesktopShortcuts } from '../../hooks/useWorkspaceSelector.ts'
 import { useProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { ProjectSearchDialog } from './ProjectSearchDialog.tsx'
 import { QuickOpenDialog } from './QuickOpenDialog.tsx'
@@ -17,19 +24,21 @@ function hasVisibleModalDialog(): boolean {
 /** 常驻渲染快速打开与项目内容搜索对话框，并绑定全局文件搜索快捷键。 */
 export function ProjectFileDialogs() {
   const workspace = useProjectWorkspace()
+  const shortcuts = useOptionalDesktopShortcuts()
   const hasRoot = workspace.directories[''] !== undefined
   const { openQuickOpen, openProjectSearch, closeQuickOpen, closeProjectSearch } = workspace
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
-      if (!hasRoot) return
-      const key = event.key.toLocaleLowerCase()
-      if (!event.shiftKey && key === 'p') {
+      if (isShortcutRecordingActive() || event.isComposing || !hasRoot) return
+      const platform = resolveBrowserPlatform()
+      if (matchKeyboardEvent(event, resolveShortcut('quickOpen', shortcuts, platform), platform)) {
         if (hasVisibleModalDialog()) return
         event.preventDefault()
         openQuickOpen()
-      } else if (event.shiftKey && key === 'f') {
+      } else if (
+        matchKeyboardEvent(event, resolveShortcut('projectSearch', shortcuts, platform), platform)
+      ) {
         if (hasVisibleModalDialog()) return
         event.preventDefault()
         openProjectSearch()
@@ -39,7 +48,7 @@ export function ProjectFileDialogs() {
     return () => {
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [hasRoot, openProjectSearch, openQuickOpen])
+  }, [hasRoot, openProjectSearch, openQuickOpen, shortcuts])
 
   return (
     <>

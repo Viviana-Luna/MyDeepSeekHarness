@@ -2,7 +2,6 @@
  * 设置中心「系统桌面操控」分区：运行在 renderer，展示桌面操控总开关、结构化系统权限检查清单与安全边界选项。
  * 所有权限读取、系统设置跳转与策略保存均经父组件回调转交受控桌面桥处理。
  */
-import { Button, Select, Switch } from 'antd'
 import { Cpu, ExternalLink, Hand, Monitor, RefreshCw } from 'lucide-react'
 import {
   formatKillSwitchLabel,
@@ -11,7 +10,14 @@ import {
   type AutomationSettings as AutomationSettingsModel,
   type AutomationSettingsPatch,
 } from '../../../../shared/automation.ts'
-import { SettingRow, SettingsSection, StatusDot } from './SettingsPrimitives.tsx'
+import {
+  SettingRow,
+  SettingsButton,
+  SettingsSection,
+  SettingsSelect,
+  SettingsSwitch,
+  StatusDot,
+} from './SettingsPrimitives.tsx'
 
 /** 系统权限检查面板所需的属性。 */
 interface PermissionChecklistBlockProps {
@@ -46,8 +52,8 @@ function PermissionChecklistBlock({
           </div>
           <small>检查桌面操控所需的原生驱动与系统授权状态。</small>
         </div>
-        <Button
-          size="small"
+        <SettingsButton
+          variant="subtle"
           icon={
             <RefreshCw size={13} className={refreshing ? 'spin' : undefined} aria-hidden="true" />
           }
@@ -55,7 +61,7 @@ function PermissionChecklistBlock({
           onClick={onRefreshPermissions}
         >
           刷新状态
-        </Button>
+        </SettingsButton>
       </div>
 
       <ul className="automation-permission-list" aria-label="系统权限状态清单">
@@ -89,14 +95,14 @@ function PermissionChecklistBlock({
               <span>{permissions.screenRecording ? '已授权' : '未授权'}</span>
             </span>
             {isMac && !permissions.screenRecording && (
-              <Button
-                size="small"
+              <SettingsButton
+                variant="subtle"
                 aria-label="打开屏幕录制系统设置"
                 icon={<ExternalLink size={12} aria-hidden="true" />}
                 onClick={() => onOpenPermission('screen-recording')}
               >
                 打开系统设置
-              </Button>
+              </SettingsButton>
             )}
           </div>
         </li>
@@ -115,14 +121,14 @@ function PermissionChecklistBlock({
               <span>{permissions.accessibility ? '已授权' : '未授权'}</span>
             </span>
             {isMac && !permissions.accessibility && (
-              <Button
-                size="small"
+              <SettingsButton
+                variant="subtle"
                 aria-label="打开辅助功能系统设置"
                 icon={<ExternalLink size={12} aria-hidden="true" />}
                 onClick={() => onOpenPermission('accessibility')}
               >
                 打开系统设置
-              </Button>
+              </SettingsButton>
             )}
           </div>
         </li>
@@ -165,7 +171,7 @@ export function ComputerUseSection({
         title="启用桌面操控"
         description="自动屏蔽钥匙串、密码管理器、系统授权框与 MyDSH 自身窗口。"
       >
-        <Switch
+        <SettingsSwitch
           aria-label="启用桌面操控"
           checked={settings.enabled}
           disabled={saving || !permissions.supported}
@@ -186,16 +192,20 @@ export function ComputerUseSection({
             title="操控范围"
             description="推荐限定在已授权的目标窗口内操作；完整显示器允许跨窗口操作整个屏幕。"
           >
-            <Select
+            <SettingsSelect
               className="automation-scope-select"
-              aria-label="桌面操控范围"
+              label="桌面操控范围"
               value={settings.scope}
               disabled={saving}
               options={[
                 { value: 'window', label: '限定目标窗口（推荐）' },
                 { value: 'display', label: '完整显示器' },
               ]}
-              onChange={scope => onPatch({ computerUse: { scope } })}
+              onChange={scope =>
+                onPatch({
+                  computerUse: { scope: scope === 'display' ? 'display' : 'window' },
+                })
+              }
             />
           </SettingRow>
 
@@ -203,7 +213,7 @@ export function ComputerUseSection({
             title="每步操作单独确认"
             description="关闭时按目标应用会话级授权；开启后每次点击、输入与快捷键均需确认。"
           >
-            <Switch
+            <SettingsSwitch
               aria-label="每步操作单独确认"
               checked={settings.confirmEveryAction}
               disabled={saving}

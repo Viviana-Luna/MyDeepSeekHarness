@@ -4,12 +4,13 @@
  * 并可通过每行左侧展开钮打开高级参数弹窗配置上下文窗口、图片多模态与思考档位。
  * 运行在 renderer；保存由外层提供商表单统一提交。
  */
-import { Button, Input, Tooltip } from 'antd'
+import { Tooltip } from 'antd'
 import { ChevronRight, Cpu, Download, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { isRecord } from '../../../../shared/validation.ts'
 import { ModelDiscoveryModal } from './ModelDiscoveryModal.tsx'
 import { ModelDraftModal } from './ModelDraftModal.tsx'
+import { SettingsButton, SettingsInput } from './SettingsPrimitives.tsx'
 import {
   formatReasoningSummary,
   formatTokenCount,
@@ -126,32 +127,31 @@ function InlineModelRow({
         </button>
       </Tooltip>
 
-      <Input
+      <SettingsInput
         className="models-mono-input"
         aria-label={`第 ${String(index + 1)} 个模型 ID`}
         value={model.id}
         disabled={disabled}
         placeholder="例如 deepseek-chat 或 gpt-4.1"
-        onChange={event => {
-          onUpdate({ id: event.target.value })
+        onValueChange={next => {
+          onUpdate({ id: next })
         }}
       />
 
-      <Input
+      <SettingsInput
         aria-label={`第 ${String(index + 1)} 个模型显示名称`}
         value={rawName}
         disabled={disabled}
         placeholder={model.id.trim() || '显示名称（可选）'}
-        onChange={event => {
-          onUpdate({ name: event.target.value })
+        onValueChange={next => {
+          onUpdate({ name: next })
         }}
       />
 
       <Tooltip title="移除模型">
-        <Button
-          size="small"
-          type="text"
-          danger
+        <SettingsButton
+          variant="danger"
+          shape="circle"
           className="models-row-icon-btn"
           aria-label={`移除模型 ${labelTarget}`}
           disabled={disabled}
@@ -191,32 +191,32 @@ function ModelCatalogHeader({
       </div>
       <div className="models-catalog__toolbar">
         {canReset && !inherited && (
-          <Button
-            size="small"
+          <SettingsButton
+            variant="subtle"
             disabled={blocked}
             icon={<RotateCcw size={13} aria-hidden="true" />}
             onClick={onReset}
           >
             恢复默认
-          </Button>
+          </SettingsButton>
         )}
-        <Button
-          size="small"
+        <SettingsButton
+          variant="subtle"
           disabled={blocked}
           loading={busy}
           icon={<Download size={13} aria-hidden="true" />}
           onClick={onFetch}
         >
           获取模型列表
-        </Button>
-        <Button
-          size="small"
+        </SettingsButton>
+        <SettingsButton
+          variant="subtle"
           disabled={blocked}
           icon={<Plus size={13} aria-hidden="true" />}
           onClick={onAdd}
         >
           添加模型
-        </Button>
+        </SettingsButton>
       </div>
     </header>
   )

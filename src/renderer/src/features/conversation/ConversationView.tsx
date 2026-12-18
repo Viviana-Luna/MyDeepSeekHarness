@@ -67,6 +67,7 @@ import {
   ToolCardBody,
   ToolCardHeaderActions,
 } from './tool-card/ToolCardBody.tsx'
+import { useToolScrollLock } from './tool-card/useToolScrollLock.ts'
 import toolCardStyles from './tool-card/ToolCard.module.css'
 import { buildNativeToolViewModel } from './tool-card/tool-view-model.ts'
 import { useConversationScroll, type ConversationScrollPosition } from './useConversationScroll.ts'
@@ -312,6 +313,20 @@ const ThinkingDisclosure = memo(function ThinkingDisclosure({
 const CONTEXT_TEXT_LIMIT = 20_000
 const CONTEXT_ENTRY_LIMIT = 200
 
+function ToolScrollScope({ children }: { readonly children: ReactNode }) {
+  const { ref, active, hasOverflow, scopeProps } = useToolScrollLock<HTMLDivElement>()
+  return (
+    <div ref={ref} className={styles.toolScrollScope} {...scopeProps}>
+      {children}
+      {!active && hasOverflow && (
+        <span className={styles.toolScrollHint} aria-hidden="true">
+          点击后可滚动
+        </span>
+      )}
+    </div>
+  )
+}
+
 function boundedContextText(text: string): string {
   return text.length <= CONTEXT_TEXT_LIMIT
     ? text
@@ -321,7 +336,7 @@ function boundedContextText(text: string): string {
 function ContextBody({ item }: { item: ConversationContextItem }) {
   if (item.form === 'snapshot' && item.sections !== undefined) {
     return (
-      <div className={styles.contextBody}>
+      <div className={styles.contextBody} data-tool-scroll-viewport="true">
         <p className={styles.contextCaption}>这份完整快照取代此前的运行时上下文。</p>
         <dl className={styles.contextSections}>
           {item.sections.map((section, index) => (
@@ -338,7 +353,7 @@ function ContextBody({ item }: { item: ConversationContextItem }) {
   if (item.form === 'catalog' && item.entries !== undefined) {
     const shown = item.entries.slice(0, CONTEXT_ENTRY_LIMIT)
     return (
-      <div className={styles.contextBody}>
+      <div className={styles.contextBody} data-tool-scroll-viewport="true">
         <ul className={styles.contextEntries}>
           {shown.map((entry, index) => (
             <li key={`${entry.name}-${String(index)}`}>
@@ -357,7 +372,7 @@ function ContextBody({ item }: { item: ConversationContextItem }) {
   }
 
   return (
-    <div className={styles.contextBody}>
+    <div className={styles.contextBody} data-tool-scroll-viewport="true">
       {item.paths !== undefined && item.paths.length > 0 && (
         <p className={styles.contextCaption}>{item.paths.join('、')}</p>
       )}
@@ -408,7 +423,11 @@ const ContextDisclosure = memo(function ContextDisclosure({
           </>
         )}
       </summary>
-      {open && <ContextBody item={item} />}
+      {open && (
+        <ToolScrollScope>
+          <ContextBody item={item} />
+        </ToolScrollScope>
+      )}
     </details>
   )
 })
@@ -546,10 +565,10 @@ const ToolDisclosure = memo(function ToolDisclosure({
       </summary>
       {open &&
         (model.preserveLegacyPatchPreview ? (
-          <>
+          <ToolScrollScope>
             <ToolPatchPreview toolName={item.name} argumentsText={item.argumentsText} />
             {hasLegacyDetails ? (
-              <dl className={styles.toolBody}>
+              <dl className={styles.toolBody} data-tool-scroll-viewport="true">
                 {item.argumentsText !== null && (
                   <div>
                     <dt>输入</dt>
@@ -576,7 +595,7 @@ const ToolDisclosure = memo(function ToolDisclosure({
             ) : (
               <p className={styles.toolEmpty}>这个调用没有可展开的输入或输出。</p>
             )}
-          </>
+          </ToolScrollScope>
         ) : (
           <ToolCardBody
             model={model}
@@ -638,7 +657,13 @@ const CommandDisclosure = memo(function CommandDisclosure({
           />
         )}
       </button>
-      {open && item.details !== null && <pre className={styles.commandBody}>{item.details}</pre>}
+      {open && item.details !== null && (
+        <ToolScrollScope>
+          <pre className={styles.commandBody} data-tool-scroll-viewport="true">
+            {item.details}
+          </pre>
+        </ToolScrollScope>
+      )}
     </div>
   )
 })

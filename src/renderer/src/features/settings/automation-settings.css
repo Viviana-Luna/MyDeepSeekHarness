@@ -1,7 +1,7 @@
 /* 设置中心「浏览器与桌面操控」页专用样式：沿用厚玻璃卡片语言，提供全宽规则块、状态胶囊与权限清单。 */
 
 .automation-page .settings-section__body:has(> .settings-row, > .automation-block-row) {
-  padding-inline: 18px;
+  padding-inline: 0;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: color-mix(in srgb, var(--surface-raised) 65%, var(--surface));
@@ -234,8 +234,8 @@
   display: grid;
   min-width: 0;
   gap: 12px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 16px 18px;
+  border-bottom: 0;
 }
 
 .automation-block-row:last-child {
@@ -322,8 +322,11 @@
   gap: 8px;
 }
 
+.automation-origin-input-row > .settings-input-host,
 .automation-origin-input-row > .ant-input-affix-wrapper,
 .automation-origin-input-row > .ant-input,
+.automation-control-row > .settings-select-host,
+.automation-control-row > .settings-input-host,
 .automation-control-row > .ant-select,
 .automation-control-row > .ant-input-affix-wrapper,
 .automation-control-row > .ant-input {
@@ -331,7 +334,9 @@
   min-width: 0;
 }
 
+.automation-origin-input-row > .settings-glass-btn,
 .automation-origin-input-row > .ant-btn,
+.automation-control-row > .settings-glass-btn,
 .automation-control-row > .ant-btn {
   flex: none;
 }
@@ -573,7 +578,10 @@
     flex-wrap: wrap;
   }
 
+  .automation-origin-input-row > .settings-input-host,
   .automation-origin-input-row > .ant-input-affix-wrapper,
+  .automation-control-row > .settings-select-host,
+  .automation-control-row > .settings-input-host,
   .automation-control-row > .ant-select,
   .automation-control-row > .ant-input-affix-wrapper {
     flex-basis: 100%;

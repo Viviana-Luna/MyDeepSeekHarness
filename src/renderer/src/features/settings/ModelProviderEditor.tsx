@@ -2,7 +2,7 @@
  * 提供商详情编辑页：与「添加提供商」共用统一表单结构，支持编辑连接凭据、备注、官网链接、模型配置与危险移除。
  * 运行在 renderer；复用 useModelProviderForm 保持设置差分、凭据重试与模型拉取逻辑一致。
  */
-import { Button, Modal } from 'antd'
+import { Modal } from 'antd'
 import { ArrowLeft, ShieldAlert, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import type { ModelDraft } from './ModelCatalogEditor.tsx'
@@ -14,7 +14,7 @@ import {
   writeProviderLocalMeta,
 } from './model-vendor-presets.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
-import { StatusDot } from './SettingsPrimitives.tsx'
+import { SettingsButton, StatusDot } from './SettingsPrimitives.tsx'
 import type { CredentialState, HostModelProvider, HostSettingsNamespace } from './settings-model.ts'
 import { useModelProviderForm } from './useModelProviderForm.ts'
 
@@ -175,14 +175,14 @@ function ProviderDangerZone({
             ”的配置与独占密钥，已有会话记录会保留，但使用它的会话需要重新选择模型。
           </small>
         </div>
-        <Button
-          danger
+        <SettingsButton
+          variant="danger"
           disabled={disabled}
           icon={<Trash2 size={14} aria-hidden="true" />}
           onClick={onRequestRemove}
         >
           移除提供商
-        </Button>
+        </SettingsButton>
       </div>
     </section>
   )
@@ -312,12 +312,12 @@ export function ModelProviderEditor({
               : '连接设置与模型将在点击保存后统一生效。'}
           </small>
           <div className="models-detail-footer__actions">
-            <Button disabled={form.busy} onClick={handleBack}>
+            <SettingsButton variant="subtle" disabled={form.busy} onClick={handleBack}>
               取消
-            </Button>
-            <Button type="primary" htmlType="submit" loading={form.busy} disabled={readOnly}>
+            </SettingsButton>
+            <SettingsButton variant="primary" type="submit" loading={form.busy} disabled={readOnly}>
               {form.committed ? '重试保存密钥' : '保存更改'}
-            </Button>
+            </SettingsButton>
           </div>
         </div>
       </form>

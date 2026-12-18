@@ -4,7 +4,6 @@
  * 第二步展示统一的「添加提供商」配置表单，顶部保留已选厂商卡片与「更换」入口。
  * 运行在 renderer；复用 useModelProviderForm 与 ModelProviderFormFields 保持前后端契约一致。
  */
-import { Button, Input, Select } from 'antd'
 import { ArrowLeft, Plus, Search } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import type { ModelProviderGroup } from '../../domain/session-controls.ts'
@@ -17,6 +16,7 @@ import {
   type ModelVendorPreset,
 } from './model-vendor-presets.ts'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
+import { SettingsButton, SettingsInput, SettingsSelect } from './SettingsPrimitives.tsx'
 import {
   namespaceOf,
   type CredentialState,
@@ -267,27 +267,27 @@ function VendorAddForm({
         </div>
         <div className="models-vendor-banner__actions">
           {variants.length > 1 && (
-            <Select<number>
-              size="small"
-              aria-label="接入版本"
+            <SettingsSelect
+              label="接入版本"
               className="models-variant-select"
-              value={variantIndex}
+              value={String(variantIndex)}
               disabled={form.blocked}
               options={variants.map((item, idx) => ({
-                value: idx,
+                value: String(idx),
                 label: item.label,
               }))}
-              onChange={onSelectVariant}
+              onChange={next => {
+                onSelectVariant(Number(next))
+              }}
             />
           )}
-          <Button
-            size="small"
-            type="text"
+          <SettingsButton
+            variant="ghost"
             disabled={form.busy || form.committed}
             onClick={onChangeVendor}
           >
             更换
-          </Button>
+          </SettingsButton>
         </div>
       </div>
 
@@ -315,7 +315,8 @@ function VendorAddForm({
             : 'API Key 会安全保存在本机私有凭据文件中。'}
         </small>
         <div className="models-detail-footer__actions">
-          <Button
+          <SettingsButton
+            variant="subtle"
             disabled={form.busy}
             onClick={() => {
               if (form.committed) void reload()
@@ -323,10 +324,10 @@ function VendorAddForm({
             }}
           >
             取消
-          </Button>
-          <Button type="primary" htmlType="submit" loading={form.busy} disabled={readOnly}>
+          </SettingsButton>
+          <SettingsButton variant="primary" type="submit" loading={form.busy} disabled={readOnly}>
             {submitText}
-          </Button>
+          </SettingsButton>
         </div>
       </div>
     </form>
@@ -464,20 +465,18 @@ export function ModelProviderAddView({
           </div>
           {selectedEntry === null && (
             <div className="models-add-toolbar">
-              <Input
-                allowClear
+              <SettingsInput
+                clearable
                 className="models-vendor-search"
                 aria-label="搜索模型厂商"
-                prefix={<Search size={14} aria-hidden="true" />}
+                start={<Search size={14} aria-hidden="true" />}
                 placeholder="搜索厂商名称或域名…"
                 value={query}
-                onChange={event => {
-                  setQuery(event.target.value)
-                }}
+                onValueChange={setQuery}
               />
               {customEntry !== null && (
-                <Button
-                  type="primary"
+                <SettingsButton
+                  variant="primary"
                   className="models-add-custom-button"
                   data-vendor-key={customEntry.key}
                   icon={<Plus size={14} aria-hidden="true" />}
@@ -487,7 +486,7 @@ export function ModelProviderAddView({
                   }}
                 >
                   添加自定义提供商
-                </Button>
+                </SettingsButton>
               )}
             </div>
           )}

@@ -2,7 +2,7 @@
  * Agent 预设设置页：展示内置与自定义预设卡片网格，支持切换默认预设、只读预览、复制、打开目录与删除。
  * 运行在 renderer；读写与文件目录操作通过工作台 Store 的受控 Host 动作完成，不持有长期订阅资源。
  */
-import { Button, Tooltip } from 'antd'
+import { Tooltip } from 'antd'
 import { Check, Copy, FileText, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 
@@ -21,7 +21,7 @@ import {
   type HostSettingsDocument,
   type HostSettingsPathOperation,
 } from './settings-model.ts'
-import { CapabilityNotice } from './SettingsPrimitives.tsx'
+import { CapabilityNotice, SettingsButton } from './SettingsPrimitives.tsx'
 import './general-presets.css'
 
 interface AgentPresetsSettingsProps {
@@ -272,10 +272,9 @@ function PresetCard({
         <div className="gp-preset-card__tools">
           {preset.broken === undefined && (
             <Tooltip title="查看定义">
-              <Button
+              <SettingsButton
                 className="gp-preset-action-btn"
-                type="text"
-                size="small"
+                variant="ghost"
                 aria-label={`查看: ${displayName}`}
                 disabled={busy}
                 loading={isReadingThis}
@@ -286,10 +285,9 @@ function PresetCard({
           )}
           {roster.authorable && (
             <Tooltip title="复制预设">
-              <Button
+              <SettingsButton
                 className="gp-preset-action-btn"
-                type="text"
-                size="small"
+                variant="ghost"
                 aria-label={`复制: ${displayName}`}
                 disabled={busy || preset.broken !== undefined}
                 icon={<Copy size={14} aria-hidden="true" />}
@@ -300,10 +298,9 @@ function PresetCard({
           {preset.trust === 'user' && (
             <>
               <Tooltip title="打开目录">
-                <Button
+                <SettingsButton
                   className="gp-preset-action-btn"
-                  type="text"
-                  size="small"
+                  variant="ghost"
                   aria-label={`打开目录: ${displayName}`}
                   disabled={busy}
                   loading={isOpeningThis}
@@ -312,11 +309,9 @@ function PresetCard({
                 />
               </Tooltip>
               <Tooltip title="删除预设">
-                <Button
+                <SettingsButton
                   className="gp-preset-action-btn gp-preset-action-btn--danger"
-                  type="text"
-                  size="small"
-                  danger
+                  variant="danger"
                   aria-label={`删除: ${displayName}`}
                   disabled={busy}
                   icon={<Trash2 size={14} aria-hidden="true" />}
@@ -448,14 +443,14 @@ export function AgentPresetsSettings({
             count={userPresets.length}
             headerAction={
               roster.authorable && (
-                <Button
-                  size="small"
+                <SettingsButton
+                  variant="subtle"
                   icon={<Sparkles size={13} aria-hidden="true" />}
                   disabled={busy}
                   onClick={actions.createWithAgent}
                 >
                   让 Agent 协助创作
-                </Button>
+                </SettingsButton>
               )
             }
             emptyState={

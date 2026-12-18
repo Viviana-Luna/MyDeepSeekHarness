@@ -2,7 +2,7 @@
  * 设置中心「内置浏览器」与「外置浏览器」分组面板。
  * 运行在 renderer，负责网站白名单/黑名单、托管浏览器路径与本机调试端口草稿缓冲，统一通过回调提交局部配置补丁。
  */
-import { Button, Input, InputNumber, Segmented, Select, Switch } from 'antd'
+import { InputNumber, Segmented } from 'antd'
 import { AlertCircle, PlugZap, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type {
@@ -11,7 +11,15 @@ import type {
   AutomationSettingsPatch,
 } from '../../../../shared/automation.ts'
 import { AutomationOriginList } from './AutomationOriginList.tsx'
-import { SettingRow, SettingsSection, StatusDot } from './SettingsPrimitives.tsx'
+import {
+  SettingRow,
+  SettingsButton,
+  SettingsInput,
+  SettingsSection,
+  SettingsSelect,
+  SettingsSwitch,
+  StatusDot,
+} from './SettingsPrimitives.tsx'
 
 function isValidAttachPort(value: number | null): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1024 && value <= 65535
@@ -65,41 +73,49 @@ function ManagedBrowserBlock({
 
       <div className="automation-connection-stack">
         <div className="automation-control-row">
-          <Select
+          <SettingsSelect
             allowClear
-            aria-label="选择本机浏览器"
+            clearLabel="自动选择本机已安装浏览器"
+            label="选择本机浏览器"
             placeholder="自动选择本机已安装浏览器"
-            value={settings.executablePath ?? undefined}
+            value={settings.executablePath ?? ''}
             disabled={saving}
             options={browsers.map(item => ({
               value: item.executablePath,
               label: item.name,
             }))}
-            onChange={value => onPatch({ externalBrowser: { executablePath: value ?? null } })}
+            onChange={value =>
+              onPatch({ externalBrowser: { executablePath: value === '' ? null : value } })
+            }
           />
-          <Button
+          <SettingsButton
+            variant="subtle"
             icon={<RefreshCw size={13} aria-hidden="true" />}
             loading={detecting}
             disabled={saving}
             onClick={onDetect}
           >
             重新探测
-          </Button>
+          </SettingsButton>
         </div>
 
         <div className="automation-control-row">
-          <Input
-            allowClear
+          <SettingsInput
+            clearable
             aria-label="自定义浏览器可执行路径"
             placeholder="自定义可执行文件绝对路径（选填）"
             value={pathDraft}
             disabled={saving}
-            onChange={event => setPathDraft(event.target.value)}
+            onValueChange={setPathDraft}
             onPressEnter={commitExecutablePath}
           />
-          <Button disabled={saving || !isPathDirty} onClick={commitExecutablePath}>
+          <SettingsButton
+            variant="subtle"
+            disabled={saving || !isPathDirty}
+            onClick={commitExecutablePath}
+          >
             应用路径
-          </Button>
+          </SettingsButton>
         </div>
       </div>
     </div>
@@ -209,9 +225,9 @@ function AttachedPortBlock({
             onPressEnter={commitPort}
           />
         </div>
-        <Button disabled={saving || !isDirty} onClick={commitPort}>
+        <SettingsButton variant="subtle" disabled={saving || !isDirty} onClick={commitPort}>
           保存端口
-        </Button>
+        </SettingsButton>
       </div>
 
       {hasInputError && (
@@ -243,7 +259,7 @@ export function EmbeddedBrowserSection({
         title="允许 Agent 操控内置浏览器"
         description="开启后，Agent 可在内置浏览器中打开页面、读取结构、截图、点击与填表。"
       >
-        <Switch
+        <SettingsSwitch
           aria-label="允许 Agent 操控内置浏览器"
           checked={settings.enabled}
           disabled={saving}
@@ -257,7 +273,7 @@ export function EmbeddedBrowserSection({
             title="本地开发地址免确认"
             description="访问 http://localhost 或 127.0.0.1 时直接放行；公网站点首次访问仍弹确认。"
           >
-            <Switch
+            <SettingsSwitch
               aria-label="本地开发地址免确认"
               checked={settings.allowLocalhostWithoutConfirm}
               disabled={saving}
@@ -344,7 +360,7 @@ export function ExternalBrowserSection({
               <span className="automation-status-pill__text">{connectedLabel}</span>
             </span>
           )}
-          <Switch
+          <SettingsSwitch
             aria-label="允许 Agent 操控外置浏览器"
             checked={settings.enabled}
             disabled={saving}
@@ -398,14 +414,15 @@ export function ExternalBrowserSection({
           />
 
           <SettingRow title="连通性检测" description="验证当前配置是否能正常连接外置浏览器。">
-            <Button
+            <SettingsButton
+              variant="subtle"
               icon={<PlugZap size={13} aria-hidden="true" />}
               loading={testing}
               disabled={saving}
               onClick={onTest}
             >
               测试连接
-            </Button>
+            </SettingsButton>
           </SettingRow>
         </>
       )}

@@ -118,25 +118,28 @@ export const RESOLVE_INTERACTION_SESSION_ID_PROBE = `(async () => {
   }
   let selected = document.querySelector('.session-row[aria-current="page"]')
   if (!(selected instanceof HTMLButtonElement)) {
-    const projectSelector = document.querySelector('.project-selector')
-    if (projectSelector instanceof HTMLButtonElement) {
-      projectSelector.click()
-      await sleep(50)
-      const allProjects = [...document.querySelectorAll('.project-focus-menu button')]
-        .find(button => button.textContent?.includes('全部项目') === true)
-      if (allProjects instanceof HTMLButtonElement) allProjects.click()
-    }
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      const visible = [...document.querySelectorAll('.session-row')]
-        .find(row => row instanceof HTMLButtonElement && row.getClientRects().length > 0)
-      if (visible instanceof HTMLButtonElement) {
-        visible.click()
-        break
+    const firstVisible = [...document.querySelectorAll('.session-row')]
+      .find(row => row instanceof HTMLButtonElement && row.getClientRects().length > 0)
+    if (firstVisible instanceof HTMLButtonElement) {
+      firstVisible.click()
+    } else {
+      const projectSelector = document.querySelector('.project-selector')
+      if (projectSelector instanceof HTMLButtonElement) {
+        projectSelector.click()
+        await sleep(50)
+        const codeProject = [...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')]
+          .find(button => button.querySelector('strong')?.textContent?.trim() !== 'Work')
+        if (codeProject instanceof HTMLButtonElement) codeProject.click()
       }
-      const collapsed = [...document.querySelectorAll('[data-project-toggle]')]
-        .find(toggle => toggle.getAttribute('aria-expanded') === 'false')
-      if (collapsed instanceof HTMLButtonElement) collapsed.click()
-      await sleep(25)
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const visible = [...document.querySelectorAll('.session-row')]
+          .find(row => row instanceof HTMLButtonElement && row.getClientRects().length > 0)
+        if (visible instanceof HTMLButtonElement) {
+          visible.click()
+          break
+        }
+        await sleep(25)
+      }
     }
   }
   for (let attempt = 0; attempt < 40; attempt += 1) {

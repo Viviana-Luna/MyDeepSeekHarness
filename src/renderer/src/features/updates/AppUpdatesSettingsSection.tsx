@@ -3,9 +3,8 @@
  * 运行在 renderer；复用 `useDesktopUpdates` 同步主进程状态，不新增独立设置侧栏分类。
  */
 
-import { Button } from 'antd'
 import type { DesktopUpdateState } from '../../platform/contracts.ts'
-import { SettingRow, SettingsSection } from '../settings/SettingsPrimitives.tsx'
+import { SettingRow, SettingsButton, SettingsSection } from '../settings/SettingsPrimitives.tsx'
 import {
   computeDownloadPercent,
   formatByteSize,
@@ -50,86 +49,80 @@ function UpdateSettingsActions({
   if (!state.supported) return null
   if (state.status === 'checking') {
     return (
-      <Button size="small" loading disabled>
+      <SettingsButton loading disabled>
         正在检查…
-      </Button>
+      </SettingsButton>
     )
   }
   if (state.status === 'downloading') {
     return (
-      <Button
-        size="small"
+      <SettingsButton
         onClick={() => {
           void controller.cancelDownload()
         }}
       >
         取消下载
-      </Button>
+      </SettingsButton>
     )
   }
   if (state.status === 'verifying' || state.status === 'installing') {
     return (
-      <Button size="small" loading disabled>
+      <SettingsButton loading disabled>
         {state.status === 'verifying' ? '正在校验…' : '正在安装…'}
-      </Button>
+      </SettingsButton>
     )
   }
   if (state.status === 'ready') {
     const installLabel = resolveReadyInstallLabel(state)
     return (
       <div className="update-settings-actions">
-        <Button
-          size="small"
+        <SettingsButton
           onClick={() => {
             void controller.openExternal()
           }}
         >
           浏览器下载
-        </Button>
-        <Button
-          size="small"
-          type="primary"
+        </SettingsButton>
+        <SettingsButton
+          variant="primary"
           onClick={() => {
             void controller.install()
           }}
         >
           {installLabel}
-        </Button>
+        </SettingsButton>
       </div>
     )
   }
   if (state.available !== null) {
     return (
       <div className="update-settings-actions">
-        <Button
-          size="small"
+        <SettingsButton
           onClick={() => {
             void controller.openExternal()
           }}
         >
           浏览器下载
-        </Button>
-        <Button
-          size="small"
-          type="primary"
+        </SettingsButton>
+        <SettingsButton
+          variant="primary"
           onClick={() => {
             void controller.download()
           }}
         >
           {state.status === 'error' ? '重试下载' : '下载更新'}
-        </Button>
+        </SettingsButton>
       </div>
     )
   }
   return (
-    <Button
-      size="small"
+    <SettingsButton
       onClick={() => {
         void controller.check()
       }}
     >
       检查更新
-    </Button>
+    </SettingsButton>
   )
 }
 

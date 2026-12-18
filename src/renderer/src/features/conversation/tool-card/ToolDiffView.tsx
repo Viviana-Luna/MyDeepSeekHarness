@@ -169,7 +169,7 @@ const SingleToolDiff = memo(function SingleToolDiff({
         </span>
       </header>
       {rows.length > 0 ? (
-        <div className={styles.diffScroll}>
+        <div className={styles.diffScroll} data-tool-scroll-viewport="true">
           <div className={styles.diffLines} role="presentation">
             {rows.map((row, index) => {
               if (row.kind === 'hunk' || row.kind === 'meta') {

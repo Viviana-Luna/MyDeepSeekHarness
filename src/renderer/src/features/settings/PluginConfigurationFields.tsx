@@ -2,7 +2,7 @@
  * 内置插件配置表单：为插件管理页中的内置插件提供参数编辑、Subagent 模型授权与共享凭据配置。
  * 运行在 renderer；草稿状态仅存在于当前组件实例内，后台设置刷新时保留尚未保存的用户编辑。
  */
-import { Button, Checkbox, Input, InputNumber, Modal, Switch, Tooltip } from 'antd'
+import { Checkbox, InputNumber, Modal, Tooltip } from 'antd'
 import { AlertTriangle, KeyRound, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
@@ -13,7 +13,14 @@ import {
   type HostSettingsNamespace,
   type HostSettingsPathOperation,
 } from './settings-model.ts'
-import { CapabilityNotice, StatusDot } from './SettingsPrimitives.tsx'
+import {
+  CapabilityNotice,
+  SettingsButton,
+  SettingsInput,
+  SettingsPasswordInput,
+  SettingsSwitch,
+  StatusDot,
+} from './SettingsPrimitives.tsx'
 import './general-presets.css'
 
 /** 随应用提供的内置插件配置清单，定义命名空间、展示文案与可编辑字段约束。 */
@@ -128,16 +135,14 @@ function ConfigField({
       </label>
       <div className="settings-plugin-field__control gp-plugin-field__control">
         {isText ? (
-          <Input
+          <SettingsInput
             id={inputId}
             type="url"
             value={draft}
             placeholder="使用默认值"
             disabled={disabled}
-            allowClear={!disabled}
-            onChange={event => {
-              setDraft(event.target.value)
-            }}
+            clearable={!disabled}
+            onValueChange={setDraft}
           />
         ) : (
           <InputNumber
@@ -154,17 +159,17 @@ function ConfigField({
             }}
           />
         )}
-        <Button
-          type={hasChanges ? 'primary' : 'default'}
-          htmlType="submit"
+        <SettingsButton
+          variant={hasChanges ? 'primary' : 'subtle'}
+          type="submit"
           disabled={disabled || !hasChanges || !isNumberValid}
         >
           保存
-        </Button>
+        </SettingsButton>
         {overridden && (
           <Tooltip title="恢复默认值">
-            <Button
-              type="text"
+            <SettingsButton
+              variant="ghost"
               className="gp-plugin-reset-btn"
               aria-label={`恢复 ${label} 默认值`}
               disabled={disabled}
@@ -234,7 +239,7 @@ function SubagentModels({ state, mutate }: SettingsPageProps) {
               : '使用默认模型或继承父 Agent 的模型；已选模型会保留。'}
           </small>
         </div>
-        <Switch
+        <SettingsSwitch
           aria-label="允许 Agent 为 Subagent 选择模型"
           checked={enabled}
           disabled={disabled}
@@ -284,8 +289,8 @@ function SubagentModels({ state, mutate }: SettingsPageProps) {
       )}
 
       <div className="gp-plugin-card__footer">
-        <Button
-          type={dirty ? 'primary' : 'default'}
+        <SettingsButton
+          variant={dirty ? 'primary' : 'subtle'}
           disabled={disabled || !dirty || missingSelection}
           loading={state.saving === 'subagent-models'}
           onClick={() => {
@@ -309,7 +314,7 @@ function SubagentModels({ state, mutate }: SettingsPageProps) {
           }}
         >
           保存模型授权
-        </Button>
+        </SettingsButton>
       </div>
     </section>
   )
@@ -345,10 +350,8 @@ function SearchCredential({ state, setCredential, unsetCredential }: SettingsPag
           </div>
         </div>
         {configured && (
-          <Button
-            type="text"
-            size="small"
-            danger
+          <SettingsButton
+            variant="danger"
             icon={<Trash2 size={13} aria-hidden="true" />}
             disabled={disabled}
             onClick={() => {
@@ -356,7 +359,7 @@ function SearchCredential({ state, setCredential, unsetCredential }: SettingsPag
             }}
           >
             移除密钥
-          </Button>
+          </SettingsButton>
         )}
       </div>
 
@@ -378,24 +381,22 @@ function SearchCredential({ state, setCredential, unsetCredential }: SettingsPag
           </small>
         </label>
         <div className="settings-plugin-field__control gp-plugin-field__control">
-          <Input.Password
+          <SettingsPasswordInput
             id="web-search-api-key"
             autoComplete="off"
             spellCheck={false}
             placeholder={configured ? '输入新密钥以替换' : '输入 DeepSeek API Key'}
             disabled={disabled}
             value={draft}
-            onChange={event => {
-              setDraft(event.target.value)
-            }}
+            onValueChange={setDraft}
           />
-          <Button
-            type={draft.trim() ? 'primary' : 'default'}
+          <SettingsButton
+            variant={draft.trim() ? 'primary' : 'subtle'}
             disabled={disabled || !draft.trim()}
-            htmlType="submit"
+            type="submit"
           >
             保存
-          </Button>
+          </SettingsButton>
         </div>
       </form>
 
