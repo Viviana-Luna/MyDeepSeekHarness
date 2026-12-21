@@ -90,6 +90,11 @@
   min-height: 0;
   padding: 2px 4px 8px;
   overflow-y: auto;
+  /* 保持不透明侧栏底色，避免滚动层透明合成关闭 Windows ClearType 亚像素文字渲染。 */
+  background-color: var(--sidebar-face);
+}
+:root[data-platform='win32'] .session-navigation {
+  border-bottom-right-radius: max(0px, calc(var(--island-radius) - 1px));
 }
 .chat-space-switch {
   display: grid;
@@ -943,6 +948,7 @@
   pointer-events: none;
 }
 .right-island-tabs button:hover:not(:disabled),
+.right-island-action:hover:not(:disabled),
 .right-island-collapse:hover,
 .right-island-more:hover {
   background: var(--surface-hover);
@@ -954,6 +960,23 @@
   box-shadow: var(--mode-lens-shadow);
   color: var(--accent);
 }
+.right-island-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+}
+.right-island-actions__divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: 3px;
+  flex: none;
+  background: color-mix(in srgb, var(--line-strong) 80%, transparent);
+  pointer-events: none;
+}
+.right-island-action,
 .right-island-collapse,
 .right-island-more {
   display: grid;
@@ -969,11 +992,19 @@
     color 140ms ease;
   -webkit-app-region: no-drag;
 }
-.right-island-collapse {
-  margin-left: auto;
+.right-island-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.36;
+}
+.right-island-action:focus-visible,
+.right-island-collapse:focus-visible,
+.right-island-more:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 76%, white);
+  outline-offset: -2px;
 }
 @media (prefers-reduced-motion: reduce) {
   .right-island-tabs button,
+  .right-island-action,
   .right-island-collapse,
   .right-island-more {
     transition: none;
@@ -1742,15 +1773,13 @@
     border-color 140ms ease,
     color 140ms ease;
 }
+.composer-tools .composer-plus-button,
 .composer-tools .composer-attachment-button,
 .composer-tools .composer-picker-button {
   width: var(--height-icon);
   flex: none;
   justify-content: center;
   padding: 0;
-}
-.composer-tools .composer-picker-button {
-  flex: none;
   cursor: pointer;
 }
 .composer-tools > button:is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) {
@@ -1758,6 +1787,7 @@
   background: var(--surface-hover);
   color: var(--text);
 }
+.composer-plus-button:disabled,
 .composer-picker-button:disabled {
   opacity: 0.58;
   cursor: default;
@@ -1939,6 +1969,16 @@
     inset 0 1px var(--island-rim),
     0 12px 32px rgb(0 0 0 / 0.22);
   backdrop-filter: blur(20px);
+}
+/* Windows 下输入区上方常驻待办卡片的 backdrop-filter 会关闭同层对话正文的 ClearType 亚像素渲染。 */
+:root[data-platform='win32'] .todo-card__body:not(:has(.todo-card__list)),
+:root[data-platform='win32'] .todo-card__body:has(.todo-card__list) {
+  background: light-dark(
+    color-mix(in srgb, var(--surface-raised) 96%, var(--surface)),
+    color-mix(in srgb, var(--surface-raised) 94%, var(--surface))
+  );
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .composer-drop-target {

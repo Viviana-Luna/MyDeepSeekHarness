@@ -3,7 +3,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
-  padding: 28px 44px calc(var(--conversation-dock-space, 180px) + 40px);
+  overflow-x: hidden;
+  padding: 28px clamp(20px, 5cqw, 44px) calc(var(--conversation-dock-space, 180px) + 40px);
   container-type: inline-size;
 }
 
@@ -13,6 +14,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  border-radius: inherit;
   pointer-events: none;
 }
 
@@ -28,11 +30,11 @@
   text-align: center;
 }
 
-/* 轻微柔和光晕托底，在像素网格上提供稳定的文字与滑块对比度。 */
+/* 轻微柔和光晕托底，在像素网格上提供稳定的文字与滑块对比度；外扩不超出舞台最小左右留白。 */
 .content::before {
   position: absolute;
   z-index: -1;
-  inset: -18px -32px;
+  inset: -18px -20px;
   border-radius: 36px;
   background: radial-gradient(
     ellipse at 50% 48%,
@@ -64,6 +66,9 @@
 @container (max-width: 560px) {
   .content {
     padding: 12px 8px;
+  }
+  .content::before {
+    inset: -14px -12px;
   }
 }
 

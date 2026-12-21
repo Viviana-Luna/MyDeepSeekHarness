@@ -236,7 +236,8 @@ describe('ACP 斜杠命令面板与 Antigravity CLI 自动安装交互', () => {
       />,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: '打开命令面板' }))
+    fireEvent.click(await screen.findByRole('button', { name: '添加内容或命令' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /斜杠命令/ }))
     expect(await screen.findByRole('option', { name: /\/deploy/ })).toBeTruthy()
     expect(screen.queryByRole('option', { name: /\/grill-me/ })).toBeNull()
   })
@@ -271,7 +272,8 @@ describe('ACP 斜杠命令面板与 Antigravity CLI 自动安装交互', () => {
     })
 
     renderWithProviders(<AcpComposer sessionId={null} projectId={MOCK_PROJECT.id} visible />)
-    fireEvent.click(await screen.findByRole('button', { name: '打开命令面板' }))
+    fireEvent.click(await screen.findByRole('button', { name: '添加内容或命令' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /斜杠命令/ }))
     expect(await screen.findByText(/尚未下发斜杠命令/)).toBeTruthy()
   })
 

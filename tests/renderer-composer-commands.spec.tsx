@@ -106,6 +106,11 @@ const mocked = vi.hoisted(() => {
     cancelSession: vi.fn(async () => undefined),
     selectSessionModel: vi.fn(async () => true),
     selectPermissionPreset: vi.fn(async () => true),
+    chooseSessionAttachments: vi.fn(async () => true),
+    addSessionFiles: vi.fn(async () => undefined),
+    listFileReferences: vi.fn(
+      async () => [] as Array<{ path: string; kind: 'file' | 'directory' }>,
+    ),
   }
   return { session, snapshot, store }
 })
@@ -221,7 +226,7 @@ function pressComposingEnter(textarea: HTMLTextAreaElement): void {
 }
 
 describe('Composer 斜杠命令面板集成', () => {
-  it('写到一半可从命令入口选择 Skill 和切换模式，搜索与分类不改草稿', async () => {
+  it('写到一半可从加号菜单直达 Skill / 命令并切换模式，搜索与分类不改草稿', async () => {
     mocked.snapshot.sessionCommandDirectory.value.commands.push({
       name: 'plan',
       description: '切换规划模式',
@@ -229,8 +234,9 @@ describe('Composer 斜杠命令面板集成', () => {
     const view = renderComposer()
     const draft = '先检查输入框，再修复窗口布局'
     inputDraft(draft, 6)
-    fireEvent.click(screen.getByRole('button', { name: '打开命令与 Skill' }))
-    fireEvent.click(screen.getByRole('option', { name: /^Skill/u }))
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    expect(screen.getByRole('menu', { name: '添加内容' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Skill' }))
     const search = screen.getByRole('combobox', { name: '搜索命令与 Skill' })
     expect(document.activeElement).toBe(search)
     fireEvent.change(search, { target: { value: '规划' } })
@@ -242,18 +248,17 @@ describe('Composer 斜杠命令面板集成', () => {
     })
     expect(composerTextArea().selectionStart).toBe('/plan-project-change '.length + 6)
     expect(mocked.store.submitComposerInput).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: '打开命令与 Skill' }))
-    expect(screen.getAllByRole('option')).toHaveLength(2)
-    fireEvent.click(screen.getByRole('option', { name: /^命令/u }))
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /^命令/u }))
     expect(screen.queryByRole('option', { name: /\/plan-project-change/u })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '返回分类' }))
     expect(screen.getAllByRole('option')).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: '关闭候选面板' }))
     expect(screen.queryByRole('dialog', { name: '命令与 Skill' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '打开命令与 Skill' }))
-    expect(screen.getByRole('dialog', { name: '命令与 Skill' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '打开命令与 Skill' }))
-    expect(screen.queryByRole('dialog', { name: '命令与 Skill' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    expect(screen.getByRole('menu', { name: '添加内容' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    expect(screen.queryByRole('menu', { name: '添加内容' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '切换工作模式' }))
     expect(screen.getByRole('menu', { name: '工作模式' }).dataset.menuMorph).toBe('settled')
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Plan 模式' }))
@@ -294,18 +299,43 @@ describe('Composer 斜杠命令面板集成', () => {
     expect(mocked.store.submitComposerInput).not.toHaveBeenCalled()
   })
 
-  it('附件入口使用回形针，命令入口使用命令提示符图标', () => {
+  it('附件与命令收口为统一加号按钮，弹窗提供图片、文件、引用、命令与 Skill 入口', async () => {
+    mocked.store.listFileReferences.mockResolvedValue([{ path: 'README.md', kind: 'file' }])
     renderComposer()
 
-    const attachButton = screen.getByRole('button', { name: '附加图片' })
-    expect(attachButton.hasAttribute('disabled')).toBe(false)
-    expect(attachButton.getAttribute('title')).toContain('PNG')
-    expect(attachButton.querySelector('.lucide-paperclip')).not.toBeNull()
-    expect(
-      screen.getByRole('button', { name: '打开命令与 Skill' }).querySelector('.lucide-terminal'),
-    ).not.toBeNull()
+    const plusButton = screen.getByRole('button', { name: '添加内容或命令' })
+    expect(plusButton.hasAttribute('disabled')).toBe(false)
+    expect(plusButton.querySelector('.lucide-plus')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: '附加图片' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '打开命令与 Skill' })).toBeNull()
     expect(screen.queryByRole('button', { name: '选择 Skill' })).toBeNull()
-    expect(attachButton.textContent).toBe('')
+    expect(plusButton.textContent).toBe('')
+
+    fireEvent.click(plusButton)
+    const menu = screen.getByRole('menu', { name: '添加内容' })
+    expect(within(menu).getByRole('menuitem', { name: '附加图片' })).toBeTruthy()
+    expect(within(menu).getByRole('menuitem', { name: '附加文件' })).toBeTruthy()
+    expect(within(menu).getByRole('menuitem', { name: /引用项目文件/u })).toBeTruthy()
+    expect(within(menu).getByRole('menuitem', { name: /^命令/u })).toBeTruthy()
+    expect(within(menu).getByRole('menuitem', { name: 'Skill' })).toBeTruthy()
+
+    // 从加号菜单触发“引用项目文件”会自动插入 @ 并呼出文件候选。
+    inputDraft('请检查', 3)
+    fireEvent.click(plusButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: /引用项目文件/u }))
+    await waitFor(() => {
+      expect(composerTextArea().value).toBe('请检查 @')
+      expect(mocked.store.listFileReferences).toHaveBeenCalledWith('会话-1', '')
+    })
+
+    // 通过加号菜单的“附加文件”选择普通文件时，自动走会话文件上传逻辑。
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')
+    expect(fileInput).not.toBeNull()
+    const report = new File(['hello'], 'report.txt', { type: 'text/plain' })
+    fireEvent.change(fileInput!, { target: { files: [report] } })
+    await waitFor(() => {
+      expect(mocked.store.addSessionFiles).toHaveBeenCalledWith('会话-1', [report])
+    })
   })
 
   it('输入 / 打开 Portal listbox，并在 textarea 上维护 ARIA 关系', async () => {

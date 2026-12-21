@@ -107,6 +107,10 @@ const BUBBLE_SHADOW_DARK = '0 6px 20px rgb(0 0 0 / 0.26), inset 0 1px 0 rgb(255 
 /** 放在用户消息气泡 `data-glass-host=""` 首子位置，与组件库 `GlassMessageBubble` 保持 1:1 光学一致。 */
 export function GlassBubbleLayer() {
   const { isDark } = useGlassConfig()
+  // Windows 100% 缩放下，文字叠在 WebGL2 canvas 之上会让气泡内文字退化为灰阶抗锯齿；
+  // Windows 端改由实感半透底色与外阴影呈现气泡质感，保留 ClearType 亚像素清晰度。
+  const skipWebglBackdrop =
+    typeof document !== 'undefined' && document.documentElement.dataset.platform === 'win32'
 
   const optics = useMemo<GlassOptics>(
     () => ({
@@ -118,6 +122,8 @@ export function GlassBubbleLayer() {
     }),
     [isDark],
   )
+
+  if (skipWebglBackdrop) return null
 
   return (
     <>

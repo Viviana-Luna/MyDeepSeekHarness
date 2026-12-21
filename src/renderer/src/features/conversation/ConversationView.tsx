@@ -28,6 +28,7 @@ import {
 } from 'react'
 import { PluginToolResult, useHasPluginToolResult } from '../../plugins/react.tsx'
 import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
+import { CompactionCard } from './CompactionCard.tsx'
 import { MessageMarkdown, type MessageMarkdownProps } from './MessageMarkdown.tsx'
 import { writeClipboard } from './clipboard.ts'
 
@@ -387,6 +388,16 @@ const ContextDisclosure = memo(function ContextDisclosure({
   item: ConversationContextItem
 }) {
   const [open, setOpen] = useState(false)
+  if (item.sourceLabel === 'compact') {
+    const details = item.text.trim().length > 0 ? item.text : null
+    return (
+      <CompactionCard
+        status="success"
+        summary={item.summary ?? '已自动压缩历史上下文'}
+        details={details}
+      />
+    )
+  }
   const title = item.role === 'recall' ? '上下文回忆' : '上下文注入'
   return (
     <details
@@ -625,6 +636,16 @@ const CommandDisclosure = memo(function CommandDisclosure({
       : item.status === 'error'
         ? '执行失败'
         : '已完成')
+  if (item.name === 'compact') {
+    return (
+      <CompactionCard
+        commandId={item.commandId}
+        status={item.status}
+        summary={summary}
+        details={item.details}
+      />
+    )
+  }
   return (
     <div
       className={styles.commandDisclosure}
@@ -1305,7 +1326,7 @@ export function ConversationView({
 
   return (
     <div className={styles.content}>
-      {!scroll.isAtBottom && (
+      {scroll.showLatestButton && (
         <button className={styles.latestButton} type="button" onClick={scroll.scrollToBottom}>
           <ArrowDown size={14} aria-hidden="true" />
           {scroll.hasUnread ? '有新内容，回到最新' : '回到最新'}

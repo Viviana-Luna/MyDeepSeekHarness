@@ -422,13 +422,29 @@ describe('内置浏览器隔离与生命周期', () => {
       })
       expect(controller.getActiveTabId()).toBe('user-tab-1')
 
-      await controller.navigateTab('user-tab-1', 'https://example.com/')
+      await controller.navigateTab(
+        'user-tab-1',
+        'https://example.com/',
+        undefined,
+        'session-work-1',
+      )
       expect(win.webContents.send).toHaveBeenCalledWith(
         BROWSER_CHANNELS.changed,
         expect.objectContaining({
           tabId: 'user-tab-1',
           url: 'https://example.com/',
           automated: true,
+          automatedSessionId: 'session-work-1',
+        }),
+      )
+
+      controller.revealTab('user-tab-1', 'acp-bridge:acp-work-1')
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        BROWSER_CHANNELS.changed,
+        expect.objectContaining({
+          tabId: 'user-tab-1',
+          automated: true,
+          automatedSessionId: 'acp-bridge:acp-work-1',
         }),
       )
 

@@ -80,7 +80,7 @@ body {
   font-size: var(--text-body);
   font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
-  line-height: 1.48;
+  line-height: 1.5;
   /* 使用系统原生文字渲染，避免 macOS 暗色背景下人为削薄中文 400 字重笔画。 */
 }
 

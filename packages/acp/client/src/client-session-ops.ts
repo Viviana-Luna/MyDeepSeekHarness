@@ -175,7 +175,7 @@ export function buildSessionMetadataPatch(
   return patch
 }
 
-/** 将独立子进程传输通道的通知、反向权限请求与意外退出事件绑定到会话状态机。 */
+/** 将独立子进程传输通道的通知、反向权限/表单提问请求与意外退出事件绑定到会话状态机。 */
 export function wireStandaloneAcpTransport(input: {
   readonly transport: JsonRpcStdioTransport
   readonly proc: ManagedAcpProcess
@@ -185,15 +185,30 @@ export function wireStandaloneAcpTransport(input: {
     params: unknown,
     signal: AbortSignal,
   ) => Promise<Record<string, unknown>>
+  readonly onElicitationRequest: (
+    params: unknown,
+    signal: AbortSignal,
+  ) => Promise<Record<string, unknown>>
   readonly onUnexpectedExit: (detail: string) => void
 }): void {
-  const { transport, proc, isClosed, onUpdate, onPermissionRequest, onUnexpectedExit } = input
+  const {
+    transport,
+    proc,
+    isClosed,
+    onUpdate,
+    onPermissionRequest,
+    onElicitationRequest,
+    onUnexpectedExit,
+  } = input
   transport.onNotification((method, params) => {
     if (method === 'session/update') onUpdate(normalizeSessionUpdate(params))
   })
   transport.onServerRequest(async (method, params, signal) => {
     if (method === 'session/request_permission') {
       return onPermissionRequest(params, signal)
+    }
+    if (method === 'elicitation/create') {
+      return onElicitationRequest(params, signal)
     }
     const error = new Error(`客户端未实现方法：${method}`) as Error & { code?: number }
     error.code = -32601

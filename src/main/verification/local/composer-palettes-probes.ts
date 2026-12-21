@@ -44,9 +44,9 @@ export const COMMAND_AND_SKILL_PALETTE_PROBE = `(async () => {
   const draft = '请先检查现有实现，再修复输入面板；保留这段尚未发送的正文。'
   write(composer, draft)
   await sleep(25)
-  document.querySelector('[aria-label="打开命令与 Skill"]')?.click()
-  await wait(() => document.getElementById('命令候选-category:skill') !== null)
-  document.getElementById('命令候选-category:skill')?.click()
+  document.querySelector('[aria-label="添加内容或命令"]')?.click()
+  await wait(() => document.querySelector('[data-plus-item="skills"]') instanceof HTMLElement)
+  document.querySelector('[data-plus-item="skills"]')?.click()
   await wait(() => list()?.querySelector('[id^="命令候选-skill:"]') instanceof HTMLElement)
   const skillCount = list()?.querySelectorAll('[role="option"]').length ?? 0
   list()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
@@ -242,8 +242,9 @@ export const IMAGE_DROP_AND_PASTE_PROBE = `(async () => {
     if (preview?.complete && preview.naturalWidth === 2) { pasted = true; break }
   }
   const draftPreserved = input.value === draft
-  const icons = document.querySelector('[aria-label="附加图片"] .lucide-paperclip') !== null
-    && document.querySelector('[aria-label="打开命令与 Skill"] .lucide-terminal') !== null
+  const icons = document.querySelector('[aria-label="添加内容或命令"] .lucide-plus') !== null
+    && document.querySelector('[aria-label="附加图片"]') === null
+    && document.querySelector('[aria-label="打开命令与 Skill"]') === null
     && document.querySelector('[aria-label="选择 Skill"]') === null
   document.querySelector('[aria-label="移除附件 粘贴验收.png"]')?.click()
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '')

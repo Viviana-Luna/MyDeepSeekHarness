@@ -35,13 +35,13 @@ export async function verifyComposerLayout(
             const input=card?.querySelector('textarea'), footer=card?.querySelector('footer'), items=[...(list?.children ?? [])]
             if (!card || !list || !input || !footer || items.length === 0) return { mounted: false }
             const a=list.getBoundingClientRect(), b=input.getBoundingClientRect(), c=footer.getBoundingClientRect()
-            const icon=card.querySelector('.composer-picker-button'), tools=card.querySelector('.composer-tools')
+            const icon=card.querySelector('.composer-plus-button'), tools=card.querySelector('.composer-tools')
             return { count:items.length===8, compact:items.every(item=>{const r=item.getBoundingClientRect();return r.width===64&&r.height===64&&Math.abs(r.top-items[0].getBoundingClientRect().top)<1}),
               aboveInput:a.bottom<=b.top+1, inputFits:b.height>=36&&b.bottom<=c.top+1,
               bounded:card.getBoundingClientRect().height<=176&&card.scrollHeight<=card.clientHeight+1&&list.scrollHeight<=list.clientHeight+1,
               noLabels:items.every(item=>!item.querySelector('span,small')&&item.title.includes('KB')),
               outlined:items.every(item=>getComputedStyle(item.querySelector('img')).outlineWidth==='1px'),
-              tools:tools.lastElementChild===icon&&!!icon.querySelector('.lucide-terminal')&&!card.querySelector('[aria-label="选择 Skill"]'),
+              tools:tools.querySelector('button')===icon&&!!icon?.querySelector('.lucide-plus')&&!card.querySelector('[aria-label="选择 Skill"]'),
               footerFits:[...footer.querySelectorAll('button')].filter(button=>button.checkVisibility()).every(button=>{const r=button.getBoundingClientRect();return r.left>=c.left-1&&r.right<=c.right+1}),
               removeHidden:items.every(item=>getComputedStyle(item.querySelector('button')).opacity==='0'),
               rowScrollable:list.scrollWidth<=list.clientWidth||getComputedStyle(list).overflowX==='auto' }

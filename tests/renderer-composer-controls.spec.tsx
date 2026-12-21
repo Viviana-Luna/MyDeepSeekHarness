@@ -707,10 +707,15 @@ describe('Composer 会话控制', () => {
     expect(document.querySelector('.stop-button')).toBeNull()
   })
 
-  it('图片入口可用，并把当前会话交给原生图片选择器', () => {
+  it('通过加号菜单可调用原生图片选择器，模型触发器始终保留前导品牌图标以防窄屏空圆圈', () => {
     render(<Composer />)
 
-    fireEvent.click(screen.getByRole('button', { name: '附加图片' }))
+    const modelTrigger = screen.getByRole('button', { name: /模型：Flash/u })
+    expect(modelTrigger.querySelector('[data-brand]')).not.toBeNull()
+    expect(modelTrigger.querySelectorAll('span').length).toBeGreaterThan(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '附加图片' }))
 
     expect(mocked.store.chooseSessionAttachments).toHaveBeenCalledWith('会话-1')
   })
@@ -725,10 +730,9 @@ describe('Composer 会话控制', () => {
       const view = render(<Composer />)
       const input = screen.getByPlaceholderText<HTMLTextAreaElement>('输入第一条消息以创建会话…')
       expect(input).toHaveProperty('disabled', false)
-      expect(screen.getByRole<HTMLButtonElement>('button', { name: '附加图片' })).toHaveProperty(
-        'disabled',
-        true,
-      )
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: '添加内容或命令' }),
+      ).toHaveProperty('disabled', true)
       const modelTrigger = screen.getByRole<HTMLButtonElement>('button', { name: '模型：选择模型' })
       expect(modelTrigger.disabled).toBe(false)
 
@@ -774,10 +778,9 @@ describe('Composer 会话控制', () => {
 
     expect(screen.getByRole<HTMLTextAreaElement>('combobox')).toHaveProperty('disabled', true)
     expect(screen.getByPlaceholderText('正在恢复运行核心…')).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '附加图片' })).toHaveProperty(
-      'disabled',
-      true,
-    )
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: '添加内容或命令' }),
+    ).toHaveProperty('disabled', true)
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: '访问模式，当前：工作区内修改' }),
     ).toHaveProperty('disabled', true)
@@ -790,10 +793,9 @@ describe('Composer 会话控制', () => {
     view.rerender(<Composer />)
 
     expect(screen.getByRole<HTMLTextAreaElement>('combobox')).toHaveProperty('disabled', false)
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '附加图片' })).toHaveProperty(
-      'disabled',
-      false,
-    )
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: '添加内容或命令' }),
+    ).toHaveProperty('disabled', false)
   })
 
   it('轨迹模式允许收起与展开输入区，待响应交互到达时保持可见', () => {

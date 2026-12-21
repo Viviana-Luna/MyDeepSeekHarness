@@ -27,6 +27,14 @@
   content: '';
   pointer-events: none;
 }
+/* Windows 下常驻悬浮胶囊的 backdrop-filter 会连带关闭整块对话正文的 ClearType 亚像素渲染。 */
+:root[data-platform='win32'] .conversation-tools::before {
+  background: light-dark(
+    linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(244 247 253 / 0.92)),
+    linear-gradient(180deg, rgb(42 47 62 / 0.94), rgb(26 30 40 / 0.96))
+  );
+  backdrop-filter: none;
+}
 .conversation-tools::after {
   position: absolute;
   top: -3px;

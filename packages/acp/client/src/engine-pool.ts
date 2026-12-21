@@ -15,6 +15,7 @@ import { parseInitializeResult, type ParsedInitializeResult } from './update-nor
 export interface AcpConnectionSessionHandler {
   onUpdate(params: unknown): void
   onPermissionRequest(params: unknown, signal: AbortSignal): Promise<Record<string, unknown>>
+  onElicitationRequest(params: unknown, signal: AbortSignal): Promise<Record<string, unknown>>
   onConnectionLost(detail: string): void
 }
 
@@ -175,6 +176,11 @@ export class AcpEngineConnection {
         const handler = this.resolveHandler(params)
         if (!handler) return { outcome: { outcome: 'cancelled' } }
         return handler.onPermissionRequest(params, signal)
+      }
+      if (method === 'elicitation/create') {
+        const handler = this.resolveHandler(params)
+        if (!handler) return { action: 'cancel' }
+        return handler.onElicitationRequest(params, signal)
       }
       const error = new Error(`客户端未实现方法：${method}`) as Error & { code?: number }
       error.code = -32601

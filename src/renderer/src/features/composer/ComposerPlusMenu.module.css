@@ -1,0 +1,134 @@
+/* 输入区左下角统一 `+` 快捷添加菜单样式：沿用液态磨砂浮层与明暗主题语义，兼容高对比与减少透明模式。 */
+.menu {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  min-width: min(198px, calc(100vw - 24px));
+  max-width: min(264px, calc(100vw - 24px));
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden auto;
+  padding: 5px;
+  border: 1px solid light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.15));
+  border-radius: 15px;
+  background: light-dark(rgb(255 255 255 / 0.88), rgb(26 27 32 / 0.86));
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.1)),
+    0 18px 48px light-dark(rgb(15 23 42 / 0.14), rgb(0 0 0 / 0.42));
+  color: var(--text);
+}
+
+.heading {
+  padding: 4px 10px 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.divider {
+  width: calc(100% - 12px);
+  height: 1px;
+  margin: 3px 6px;
+  border: 0;
+  background: light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.09));
+}
+
+.item {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 33px;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px;
+  cursor: pointer;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+  letter-spacing: -0.006em;
+  text-align: left;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.item:is(:hover, :focus-visible):not(:disabled) {
+  background: light-dark(rgb(15 23 42 / 0.06), rgb(255 255 255 / 0.08));
+}
+
+.item:focus-visible {
+  outline: 1.5px solid light-dark(rgb(15 23 42 / 0.24), rgb(255 255 255 / 0.28));
+  outline-offset: -1.5px;
+}
+
+.item:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.icon {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  place-items: center;
+  color: var(--muted);
+}
+
+.item:is(:hover, :focus-visible):not(:disabled) .icon {
+  color: var(--text);
+}
+
+.label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.12));
+  border-radius: 5px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .menu {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .menu,
+  .hint {
+    border-color: CanvasText;
+  }
+  .divider {
+    background: CanvasText;
+  }
+  .item:is(:hover, :focus-visible):not(:disabled) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

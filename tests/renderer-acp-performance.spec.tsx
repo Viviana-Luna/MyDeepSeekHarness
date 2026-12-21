@@ -377,15 +377,16 @@ describe('ACP 性能与滚动隔离回归测试', () => {
     Object.defineProperty(scroller, 'scrollHeight', { value: 2_000, configurable: true })
     scroller.scrollTop = 1_600
 
-    // 向上滚动滚轮立即脱离吸底并显示「回到最新」按钮
+    // 向上滚动滚轮立即脱离吸底，但贴底（离底 0px）时不误显「回到最新」按钮
     fireEvent.wheel(scroller, { deltaY: -100 })
     expect(scroller.getAttribute('data-following-latest')).toBe('false')
-    expect(screen.getByRole('button', { name: '回到最新' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '回到最新' })).toBeNull()
 
-    // 模拟真实向上滚动事件：写入 data-scrolling="true" 并在静止后清除
+    // 模拟真实向上滚动事件（离底 400px >= 160px）：写入 data-scrolling="true" 并显示「回到最新」
     scroller.scrollTop = 1_200
     fireEvent.scroll(scroller)
     expect(scroller.dataset.scrolling).toBe('true')
+    expect(screen.getByRole('button', { name: '回到最新' })).toBeTruthy()
 
     // 后续流式追加不会把 scrollTop 拉回底部，且按钮变为「有新内容，回到最新」
     rerender(

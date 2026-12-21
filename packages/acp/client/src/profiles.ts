@@ -5,7 +5,30 @@
  */
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+
+/** 根据运行时宿主上下文解析 ACP 私有数据目录与受保护引擎配置文件路径。 */
+export function resolveAcpStoragePaths(ctx: {
+  readonly dshHomePath?: (...parts: string[]) => string
+  readonly mydshConfigPath?: (...parts: string[]) => string
+}): {
+  readonly dataRoot: string
+  readonly profilesFile: string
+  readonly legacyProfilesFile: string
+} {
+  const dataRoot =
+    typeof ctx.dshHomePath === 'function'
+      ? ctx.dshHomePath('acp')
+      : join(homedir(), '.mydsh/data/acp')
+  let profilesFile = join(homedir(), '.mydsh/config/acp-profiles.json')
+  if (typeof ctx.mydshConfigPath === 'function') {
+    profilesFile = ctx.mydshConfigPath('acp-profiles.json')
+  } else if (typeof ctx.dshHomePath === 'function') {
+    profilesFile = join(dirname(ctx.dshHomePath()), 'config', 'acp-profiles.json')
+  }
+  return { dataRoot, profilesFile, legacyProfilesFile: join(dataRoot, 'profiles.json') }
+}
 import type {
   AcpEngineProfile,
   AcpHistorySessionItem,

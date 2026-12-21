@@ -275,6 +275,15 @@
   overflow-y: auto;
 }
 
+.acp-approval-stack--question {
+  max-height: min(50vh, 420px);
+}
+
+.acp-question-card {
+  max-height: min(48vh, 412px);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.16);
+}
+
 .acp-approval-card {
   padding: 10px 12px;
   border-radius: 14px;
@@ -530,6 +539,9 @@
 
 .acp-empty-controls {
   display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   flex-direction: column;
   align-items: center;
   gap: 10px;

@@ -158,6 +158,34 @@ export interface AcpModelQuota {
   readonly label: string | null
 }
 
+/** 单个 ACP 账号额度窗口条目（例如 5 小时窗口或每周额度）。 */
+export interface AcpAccountQuotaBucket {
+  readonly id: string
+  readonly name: string
+  readonly window: string | null
+  readonly remainingPercent: number | null
+  readonly resetAt: string | null
+  readonly disabled: boolean
+  readonly description: string | null
+}
+
+/** 按模型族聚合的 ACP 账号额度分组（例如 Gemini 模型、Claude 与 GPT 模型）。 */
+export interface AcpAccountQuotaGroup {
+  readonly name: string
+  readonly description: string | null
+  readonly buckets: readonly AcpAccountQuotaBucket[]
+}
+
+/** 单个 ACP 引擎的账号额度快照。 */
+export interface AcpAccountQuotaSnapshot {
+  readonly profileId: string
+  readonly supported: boolean
+  readonly groups: readonly AcpAccountQuotaGroup[]
+  readonly description: string | null
+  readonly error: string | null
+  readonly fetchedAt: number
+}
+
 /** ACP 会话实时上下文占用与累计 Token/费用读数。 */
 export interface AcpSessionUsage {
   readonly contextUsed: number | null
@@ -317,13 +345,14 @@ export interface AcpPermissionRequest {
   readonly createdAt: number
 }
 
-/** MyDSH 外围工具确认卡选项。 */
+/** MyDSH 外围工具确认卡或 ACP 引擎提问卡选项。 */
 export interface AcpInteractionOption {
   readonly label: string
   readonly description: string | null
+  readonly value?: string | null
 }
 
-/** MyDSH 外围工具确认卡问题条目。 */
+/** MyDSH 外围工具确认卡或 ACP 引擎提问卡问题条目。 */
 export interface AcpInteractionQuestion {
   readonly id: string
   readonly header: string
@@ -331,11 +360,17 @@ export interface AcpInteractionQuestion {
   readonly detail: string | null
   readonly multiSelect: boolean
   readonly options: readonly AcpInteractionOption[]
+  readonly allowCustomText?: boolean
+  readonly customPlaceholder?: string | null
+  readonly inputKind?: 'text' | 'number' | 'integer'
+  readonly required?: boolean
 }
 
-/** MyDSH 外围工具转发至 ACP 浮岛的确认卡请求。 */
+/** MyDSH 外围工具或外部 ACP 引擎转发至 ACP 浮岛的确认/选择卡片请求。 */
 export interface AcpUserInteractionRequest {
   readonly interactionId: string
+  readonly source?: 'mydsh-tool' | 'acp-elicitation'
+  readonly message?: string | null
   readonly questions: readonly AcpInteractionQuestion[]
   readonly createdAt: number
 }
@@ -353,6 +388,7 @@ export interface AcpStatusSnapshot {
   readonly profiles: readonly AcpEngineProfile[]
   readonly probes: readonly AcpProbeResult[]
   readonly catalogs?: readonly AcpProfileCatalog[]
+  readonly quotas?: readonly AcpAccountQuotaSnapshot[]
   readonly history?: readonly AcpHistorySessionItem[]
   readonly sessions: readonly AcpSessionSummary[]
 }
@@ -542,6 +578,16 @@ export function resolveAcpModelEfforts(
 ): readonly AcpOptionItem[] {
   if (!model) return []
   return model.efforts !== undefined ? model.efforts : fallbackLevels
+}
+
+/** 判断给定 ACP 引擎是否支持通过内置 CLI 查询账号级剩余额度。 */
+export function isAcpAccountQuotaSupported(
+  profile: Pick<AcpEngineProfile, 'builtin' | 'command'> | undefined,
+): boolean {
+  if (!profile) return false
+  if (profile.builtin === 'antigravity') return true
+  const base = profile.command.trim().split(/[\\/]/u).at(-1)?.toLowerCase() ?? ''
+  return base === 'agy' || base === 'agy.exe' || base === 'agy.cmd' || base === 'agy.bat'
 }
 
 /** 格式化模型行右侧的剩余额度短标签；无可用额度数据时返回 `null`。 */

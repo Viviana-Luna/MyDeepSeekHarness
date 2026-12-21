@@ -447,8 +447,8 @@ async function verifyNarrowViewportAndRightIslandTabs(state: LocalVerifyState): 
     (await captureVerifiedPage(state.bridge.win)).toPNG(),
   )
 
-  await clickTrustedElement(state.bridge.win, '[aria-label="打开命令与 Skill"]')
-  await clickTrustedElement(state.bridge.win, '[id="命令候选-category:skill"]')
+  await clickTrustedElement(state.bridge.win, '[aria-label="添加内容或命令"]')
+  await clickTrustedElement(state.bridge.win, '[data-plus-item="skills"]')
   const narrowPickerReady = (await state.bridge.win.webContents.executeJavaScript(
     NARROW_SKILL_PICKER_BOUNDS_PROBE,
   )) as boolean

@@ -43,11 +43,15 @@ export const INITIALIZE_TIMEOUT_MS = 15_000
 
 const CLIENT_INFO = { name: 'MyDSH', version: '0.1.0' }
 
-/** 构造发送给外部 ACP 进程的 `initialize` 标准请求参数。 */
+/** 构造发送给外部 ACP 进程的 `initialize` 标准请求参数，声明支持结构化表单提问（`elicitation.form`）。 */
 export function buildInitializeParams(): Record<string, unknown> {
   return {
     protocolVersion: 1,
-    clientCapabilities: {},
+    clientCapabilities: {
+      elicitation: {
+        form: {},
+      },
+    },
     clientInfo: CLIENT_INFO,
   }
 }
@@ -120,6 +124,7 @@ async function collectProbeSessionCommands(input: {
       ? {
           onUpdate: handleUpdate,
           onPermissionRequest: async () => ({ outcome: { outcome: 'cancelled' } }),
+          onElicitationRequest: async () => ({ action: 'cancel' }),
           onConnectionLost: () => undefined,
         }
       : null

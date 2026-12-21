@@ -7,7 +7,9 @@
   --font-ui:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei UI', sans-serif;
-  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  --font-mono:
+    ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'PingFang SC', 'Microsoft YaHei UI',
+    monospace;
   --text-caption: 11px;
   --text-meta: 12px;
   --text-control: 12px;
@@ -73,7 +75,8 @@
   --file-icon-data: #77c4b5;
   --file-icon-language: #85b9f2;
   --editor-font-family:
-    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Monaco, Consolas, monospace;
+    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Monaco, Consolas, 'PingFang SC',
+    'Microsoft YaHei UI', monospace;
   --editor-font-size: 13px;
   --editor-line-height: 1.55;
   --editor-font-ligatures: none;

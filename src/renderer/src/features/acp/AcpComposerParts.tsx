@@ -3,17 +3,21 @@
  * 让 `AcpComposer` 主体专注草稿生命周期、命令面板与消息提交编排。
  * 运行在 renderer；无独立持久化状态。
  */
-import { ArrowUp, LoaderCircle, Paperclip, Square, Terminal, X } from 'lucide-react'
+import { ArrowUp, Image, LoaderCircle, Square, Terminal, X } from 'lucide-react'
+import { useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { ComposerPlusMenu, type ComposerPlusMenuItem } from '../composer/ComposerPlusMenu.tsx'
 import { AcpAuthActions } from './AcpAuthActions.tsx'
 import { AcpModeSelector, AcpModelSelector } from './AcpComposerControls.tsx'
 import { AcpInteractionCard, AcpPermissionCard } from './AcpPermissionCard.tsx'
+import { AcpQuestionCard } from './AcpQuestionCard.tsx'
 import { useAcp } from './AcpProvider.tsx'
 import {
   isAcpAuthErrorMessage,
   type AcpImageAttachment,
+  type AcpInteractionAnswerItem,
   type AcpOptionItem,
   type AcpPermissionRequest,
   type AcpSessionSummary,
@@ -33,7 +37,7 @@ export interface AcpComposerControlSelections {
   readonly turbo: boolean
 }
 
-/** 在输入框上方叠放待确认的 ACP 权限卡与 MyDSH 外围工具确认卡。 */
+/** 在输入框上方叠放待确认的 ACP 权限卡、ACP 选择/表单提问卡与 MyDSH 外围工具确认卡。 */
 export function AcpApprovalStack(props: {
   readonly sessionId: string
   readonly pendingPermissions: readonly AcpPermissionRequest[]
@@ -42,8 +46,13 @@ export function AcpApprovalStack(props: {
   const { sessionId, pendingPermissions, pendingInteractions } = props
   const acp = useAcp()
   if (pendingPermissions.length === 0 && pendingInteractions.length === 0) return null
+  const hasQuestionCard = pendingInteractions.some(item => item.source === 'acp-elicitation')
   return (
-    <div className="acp-approval-stack">
+    <div
+      className={
+        hasQuestionCard ? 'acp-approval-stack acp-approval-stack--question' : 'acp-approval-stack'
+      }
+    >
       {pendingPermissions.map(request => (
         <AcpPermissionCard
           key={request.requestId}
@@ -51,20 +60,31 @@ export function AcpApprovalStack(props: {
           onRespond={optionId => acp.answerPermission(sessionId, request.requestId, optionId)}
         />
       ))}
-      {pendingInteractions.map(request => (
-        <AcpInteractionCard
-          key={request.interactionId}
-          request={request}
-          onSubmit={(cancelled, answers) =>
-            acp.answerInteraction({
-              sessionId,
-              interactionId: request.interactionId,
-              cancelled,
-              answers,
-            })
-          }
-        />
-      ))}
+      {pendingInteractions.map(request => {
+        const handleSubmit = (cancelled: boolean, answers: readonly AcpInteractionAnswerItem[]) =>
+          acp.answerInteraction({
+            sessionId,
+            interactionId: request.interactionId,
+            cancelled,
+            answers,
+          })
+        if (request.source === 'acp-elicitation') {
+          return (
+            <AcpQuestionCard
+              key={request.interactionId}
+              request={request}
+              onSubmit={handleSubmit}
+            />
+          )
+        }
+        return (
+          <AcpInteractionCard
+            key={request.interactionId}
+            request={request}
+            onSubmit={handleSubmit}
+          />
+        )
+      })}
     </div>
   )
 }
@@ -162,7 +182,7 @@ export function AcpComposerAttachmentsList(props: {
   )
 }
 
-/** 渲染 ACP 输入区底部工具栏（图片附件、权限模式、斜杠命令入口、模型选择与发送/停止按钮）。 */
+/** 渲染 ACP 输入区底部工具栏（统一 `+` 菜单、权限模式、模型选择与发送/停止按钮）。 */
 export function AcpComposerFooter(props: {
   readonly sessionId: string | null
   readonly summary: AcpSessionSummary | undefined
@@ -176,9 +196,10 @@ export function AcpComposerFooter(props: {
   readonly attaching: boolean
   readonly canSend: boolean
   readonly queuedCount: number
-  readonly paletteOpen: boolean
+  readonly plusMenuOpen: boolean
   readonly pickerButtonRef: { readonly current: HTMLButtonElement | null }
-  readonly onTogglePalette: () => void
+  readonly onPlusMenuOpenChange: (open: boolean) => void
+  readonly onOpenPalette: () => void
   readonly onChooseImages: () => void
   readonly onSubmit: () => void
 }) {
@@ -195,33 +216,49 @@ export function AcpComposerFooter(props: {
     attaching,
     canSend,
     queuedCount,
-    paletteOpen,
+    plusMenuOpen,
     pickerButtonRef,
-    onTogglePalette,
+    onPlusMenuOpenChange,
+    onOpenPalette,
     onChooseImages,
     onSubmit,
   } = props
   const acp = useAcp()
   const controlsDisabled = !hostReady || isClosed || (isDraft && acp.busy)
+  const plusItems = useMemo<readonly ComposerPlusMenuItem[]>(
+    () => [
+      {
+        id: 'attach-images',
+        label: '附加图片',
+        icon: <Image size={15} aria-hidden="true" />,
+        title: '附加图片（支持直接粘贴截图或拖入 PNG、JPEG、WebP、GIF）',
+        disabled: attaching,
+        onSelect: onChooseImages,
+      },
+      {
+        id: 'commands',
+        label: '斜杠命令',
+        icon: <Terminal size={15} aria-hidden="true" />,
+        shortcut: '/',
+        dividerBefore: true,
+        title: '浏览或搜索 ACP 斜杠命令（输入 / 快速呼出）',
+        onSelect: onOpenPalette,
+      },
+    ],
+    [attaching, onChooseImages, onOpenPalette],
+  )
   return (
     <footer>
       <div className="composer-tools">
-        <ElasticPress>
-          <button
-            className="composer-attachment-button"
-            type="button"
-            disabled={!canAttach || attaching}
-            aria-label="附加图片"
-            title="附加图片（支持直接粘贴截图或拖入 PNG、JPEG、WebP、GIF）"
-            onClick={onChooseImages}
-          >
-            {attaching ? (
-              <LoaderCircle className="spin" size={16} aria-hidden="true" />
-            ) : (
-              <Paperclip size={16} aria-hidden="true" />
-            )}
-          </button>
-        </ElasticPress>
+        <ComposerPlusMenu
+          open={plusMenuOpen}
+          disabled={!canAttach}
+          busy={attaching}
+          buttonRef={pickerButtonRef}
+          title="添加图片或斜杠命令"
+          items={plusItems}
+          onOpenChange={onPlusMenuOpenChange}
+        />
         <AcpModeSelector
           sessionKey={sessionId ?? 'draft'}
           currentModeId={selections.currentModeId}
@@ -242,21 +279,6 @@ export function AcpComposerFooter(props: {
           }}
         />
         {queuedCount > 0 && <span>{String(queuedCount)} 条待处理</span>}
-        <ElasticPress>
-          <button
-            ref={pickerButtonRef}
-            className="composer-picker-button"
-            type="button"
-            aria-label="打开命令面板"
-            title="斜杠命令（输入 / 快速呼出）"
-            aria-haspopup="dialog"
-            aria-expanded={paletteOpen}
-            disabled={!canAttach}
-            onClick={onTogglePalette}
-          >
-            <Terminal size={16} aria-hidden="true" />
-          </button>
-        </ElasticPress>
       </div>
       <div className="composer-actions">
         <AcpModelSelector

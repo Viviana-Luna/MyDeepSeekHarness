@@ -193,6 +193,13 @@ function useAcpPaletteControls(input: {
     setPickerQuery(null)
     textareaRef.current?.focus()
   }, [setDismissed, setPickerQuery, textareaRef])
+  const openFromButton = useCallback(() => {
+    if (disabled) return
+    setOpenedFromButton(true)
+    setDismissed(false)
+    setPickerQuery('')
+    setActiveIndex(0)
+  }, [disabled, setActiveIndex, setDismissed, setOpenedFromButton, setPickerQuery])
   const toggleFromButton = useCallback(() => {
     if (disabled) return
     if (open && pickerQuery !== null) {
@@ -200,20 +207,9 @@ function useAcpPaletteControls(input: {
       setDismissed(true)
       return
     }
-    setOpenedFromButton(true)
-    setDismissed(false)
-    setPickerQuery('')
-    setActiveIndex(0)
-  }, [
-    disabled,
-    open,
-    pickerQuery,
-    setActiveIndex,
-    setDismissed,
-    setOpenedFromButton,
-    setPickerQuery,
-  ])
-  return { clearButtonOrigin, dismiss, toggleFromButton }
+    openFromButton()
+  }, [disabled, open, openFromButton, pickerQuery, setDismissed, setPickerQuery])
+  return { clearButtonOrigin, dismiss, openFromButton, toggleFromButton }
 }
 
 /** 管理单个 ACP 输入框的 `/` 斜杠命令面板显隐、过滤、键盘选择与按钮切换状态。 */

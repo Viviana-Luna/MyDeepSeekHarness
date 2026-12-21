@@ -12,9 +12,14 @@ import {
   parseHubTokenUsage,
   type HubContext,
 } from '../../../../../domain/session-hub.ts'
-import type { AcpSessionUsage } from '../../../../../features/acp/acp-types.ts'
+import type {
+  AcpAccountQuotaSnapshot,
+  AcpOptionItem,
+  AcpSessionUsage,
+} from '../../../../../features/acp/acp-types.ts'
 import { RailSection } from '../../../../../shared/ui/RailSection.tsx'
 import { ContextSection } from './ContextSection.tsx'
+import { QuotaSection } from './QuotaSection.tsx'
 import styles from './ChatRightPanel.module.css'
 
 /** 右侧概览「环境」分区的结构化语义信息。 */
@@ -141,16 +146,26 @@ export interface ChatRightPanelProps {
   readonly projectScopeKey: string
   readonly environment?: ChatRightEnvironment | undefined
   readonly acpUsage?: AcpSessionUsage | null | undefined
+  readonly acpQuota?: AcpAccountQuotaSnapshot | null | undefined
+  readonly acpQuotaLoading?: boolean | undefined
+  readonly acpQuotaSupported?: boolean | undefined
+  readonly acpModels?: readonly AcpOptionItem[] | undefined
+  readonly onRefreshAcpQuota?: (() => void) | undefined
   readonly metadata?: readonly { readonly label: string; readonly value: string }[] | undefined
 }
 
-/** 渲染右侧浮岛「会话概览」内容：环境、上下文与用量、插件变更摘要及次级元数据。 */
+/** 渲染右侧浮岛「会话概览」内容：环境、上下文与用量、ACP 额度、插件变更摘要及次级元数据。 */
 export function ChatRightPanel({
   values,
   context,
   projectScopeKey,
   environment,
   acpUsage = null,
+  acpQuota = null,
+  acpQuotaLoading = false,
+  acpQuotaSupported = false,
+  acpModels,
+  onRefreshAcpQuota,
   metadata,
 }: ChatRightPanelProps) {
   const usage = parseHubTokenUsage(values.tokenUsage)
@@ -174,6 +189,16 @@ export function ChatRightPanel({
         stats={stats}
         acpUsage={acpUsage}
       />
+      {environment?.kind === 'acp' && (
+        <QuotaSection
+          quota={acpQuota}
+          loading={acpQuotaLoading}
+          supported={acpQuotaSupported}
+          currentModelName={environment.modelLabel}
+          models={acpModels}
+          onRefresh={onRefreshAcpQuota}
+        />
+      )}
       <PluginActions name="session.info" scopeKey={projectScopeKey} />
       {metadata !== undefined && metadata.length > 0 && (
         <RailSection

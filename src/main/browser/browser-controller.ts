@@ -50,6 +50,12 @@ interface BrowserControllerOptions {
   readonly previewProtocol: BrowserPreviewProtocolController
 }
 
+function automatedMeta(
+  automatedSessionId?: string,
+): Pick<BrowserState, 'automated' | 'automatedSessionId'> {
+  return automatedSessionId ? { automated: true, automatedSessionId } : { automated: true }
+}
+
 /** 远程网页与项目预览拥有独立 Session，无 preload、Node 或 MyDSH IPC；显隐与销毁分别处理。 */
 function createBrowserView(options: BrowserControllerOptions, tabId: string) {
   const win = options.window
@@ -65,7 +71,9 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
   let bounds = { x: 0, y: 0, width: 1, height: 1 }
   let captureTail: Promise<void> = Promise.resolve()
 
-  const publish = (extra?: Partial<Pick<BrowserState, 'focused' | 'automated' | 'closed'>>) => {
+  const publish = (
+    extra?: Partial<Pick<BrowserState, 'focused' | 'automated' | 'automatedSessionId' | 'closed'>>,
+  ) => {
     if (!disposed && !win.isDestroyed() && !hostContents.isDestroyed())
       hostContents.send(BROWSER_CHANNELS.changed, { ...state, ...extra, tabId })
   }
@@ -102,6 +110,7 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
     defaultTitle = '',
     automated = false,
     signal?: AbortSignal,
+    automatedSessionId?: string,
   ) => {
     signal?.throwIfAborted()
     const request = ++navigation
@@ -114,7 +123,7 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
       error: null,
       previewPath,
     }
-    publish(automated ? { automated: true } : undefined)
+    publish(automated ? automatedMeta(automatedSessionId) : undefined)
     layout()
     const onAbort = () => {
       if (!current.webContents.isDestroyed()) current.webContents.stop()
@@ -420,9 +429,9 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
     getWebContents: (): Electron.WebContents | null =>
       guestContents && !guestContents.isDestroyed() ? guestContents : null,
     capturePng,
-    revealForAutomation() {
+    revealForAutomation(automatedSessionId?: string) {
       options.onTabActivated?.(tabId)
-      publish({ automated: true })
+      publish(automatedMeta(automatedSessionId))
     },
     ensureWebContents(): Electron.WebContents {
       const current = ensureView()
@@ -430,12 +439,16 @@ function createBrowserView(options: BrowserControllerOptions, tabId: string) {
       ensureAutomationBounds(current)
       return current.webContents
     },
-    async navigateUrl(url: string, signal?: AbortSignal): Promise<BrowserState> {
+    async navigateUrl(
+      url: string,
+      signal?: AbortSignal,
+      automatedSessionId?: string,
+    ): Promise<BrowserState> {
       signal?.throwIfAborted()
       const current = ensureView()
       ensureAutomationBounds(current)
       options.onTabActivated?.(tabId)
-      await loadTarget(browserUrl(url), null, '', true, signal)
+      await loadTarget(browserUrl(url), null, '', true, signal, automatedSessionId)
       return { ...state }
     },
     handleDownloadBlocked,
@@ -473,7 +486,7 @@ export interface EmbeddedBrowserTabSummary extends BrowserState {
 export interface EmbeddedBrowserController {
   listTabs(): EmbeddedBrowserTabSummary[]
   getActiveTabId(): string | null
-  revealTab(tabId: string): void
+  revealTab(tabId: string, automatedSessionId?: string): void
   ensureTab(tabId?: string): {
     tabId: string
     webContents: Electron.WebContents
@@ -484,7 +497,12 @@ export interface EmbeddedBrowserController {
     tabId: string,
     options?: { fullPage?: boolean; signal?: AbortSignal },
   ): Promise<Buffer>
-  navigateTab(tabId: string, url: string, signal?: AbortSignal): Promise<BrowserState>
+  navigateTab(
+    tabId: string,
+    url: string,
+    signal?: AbortSignal,
+    automatedSessionId?: string,
+  ): Promise<BrowserState>
   tabAction(tabId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'close'): BrowserState
   dispose(): void
 }
@@ -508,23 +526,19 @@ export function installBrowserController(options: {
   })
   let activeTabId: string | null = null
   const viewOptions: BrowserControllerOptions = {
-    window: options.window,
-    assertSender: options.assertSender,
+    ...options,
     browserSession,
     previewProtocol,
     onTabActivated: tabId => {
       activeTabId = tabId
     },
-    ...(options.getShortcuts === undefined ? {} : { getShortcuts: options.getShortcuts }),
-    ...(options.onAltF4 === undefined ? {} : { onAltF4: options.onAltF4 }),
-    ...(options.onToggleFullScreen === undefined
-      ? {}
-      : { onToggleFullScreen: options.onToggleFullScreen }),
-    ...(options.resolveProjectDirectory === undefined
-      ? {}
-      : { resolveProjectDirectory: options.resolveProjectDirectory }),
   }
   const views = new Map<string, ReturnType<typeof createBrowserView>>()
+  const disposeView = (tabId: string, view: ReturnType<typeof createBrowserView>) => {
+    view.dispose()
+    views.delete(tabId)
+    if (activeTabId === tabId) activeTabId = null
+  }
   const onSharedDownload = (
     event: Electron.Event,
     _item: Electron.DownloadItem,
@@ -564,19 +578,12 @@ export function installBrowserController(options: {
     try {
       const state = await view.handle(event, request)
       if (request.action === 'navigate' || request.action === 'openFile') activeTabId = tabId
-      if (request.action === 'close') {
-        view.dispose()
-        views.delete(tabId)
-        if (activeTabId === tabId) activeTabId = null
-      }
+      if (request.action === 'close') disposeView(tabId, view)
       return { ...state, tabId }
     } catch (error) {
       if (request.action === 'openFile' && view) {
         const currentState = await view.handle(event, { action: 'read' }).catch(() => null)
-        if (currentState !== null && !currentState.url) {
-          view.dispose()
-          views.delete(tabId)
-        }
+        if (currentState !== null && !currentState.url) disposeView(tabId, view)
       }
       throw error
     }
@@ -584,10 +591,10 @@ export function installBrowserController(options: {
   hostContents.on('did-navigate', clear)
   hostContents.on('render-process-gone', clear)
   return {
-    listTabs: () => [...views.entries()].map(([tabId, view]) => ({ tabId, ...view.getState() })),
+    listTabs: () => Array.from(views, ([tabId, view]) => Object.assign({ tabId }, view.getState())),
     getActiveTabId: () => (activeTabId && views.has(activeTabId) ? activeTabId : null),
-    revealTab(tabId) {
-      ensureManagedView(tabId).revealForAutomation()
+    revealTab(tabId, automatedSessionId) {
+      ensureManagedView(tabId).revealForAutomation(automatedSessionId)
     },
     ensureTab(tabId = 'default') {
       const view = ensureManagedView(tabId)
@@ -595,16 +602,13 @@ export function installBrowserController(options: {
     },
     getWebContents: tabId => views.get(tabId)?.getWebContents() ?? null,
     captureTabPng: (tabId, captureOptions) => ensureManagedView(tabId).capturePng(captureOptions),
-    navigateTab: (tabId, url, signal) => ensureManagedView(tabId).navigateUrl(url, signal),
+    navigateTab: (tabId, url, signal, automatedSessionId) =>
+      ensureManagedView(tabId).navigateUrl(url, signal, automatedSessionId),
     tabAction(tabId, action) {
       const view = views.get(tabId)
       if (!view) return { ...EMPTY_BROWSER_STATE }
       const next = view.performAction(action)
-      if (action === 'close') {
-        view.dispose()
-        views.delete(tabId)
-        if (activeTabId === tabId) activeTabId = null
-      }
+      if (action === 'close') disposeView(tabId, view)
       return next
     },
     dispose() {

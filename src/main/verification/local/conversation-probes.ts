@@ -9,7 +9,7 @@ export const CONVERSATION_PRESENTATION_PROBE = `(async () => {
     const list = view?.querySelector('ol')
     const composer = document.querySelector('.composer-card')
     const sendButton = composer?.querySelector('.send-button, .stop-button')
-    const modelLabel = composer?.querySelector('button[title^="模型："] > span')
+    const modelLabel = composer?.querySelector('button[title^="模型："] > span[data-model-label]')
     const heading = view?.querySelector('li > div > div > h1')
     const paragraph = heading?.parentElement?.querySelector('p')
     const think = view?.querySelector('[data-thinking-disclosure] summary')

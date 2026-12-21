@@ -4,6 +4,7 @@
  */
 import { callRemote, followRemote } from '../../plugins/sdk.ts'
 import type {
+  AcpAccountQuotaSnapshot,
   AcpAuthResult,
   AcpEngineProfile,
   AcpHistorySessionItem,
@@ -33,6 +34,19 @@ export function setAcpEnabled(enabled: boolean): Promise<boolean> {
 /** 对指定引擎执行本机动态探测与 `initialize` 握手。 */
 export function probeAcpEngine(profileId: string, signal?: AbortSignal): Promise<AcpProbeResult> {
   return callRemote('mydshAcp/probeProfile', { profileId }, signal) as Promise<AcpProbeResult>
+}
+
+/** 读取或强制刷新指定 ACP 引擎的账号级剩余额度与重置时间。 */
+export function fetchAcpAccountQuota(
+  profileId: string,
+  force = false,
+  signal?: AbortSignal,
+): Promise<AcpAccountQuotaSnapshot> {
+  return callRemote(
+    'mydshAcp/accountQuota',
+    { profileId, force },
+    signal,
+  ) as Promise<AcpAccountQuotaSnapshot>
 }
 
 /** 自动安装内置 Antigravity CLI（`agy`）并在安装完成后立即执行探测。 */

@@ -26,6 +26,7 @@ import {
   type AcpMcpServerEntry,
 } from './client-session-ops.ts'
 import type { AcpConnectionSessionHandler, AcpEngineConnection } from './engine-pool.ts'
+import { AcpElicitationQueue } from './elicitation.ts'
 import { buildInitializeParams, INITIALIZE_TIMEOUT_MS, isAcpAuthenticationError } from './probe.ts'
 import { buildLaunchArgs } from './profiles.ts'
 import { spawnAcpProcess, type ManagedAcpProcess } from './process-runner.ts'
@@ -91,6 +92,7 @@ export class LiveAcpSessionClient {
   private readonly options: CreateAcpSessionClientOptions
   private readonly listeners = new Set<(event: AcpSessionEvent) => void>()
   private readonly permissions = new AcpPermissionQueue(event => this.emit(event))
+  private readonly elicitations = new AcpElicitationQueue(event => this.emit(event))
   private readonly lifecycleAbort = new AbortController()
   private readonly timeline = new AcpTimelineStore(
     event => this.emit(event),
@@ -186,7 +188,10 @@ export class LiveAcpSessionClient {
       // `session/load` 回放期间不暴露半成品时间轴，待全量回放收口后原子下发完整快照。
       timeline: this.timeline.isReplaying() ? [] : this.timeline.snapshot(),
       pendingPermissions: this.permissions.snapshot(),
-      pendingInteractions: this.bridgeAgent?.pendingInteractions() ?? [],
+      pendingInteractions: [
+        ...this.elicitations.snapshot(),
+        ...(this.bridgeAgent?.pendingInteractions() ?? []),
+      ],
       queuedPrompts: this.promptQueue.snapshot(),
     }
   }
@@ -388,6 +393,7 @@ export class LiveAcpSessionClient {
 
   private cancelActiveTurn(): void {
     this.permissions.cancelAll()
+    this.elicitations.cancelAll()
     this.bridgeAgent?.cancelPendingInteractions('当前轮次已取消')
     if (this.closed || !this.transport || !this.summary.remoteSessionId) return
     try {
@@ -402,12 +408,13 @@ export class LiveAcpSessionClient {
     return this.permissions.respond(requestId, optionId)
   }
 
-  /** 答复一条由 MyDSH 外围工具转发而来的确认卡请求。 */
+  /** 答复一条 ACP `elicitation/create` 提问卡片或 MyDSH 外围工具确认卡请求。 */
   respondInteraction(
     interactionId: string,
     cancelled: boolean,
     answers: readonly AcpInteractionAnswerItem[],
   ): boolean {
+    if (this.elicitations.respond(interactionId, cancelled, answers)) return true
     return this.bridgeAgent?.respondInteraction(interactionId, cancelled, answers) ?? false
   }
 
@@ -550,6 +557,7 @@ export class LiveAcpSessionClient {
         if (!this.closed) this.applyUpdate(normalizeSessionUpdate(params))
       },
       onPermissionRequest: (params, signal) => this.handlePermissionRequest(params, signal),
+      onElicitationRequest: (params, signal) => this.handleElicitationRequest(params, signal),
       onConnectionLost: detail => {
         if (this.closed) return
         this.timeline.append({
@@ -600,6 +608,7 @@ export class LiveAcpSessionClient {
       isClosed: () => this.closed,
       onUpdate: update => this.applyUpdate(update),
       onPermissionRequest: (params, signal) => this.handlePermissionRequest(params, signal),
+      onElicitationRequest: (params, signal) => this.handleElicitationRequest(params, signal),
       onUnexpectedExit: detail => {
         this.timeline.append({
           kind: 'notice',
@@ -619,6 +628,13 @@ export class LiveAcpSessionClient {
     signal: AbortSignal,
   ): Promise<Record<string, unknown>> {
     return this.permissions.request({ params, signal, closed: this.closed, turbo: this.turbo })
+  }
+
+  private handleElicitationRequest(
+    params: unknown,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    return this.elicitations.request({ params, signal, closed: this.closed })
   }
 
   private applyMetadata(meta: ParsedSessionMetadata): void {

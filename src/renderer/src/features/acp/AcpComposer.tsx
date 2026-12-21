@@ -258,6 +258,8 @@ function AcpComposerInputCard(props: {
   readonly composerAnchor: HTMLElement | null
   readonly textareaRef: { readonly current: HTMLTextAreaElement | null }
   readonly pickerButtonRef: { readonly current: HTMLButtonElement | null }
+  readonly plusMenuOpen: boolean
+  readonly onPlusMenuOpenChange: (open: boolean) => void
   readonly commandPalette: ReturnType<typeof useAcpCommandPalette>
   readonly attachments: ReturnType<typeof useAcpComposerAttachments>
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
@@ -281,6 +283,8 @@ function AcpComposerInputCard(props: {
     composerAnchor,
     textareaRef,
     pickerButtonRef,
+    plusMenuOpen,
+    onPlusMenuOpenChange,
     commandPalette,
     attachments,
     onKeyDown,
@@ -328,12 +332,13 @@ function AcpComposerInputCard(props: {
           engineName: selections.engineName,
         })}
         aria-label="ACP 会话输入框"
-        onChange={event =>
+        onChange={event => {
+          onPlusMenuOpenChange(false)
           commandPalette.handleDraftInput(
             event.currentTarget.value,
             event.currentTarget.selectionStart,
           )
-        }
+        }}
         onClick={event => commandPalette.setCaret(event.currentTarget.selectionStart)}
         onSelect={event => commandPalette.setCaret(event.currentTarget.selectionStart)}
         onKeyDown={onKeyDown}
@@ -352,15 +357,38 @@ function AcpComposerInputCard(props: {
         attaching={attachments.busy}
         canSend={canSend}
         queuedCount={queuedCount}
-        paletteOpen={commandPalette.open}
+        plusMenuOpen={plusMenuOpen}
         pickerButtonRef={pickerButtonRef}
-        onTogglePalette={commandPalette.toggleFromButton}
+        onPlusMenuOpenChange={onPlusMenuOpenChange}
+        onOpenPalette={commandPalette.openFromButton}
         onChooseImages={() => {
           void attachments.chooseImages()
         }}
         onSubmit={onSubmit}
       />
     </section>
+  )
+}
+
+function AcpComposerQuotaReadings({
+  summary,
+  selections,
+  acp,
+}: {
+  readonly summary: AcpSessionSummary | undefined
+  readonly selections: ReturnType<typeof resolveComposerSelections>
+  readonly acp: ReturnType<typeof useAcp>
+}) {
+  const profileId = summary?.profileId ?? acp.selectedProfileId
+  const currentModelName =
+    selections.availableModels.find(item => item.id === selections.currentModelId)?.name ??
+    selections.currentModelId
+  return (
+    <AcpComposerReadings
+      usage={summary?.usage}
+      quota={acp.quotas?.[profileId] ?? null}
+      currentModelName={currentModelName}
+    />
   )
 }
 
@@ -385,6 +413,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     shallowEqual,
   )
   const [draft, setDraft] = usePersistedAcpDraft(sessionId ?? `draft:${projectId ?? 'default'}`)
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
   const dockRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const cardRef = useRef<HTMLElement>(null)
@@ -404,6 +433,9 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     isDraft && acp.installingProfileId === (summary?.profileId ?? acp.selectedProfileId)
   const inputDisabled =
     !hostReady || isClosed || (isDraft && (!projectReady || acp.busy || isInstalling))
+  useEffect(() => {
+    if (inputDisabled || !visible) setPlusMenuOpen(false)
+  }, [inputDisabled, projectId, sessionId, visible])
   const commandPalette = useAcpCommandPalette({
     sessionKey: sessionId ?? `draft:${projectId ?? 'default'}`,
     draft,
@@ -439,6 +471,13 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     acp,
     setDraft,
   })
+  const handlePlusMenuOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen && commandPalette.open) commandPalette.dismiss()
+      setPlusMenuOpen(nextOpen)
+    },
+    [commandPalette],
+  )
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (commandPalette.handleKeyDown(event)) return
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -490,6 +529,8 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
           composerAnchor={composerAnchor}
           textareaRef={textareaRef}
           pickerButtonRef={pickerButtonRef}
+          plusMenuOpen={plusMenuOpen}
+          onPlusMenuOpenChange={handlePlusMenuOpenChange}
           commandPalette={commandPalette}
           attachments={attachments}
           onKeyDown={onKeyDown}
@@ -497,7 +538,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
         />
         <ComposerDivider />
       </div>
-      <AcpComposerReadings usage={summary?.usage} />
+      <AcpComposerQuotaReadings summary={summary} selections={selections} acp={acp} />
     </div>
   )
 })

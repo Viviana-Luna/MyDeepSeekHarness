@@ -7,6 +7,12 @@ import {
   type RefObject,
   type UIEventHandler,
 } from 'react'
+import {
+  MIN_SCROLLABLE_OVERFLOW,
+  isLayoutShrinkClamp,
+  measureScrollDistance,
+  shouldShowLatestButton,
+} from './scroll-follow-policy.ts'
 import { useScrollActivityFlag } from './useScrollActivityFlag.ts'
 
 const DEFAULT_BOTTOM_THRESHOLD = 32
@@ -38,6 +44,8 @@ export interface ConversationScrollController {
   readonly onScroll: UIEventHandler<HTMLElement>
   readonly isAtBottom: boolean
   readonly hasUnread: boolean
+  /** 是否应展示「回到最新」悬浮按钮（经过非溢出保护与双阈值滞回，避免贴底误显）。 */
+  readonly showLatestButton: boolean
   /** 显式返回最新内容，同时清除未读标记。 */
   readonly scrollToBottom: () => void
   /** 仅当实时 ref 仍处于吸底跟随时才贴底，避免覆盖刚恢复的非吸底会话阅读位。 */
@@ -129,7 +137,34 @@ export function useConversationScroll({
   const programmaticResetTimerRef = useRef<number | null>(null)
   const [isAtBottom, setIsAtBottom] = useState(initialAtBottom)
   const [hasUnread, setHasUnread] = useState(false)
+  const [showLatestButton, setShowLatestButton] = useState(false)
+  const hasUnreadRef = useRef(false)
+  const showLatestButtonRef = useRef(false)
   const markScrolling = useScrollActivityFlag()
+
+  const syncLatestButton = useCallback(
+    (element: HTMLElement | null, nextAtBottom: boolean, nextHasUnread: boolean) => {
+      const nextShown =
+        element === null || element.clientHeight <= 0
+          ? false
+          : (() => {
+              const { maxScrollTop, distanceToBottom } = measureScrollDistance(element)
+              return shouldShowLatestButton({
+                isAtBottom: nextAtBottom,
+                hasUnread: nextHasUnread,
+                distanceToBottom,
+                maxScrollTop,
+                currentlyShown: showLatestButtonRef.current,
+                hideThreshold: threshold,
+              })
+            })()
+      if (nextShown !== showLatestButtonRef.current) {
+        showLatestButtonRef.current = nextShown
+        setShowLatestButton(nextShown)
+      }
+    },
+    [threshold],
+  )
 
   const applyProgrammaticScroll = useCallback((element: HTMLElement, targetTop: number) => {
     element.scrollTop = targetTop
@@ -164,8 +199,11 @@ export function useConversationScroll({
     lastScrollTopRef.current = element.scrollTop
     lastBottomOffsetRef.current = bottom
     atBottomRef.current = true
+    hasUnreadRef.current = false
+    showLatestButtonRef.current = false
     setIsAtBottom(true)
     setHasUnread(false)
+    setShowLatestButton(false)
     if (sessionKey !== null)
       positions?.set(sessionKey, {
         scrollTop: element.scrollTop,
@@ -268,25 +306,41 @@ export function useConversationScroll({
     }
     // 侧栏展开等连续宽度动画会在异步 scroll 事件到达前拉高 scrollHeight；
     // 只要此前已在可滚动底部且 scrollTop 未向上回退，保持吸底并交由 ResizeObserver 继续贴底。
-    const currentBottom = bottomOffset(element)
+    const { maxScrollTop: currentBottom, distanceToBottom } = measureScrollDistance(element)
     const previousBottom = lastBottomOffsetRef.current
     const previousScrollTop = lastScrollTopRef.current
     lastBottomOffsetRef.current = currentBottom
     lastScrollTopRef.current = element.scrollTop
-    const movedUp = element.scrollTop < previousScrollTop - 0.5
+    const clampedByShrink = isLayoutShrinkClamp({
+      currentMaxScroll: currentBottom,
+      previousMaxScroll: previousBottom,
+      distanceToBottom,
+      threshold,
+    })
+    const movedUp = !clampedByShrink && element.scrollTop < previousScrollTop - 0.5
     const stillFollowingExpandingBottom =
       atBottomRef.current &&
       previousBottom > 0 &&
       currentBottom > previousBottom &&
       element.scrollTop >= previousScrollTop - 2
-    const nextAtBottom = movedUp
-      ? false
-      : nearBottom(element, threshold) || stillFollowingExpandingBottom
+    let nextAtBottom: boolean
+    if (currentBottom <= MIN_SCROLLABLE_OVERFLOW) {
+      nextAtBottom = true
+    } else if (movedUp) {
+      nextAtBottom = false
+    } else {
+      nextAtBottom = distanceToBottom <= threshold || stillFollowingExpandingBottom
+    }
     atBottomRef.current = nextAtBottom
     setIsAtBottom(nextAtBottom)
-    if (nextAtBottom) setHasUnread(false)
+    const nextUnread = nextAtBottom ? false : hasUnreadRef.current
+    if (nextAtBottom) {
+      hasUnreadRef.current = false
+      setHasUnread(false)
+    }
+    syncLatestButton(element, nextAtBottom, nextUnread)
     rememberReadingAnchor()
-  }, [markScrolling, threshold, rememberReadingAnchor])
+  }, [markScrolling, threshold, rememberReadingAnchor, syncLatestButton])
 
   const scrollToElement = useCallback(
     (target: HTMLElement) => {
@@ -299,10 +353,15 @@ export function useConversationScroll({
       const nextAtBottom = nearBottom(port, threshold)
       atBottomRef.current = nextAtBottom
       setIsAtBottom(nextAtBottom)
-      if (nextAtBottom) setHasUnread(false)
+      const nextUnread = nextAtBottom ? false : hasUnreadRef.current
+      if (nextAtBottom) {
+        hasUnreadRef.current = false
+        setHasUnread(false)
+      }
+      syncLatestButton(port, nextAtBottom, nextUnread)
       rememberReadingAnchor()
     },
-    [threshold, rememberReadingAnchor],
+    [threshold, rememberReadingAnchor, syncLatestButton],
   )
 
   const scrollToOffset = useCallback(
@@ -314,10 +373,15 @@ export function useConversationScroll({
       const nextAtBottom = nearBottom(port, threshold)
       atBottomRef.current = nextAtBottom
       setIsAtBottom(nextAtBottom)
-      if (nextAtBottom) setHasUnread(false)
+      const nextUnread = nextAtBottom ? false : hasUnreadRef.current
+      if (nextAtBottom) {
+        hasUnreadRef.current = false
+        setHasUnread(false)
+      }
+      syncLatestButton(port, nextAtBottom, nextUnread)
       rememberReadingAnchor()
     },
-    [applyProgrammaticScroll, threshold, rememberReadingAnchor],
+    [applyProgrammaticScroll, threshold, rememberReadingAnchor, syncLatestButton],
   )
 
   // 宽度变化会重新排版整段历史；离底时保留可见消息的位置，吸底时继续跟随最新。
@@ -330,6 +394,8 @@ export function useConversationScroll({
   scrollToBottomRef.current = scrollToBottom
   const rememberReadingAnchorRef = useRef(rememberReadingAnchor)
   rememberReadingAnchorRef.current = rememberReadingAnchor
+  const syncLatestButtonRef = useRef(syncLatestButton)
+  syncLatestButtonRef.current = syncLatestButton
   useEffect(
     () => () => {
       observerRef.current?.disconnect()
@@ -361,20 +427,29 @@ export function useConversationScroll({
       lastObservedWidthRef.current = list?.getBoundingClientRect().width ?? scrollport.clientWidth
       const observer = new ResizeObserver(() => {
         const port = scrollRef.current
-        if (port === null || pendingPrependRef.current !== null) return
+        if (port === null || port.clientHeight <= 0 || pendingPrependRef.current !== null) return
         if (atBottomRef.current) {
           scrollToBottomRef.current()
           return
         }
         const currentWidth =
           port.querySelector('ol')?.getBoundingClientRect().width ?? port.clientWidth
-        if (Math.abs(currentWidth - lastObservedWidthRef.current) < 0.5) return
-        lastObservedWidthRef.current = currentWidth
-        const anchor = readingAnchorRef.current
-        if (anchor && port.contains(anchor.element) && anchor.width !== currentWidth) {
-          port.scrollTop += relativeTop(anchor.element, port) - anchor.top
+        if (Math.abs(currentWidth - lastObservedWidthRef.current) >= 0.5) {
+          lastObservedWidthRef.current = currentWidth
+          const anchor = readingAnchorRef.current
+          if (anchor && port.contains(anchor.element) && anchor.width !== currentWidth) {
+            port.scrollTop += relativeTop(anchor.element, port) - anchor.top
+          }
+          rememberReadingAnchorRef.current()
         }
-        rememberReadingAnchorRef.current()
+        const { maxScrollTop } = measureScrollDistance(port)
+        lastBottomOffsetRef.current = maxScrollTop
+        lastScrollTopRef.current = port.scrollTop
+        if (maxScrollTop <= MIN_SCROLLABLE_OVERFLOW) {
+          scrollToBottomRef.current()
+          return
+        }
+        syncLatestButtonRef.current(port, false, hasUnreadRef.current)
       })
       observer.observe(scrollport)
       if (list !== null) observer.observe(list)
@@ -405,8 +480,10 @@ export function useConversationScroll({
           )
         }
         atBottomRef.current = false
+        hasUnreadRef.current = false
         setIsAtBottom(false)
         setHasUnread(false)
+        syncLatestButton(scrollport, false, false)
         if (anchor !== undefined || saved.anchorSeq === undefined) {
           rememberReadingAnchor()
         }
@@ -428,6 +505,7 @@ export function useConversationScroll({
       const nextAtBottom = nearBottom(scrollport, threshold)
       atBottomRef.current = nextAtBottom
       setIsAtBottom(nextAtBottom)
+      syncLatestButton(scrollport, nextAtBottom, hasUnreadRef.current)
     }
 
     const tailChanged = !Object.is(tailVersionRef.current, tailVersion)
@@ -437,7 +515,9 @@ export function useConversationScroll({
     if (atBottomRef.current) {
       scrollToBottom()
     } else {
+      hasUnreadRef.current = true
       setHasUnread(true)
+      syncLatestButton(scrollport, false, true)
     }
   })
 
@@ -452,6 +532,7 @@ export function useConversationScroll({
     onScroll,
     isAtBottom: reportedAtBottom,
     hasUnread,
+    showLatestButton: sessionSwitchPending ? false : showLatestButton,
     scrollToBottom,
     pinToBottomIfFollowing,
     scrollToOffset,

@@ -209,7 +209,8 @@ describe('ACP 图片粘贴与附件交互', () => {
       })
       expect(await screen.findByAltText('pasted-image-1.png')).toBeTruthy()
 
-      fireEvent.click(screen.getByRole('button', { name: '附加图片' }))
+      fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '附加图片' }))
       expect(await screen.findByAltText('picked.webp')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: '移除附件 pasted-image-1.png' }))
       expect(screen.queryByAltText('pasted-image-1.png')).toBeNull()

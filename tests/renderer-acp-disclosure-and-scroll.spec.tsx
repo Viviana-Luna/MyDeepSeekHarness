@@ -168,8 +168,88 @@ describe('ACP 工具卡片展开与防拉锯滚动回归', () => {
     const list = scroller.querySelector('ol')
     expect(scroller.dataset.virtualized).toBe('true')
     const paddingTop = Number.parseInt(list?.style.paddingTop || '0', 10)
-    // 64 条工具行（每条预估 38px + 紧凑间距 5px = 43px），总高约 2750px；若误按 16px 算总高会虚高 ~700px。
+    // 虚拟列表下连续事件行采用 5px 紧凑行距
     expect(paddingTop).toBeGreaterThan(0)
     expect(paddingTop).toBeLessThan(2_200)
+  })
+
+  it('布局收缩触发浏览器 scrollTop 钳位且仍在底部时，保持吸底并不误显「回到最新」', () => {
+    let scrollHeight = 2_000
+    const clientHeight = 500
+    const items: AcpTimelineItem[] = [
+      { kind: 'user', id: 'u1', text: '测试布局收缩', createdAt: 1 },
+      { kind: 'assistant', id: 'a1', text: '最终回答内容', streaming: false, createdAt: 2 },
+    ]
+    render(
+      <AcpMessageList
+        sessionKey="s-shrink"
+        items={items}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running={false}
+      />,
+    )
+    const scroller = screen.getByRole('log', { name: 'ACP 会话对话' })
+    let backingScrollTop = 1_500
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, get: () => scrollHeight },
+      clientHeight: { configurable: true, get: () => clientHeight },
+      scrollTop: {
+        configurable: true,
+        get: () => backingScrollTop,
+        set: (value: number) => {
+          backingScrollTop = Math.max(0, Math.min(Math.max(0, scrollHeight - clientHeight), value))
+        },
+      },
+    })
+    fireEvent.scroll(scroller)
+    expect(scroller.dataset.followingLatest).toBe('true')
+
+    // 模拟收起工具卡或底栏收缩导致 scrollHeight 下降，Chromium 把 scrollTop 从 1500 钳位到 1300
+    scrollHeight = 1_800
+    backingScrollTop = 1_300
+    fireEvent.scroll(scroller)
+
+    expect(scroller.dataset.followingLatest).toBe('true')
+    expect(screen.queryByRole('button', { name: /回到最新/u })).toBeNull()
+  })
+
+  it('在嵌套可滚动代码块内部上滚时不解除外层对话吸底', () => {
+    const items: AcpTimelineItem[] = [
+      { kind: 'user', id: 'u1', text: '展示代码', createdAt: 1 },
+      {
+        kind: 'assistant',
+        id: 'a1',
+        text: '```ts\nconst x = 1\n```',
+        streaming: false,
+        createdAt: 2,
+      },
+    ]
+    render(
+      <AcpMessageList
+        sessionKey="s-nested"
+        items={items}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running={false}
+      />,
+    )
+    const scroller = screen.getByRole('log', { name: 'ACP 会话对话' })
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2_000 },
+      clientHeight: { configurable: true, value: 500 },
+    })
+    scroller.scrollTop = 1_500
+
+    const nested = document.createElement('div')
+    nested.style.overflowY = 'auto'
+    Object.defineProperties(nested, {
+      scrollHeight: { configurable: true, value: 400 },
+      clientHeight: { configurable: true, value: 120 },
+      scrollTop: { configurable: true, value: 80, writable: true },
+    })
+    scroller.appendChild(nested)
+
+    fireEvent.wheel(nested, { deltaY: -60 })
+    expect(scroller.dataset.followingLatest).toBe('true')
+    expect(screen.queryByRole('button', { name: /回到最新/u })).toBeNull()
   })
 })

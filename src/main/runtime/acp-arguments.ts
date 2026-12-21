@@ -32,6 +32,7 @@ const ACP_FIELDS: Record<string, readonly string[]> = {
   status: [],
   setEnabled: ['enabled'],
   probeProfile: ['profileId'],
+  accountQuota: ['profileId', 'force'],
   installBuiltinCli: ['profileId'],
   authenticate: ['profileId', 'methodId'],
   logout: ['profileId'],
@@ -222,7 +223,7 @@ function checkInteractionResponse(value: unknown): void {
   if (
     typeof value.cancelled !== 'boolean' ||
     !Array.isArray(value.answers) ||
-    value.answers.length > 16
+    value.answers.length > 32
   ) {
     throw new Error('ACP 确认卡回答列表无效')
   }
@@ -341,6 +342,9 @@ export function checkAcpArguments(method: string, args: Record<string, unknown>)
     method === 'prompt' || method === 'steerPrompt' ? ['images'] : [],
     'ACP 桌面方法或参数不在允许范围内',
   )
+  if ('force' in args && typeof args.force !== 'boolean') {
+    throw new Error('ACP 额度刷新参数无效')
+  }
   if ('enabled' in args && typeof args.enabled !== 'boolean') {
     throw new Error('ACP 启用开关参数无效')
   }

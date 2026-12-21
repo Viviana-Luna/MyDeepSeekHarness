@@ -194,8 +194,19 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
       description: tab.title,
       active: snapshot.activeView === 'browser' && terminalTabs?.activeBrowserId === tab.id,
       select: () => {
-        terminalTabs?.selectBrowser(tab.id)
-        store.setView('browser')
+        const activate = () => {
+          terminalTabs?.selectBrowser(tab.id)
+          store.setView('browser')
+        }
+        if (
+          workspace !== null &&
+          typeof workspace.navigateProjectTab === 'function' &&
+          tab.projectId !== 'unassigned'
+        ) {
+          workspace.navigateProjectTab(tab.projectId, activate)
+        } else {
+          activate()
+        }
       },
       close: () => {
         void terminalTabs?.closeBrowser(tab.id)

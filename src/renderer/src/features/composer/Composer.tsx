@@ -1,7 +1,18 @@
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { isPureDirectoryDrop } from '../projects/folder-drop.ts'
 import { PluginActions } from '../../plugins/react.tsx'
-import { ArrowUp, FileText, LoaderCircle, Paperclip, Square, Terminal, X } from 'lucide-react'
+import {
+  ArrowUp,
+  AtSign,
+  FileText,
+  Image,
+  LoaderCircle,
+  Paperclip,
+  Sparkles,
+  Square,
+  Terminal,
+  X,
+} from 'lucide-react'
 import {
   DESKTOP_IMAGE_ATTACHMENT_MAX_BYTES,
   DESKTOP_IMAGE_ATTACHMENT_MAX_ITEMS,
@@ -40,6 +51,7 @@ import {
   parseLeadingSlashCommand,
 } from './command-palette.ts'
 import { ModeSelector, ModelSelector, PermissionSelector } from './ComposerControls.tsx'
+import { ComposerPlusMenu, type ComposerPlusMenuItem } from './ComposerPlusMenu.tsx'
 import { ComposerStatus } from './ComposerStatus.tsx'
 import {
   parseHubContext,
@@ -109,6 +121,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   const [caret, setCaret] = useState(0)
   const [paletteDismissed, setPaletteDismissed] = useState(false)
   const [paletteFromButton, setPaletteFromButton] = useState(false)
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
   const [picker, setPicker] = useState<{
     category: 'home' | 'command' | 'skill'
     query: string
@@ -129,6 +142,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   }, [snapshot.error, store])
   const textarea = useRef<HTMLTextAreaElement>(null)
   const pickerButtonRef = useRef<HTMLButtonElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const dragDepth = useRef(0)
   const clearPaletteOrigin = useCallback(() => setPaletteFromButton(false), [])
   const session = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
@@ -343,6 +357,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
 
   useEffect(() => {
     setPaletteDismissed(false)
+    setPlusMenuOpen(false)
     setPicker(null)
     setActiveCommandIndex(0)
     setFileReferenceDismissed(false)
@@ -352,6 +367,10 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     setDropError(null)
     dragDepth.current = 0
   }, [newSessionProjectId, sessionId])
+
+  useEffect(() => {
+    if (!composerFocused || session === undefined || !hostReady) setPlusMenuOpen(false)
+  }, [composerFocused, hostReady, session])
 
   useEffect(() => {
     if (newSessionDraftActive) textarea.current?.focus()
@@ -412,7 +431,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return
       if (
-        event.target.closest('.composer-picker-button') !== null ||
+        event.target.closest('.composer-plus-button') !== null ||
         (event.target === textarea.current && picker === null) ||
         event.target.closest('[data-composer-palette="true"]') !== null
       )
@@ -489,20 +508,50 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       textarea.current?.setSelectionRange(nextCaret, nextCaret)
     })
   }
-  const openPicker = () => {
+  const openCommandCategory = useCallback((category: 'command' | 'skill') => {
     setPaletteFromButton(true)
-    setPicker({ category: 'home', query: '' })
+    setPicker({ category, query: '' })
     setPaletteDismissed(false)
     setFileReferenceDismissed(true)
-  }
-  const togglePicker = () => {
-    if (paletteOpen && picker !== null) {
+  }, [])
+  const triggerFileReference = useCallback(() => {
+    if (sessionId === undefined) return
+    const cursor = Math.min(caret, text.length)
+    if (activeFileReferenceToken(text, cursor) !== null) {
       setPicker(null)
       setPaletteDismissed(true)
+      setFileReferenceDismissed(false)
+      queueMicrotask(() => {
+        textarea.current?.focus()
+        textarea.current?.setSelectionRange(cursor, cursor)
+      })
       return
     }
-    openPicker()
-  }
+    const before = text.slice(0, cursor)
+    const after = text.slice(cursor)
+    const prefix = before.length > 0 && !/\s$/u.test(before) ? ' @' : '@'
+    const next = `${before}${prefix}${after}`
+    const nextCaret = cursor + prefix.length
+    updateDraft(next)
+    setCaret(nextCaret)
+    setPicker(null)
+    setPaletteDismissed(true)
+    setFileReferenceDismissed(false)
+    queueMicrotask(() => {
+      textarea.current?.focus()
+      textarea.current?.setSelectionRange(nextCaret, nextCaret)
+    })
+  }, [caret, sessionId, text, updateDraft])
+  const handlePlusMenuOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen && paletteOpen && picker !== null) {
+        setPicker(null)
+        setPaletteDismissed(true)
+      }
+      setPlusMenuOpen(nextOpen)
+    },
+    [paletteOpen, picker],
+  )
   const selectFileReference = (item: CommandPaletteItem) => {
     if (sessionId === undefined || fileReferenceToken === null || item.disabled) return
     const index = Number(item.id.slice('file-reference:'.length))
@@ -608,8 +657,9 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       })
   }
 
-  useEffect(() => {
-    const importFiles = async (files: readonly File[]) => {
+  const importFiles = useCallback(
+    async (files: readonly File[]) => {
+      if (files.length === 0 || sessionId === undefined) return
       setDropError(null)
       store.clearError()
       try {
@@ -620,12 +670,71 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
           const imported = await store.importSessionImages(images, sessionId)
           if (!imported) return
         }
-        if (referencedFiles.length > 0 && sessionId !== undefined)
-          await store.addSessionFiles(sessionId, referencedFiles)
+        if (referencedFiles.length > 0) await store.addSessionFiles(sessionId, referencedFiles)
       } catch (error) {
-        setDropError(error instanceof Error ? error.message : '无法处理拖入的文件')
+        setDropError(error instanceof Error ? error.message : '无法处理所选文件')
       }
-    }
+    },
+    [sessionId, store],
+  )
+
+  const plusMenuItems = useMemo<readonly ComposerPlusMenuItem[]>(
+    () => [
+      {
+        id: 'attach-images',
+        label: '附加图片',
+        icon: <Image size={15} aria-hidden="true" />,
+        title: '附加图片（PNG、JPEG、WebP 或 GIF）',
+        disabled: choosingAttachments,
+        onSelect: () => {
+          setDropError(null)
+          void store.chooseSessionAttachments(sessionId)
+        },
+      },
+      {
+        id: 'attach-files',
+        label: '附加文件',
+        icon: <Paperclip size={15} aria-hidden="true" />,
+        title: '选择本地文件或图片附加到当前消息',
+        disabled: choosingAttachments,
+        onSelect: () => {
+          setDropError(null)
+          fileInputRef.current?.click()
+        },
+      },
+      {
+        id: 'mention-file',
+        label: '引用项目文件',
+        icon: <AtSign size={15} aria-hidden="true" />,
+        shortcut: '@',
+        title: '插入 @ 引用项目内文件或目录',
+        onSelect: triggerFileReference,
+      },
+      {
+        id: 'commands',
+        label: '命令',
+        icon: <Terminal size={15} aria-hidden="true" />,
+        shortcut: '/',
+        dividerBefore: true,
+        title: '浏览或搜索会话斜杠命令',
+        onSelect: () => {
+          openCommandCategory('command')
+        },
+      },
+      {
+        id: 'skills',
+        label: 'Skill',
+        icon: <Sparkles size={15} aria-hidden="true" />,
+        title: '选择适合当前任务的技能',
+        onSelect: () => {
+          openCommandCategory('skill')
+        },
+      },
+    ],
+    [choosingAttachments, openCommandCategory, sessionId, store, triggerFileReference],
+  )
+
+  useEffect(() => {
     const targetsThisComposer = (event: DragEvent) => {
       if (
         event.target instanceof Element &&
@@ -690,7 +799,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       window.removeEventListener('dragend', resetDrag)
       window.removeEventListener('blur', resetDrag)
     }
-  }, [canAttach, composerFocused, sessionId, store])
+  }, [canAttach, composerFocused, importFiles, sessionId])
 
   return (
     <>
@@ -896,6 +1005,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
             updateDraft(event.currentTarget.value)
             setCaret(event.currentTarget.selectionStart)
             if (!paletteOpen) setPaletteFromButton(false)
+            setPlusMenuOpen(false)
             setPicker(null)
             setPaletteDismissed(false)
             setFileReferenceDismissed(false)
@@ -911,45 +1021,32 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         />
         <footer>
           <div className="composer-tools">
-            <ElasticPress>
-              <button
-                className="composer-attachment-button"
-                type="button"
-                disabled={session === undefined || !hostReady || choosingAttachments}
-                aria-label="附加图片"
-                title="附加图片（PNG、JPEG、WebP 或 GIF）"
-                onClick={() => {
-                  setDropError(null)
-                  void store.chooseSessionAttachments(sessionId)
-                }}
-              >
-                {choosingAttachments ? (
-                  <LoaderCircle className="spin" size={16} aria-hidden="true" />
-                ) : (
-                  <Paperclip size={16} aria-hidden="true" />
-                )}
-              </button>
-            </ElasticPress>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={event => {
+                const picked = Array.from(event.currentTarget.files ?? [])
+                event.currentTarget.value = ''
+                if (picked.length > 0) void importFiles(picked)
+              }}
+            />
+            <ComposerPlusMenu
+              open={plusMenuOpen}
+              disabled={session === undefined || !hostReady}
+              busy={choosingAttachments}
+              buttonRef={pickerButtonRef}
+              items={plusMenuItems}
+              onOpenChange={handlePlusMenuOpenChange}
+            />
             <PermissionSelector disabled={session === undefined || !hostReady} />
             <ModeSelector disabled={session === undefined || !hostReady} />
             {snapshot.sessionQueue.totalCount > 0 && (
               <span>{snapshot.sessionQueue.totalCount} 条待处理</span>
             )}
-            <ElasticPress>
-              <button
-                ref={pickerButtonRef}
-                className="composer-picker-button"
-                type="button"
-                aria-label="打开命令与 Skill"
-                title="命令与 Skill"
-                aria-haspopup="dialog"
-                aria-expanded={paletteOpen}
-                disabled={session === undefined || !hostReady}
-                onClick={togglePicker}
-              >
-                <Terminal size={16} aria-hidden="true" />
-              </button>
-            </ElasticPress>
           </div>
           <div className="composer-actions">
             <PluginActions

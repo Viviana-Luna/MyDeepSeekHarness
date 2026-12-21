@@ -197,7 +197,7 @@ export function AcpModelSelector(props: {
       >
         <GlassControlLayer disabled={disabled} active={open} />
         <Sparkles size={14} aria-hidden="true" />
-        <span className={styles.glassTriggerLabel}>
+        <span className={styles.glassTriggerLabel} data-model-label="">
           <GlassTextSwap text={current.name} className={styles.glassTriggerSwap ?? ''} />
           {currentEffortLabel !== null && (
             <>

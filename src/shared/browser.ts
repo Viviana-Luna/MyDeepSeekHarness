@@ -53,6 +53,8 @@ export interface BrowserState {
   focused?: boolean
   /** 标记该次状态变化源自 AI 自动化操作，前端据此自动登记并展示对应标签页。 */
   automated?: boolean
+  /** 触发本次自动化操作的会话标识（原生会话 ID 或 `acp-bridge:<id>`），用于前端归属真实空间并防止跨项目抢占。 */
+  automatedSessionId?: string
   /** 标记该标签已被主进程主动关闭并移除，前端应同步移除对应标签页。 */
   closed?: boolean
   url: string

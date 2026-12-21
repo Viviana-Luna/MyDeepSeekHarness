@@ -149,6 +149,8 @@ interface EmbeddedDriverState {
   controller: EmbeddedBrowserController
   attached: Map<string, AttachedTab>
   ownedTabs: Set<string>
+  tabOwners: Map<string, string>
+  sessionActiveTabs: Map<string, string>
   activeTabId: string
   nextTabSequence: number
 }
@@ -186,33 +188,159 @@ async function detachEmbeddedTab(state: EmbeddedDriverState, tabId: string): Pro
   await entry.engine.dispose().catch(() => {})
 }
 
-function resolveTargetTabId(state: EmbeddedDriverState, payload: Record<string, unknown>): string {
+function pruneClosedTabs(state: EmbeddedDriverState, existing: readonly { tabId: string }[]): void {
+  const alive = new Set(existing.map(tab => tab.tabId))
+  for (const id of state.ownedTabs) {
+    if (!alive.has(id)) state.ownedTabs.delete(id)
+  }
+  for (const id of state.tabOwners.keys()) {
+    if (!alive.has(id)) state.tabOwners.delete(id)
+  }
+  for (const [sessionId, activeId] of state.sessionActiveTabs) {
+    if (!alive.has(activeId)) state.sessionActiveTabs.delete(sessionId)
+  }
+}
+
+function allocateAgentTabId(
+  state: EmbeddedDriverState,
+  existing: readonly { tabId: string }[],
+): string {
+  const taken = new Set(existing.map(tab => tab.tabId))
+  let candidate = `agent-${state.nextTabSequence++}`
+  while (taken.has(candidate) || state.ownedTabs.has(candidate) || state.tabOwners.has(candidate)) {
+    candidate = `agent-${state.nextTabSequence++}`
+  }
+  return candidate
+}
+
+function allocateFreshTabId(
+  state: EmbeddedDriverState,
+  existing: readonly { tabId: string }[],
+): string {
+  const taken = new Set(existing.map(tab => tab.tabId))
+  if (!taken.has('default') && !state.ownedTabs.has('default') && !state.tabOwners.has('default')) {
+    return 'default'
+  }
+  return allocateAgentTabId(state, existing)
+}
+
+function claimTabForSession(
+  state: EmbeddedDriverState,
+  tabId: string,
+  sessionId: string | undefined,
+): void {
+  state.ownedTabs.add(tabId)
+  if (sessionId) {
+    if (!state.tabOwners.has(tabId)) state.tabOwners.set(tabId, sessionId)
+    state.sessionActiveTabs.set(sessionId, tabId)
+  } else {
+    state.activeTabId = tabId
+  }
+}
+
+function releaseTabOwnership(state: EmbeddedDriverState, tabId: string): void {
+  state.ownedTabs.delete(tabId)
+  state.tabOwners.delete(tabId)
+  for (const [sessionId, activeId] of state.sessionActiveTabs) {
+    if (activeId === tabId) state.sessionActiveTabs.delete(sessionId)
+  }
+}
+
+function assertTabAccessibleBySession(
+  state: EmbeddedDriverState,
+  tabId: string,
+  sessionId: string | undefined,
+): void {
+  if (!sessionId) return
+  const owner = state.tabOwners.get(tabId)
+  if (owner !== undefined && owner !== sessionId) {
+    throw new Error('SECURITY_BLOCK：该浏览器标签由其他会话占用，请新建独立标签页后再操作')
+  }
+}
+
+function peekSessionTargetTabId(
+  state: EmbeddedDriverState,
+  payload: Record<string, unknown>,
+): string {
   const explicit = readOptionalString(payload, 'tabId')
-  if (explicit) return explicit
+  const sessionId = readOptionalString(payload, 'sessionId')
   const existing = state.controller.listTabs()
+  pruneClosedTabs(state, existing)
+  if (explicit) {
+    assertTabAccessibleBySession(state, explicit, sessionId)
+    return explicit
+  }
+  if (sessionId) {
+    const active = state.sessionActiveTabs.get(sessionId)
+    if (active && existing.some(tab => tab.tabId === active)) return active
+    const owned = existing.find(tab => state.tabOwners.get(tab.tabId) === sessionId)
+    return owned?.tabId ?? ''
+  }
   if (
     state.ownedTabs.has(state.activeTabId) &&
+    !state.tabOwners.has(state.activeTabId) &&
     existing.some(tab => tab.tabId === state.activeTabId)
   ) {
     return state.activeTabId
   }
-  // 仅复用自动化已有标签或空白页签，不静默劫持用户手动打开的非空白登录页或本地预览页。
-  const reusableBlank = existing.find(tab => isBlankBrowserUrl(tab.url))
+  const existingOwned = existing.find(
+    tab => state.ownedTabs.has(tab.tabId) && !state.tabOwners.has(tab.tabId),
+  )
+  return existingOwned?.tabId ?? ''
+}
+
+function resolveTargetTabId(state: EmbeddedDriverState, payload: Record<string, unknown>): string {
+  const explicit = readOptionalString(payload, 'tabId')
+  const sessionId = readOptionalString(payload, 'sessionId')
+  const existing = state.controller.listTabs()
+  pruneClosedTabs(state, existing)
+  if (explicit) {
+    assertTabAccessibleBySession(state, explicit, sessionId)
+    return explicit
+  }
+  if (sessionId) {
+    const active = state.sessionActiveTabs.get(sessionId)
+    if (
+      active &&
+      state.tabOwners.get(active) === sessionId &&
+      existing.some(tab => tab.tabId === active)
+    ) {
+      return active
+    }
+    const owned = existing.find(tab => state.tabOwners.get(tab.tabId) === sessionId)
+    if (owned) {
+      state.sessionActiveTabs.set(sessionId, owned.tabId)
+      return owned.tabId
+    }
+    // 有会话标识时为当前会话分配独立受管标签，避免复用其他会话标签或静默劫持跨空间的空白手动页签。
+    const freshId = allocateFreshTabId(state, existing)
+    claimTabForSession(state, freshId, sessionId)
+    return freshId
+  }
+  if (
+    state.ownedTabs.has(state.activeTabId) &&
+    !state.tabOwners.has(state.activeTabId) &&
+    existing.some(tab => tab.tabId === state.activeTabId)
+  ) {
+    return state.activeTabId
+  }
+  // 无会话标识的兼容调用仅复用未归属他人的空白或自动化标签，不静默劫持用户手动打开的非空白页面。
+  const reusableBlank = existing.find(
+    tab => !state.tabOwners.has(tab.tabId) && isBlankBrowserUrl(tab.url),
+  )
   if (reusableBlank) {
-    state.ownedTabs.add(reusableBlank.tabId)
-    state.activeTabId = reusableBlank.tabId
+    claimTabForSession(state, reusableBlank.tabId, undefined)
     return reusableBlank.tabId
   }
-  const existingOwned = existing.find(tab => state.ownedTabs.has(tab.tabId))
+  const existingOwned = existing.find(
+    tab => state.ownedTabs.has(tab.tabId) && !state.tabOwners.has(tab.tabId),
+  )
   if (existingOwned) {
     state.activeTabId = existingOwned.tabId
     return existingOwned.tabId
   }
-  const freshId = existing.some(tab => tab.tabId === 'default')
-    ? `agent-${state.nextTabSequence++}`
-    : 'default'
-  state.ownedTabs.add(freshId)
-  state.activeTabId = freshId
+  const freshId = allocateFreshTabId(state, existing)
+  claimTabForSession(state, freshId, undefined)
   return freshId
 }
 
@@ -220,6 +348,7 @@ async function ensureEmbeddedEngine(
   state: EmbeddedDriverState,
   tabId: string,
   signal?: AbortSignal,
+  sessionId?: string,
 ): Promise<AttachedTab> {
   const { webContents } = state.controller.ensureTab(tabId)
   const existing = state.attached.get(tabId)
@@ -251,10 +380,10 @@ async function ensureEmbeddedEngine(
   }
   const record: AttachedTab = { tabId, webContents, transport, engine, onDestroyed }
   state.attached.set(tabId, record)
-  state.ownedTabs.add(tabId)
+  claimTabForSession(state, tabId, sessionId)
   webContents.once('destroyed', onDestroyed)
   try {
-    state.controller.revealTab(tabId)
+    state.controller.revealTab(tabId, sessionId)
     await engine.init(signal)
     const size = await transport
       .sendCommand<{ result?: { value?: { w: number; h: number } } }>(
@@ -292,10 +421,16 @@ function isAllowedEmbeddedTabUrl(rawUrl: string, settings: AutomationSettings): 
   }
 }
 
-function listVisibleEmbeddedTabs(state: EmbeddedDriverState, settings: AutomationSettings) {
-  return state.controller
-    .listTabs()
-    .filter(tab => state.ownedTabs.has(tab.tabId) || isAllowedEmbeddedTabUrl(tab.url, settings))
+function listVisibleEmbeddedTabs(
+  state: EmbeddedDriverState,
+  settings: AutomationSettings,
+  sessionId?: string,
+) {
+  return state.controller.listTabs().filter(tab => {
+    const owner = state.tabOwners.get(tab.tabId)
+    if (sessionId && owner !== undefined && owner !== sessionId) return false
+    return state.ownedTabs.has(tab.tabId) || isAllowedEmbeddedTabUrl(tab.url, settings)
+  })
 }
 
 async function handleEmbeddedTabs(
@@ -305,37 +440,45 @@ async function handleEmbeddedTabs(
   settings: AutomationSettings,
 ): Promise<unknown> {
   const op = readOptionalString(payload, 'operation') ?? 'list'
+  const sessionId = readOptionalString(payload, 'sessionId')
+  const existingTabs = state.controller.listTabs()
+  pruneClosedTabs(state, existingTabs)
   if (op === 'new') {
-    const requestedId = readOptionalString(payload, 'tabId') ?? `agent-${state.nextTabSequence++}`
+    const explicitId = readOptionalString(payload, 'tabId')
+    if (explicitId) assertTabAccessibleBySession(state, explicitId, sessionId)
+    const requestedId = explicitId ?? allocateAgentTabId(state, existingTabs)
     const rawUrl = readOptionalString(payload, 'url')
     const safeUrl = rawUrl ? browserUrl(rawUrl) : undefined
     if (safeUrl) {
       assertEmbeddedAutomationUrlAllowed(safeUrl, settings, false)
-      const navState = await state.controller.navigateTab(requestedId, safeUrl, signal)
+      const navState = await state.controller.navigateTab(requestedId, safeUrl, signal, sessionId)
       assertEmbeddedAutomationUrlAllowed(navState.url || safeUrl, settings, false)
     } else {
       state.controller.ensureTab(requestedId)
-      state.controller.revealTab(requestedId)
+      state.controller.revealTab(requestedId, sessionId)
     }
-    await ensureEmbeddedEngine(state, requestedId, signal)
-    state.ownedTabs.add(requestedId)
-    state.activeTabId = requestedId
-    return { activeTabId: state.activeTabId, tabs: listVisibleEmbeddedTabs(state, settings) }
+    await ensureEmbeddedEngine(state, requestedId, signal, sessionId)
+    claimTabForSession(state, requestedId, sessionId)
+    return {
+      activeTabId: requestedId,
+      tabs: listVisibleEmbeddedTabs(state, settings, sessionId),
+    }
   }
   if (op === 'switch') {
     const tabId = readOptionalString(payload, 'tabId')
     if (!tabId) throw new Error('切换标签页需要指定 tabId')
-    const current = state.controller.listTabs().find(tab => tab.tabId === tabId)
+    assertTabAccessibleBySession(state, tabId, sessionId)
+    const current = existingTabs.find(tab => tab.tabId === tabId)
     if (current) assertEmbeddedAutomationUrlAllowed(current.url, settings, true)
     state.controller.ensureTab(tabId)
-    state.controller.revealTab(tabId)
-    state.ownedTabs.add(tabId)
-    state.activeTabId = tabId
-    return { activeTabId: state.activeTabId, tabs: listVisibleEmbeddedTabs(state, settings) }
+    state.controller.revealTab(tabId, sessionId)
+    claimTabForSession(state, tabId, sessionId)
+    return { activeTabId: tabId, tabs: listVisibleEmbeddedTabs(state, settings, sessionId) }
   }
   if (op === 'close') {
     const tabId = readOptionalString(payload, 'tabId') ?? resolveTargetTabId(state, payload)
-    const current = state.controller.listTabs().find(tab => tab.tabId === tabId)
+    assertTabAccessibleBySession(state, tabId, sessionId)
+    const current = existingTabs.find(tab => tab.tabId === tabId)
     if (current) {
       assertEmbeddedAutomationUrlAllowed(current.url, settings, true)
       if (!state.ownedTabs.has(tabId) && !isBlankBrowserUrl(current.url)) {
@@ -343,15 +486,23 @@ async function handleEmbeddedTabs(
       }
     }
     await detachEmbeddedTab(state, tabId)
-    state.ownedTabs.delete(tabId)
+    releaseTabOwnership(state, tabId)
     state.controller.tabAction(tabId, 'close')
-    const remaining = listVisibleEmbeddedTabs(state, settings)
-    state.activeTabId = remaining[0]?.tabId ?? 'default'
-    return { activeTabId: state.activeTabId, tabs: remaining }
+    const remaining = listVisibleEmbeddedTabs(state, settings, sessionId)
+    const nextActive = sessionId
+      ? (remaining.find(tab => state.tabOwners.get(tab.tabId) === sessionId)?.tabId ?? '')
+      : (remaining[0]?.tabId ?? 'default')
+    if (sessionId) {
+      if (nextActive) state.sessionActiveTabs.set(sessionId, nextActive)
+      else state.sessionActiveTabs.delete(sessionId)
+    } else {
+      state.activeTabId = nextActive
+    }
+    return { activeTabId: nextActive, tabs: remaining }
   }
   return {
-    activeTabId: resolveTargetTabId(state, payload),
-    tabs: listVisibleEmbeddedTabs(state, settings),
+    activeTabId: peekSessionTargetTabId(state, payload),
+    tabs: listVisibleEmbeddedTabs(state, settings, sessionId),
   }
 }
 
@@ -365,11 +516,12 @@ async function handleEmbeddedNavigate(
   },
 ): Promise<unknown> {
   const { tabId, payload, signal, settings } = input
+  const sessionId = readOptionalString(payload, 'sessionId')
   const mode = readOptionalString(payload, 'mode') ?? 'url'
   const existing = state.attached.get(tabId)
   existing?.engine.invalidateSnapshot()
   if (mode === 'back' || mode === 'forward' || mode === 'reload') {
-    const attached = await ensureEmbeddedEngine(state, tabId, signal)
+    const attached = await ensureEmbeddedEngine(state, tabId, signal, sessionId)
     const beforeUrl = attached.webContents.isDestroyed() ? '' : attached.webContents.getURL()
     assertEmbeddedAutomationUrlAllowed(beforeUrl, settings, true)
     const history = attached.webContents.navigationHistory
@@ -382,7 +534,7 @@ async function handleEmbeddedNavigate(
       const targetEntry = history.getEntryAtIndex(targetIndex)
       if (targetEntry?.url) assertEmbeddedAutomationUrlAllowed(targetEntry.url, settings, true)
     }
-    state.controller.revealTab(tabId)
+    state.controller.revealTab(tabId, sessionId)
     const nextState = state.controller.tabAction(tabId, mode)
     assertEmbeddedAutomationUrlAllowed(nextState.url, settings, true)
     return { tabId, ...nextState }
@@ -392,13 +544,12 @@ async function handleEmbeddedNavigate(
   const normalized = browserUrl(rawUrl)
   assertEmbeddedAutomationUrlAllowed(normalized, settings, false)
   // 首次导航先让 WebContents 完成目标站点进程创建与加载，再附加调试器以防初始空文档进程切换导致 CDP 挂起。
-  const navState = await state.controller.navigateTab(tabId, normalized, signal)
+  const navState = await state.controller.navigateTab(tabId, normalized, signal, sessionId)
   const finalUrl = navState.url || normalized
   assertEmbeddedAutomationUrlAllowed(finalUrl, settings, false)
-  const attached = await ensureEmbeddedEngine(state, tabId, signal)
+  const attached = await ensureEmbeddedEngine(state, tabId, signal, sessionId)
   attached.engine.invalidateSnapshot()
-  state.ownedTabs.add(tabId)
-  state.activeTabId = tabId
+  claimTabForSession(state, tabId, sessionId)
   return { tabId, ...navState, url: finalUrl }
 }
 
@@ -412,6 +563,8 @@ export function createEmbeddedBrowserDriver(
     controller,
     attached: new Map(),
     ownedTabs: new Set(),
+    tabOwners: new Map(),
+    sessionActiveTabs: new Map(),
     activeTabId: 'default',
     nextTabSequence: 1,
   }
@@ -445,16 +598,17 @@ export function createEmbeddedBrowserDriver(
       clearIdleTimer()
       try {
         if (action === 'tabs') return await handleEmbeddedTabs(state, payload, signal, settings)
+        const sessionId = readOptionalString(payload, 'sessionId')
         const tabId = resolveTargetTabId(state, payload)
         if (action === 'navigate') {
           return await handleEmbeddedNavigate(state, { tabId, payload, signal, settings })
         }
         const existingTab = state.controller.listTabs().find(tab => tab.tabId === tabId)
         if (existingTab) assertEmbeddedAutomationUrlAllowed(existingTab.url, settings, true)
-        const { engine, webContents } = await ensureEmbeddedEngine(state, tabId, signal)
+        const { engine, webContents } = await ensureEmbeddedEngine(state, tabId, signal, sessionId)
         const liveUrl = webContents.isDestroyed() ? '' : webContents.getURL()
         assertEmbeddedAutomationUrlAllowed(liveUrl, settings, true)
-        state.activeTabId = tabId
+        claimTabForSession(state, tabId, sessionId)
         return await dispatchCdpEngineAction({ engine, tabId, action, payload, signal })
       } finally {
         inflightCalls = Math.max(0, inflightCalls - 1)
@@ -464,6 +618,8 @@ export function createEmbeddedBrowserDriver(
     stop: detachAll,
     async dispose() {
       state.ownedTabs.clear()
+      state.tabOwners.clear()
+      state.sessionActiveTabs.clear()
       await detachAll()
     },
   }

@@ -593,6 +593,9 @@ export class WorkspaceStore {
   private sessionTabsInitialized = false
   private lastWorkSessionId: string | null = null
   private lastCodeProjectId: string | null = null
+  private lastChatView: WorkspaceView = 'conversation'
+  private autoSwitchedFromWorkToProjectId: string | null = null
+  private readonly lastSpaceChatModes = new Map<string, WorkspaceView>()
   private readonly lastProjectSessionIds = new Map<string, string>()
   private readonly sessionRightSelections = new Map<string, string | null>()
   private readonly sessionRightSelectionRevisions = new Map<string, number>()
@@ -765,6 +768,12 @@ export class WorkspaceStore {
         ? previous.openedSessionIds
         : reconciledOpenedSessionIds
     if (patch.sessions !== undefined) {
+      if (this.lastWorkSessionId !== null && !validSessionIds.has(this.lastWorkSessionId)) {
+        this.lastWorkSessionId = null
+      }
+      for (const [projectId, rememberedId] of this.lastProjectSessionIds) {
+        if (!validSessionIds.has(rememberedId)) this.lastProjectSessionIds.delete(projectId)
+      }
       for (const sessionId of this.sessionRightSelections.keys()) {
         if (!validSessionIds.has(sessionId)) this.sessionRightSelections.delete(sessionId)
       }
@@ -1158,6 +1167,12 @@ export class WorkspaceStore {
     this.temporaryPanelRestore = null
     this.sessionRightSelectionRevisions.clear()
     this.sessionIslandCollaborations.clear()
+    this.lastWorkSessionId = null
+    this.lastCodeProjectId = null
+    this.lastChatView = this.sessionHomeModeId
+    this.autoSwitchedFromWorkToProjectId = null
+    this.lastSpaceChatModes.clear()
+    this.lastProjectSessionIds.clear()
     this.sessionHistories.clear()
     this.fileSources.clear()
     this.pagingSessions.clear()
@@ -1536,6 +1551,25 @@ export class WorkspaceStore {
     return this.snapshot.projects[0]
   }
 
+  private isChatView(view: WorkspaceView): boolean {
+    return view === this.sessionHomeModeId || view === 'trajectory' || view === 'acp'
+  }
+
+  private rememberSpaceChatMode(
+    spaceId: string | null = this.snapshot.selectedProjectId,
+    mode: WorkspaceView = this.snapshot.activeView,
+    hasNativeSession = this.snapshot.selectedSessionId !== null,
+  ): void {
+    if (spaceId === null) return
+    if (mode === 'acp') {
+      this.lastSpaceChatModes.set(spaceId, 'acp')
+      return
+    }
+    if ((mode === this.sessionHomeModeId || mode === 'trajectory') && hasNativeSession) {
+      this.lastSpaceChatModes.set(spaceId, mode)
+    }
+  }
+
   private rememberCurrentSpaceSession(): void {
     const currentId = this.snapshot.selectedSessionId
     if (isWorkSpaceSelected(this.snapshot.selectedProjectId)) {
@@ -1548,6 +1582,31 @@ export class WorkspaceStore {
         this.lastProjectSessionIds.set(this.snapshot.selectedProjectId, currentId)
       }
     }
+  }
+
+  private resolveRememberedNativeSession(spaceId: string | null): SessionSummary | undefined {
+    const space = findWorkspaceSpace({
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      projectId: spaceId,
+    })
+    const available = sessionsForProject(this.snapshot.sessions, space)
+    if (available.length === 0) return undefined
+    const preferredId = isWorkSpaceSelected(spaceId)
+      ? this.lastWorkSessionId
+      : spaceId === null
+        ? null
+        : (this.lastProjectSessionIds.get(spaceId) ?? null)
+    if (preferredId !== null) {
+      const remembered = available.find(session => session.sessionId === preferredId)
+      if (remembered !== undefined) return remembered
+    }
+    const openedId = this.snapshot.openedSessionIds.findLast(id =>
+      available.some(session => session.sessionId === id),
+    )
+    return openedId === undefined
+      ? undefined
+      : available.find(session => session.sessionId === openedId)
   }
 
   private transitionSpaceSelection(options: {
@@ -1631,14 +1690,23 @@ export class WorkspaceStore {
   /** 切换到无项目「工作」对话空间；记住原代码项目以便随时切回。 */
   enterWorkMode(startNewSession = false): void {
     const alreadyWork = isWorkSpaceSelected(this.snapshot.selectedProjectId)
-    if (!alreadyWork) this.rememberCurrentSpaceSession()
+    if (!alreadyWork) {
+      this.rememberCurrentSpaceSession()
+      this.rememberSpaceChatMode()
+    }
+    this.autoSwitchedFromWorkToProjectId = null
     this.projectSelectionRestored = true
     persistProjectId(this.storage, WORK_PROJECT_ID)
+    const rememberedWorkMode = this.lastSpaceChatModes.get(WORK_PROJECT_ID)
+    const currentlyAcp =
+      this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp'
     if (
       !startNewSession &&
-      (this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp')
+      (rememberedWorkMode === 'acp' || (rememberedWorkMode === undefined && currentlyAcp))
     ) {
-      // 在 ACP 模式下切换到 Work 空间时留在 ACP 视图，不切回原生对话，也不触发原生历史恢复。
+      // 在 ACP 模式下或 Work 上次停留于 ACP 时，切换到 Work 留在 ACP 视图，避免误落回原生空会话。
+      this.lastChatView = 'acp'
+      this.lastSpaceChatModes.set(WORK_PROJECT_ID, 'acp')
       this.set({
         selectedProjectId: WORK_PROJECT_ID,
         ...this.viewTransitionPatch('acp'),
@@ -1655,8 +1723,13 @@ export class WorkspaceStore {
       }
       return
     }
+    const targetHomeMode =
+      !startNewSession && rememberedWorkMode === 'trajectory'
+        ? 'trajectory'
+        : this.sessionHomeModeId
+    this.lastChatView = targetHomeMode
     this.transitionSpaceSelection({
-      targetHomeMode: this.sessionHomeModeId,
+      targetHomeMode,
       selectedProjectId: WORK_PROJECT_ID,
       targetSpace: this.snapshot.workProject ?? undefined,
       preferredSessionId: this.lastWorkSessionId,
@@ -1671,11 +1744,28 @@ export class WorkspaceStore {
     }
     const project = this.resolveCodeProject(projectId)
     const selectedProjectId = project?.id ?? null
+    this.autoSwitchedFromWorkToProjectId = null
     this.projectSelectionRestored = true
     persistProjectId(this.storage, selectedProjectId)
-    if (this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp') {
-      if (selectedProjectId !== null) this.lastCodeProjectId = selectedProjectId
-      // 在 ACP 模式下切换顶部项目时留在 ACP 视图，不切回原生对话，也不触发原生历史会话恢复。
+    const switchingSpaces = selectedProjectId !== this.snapshot.selectedProjectId
+    if (switchingSpaces) {
+      this.rememberCurrentSpaceSession()
+      this.rememberSpaceChatMode()
+    }
+    const rememberedMode =
+      selectedProjectId === null ? undefined : this.lastSpaceChatModes.get(selectedProjectId)
+    const currentlyAcp =
+      this.snapshot.activeView === 'acp' || this.snapshot.navigationView === 'acp'
+    if (
+      !startNewSession &&
+      (rememberedMode === 'acp' || (rememberedMode === undefined && currentlyAcp))
+    ) {
+      if (selectedProjectId !== null) {
+        this.lastCodeProjectId = selectedProjectId
+        this.lastSpaceChatModes.set(selectedProjectId, 'acp')
+      }
+      this.lastChatView = 'acp'
+      // 在 ACP 模式下切换顶部项目或目标项目上次停留于 ACP 时留在 ACP 视图，不触发原生历史会话恢复。
       this.set({
         selectedProjectId,
         ...this.viewTransitionPatch('acp'),
@@ -1691,7 +1781,10 @@ export class WorkspaceStore {
       if (selectedProjectId !== null) this.lastCodeProjectId = selectedProjectId
       return
     }
-    this.rememberCurrentSpaceSession()
+    if (!switchingSpaces) {
+      this.rememberCurrentSpaceSession()
+      this.rememberSpaceChatMode()
+    }
     if (selectedProjectId !== null) {
       this.lastCodeProjectId = selectedProjectId
     }
@@ -1699,8 +1792,11 @@ export class WorkspaceStore {
       selectedProjectId === null
         ? null
         : (this.lastProjectSessionIds.get(selectedProjectId) ?? null)
+    const targetHomeMode =
+      !startNewSession && rememberedMode === 'trajectory' ? 'trajectory' : this.sessionHomeModeId
+    this.lastChatView = targetHomeMode
     this.transitionSpaceSelection({
-      targetHomeMode: this.sessionHomeModeId,
+      targetHomeMode,
       selectedProjectId,
       targetSpace: project,
       preferredSessionId,
@@ -1709,8 +1805,9 @@ export class WorkspaceStore {
   }
 
   selectSession(sessionId: string): void {
+    this.autoSwitchedFromWorkToProjectId = null
     if (sessionId === this.snapshot.selectedSessionId) {
-      this.setView(this.sessionHomeModeId)
+      this.setView(this.sessionHomeModeId, { restoreChatView: false })
       return
     }
     const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
@@ -1753,7 +1850,8 @@ export class WorkspaceStore {
     })
     const target = spaceSelectionTarget(owner)
     if (sessionId === this.snapshot.selectedSessionId) {
-      this.setView(this.sessionHomeModeId)
+      this.autoSwitchedFromWorkToProjectId = null
+      this.setView(this.sessionHomeModeId, { restoreChatView: false })
       return
     }
     this.rememberCurrentSpaceSession()
@@ -1881,6 +1979,12 @@ export class WorkspaceStore {
           projectId: preferredProjectId ?? this.snapshot.selectedProjectId,
         }) ?? this.resolveCodeProject())
     const targetMode = this.sessionHomeModeId
+    this.autoSwitchedFromWorkToProjectId = null
+    this.lastChatView = targetMode
+    if (targetProject !== undefined) {
+      const targetSpaceId = isWorkProject(targetProject) ? WORK_PROJECT_ID : targetProject.id
+      this.lastSpaceChatModes.delete(targetSpaceId)
+    }
     const blankSession =
       targetProject === undefined
         ? undefined
@@ -1976,6 +2080,11 @@ export class WorkspaceStore {
       }
     }
     const resolvedMode = targetMode ?? this.sessionHomeModeId
+    this.autoSwitchedFromWorkToProjectId = null
+    if (this.isChatView(resolvedMode)) {
+      this.lastChatView = resolvedMode
+      this.rememberSpaceChatMode(selectedProjectId, resolvedMode, true)
+    }
     this.set({
       ...(openedSessionIds === undefined ? {} : { openedSessionIds }),
       ...(alignedProjects === undefined ? {} : { projects: alignedProjects }),
@@ -4626,9 +4735,19 @@ export class WorkspaceStore {
    * 仅当显式传入 `syncNavigation: true` 且目标模式支持左侧导航时同步更新 `navigationView`；
    * 若从无项目「工作」空间切入代码项目专属模式（变更/文件），自动恢复最近选中的代码项目。
    */
-  setView(view: WorkspaceView, options?: { readonly syncNavigation?: boolean }): void {
+  setView(
+    view: WorkspaceView,
+    options?: { readonly syncNavigation?: boolean; readonly restoreChatView?: boolean },
+  ): void {
     const syncNavigation = options?.syncNavigation === true && this.supportsNavigationView(view)
+    const wasChatView = this.isChatView(this.snapshot.activeView)
+    if (wasChatView) {
+      this.lastChatView = this.snapshot.activeView
+      this.rememberSpaceChatMode(this.snapshot.selectedProjectId, this.snapshot.activeView)
+      if (this.snapshot.activeView !== 'acp') this.rememberCurrentSpaceSession()
+    }
     let projectPatch: Partial<WorkspaceSnapshot> = {}
+    let effectiveProjectId = this.snapshot.selectedProjectId
     if (
       syncNavigation &&
       (view === 'changes' || view === 'files') &&
@@ -4637,24 +4756,69 @@ export class WorkspaceStore {
       const codeProject = this.resolveCodeProject()
       if (codeProject !== undefined) {
         this.rememberCurrentSpaceSession()
+        this.rememberSpaceChatMode()
+        this.autoSwitchedFromWorkToProjectId = codeProject.id
         this.projectSelectionRestored = true
         persistProjectId(this.storage, codeProject.id)
         projectPatch = { selectedProjectId: codeProject.id }
+        effectiveProjectId = codeProject.id
       }
     }
-    if (view !== this.sessionHomeModeId) this.closePlanPreview()
+    const restoringChat =
+      view === this.sessionHomeModeId && !wasChatView && options?.restoreChatView !== false
+    let restoredWorkSpace = false
+    if (
+      restoringChat &&
+      this.autoSwitchedFromWorkToProjectId !== null &&
+      this.snapshot.selectedProjectId === this.autoSwitchedFromWorkToProjectId
+    ) {
+      this.autoSwitchedFromWorkToProjectId = null
+      persistProjectId(this.storage, WORK_PROJECT_ID)
+      projectPatch = { selectedProjectId: WORK_PROJECT_ID }
+      effectiveProjectId = WORK_PROJECT_ID
+      restoredWorkSpace = true
+    }
+    const effectiveView =
+      restoringChat && this.isChatView(this.lastChatView) ? this.lastChatView : view
+    if (this.isChatView(effectiveView)) {
+      this.lastChatView = effectiveView
+      if (effectiveView === 'acp') {
+        this.rememberSpaceChatMode(effectiveProjectId, 'acp')
+      } else if (this.snapshot.selectedSessionId !== null) {
+        this.rememberSpaceChatMode(effectiveProjectId, effectiveView, true)
+      }
+    }
+    if (effectiveView !== this.sessionHomeModeId) this.closePlanPreview()
     const navigationPatch: Partial<WorkspaceSnapshot> = syncNavigation
       ? { navigationView: view }
       : {}
+    const currentSessionBelongsToWork =
+      this.snapshot.selectedSessionId !== null &&
+      sessionsForProject(this.snapshot.sessions, this.snapshot.workProject ?? undefined).some(
+        item => item.sessionId === this.snapshot.selectedSessionId,
+      )
+    const shouldRecoverNativeSession =
+      restoringChat &&
+      effectiveView !== 'acp' &&
+      ((this.snapshot.selectedSessionId === null && this.snapshot.newSessionProjectId === null) ||
+        (restoredWorkSpace && !currentSessionBelongsToWork))
+    if (shouldRecoverNativeSession) {
+      const recovered = this.resolveRememberedNativeSession(effectiveProjectId)
+      if (recovered !== undefined) {
+        this.selectSessionWithConversation(recovered, effectiveProjectId, undefined, effectiveView)
+        if (syncNavigation) this.set({ navigationView: view })
+        return
+      }
+    }
     const sessionId = this.snapshot.selectedSessionId
     if (sessionId !== null) {
-      if (view === this.sessionHomeModeId) {
+      if (effectiveView === this.sessionHomeModeId) {
         this.set({
           openedSessionIds: this.snapshot.openedSessionIds.includes(sessionId)
             ? this.snapshot.openedSessionIds
             : [...this.snapshot.openedSessionIds, sessionId],
           ...projectPatch,
-          ...this.viewTransitionPatch(view),
+          ...this.viewTransitionPatch(effectiveView),
           ...navigationPatch,
           ...this.rightLayoutPatch(sessionId),
         })
@@ -4662,7 +4826,7 @@ export class WorkspaceStore {
       }
       this.sessionIslandCollaborations.delete(sessionId)
     }
-    this.set({ ...projectPatch, ...this.viewTransitionPatch(view), ...navigationPatch })
+    this.set({ ...projectPatch, ...this.viewTransitionPatch(effectiveView), ...navigationPatch })
   }
 
   /** 更新左侧导航视图，供已加载模式变更导致当前导航模式失效时回退。 */

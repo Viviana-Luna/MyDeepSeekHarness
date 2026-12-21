@@ -65,6 +65,7 @@
 }
 
 .trigger > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -139,7 +140,8 @@
   font-size: var(--text-caption);
   line-height: 1.45;
 }
-.modelTrigger > svg {
+.modelTrigger > svg,
+.modelTrigger > :not(.glassTriggerLabel):not(canvas) {
   flex: none;
 }
 
@@ -494,7 +496,8 @@
 }
 
 @container composer (max-width: 300px) {
-  .modelTrigger > span {
+  /* 窄态只隐藏文字胶囊，保留前导品牌/引擎图标，避免模型触发器退化成空圆圈。 */
+  .modelTrigger > .glassTriggerLabel {
     display: none;
   }
   .modelTrigger {

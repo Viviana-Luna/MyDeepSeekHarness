@@ -1,7 +1,14 @@
-import { Ellipsis, Minus } from 'lucide-react'
+/**
+ * 右侧浮岛顶栏导航与快捷操作区：承载可溢出折叠的右侧栏目图标标签、
+ * 新建浏览器/终端标签页快捷入口以及收起右侧浮岛按钮。
+ * 运行在 renderer；仅维护标签溢出可见集与更多菜单开关状态。
+ */
 import { Tooltip } from 'antd'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
+import { Ellipsis, Globe, Minus, TerminalSquare } from 'lucide-react'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { DESKTOP_TERMINAL_LIMITS } from '../../../../../../shared/terminal.ts'
+import { useWorkspaceTabs } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
+import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import type { IslandContribution } from '../../../../plugins/registry.ts'
 import { PluginIconView } from '../../../../plugins/react.tsx'
 import { AnchoredMenu } from '../../../../shared/ui/AnchoredMenu.tsx'
@@ -12,12 +19,143 @@ interface RightIslandTabsProps {
   readonly mainIslandId: string | undefined
 }
 
-/** 顶部标签只切换已有浮岛，面板内容与终端实例仍由宿主管理。 */
+const MAX_BROWSER_TABS = 12
+
+function useRightIslandCreateActions() {
+  const snapshot = useWorkspaceSnapshot()
+  const store = useWorkspaceStore()
+  const workTabs = useWorkspaceTabs()
+  const projects = snapshot.projects ?? []
+  const allSpaces = snapshot.workProject ? [snapshot.workProject, ...projects] : projects
+  const selectedProject =
+    store.selectedProject?.() ??
+    (snapshot.selectedProjectId
+      ? allSpaces.find(item => item.id === snapshot.selectedProjectId)
+      : undefined)
+  const terminalOwner =
+    selectedProject?.projectAccessId !== undefined
+      ? selectedProject
+      : allSpaces.find(item => item.projectAccessId !== undefined)
+  const terminalAccessId = terminalOwner?.projectAccessId
+  const terminalCount =
+    workTabs?.terminalGroups?.reduce((count, group) => count + group.tabs.length, 0) ?? 0
+  const browserCount = workTabs?.browserTabs?.length ?? 0
+
+  const browserDisabled = !workTabs || browserCount >= MAX_BROWSER_TABS
+  const terminalDisabled =
+    !workTabs ||
+    terminalAccessId === undefined ||
+    terminalCount >= DESKTOP_TERMINAL_LIMITS.maxTerminals
+
+  const createBrowserTab = useCallback(() => {
+    if (!workTabs || browserCount >= MAX_BROWSER_TABS) return
+    const projectId = selectedProject?.id ?? projects[0]?.id ?? 'unassigned'
+    workTabs.openBrowser(projectId)
+    store.setView('browser')
+  }, [browserCount, projects, selectedProject?.id, store, workTabs])
+
+  const createTerminalTab = useCallback(() => {
+    if (
+      !workTabs ||
+      terminalAccessId === undefined ||
+      terminalCount >= DESKTOP_TERMINAL_LIMITS.maxTerminals
+    ) {
+      return
+    }
+    workTabs.selectTerminalProject(terminalAccessId)
+    workTabs.terminalGroups?.find(item => item.projectAccessId === terminalAccessId)?.create?.()
+    store.setView('terminal')
+  }, [store, terminalAccessId, terminalCount, workTabs])
+
+  return { browserDisabled, terminalDisabled, createBrowserTab, createTerminalTab }
+}
+
+function RightIslandQuickActions({
+  actionsRef,
+  collapseRef,
+  browserDisabled,
+  terminalDisabled,
+  onCreateBrowser,
+  onCreateTerminal,
+  onCollapse,
+}: {
+  readonly actionsRef: RefObject<HTMLDivElement | null>
+  readonly collapseRef: RefObject<HTMLButtonElement | null>
+  readonly browserDisabled: boolean
+  readonly terminalDisabled: boolean
+  readonly onCreateBrowser: () => void
+  readonly onCreateTerminal: () => void
+  readonly onCollapse: () => void
+}) {
+  const browserTitle = browserDisabled ? '浏览器标签页数量已达上限' : '新建浏览器标签页'
+  const terminalTitle = terminalDisabled ? '请先打开项目工作区或关闭闲置终端' : '新建终端标签页'
+
+  return (
+    <div ref={actionsRef} className="right-island-actions">
+      <Tooltip
+        title={browserTitle}
+        placement="bottom"
+        trigger={['hover', 'focus']}
+        mouseEnterDelay={0.3}
+      >
+        <button
+          className="right-island-action"
+          type="button"
+          data-right-action="new-browser"
+          aria-label="新建浏览器标签页"
+          disabled={browserDisabled}
+          onClick={onCreateBrowser}
+        >
+          <Globe size={16} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <Tooltip
+        title={terminalTitle}
+        placement="bottom"
+        trigger={['hover', 'focus']}
+        mouseEnterDelay={0.3}
+      >
+        <button
+          className="right-island-action"
+          type="button"
+          data-right-action="new-terminal"
+          aria-label="新建终端标签页"
+          disabled={terminalDisabled}
+          onClick={onCreateTerminal}
+        >
+          <TerminalSquare size={16} strokeWidth={1.8} aria-hidden="true" />
+        </button>
+      </Tooltip>
+      <span className="right-island-actions__divider" aria-hidden="true" />
+      <Tooltip
+        title="收起右侧栏目"
+        placement="bottom"
+        trigger={['hover', 'focus']}
+        mouseEnterDelay={0.3}
+      >
+        <button
+          ref={collapseRef}
+          className="right-island-collapse"
+          type="button"
+          aria-label="收起右侧栏目"
+          onClick={onCollapse}
+        >
+          <Minus size={17} aria-hidden="true" />
+        </button>
+      </Tooltip>
+    </div>
+  )
+}
+
+/** 顶部标签只切换已有浮岛，并在右侧提供新建浏览器/终端标签页与收起入口。 */
 export function RightIslandTabs({ islands, activeIsland, mainIslandId }: RightIslandTabsProps) {
   const store = useWorkspaceStore()
+  const { browserDisabled, terminalDisabled, createBrowserTab, createTerminalTab } =
+    useRightIslandCreateActions()
   const headerRef = useRef<HTMLElement>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLButtonElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
   const collapseRef = useRef<HTMLButtonElement>(null)
   const available = islands.filter(island => island.id !== mainIslandId && !island.contextual)
   const [visibleIds, setVisibleIds] = useState<string[]>(() =>
@@ -31,21 +169,23 @@ export function RightIslandTabs({ islands, activeIsland, mainIslandId }: RightIs
   useLayoutEffect(() => {
     const header = headerRef.current
     const strip = stripRef.current
+    const actions = actionsRef.current
     const collapse = collapseRef.current
-    if (!header || !strip || !collapse) return
+    if (!header || !strip || !actions || !collapse) return
     const tabs = [...strip.querySelectorAll<HTMLButtonElement>('[data-tab-id]')]
     const update = () => {
       if (header.clientWidth === 0) return
       const gap = Number.parseFloat(getComputedStyle(strip).gap) || 0
       const headerGap = Number.parseFloat(getComputedStyle(header).gap) || 0
       const widths = tabs.map(tab => ({ id: tab.dataset.tabId!, width: tab.scrollWidth }))
-      const fullWidth = header.clientWidth - collapse.offsetWidth - headerGap
+      const fullWidth = header.clientWidth - actions.offsetWidth - headerGap
       let next = widths.map(tab => tab.id)
       if (
         widths.reduce((sum, tab) => sum + tab.width, 0) + gap * Math.max(0, widths.length - 1) >
         fullWidth
       ) {
-        const budget = Math.max(0, fullWidth - collapse.offsetWidth - headerGap)
+        const moreWidth = collapse.offsetWidth || 28
+        const budget = Math.max(0, fullWidth - moreWidth - headerGap)
         const selected = widths.find(tab => tab.id === activeIsland?.id) ?? widths[0]
         const kept = new Set(selected ? [selected.id] : [])
         let used = Math.min(selected?.width ?? 0, budget)
@@ -62,6 +202,7 @@ export function RightIslandTabs({ islands, activeIsland, mainIslandId }: RightIs
     update()
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
     observer?.observe(header)
+    observer?.observe(actions)
     tabs.forEach(tab => {
       observer?.observe(tab)
     })
@@ -180,18 +321,17 @@ export function RightIslandTabs({ islands, activeIsland, mainIslandId }: RightIs
           </button>
         ))}
       </AnchoredMenu>
-      <button
-        ref={collapseRef}
-        className="right-island-collapse"
-        type="button"
-        aria-label="收起右侧栏目"
-        title="收起右侧栏目"
-        onClick={() => {
+      <RightIslandQuickActions
+        actionsRef={actionsRef}
+        collapseRef={collapseRef}
+        browserDisabled={browserDisabled}
+        terminalDisabled={terminalDisabled}
+        onCreateBrowser={createBrowserTab}
+        onCreateTerminal={createTerminalTab}
+        onCollapse={() => {
           store.toggleInformation()
         }}
-      >
-        <Minus size={17} aria-hidden="true" />
-      </button>
+      />
     </header>
   )
 }

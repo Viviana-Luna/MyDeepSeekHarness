@@ -18,21 +18,21 @@ import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { AcpSessionStore, type AcpLiveSessionMeta } from './acp-session-store.ts'
-import {
-  resolveAcpModelEfforts,
-  type AcpAuthResult,
-  type AcpEngineProfile,
-  type AcpHistorySessionItem,
-  type AcpImageAttachment,
-  type AcpInstallBuiltinResult,
-  type AcpInteractionAnswerItem,
-  type AcpLiveSessionState,
-  type AcpLogoutResult,
-  type AcpProbeResult,
-  type AcpProfileCatalog,
-  type AcpQueueAction,
-  type AcpToolDomain,
-  type SaveAcpProfileRequest,
+import type {
+  AcpAccountQuotaSnapshot,
+  AcpAuthResult,
+  AcpEngineProfile,
+  AcpHistorySessionItem,
+  AcpImageAttachment,
+  AcpInstallBuiltinResult,
+  AcpInteractionAnswerItem,
+  AcpLiveSessionState,
+  AcpLogoutResult,
+  AcpProbeResult,
+  AcpProfileCatalog,
+  AcpQueueAction,
+  AcpToolDomain,
+  SaveAcpProfileRequest,
 } from './acp-types.ts'
 import { AcpProfileModal } from './AcpProfileModal.tsx'
 import {
@@ -42,7 +42,9 @@ import {
 } from './useAcpActions.ts'
 import { useAcpAuthActions, type AuthenticateAcpOptions } from './useAcpAuthActions.ts'
 import { useAcpBuiltinInstall } from './useAcpBuiltinInstall.ts'
+import { useAcpLocalState } from './useAcpLocalState.ts'
 import { useAcpProjectScope, useSyncActiveAcpProject } from './useAcpProjectScope.ts'
+import { useAcpQuotaSync } from './useAcpQuotaSync.ts'
 import {
   useAcpEnableToggle,
   useAcpSessionSubscriptions,
@@ -57,6 +59,8 @@ export interface AcpContextValue {
   readonly profiles: readonly AcpEngineProfile[]
   readonly probes: Readonly<Record<string, AcpProbeResult>>
   readonly catalogs: Readonly<Record<string, AcpProfileCatalog>>
+  readonly quotas?: Readonly<Record<string, AcpAccountQuotaSnapshot>>
+  readonly loadingQuotaProfileId?: string | null
   readonly selectedProfileId: string
   readonly draftProjectId: string | null
   readonly draftModelId: string | null
@@ -87,6 +91,7 @@ export interface AcpContextValue {
   closeProfileModal(): void
   refreshStatus(): Promise<void>
   probeProfile(profileId: string): Promise<AcpProbeResult | null>
+  refreshQuota?(profileId?: string, force?: boolean): Promise<AcpAccountQuotaSnapshot | null>
   installBuiltinCli?(profileId: string): Promise<AcpInstallBuiltinResult | null>
   authenticateProfile?(
     profileId: string,
@@ -142,124 +147,41 @@ const AcpSessionStoreContext = createContext<AcpSessionStore | null>(null)
 const EMPTY_META_LIST: readonly AcpLiveSessionMeta[] = []
 const noopUnsubscribe = (): void => undefined
 
-function useAcpLocalState() {
-  const [enabled, setEnabledState] = useState(true)
-  const [togglingEnabled, setTogglingEnabled] = useState(false)
-  const [profiles, setProfiles] = useState<readonly AcpEngineProfile[]>([])
-  const [probes, setProbes] = useState<Record<string, AcpProbeResult>>({})
-  const [catalogs, setCatalogs] = useState<Record<string, AcpProfileCatalog>>({})
-  const [selectedProfileId, setSelectedProfileId] = useState('builtin-antigravity')
-  const [draftProjectId, setDraftProjectId] = useState<string | null>(null)
-  const [draftModelId, setDraftModelId] = useState<string | null>(null)
-  const [draftThoughtLevelId, setDraftThoughtLevelId] = useState<string | null>(null)
-  const [draftModeId, setDraftModeId] = useState<string | null>(null)
-  const [draftTurbo, setDraftTurbo] = useState(false)
-  const [history, setHistory] = useState<readonly AcpHistorySessionItem[]>([])
-  const [loadingHistory, setLoadingHistory] = useState(false)
-  const [sessionOrder, setSessionOrder] = useState<readonly string[]>([])
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [probingProfileId, setProbingProfileId] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [profileModalOpen, setProfileModalOpen] = useState(false)
-  const [editingProfile, setEditingProfile] = useState<AcpEngineProfile | null>(null)
-
-  const activeCatalog = catalogs[selectedProfileId]
-  useEffect(() => {
-    setDraftModelId(current => {
-      const models = activeCatalog?.availableModels ?? []
-      if (current && models.some(item => item.id === current)) return current
-      return activeCatalog?.defaultModelId ?? models[0]?.id ?? null
-    })
-    setDraftModeId(current => {
-      const modes = activeCatalog?.availableModes ?? []
-      if (current && modes.some(item => item.id === current)) return current
-      return activeCatalog?.defaultModeId ?? modes[0]?.id ?? null
-    })
-  }, [selectedProfileId, activeCatalog])
-
-  useEffect(() => {
-    setDraftThoughtLevelId(current => {
-      const models = activeCatalog?.availableModels ?? []
-      const targetModelId = draftModelId ?? activeCatalog?.defaultModelId ?? models[0]?.id ?? null
-      const selectedModel = models.find(item => item.id === targetModelId)
-      const efforts = resolveAcpModelEfforts(
-        selectedModel,
-        activeCatalog?.availableThoughtLevels ?? [],
-      )
-      if (efforts.length === 0) return null
-      if (current && efforts.some(item => item.id === current)) return current
-      const fallback = activeCatalog?.defaultThoughtLevelId
-      if (fallback && efforts.some(item => item.id === fallback)) return fallback
-      return efforts[0]?.id ?? null
-    })
-  }, [selectedProfileId, activeCatalog, draftModelId])
-
-  const openProfileModal = useCallback((profile: AcpEngineProfile | null) => {
-    setEditingProfile(profile)
-    setProfileModalOpen(true)
-  }, [])
-  const closeProfileModal = useCallback(() => {
-    setProfileModalOpen(false)
-    setEditingProfile(null)
-  }, [])
-  const clearError = useCallback(() => setError(null), [])
-
-  return {
-    enabled,
-    setEnabledState,
-    togglingEnabled,
-    setTogglingEnabled,
-    profiles,
-    setProfiles,
-    probes,
-    setProbes,
-    catalogs,
-    setCatalogs,
-    selectedProfileId,
-    setSelectedProfileId,
-    draftProjectId,
-    setDraftProjectId,
-    draftModelId,
-    setDraftModelId,
-    draftThoughtLevelId,
-    setDraftThoughtLevelId,
-    draftModeId,
-    setDraftModeId,
-    draftTurbo,
-    setDraftTurbo,
-    history,
-    setHistory,
-    loadingHistory,
-    setLoadingHistory,
-    sessionOrder,
-    setSessionOrder,
-    activeSessionId,
-    setActiveSessionId,
-    busy,
-    setBusy,
-    probingProfileId,
-    setProbingProfileId,
-    error,
-    setError,
-    profileModalOpen,
-    editingProfile,
-    openProfileModal,
-    closeProfileModal,
-    clearError,
-  }
+function useAcpQuotaController(input: {
+  readonly hostReady: boolean
+  readonly inAcpView: boolean
+  readonly state: ReturnType<typeof useAcpLocalState>
+  readonly sessionStore: AcpSessionStore
+}) {
+  const { hostReady, inAcpView, state, sessionStore } = input
+  const activeSessionProfileId = state.activeSessionId
+    ? sessionStore.getSession(state.activeSessionId)?.summary.profileId
+    : undefined
+  const activeQuotaProfile =
+    state.profiles.find(item => item.id === (activeSessionProfileId ?? state.selectedProfileId)) ??
+    state.profiles[0]
+  return useAcpQuotaSync({
+    hostReady,
+    enabled: state.enabled,
+    inAcpView,
+    activeProfile: activeQuotaProfile,
+    activeProbe: activeQuotaProfile ? state.probes[activeQuotaProfile.id] : undefined,
+    sessionStore,
+    activeSessionId: state.activeSessionId,
+  })
 }
 
 function useAssembleAcpContextValue(input: {
   readonly state: ReturnType<typeof useAcpLocalState>
   readonly setEnabled: (enabled: boolean) => Promise<boolean>
   readonly sync: ReturnType<typeof useAcpStatusSync>
+  readonly quotaSync: ReturnType<typeof useAcpQuotaSync>
   readonly installer: ReturnType<typeof useAcpBuiltinInstall>
   readonly auth: ReturnType<typeof useAcpAuthActions>
   readonly sessionActions: ReturnType<typeof useAcpSessionActions>
   readonly turnActions: ReturnType<typeof useAcpTurnActions>
 }): AcpContextValue {
-  const { state, setEnabled, sync, installer, auth, sessionActions, turnActions } = input
+  const { state, setEnabled, sync, quotaSync, installer, auth, sessionActions, turnActions } = input
   return useMemo<AcpContextValue>(
     () => ({
       enabled: state.enabled,
@@ -267,6 +189,8 @@ function useAssembleAcpContextValue(input: {
       profiles: state.profiles,
       probes: state.probes,
       catalogs: state.catalogs,
+      quotas: quotaSync.quotas,
+      loadingQuotaProfileId: quotaSync.loadingQuotaProfileId,
       selectedProfileId: state.selectedProfileId,
       draftProjectId: state.draftProjectId,
       draftModelId: state.draftModelId,
@@ -296,6 +220,7 @@ function useAssembleAcpContextValue(input: {
       closeProfileModal: state.closeProfileModal,
       refreshStatus: sync.refreshStatus,
       probeProfile: sync.probeProfile,
+      refreshQuota: quotaSync.refreshQuota,
       installBuiltinCli: installer.installBuiltinCli,
       authenticateProfile: auth.authenticateProfile,
       cancelAuthentication: auth.cancelAuthentication,
@@ -310,6 +235,9 @@ function useAssembleAcpContextValue(input: {
       state.profiles,
       state.probes,
       state.catalogs,
+      quotaSync.quotas,
+      quotaSync.loadingQuotaProfileId,
+      quotaSync.refreshQuota,
       state.selectedProfileId,
       state.draftProjectId,
       state.draftModelId,
@@ -395,11 +323,8 @@ function useAcpProviderControllers(input: {
   return { installer, auth }
 }
 
-function useAcpProviderValue(): {
-  readonly value: AcpContextValue
-  readonly sessionStore: AcpSessionStore
-} {
-  const snapshot = useWorkspaceSelector(
+function useAcpWorkspaceInputs() {
+  return useWorkspaceSelector(
     state => ({
       hostReady: state.hostStatus?.kind === 'ready',
       activeView: state.activeView,
@@ -410,6 +335,13 @@ function useAcpProviderValue(): {
     }),
     shallowEqual,
   )
+}
+
+function useAcpProviderValue(): {
+  readonly value: AcpContextValue
+  readonly sessionStore: AcpSessionStore
+} {
+  const snapshot = useAcpWorkspaceInputs()
   const store = useWorkspaceStore()
   const workTabs = useWorkspaceTabs()
   const hostReady = snapshot.hostReady
@@ -442,16 +374,22 @@ function useAcpProviderValue(): {
     setError: state.setError,
   })
 
-  const { focusedProject, resolveActiveProject, historyTargets } = useAcpProjectScope({
-    projects: snapshot.projects,
-    workProject: snapshot.workProject,
-    selectedProjectId: snapshot.selectedProjectId,
-    draftProjectId: state.draftProjectId,
-    activeSessionIdRef,
-    sessionStore,
-    setDraftProjectId: state.setDraftProjectId,
-    setActiveSessionId: state.setActiveSessionId,
-  })
+  const { focusedProject, resolveActiveProject, historyTargets, clearRememberedProjectSession } =
+    useAcpProjectScope({
+      projects: snapshot.projects,
+      workProject: snapshot.workProject,
+      selectedProjectId: snapshot.selectedProjectId,
+      draftProjectId: state.draftProjectId,
+      activeSessionId: state.activeSessionId,
+      activeSessionIdRef,
+      sessionOrderRef,
+      sessionStore,
+      setDraftProjectId: state.setDraftProjectId,
+      setActiveSessionId: state.setActiveSessionId,
+    })
+
+  const inAcpView = snapshot.navigationView === 'acp' || snapshot.activeView === 'acp'
+  const quotaSync = useAcpQuotaController({ hostReady, inAcpView, state, sessionStore })
 
   const sync = useAcpStatusSync({
     hostReady,
@@ -472,6 +410,7 @@ function useAcpProviderValue(): {
     setHistory: state.setHistory,
     setLoadingHistory: state.setLoadingHistory,
     setProbingProfileId: state.setProbingProfileId,
+    hydrateQuotas: quotaSync.hydrateQuotas,
     setError: state.setError,
   })
 
@@ -515,6 +454,7 @@ function useAcpProviderValue(): {
     setError: state.setError,
     onActivateAcpView,
     onRemoveWorkTab,
+    onOpenExplicitDraft: clearRememberedProjectSession,
   })
   const turnActions = useAcpTurnActions(sessionStore, state.setError)
 
@@ -531,7 +471,7 @@ function useAcpProviderValue(): {
 
   const { installer, auth } = useAcpProviderControllers({
     hostReady,
-    inAcpView: snapshot.navigationView === 'acp' || snapshot.activeView === 'acp',
+    inAcpView,
     state,
     sync,
     sessionStore,
@@ -544,6 +484,7 @@ function useAcpProviderValue(): {
     state,
     setEnabled,
     sync,
+    quotaSync,
     installer,
     auth,
     sessionActions,

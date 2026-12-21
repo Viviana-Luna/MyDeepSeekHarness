@@ -22,12 +22,22 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
   useWorkspaceSnapshot: () => ({
-    openedSessionIds: ['chat-a', 'chat-b'],
+    openedSessionIds: ['work-chat', 'chat-a', 'chat-a2', 'chat-b'],
     selectedSessionId: mocks.activeSessionId,
     activeView: mocks.view,
     navigationCollapsed: false,
+    workProject: {
+      id: 'project:work',
+      name: 'Work',
+      cwd: '/work',
+      source: 'legacy',
+      isWork: true,
+      sessionIds: ['work-chat'],
+    },
     sessions: [
+      { sessionId: 'work-chat', title: 'Work 聊天', cwd: '/work', running: true },
       { sessionId: 'chat-a', title: '项目 A 聊天', cwd: '/project-a', running: true },
+      { sessionId: 'chat-a2', title: '项目 A 副聊天', cwd: '/project-a', running: false },
       { sessionId: 'chat-b', title: '项目 B 聊天', cwd: '/project-b', running: false },
     ],
     projects: [
@@ -36,7 +46,7 @@ vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
         name: '项目 A',
         cwd: '/project-a',
         source: 'legacy',
-        sessionIds: ['chat-a'],
+        sessionIds: ['chat-a', 'chat-a2'],
       },
       {
         id: 'project-b',
@@ -189,7 +199,7 @@ describe('内置浏览器自动化标签同步', () => {
     expect(tabsApi.splitGroups).toEqual([{ tabs: ['chat-a', 'browser:default'], ratio: 0.5 }])
   })
 
-  it('跨项目复用同一自动化页签时迁移至当前项目分组并在顶栏可见', () => {
+  it('Work 空间已打开的浏览器页签切换到 Code 后不被抢占归属也不强行并入 Code 分屏', () => {
     let tabsApi!: NonNullable<ReturnType<typeof useWorkspaceTabs>>
     function Harness() {
       tabsApi = useWorkspaceTabs()!
@@ -201,28 +211,41 @@ describe('内置浏览器自动化标签同步', () => {
       )
     }
 
+    mocks.selectedProjectId = 'project:work'
+    mocks.activeSessionId = 'work-chat'
+
     const view = render(
       <WorkspaceTabsProvider>
         <Harness />
       </WorkspaceTabsProvider>,
     )
 
+    // 先在 Work 下手动打开一个浏览器页签，再由 Work AI 打开一个自动化页签。
     act(() => {
+      tabsApi.ensureBrowserTab('work-manual-1', 'project:work', 'Work 手动网页')
       mocks.listener!({
         ...EMPTY_BROWSER_STATE,
-        tabId: 'default',
-        url: 'https://example.com/',
-        title: '初始页',
+        tabId: 'work-auto-1',
+        url: 'https://work.example.com/',
+        title: 'Work 自动化页',
         automated: true,
+        automatedSessionId: 'work-chat',
       })
     })
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'work-auto-1')?.projectId).toBe(
+      'project:work',
+    )
+    expect(tabsApi.splitGroups).toEqual([
+      { tabs: ['work-chat', 'browser:work-auto-1'], ratio: 0.5 },
+    ])
+
     act(() => {
-      tabsApi.merge('chat-a')
+      tabsApi.merge('work-chat')
     })
 
-    // 切换到项目 B 并再次由 AI 操控 default 页签，应随项目 B 在顶栏显示。
-    mocks.selectedProjectId = 'project-b'
-    mocks.activeSessionId = 'chat-b'
+    // 切到 Code（项目 A）后，Work 后台继续触发自动化事件（含更新旧页签、操作手动页签、打开新页签）。
+    mocks.selectedProjectId = 'project-a'
+    mocks.activeSessionId = 'chat-a'
     view.rerender(
       <WorkspaceTabsProvider>
         <Harness />
@@ -232,13 +255,128 @@ describe('内置浏览器自动化标签同步', () => {
     act(() => {
       mocks.listener!({
         ...EMPTY_BROWSER_STATE,
-        tabId: 'default',
-        url: 'https://example.org/',
-        title: '项目B页面',
+        tabId: 'work-auto-1',
+        url: 'https://work.example.com/next',
+        title: 'Work 后台更新',
+        automated: true,
+        automatedSessionId: 'work-chat',
+      })
+      mocks.listener!({
+        ...EMPTY_BROWSER_STATE,
+        tabId: 'work-manual-1',
+        url: 'https://work.example.com/manual',
+        title: 'Work 手动页刷新',
         automated: true,
       })
+      mocks.listener!({
+        ...EMPTY_BROWSER_STATE,
+        tabId: 'work-auto-2',
+        url: 'https://work.example.com/new',
+        title: 'Work 后台新页',
+        automated: true,
+        automatedSessionId: 'work-chat',
+      })
     })
-    expect(screen.getByRole('tab', { name: '项目B页面' })).toBeTruthy()
+
+    // 三个 Work 浏览器标签全部留在 project:work，绝不出现在 Code 顶栏，也不与 Code 分屏。
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'work-auto-1')?.projectId).toBe(
+      'project:work',
+    )
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'work-manual-1')?.projectId).toBe(
+      'project:work',
+    )
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'work-auto-2')?.projectId).toBe(
+      'project:work',
+    )
+    expect(screen.queryByRole('tab', { name: 'Work 后台更新' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Work 手动页刷新' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Work 后台新页' })).toBeNull()
+    expect(tabsApi.splitGroups).toEqual([])
+
+    // Code 自己的会话打开独立自动化页签时，正常登记在 Code 并与 chat-a 分屏。
+    act(() => {
+      mocks.listener!({
+        ...EMPTY_BROWSER_STATE,
+        tabId: 'code-auto-1',
+        url: 'http://localhost:3000/',
+        title: 'Code 本地预览',
+        automated: true,
+        automatedSessionId: 'chat-a',
+      })
+    })
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'code-auto-1')?.projectId).toBe('project-a')
+    expect(screen.getByRole('tab', { name: 'Code 本地预览' })).toBeTruthy()
+    expect(tabsApi.splitGroups).toEqual([{ tabs: ['chat-a', 'browser:code-auto-1'], ratio: 0.5 }])
+  })
+
+  it('同项目后台会话或 ACP 跨空间会话触发自动化时，不打断当前正在聊天的其他会话分屏', () => {
+    let tabsApi!: NonNullable<ReturnType<typeof useWorkspaceTabs>>
+    function Harness() {
+      tabsApi = useWorkspaceTabs()!
+      return (
+        <>
+          <BrowserAutomationTabSync />
+          <Topbar visible />
+        </>
+      )
+    }
+
+    render(
+      <WorkspaceTabsProvider>
+        <Harness />
+      </WorkspaceTabsProvider>,
+    )
+
+    act(() => {
+      tabsApi.publishAcpGroup({
+        activeId: 'acp-work-1',
+        busy: false,
+        tabs: [
+          {
+            id: 'acp-work-1',
+            projectId: 'project:work',
+            title: 'Work ACP',
+            description: 'Work ACP',
+            running: true,
+            unread: false,
+          },
+        ],
+        select: vi.fn(),
+        close: vi.fn(),
+        render: () => null,
+      })
+    })
+
+    // 当前在 project-a 的 chat-a：同项目另一个后台会话 chat-a2 打开网页，只登记在 project-a 顶栏，不强行拆 chat-a 分屏。
+    act(() => {
+      mocks.listener!({
+        ...EMPTY_BROWSER_STATE,
+        tabId: 'bg-same-project',
+        url: 'https://example.com/a2',
+        title: '后台副会话网页',
+        automated: true,
+        automatedSessionId: 'chat-a2',
+      })
+      // Work 的 ACP 会话触发自动化，应归入 project:work，不侵入 project-a。
+      mocks.listener!({
+        ...EMPTY_BROWSER_STATE,
+        tabId: 'acp-work-browser',
+        url: 'https://example.com/work-acp',
+        title: 'Work ACP 网页',
+        automated: true,
+        automatedSessionId: 'acp-bridge:acp-work-1',
+      })
+    })
+
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'bg-same-project')?.projectId).toBe(
+      'project-a',
+    )
+    expect(screen.getByRole('tab', { name: '后台副会话网页' })).toBeTruthy()
+    expect(tabsApi.browserTabs.find(tab => tab.id === 'acp-work-browser')?.projectId).toBe(
+      'project:work',
+    )
+    expect(screen.queryByRole('tab', { name: 'Work ACP 网页' })).toBeNull()
+    expect(tabsApi.splitGroups).toEqual([])
   })
 
   it('当前活动标签已在其他分屏组时，不抢占视图也不锁死后续自动分屏', () => {

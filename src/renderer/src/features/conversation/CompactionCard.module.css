@@ -1,0 +1,444 @@
+/* 上下文压缩卡片样式与动画：通过三层汇聚微动效、流光进度条与完成落定反馈区分压缩过程与常规命令。
+   不启用 backdrop-filter，保证 Windows ClearType 亚像素文字锐度；支持减弱动态与高对比模式。 */
+
+.card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 84%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-raised) 86%, var(--island-face, var(--surface)));
+  box-shadow: inset 0 1px 0 var(--relief-light, rgb(255 255 255 / 0.06));
+  transition:
+    border-color 220ms ease,
+    background-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+.card[data-state='running'] {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--line));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-raised));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--accent) 18%, var(--relief-light, transparent)),
+    0 2px 10px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.card[data-state='running']::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 24%,
+    color-mix(in srgb, var(--accent) 12%, transparent) 48%,
+    color-mix(in srgb, var(--text) 6%, transparent) 52%,
+    transparent 76%
+  );
+  transform: translateX(-100%);
+  animation: compaction-sheen 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  content: '';
+  pointer-events: none;
+}
+
+.card[data-state='success'] {
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  animation: compaction-settle 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.card[data-state='error'] {
+  border-color: color-mix(in srgb, var(--negative) 42%, var(--line));
+  background: color-mix(in srgb, var(--negative) 7%, var(--surface-raised));
+}
+
+.header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.header[aria-disabled='true'] {
+  cursor: default;
+}
+
+.header:hover:not([aria-disabled='true']) {
+  background: color-mix(in srgb, var(--surface-hover) 68%, transparent);
+}
+
+.header:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 76%, white);
+  outline-offset: -2px;
+  border-radius: 11px;
+}
+
+.emblem {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+
+.card[data-state='success'] .emblem {
+  animation: compaction-emblem-pop 380ms cubic-bezier(0.18, 1.35, 0.4, 1) both;
+}
+
+.card[data-state='error'] .emblem {
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+
+.condenseGlyph {
+  display: flex;
+  width: 14px;
+  height: 14px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+}
+
+.condenseBar {
+  display: block;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.condenseBarTop {
+  width: 13px;
+  opacity: 0.55;
+  animation: compaction-bar-top 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+.condenseBarMid {
+  width: 9px;
+  animation: compaction-bar-mid 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+.condenseBarBottom {
+  width: 13px;
+  opacity: 0.55;
+  animation: compaction-bar-bottom 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+.copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.titleRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.title {
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card[data-state='error'] .summary {
+  color: var(--negative);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .card[data-state='running'] .summary {
+    --compaction-ink: var(--muted);
+    background-image: linear-gradient(
+      90deg,
+      var(--compaction-ink) 38%,
+      color-mix(in srgb, var(--text) 78%, var(--accent)) 50%,
+      var(--compaction-ink) 62%
+    );
+    background-size: 240% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: compaction-text-sweep 1.8s linear infinite;
+  }
+}
+
+.statusPill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: compaction-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.toggleHint {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.header:hover:not([aria-disabled='true']) .toggleHint {
+  color: var(--muted);
+}
+
+.chevron {
+  flex: none;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.progressTrack {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.progressBar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent) 45%,
+    color-mix(in srgb, var(--accent) 68%, white) 65%,
+    transparent
+  );
+  animation: compaction-ribbon 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.detailsWrap {
+  border-top: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
+  animation: compaction-details-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.details {
+  max-height: 260px;
+  margin: 0;
+  padding: 10px 12px 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: transparent;
+  color: var(--muted);
+  font: var(--text-meta)/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.card[data-state='error'] .details {
+  color: var(--negative);
+}
+
+@keyframes compaction-sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(120%);
+  }
+}
+
+@keyframes compaction-ribbon {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes compaction-bar-top {
+  0%,
+  100% {
+    transform: translateY(-1px) scaleX(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(1.8px) scaleX(0.68);
+    opacity: 0.95;
+  }
+}
+
+@keyframes compaction-bar-mid {
+  0%,
+  100% {
+    transform: scaleX(0.85);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleX(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes compaction-bar-bottom {
+  0%,
+  100% {
+    transform: translateY(1px) scaleX(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(-1.8px) scaleX(0.68);
+    opacity: 0.95;
+  }
+}
+
+@keyframes compaction-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes compaction-text-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+@keyframes compaction-settle {
+  0% {
+    transform: scale(0.985);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: inset 0 1px 0 var(--relief-light, rgb(255 255 255 / 0.06));
+  }
+}
+
+@keyframes compaction-emblem-pop {
+  0% {
+    transform: scale(0.82);
+  }
+  65% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes compaction-details-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card[data-state='running']::before,
+  .card[data-state='success'],
+  .card[data-state='success'] .emblem,
+  .condenseBarTop,
+  .condenseBarMid,
+  .condenseBarBottom,
+  .statusDot,
+  .progressBar,
+  .detailsWrap,
+  .chevron {
+    animation: none;
+    transition: none;
+  }
+
+  .card[data-state='running']::before {
+    display: none;
+  }
+
+  .progressBar {
+    width: 100%;
+    opacity: 0.65;
+  }
+}
+
+@media (forced-colors: active) {
+  .card,
+  .card[data-state='running'],
+  .card[data-state='success'],
+  .card[data-state='error'] {
+    border-color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+    animation: none;
+  }
+
+  .card[data-state='running']::before {
+    display: none;
+  }
+
+  .emblem,
+  .statusPill {
+    border: 1px solid Highlight;
+    background: Canvas;
+    color: Highlight;
+  }
+
+  .progressBar {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

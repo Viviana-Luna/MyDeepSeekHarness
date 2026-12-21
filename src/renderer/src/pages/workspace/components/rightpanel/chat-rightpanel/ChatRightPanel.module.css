@@ -326,11 +326,218 @@
   user-select: text;
 }
 
+.quotaRefreshButton {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.quotaRefreshButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.quotaRefreshButton:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.quotaRefreshButton:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 76%, white);
+  outline-offset: -1px;
+}
+
+.quotaRefreshSpin {
+  animation: quota-spin 0.9s linear infinite;
+}
+
+.quotaGroups {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.quotaGroup {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quotaGroup + .quotaGroup {
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+}
+
+.quotaGroupHead {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.quotaGroupTitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quotaCurrentBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.quotaBucketList,
+.quotaModelList {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.quotaBucket {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quotaBucketHead {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-meta);
+}
+
+.quotaBucketLabel {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quotaBucketValue {
+  flex: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.quotaBucket[data-quota-tone='warning'] .quotaBucketValue {
+  color: var(--warning);
+}
+
+.quotaBucket[data-quota-tone='danger'] .quotaBucketValue {
+  color: var(--negative);
+}
+
+.quotaBucket[data-quota-tone='disabled'] .quotaBucketValue {
+  color: var(--faint);
+  font-weight: var(--weight-regular);
+}
+
+.quotaTrack {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.quotaFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.quotaBucket[data-quota-tone='warning'] .quotaFill {
+  background: var(--warning);
+}
+
+.quotaBucket[data-quota-tone='danger'] .quotaFill {
+  background: var(--negative);
+}
+
+.quotaBucket[data-quota-tone='disabled'] .quotaFill {
+  background: var(--faint);
+}
+
+.quotaReset {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.quotaErrorRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quotaRetryLink {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.quotaRetryLink:hover {
+  background: var(--surface-hover);
+}
+
+@keyframes quota-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .breakdownRow,
   .subToggle,
-  .subChevron {
+  .subChevron,
+  .quotaRefreshButton,
+  .quotaFill {
     transition: none;
+  }
+  .quotaRefreshSpin {
+    animation: none;
   }
 }
 
@@ -340,7 +547,14 @@
     background: Highlight;
     forced-color-adjust: none;
   }
-  .envBadge {
+  .envBadge,
+  .quotaCurrentBadge,
+  .quotaTrack,
+  .quotaRetryLink {
     border-color: CanvasText;
+  }
+  .quotaFill {
+    background: Highlight;
+    forced-color-adjust: none;
   }
 }

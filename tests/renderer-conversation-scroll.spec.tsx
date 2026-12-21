@@ -80,6 +80,7 @@ function ScrollHarness({
         aria-label="会话滚动区"
         data-at-bottom={String(controller.isAtBottom)}
         data-has-unread={String(controller.hasUnread)}
+        data-show-latest={String(controller.showLatestButton)}
         onScroll={controller.onScroll}
       >
         <div ref={assignAnchorRef} data-testid="阅读锚点" />
@@ -198,6 +199,40 @@ describe('会话最新消息滚动控制', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '回到最新' }))
     expect(scrollport.scrollTop).toBe(1_060)
+  })
+
+  it('小幅离底或布局收缩钳位时不误显「回到最新」，跨过滞回阈值后才展示并在回底后收起', () => {
+    const metrics: ScrollMetrics = { scrollHeight: 1_500, clientHeight: 400, anchorTop: 100 }
+    render(<ScrollHarness sessionKey="会话丙" headVersion={1} tailVersion={1} metrics={metrics} />)
+    const scrollport = screen.getByRole('region', { name: '会话滚动区' })
+
+    expect(scrollport.scrollTop).toBe(1_100)
+    expect(scrollport.dataset.atBottom).toBe('true')
+    expect(scrollport.dataset.showLatest).toBe('false')
+
+    // 布局收缩导致最大滚动量从 1100 降到 950，浏览器把 scrollTop 同步钳位至 950，仍贴底不误判
+    metrics.scrollHeight = 1_350
+    scrollport.scrollTop = 950
+    fireEvent.scroll(scrollport)
+    expect(scrollport.dataset.atBottom).toBe('true')
+    expect(scrollport.dataset.showLatest).toBe('false')
+
+    // 轻微上滚 80px（< 160px 且无未读）：解除吸底，但不弹出「回到最新」遮挡正文
+    scrollport.scrollTop = 870
+    fireEvent.scroll(scrollport)
+    expect(scrollport.dataset.atBottom).toBe('false')
+    expect(scrollport.dataset.showLatest).toBe('false')
+
+    // 继续上滚至离底 220px（>= 160px）：显示「回到最新」
+    scrollport.scrollTop = 730
+    fireEvent.scroll(scrollport)
+    expect(scrollport.dataset.showLatest).toBe('true')
+
+    // 滚回底部缓冲区内（离底 10px）：重新吸底并隐藏按钮
+    scrollport.scrollTop = 940
+    fireEvent.scroll(scrollport)
+    expect(scrollport.dataset.atBottom).toBe('true')
+    expect(scrollport.dataset.showLatest).toBe('false')
     expect(scrollport.dataset.atBottom).toBe('true')
     expect(scrollport.dataset.hasUnread).toBe('false')
   })

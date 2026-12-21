@@ -22,6 +22,7 @@ import { applyAcpSessionEvents, createInitialAcpSessionState } from './acp-reduc
 import type { AcpSessionStore } from './acp-session-store.ts'
 import {
   formatAcpError,
+  type AcpAccountQuotaSnapshot,
   type AcpEngineProfile,
   type AcpHistorySessionItem,
   type AcpLiveSessionState,
@@ -407,6 +408,7 @@ export function useAcpStatusSync(input: {
   readonly setHistory: Dispatch<SetStateAction<readonly AcpHistorySessionItem[]>>
   readonly setLoadingHistory: Dispatch<SetStateAction<boolean>>
   readonly setProbingProfileId: Dispatch<SetStateAction<string | null>>
+  readonly hydrateQuotas?: (quotas: readonly AcpAccountQuotaSnapshot[] | undefined) => void
   readonly setError: Dispatch<SetStateAction<string | null>>
 }) {
   const {
@@ -424,6 +426,7 @@ export function useAcpStatusSync(input: {
     setActiveSessionId,
     setHistory,
     setProbingProfileId,
+    hydrateQuotas,
     setError,
   } = input
   const pendingAutoProbeIdRef = useRef<string | null>(null)
@@ -465,6 +468,7 @@ export function useAcpStatusSync(input: {
         return next
       })
       setCatalogs(prev => mergeCatalogMap(prev, collectStatusCatalogs(data)))
+      hydrateQuotas?.(data.quotas)
       setSelectedProfileId(current => pickSelectedProfileId(current, data.profiles))
       const nextOrder = data.sessions.map(item => item.id)
       const activeIds = new Set(nextOrder)
@@ -499,6 +503,7 @@ export function useAcpStatusSync(input: {
     }
   }, [
     hostReady,
+    hydrateQuotas,
     probeProfile,
     sessionStore,
     setActiveSessionId,

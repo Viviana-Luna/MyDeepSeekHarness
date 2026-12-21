@@ -150,7 +150,6 @@
     "src/renderer/src/pages/workspace/components/leftpanel/file-leftpanel/index.tsx",
     "src/renderer/src/pages/workspace/components/mainpanel/chat-mainpanel/index.tsx",
     "src/renderer/src/pages/workspace/components/mainpanel/index.tsx",
-    "src/renderer/src/pages/workspace/components/rightpanel/index.tsx",
     "src/renderer/src/pages/workspace/components/topbar/useSessionTabGlass.ts",
     "src/renderer/src/platform/contracts.ts",
     "src/renderer/src/plugins/PluginLoader.tsx",

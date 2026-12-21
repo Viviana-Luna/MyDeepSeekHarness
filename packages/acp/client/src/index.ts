@@ -4,10 +4,10 @@
  * 运行在后台 Runtime；由 `ctx.effect()` 持有所有子进程、租约与桥接 Agent 的最终释放责任。
  */
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
+  AcpAccountQuotaSnapshot,
   AcpAuthResult,
   AcpCreateSessionRequest,
   AcpDeleteSessionRequest,
@@ -43,8 +43,10 @@ import {
   catalogFromSessionSummary,
   hasLaunchConfigChanged,
   normalizeAcpDomains,
+  resolveAcpStoragePaths,
 } from './profiles.ts'
 import { clearExecutableProbeCache } from './process-runner.ts'
+import { AcpAccountQuotaCache } from './quota.ts'
 import {
   AcpHistoryDebouncer,
   buildAcpCatalogSignature,
@@ -73,14 +75,6 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-function resolveProfilesFile(ctx: Context): string {
-  if (typeof ctx.mydshConfigPath === 'function') return ctx.mydshConfigPath('acp-profiles.json')
-  if (typeof ctx.dshHomePath === 'function') {
-    return join(dirname(ctx.dshHomePath()), 'config', 'acp-profiles.json')
-  }
-  return join(homedir(), '.mydsh/config/acp-profiles.json')
-}
-
 /** 面向桌面端的通用 ACP 会话编排与引擎配置服务。 */
 export class AcpService extends TypertRemoteService {
   static inject = ['agents', 'workspaceRegistry']
@@ -95,6 +89,7 @@ export class AcpService extends TypertRemoteService {
   private readonly installer = new AcpBuiltinInstallCoordinator()
   private readonly auth = new AcpAuthCoordinator()
   private readonly probeCache = new Map<string, AcpProbeResult>()
+  private readonly quotaCache = new AcpAccountQuotaCache()
   private readonly lastCatalogSignature = new Map<string, string>()
   private readonly lifetime = new AbortController()
   private mutations: Promise<void> = Promise.resolve()
@@ -103,14 +98,8 @@ export class AcpService extends TypertRemoteService {
   /** 初始化私有数据目录并登记停用清理钩子。 */
   constructor(ctx: Context) {
     super(ctx, 'mydshAcp')
-    const dataRoot =
-      typeof ctx.dshHomePath === 'function'
-        ? ctx.dshHomePath('acp')
-        : join(homedir(), '.mydsh/data/acp')
-    this.storage = new AcpStorage(dataRoot, {
-      profilesFile: resolveProfilesFile(ctx),
-      legacyProfilesFile: join(dataRoot, 'profiles.json'),
-    })
+    const { dataRoot, profilesFile, legacyProfilesFile } = resolveAcpStoragePaths(ctx)
+    this.storage = new AcpStorage(dataRoot, { profilesFile, legacyProfilesFile })
     this.historyDebouncer = new AcpHistoryDebouncer(this.storage)
     this.snapshotStore = new AcpSnapshotStore(dataRoot)
     this.snapshotDebouncer = new AcpSnapshotDebouncer(this.snapshotStore)
@@ -260,6 +249,7 @@ export class AcpService extends TypertRemoteService {
         .map(profile => this.probeCache.get(profile.id))
         .filter((item): item is AcpProbeResult => item !== undefined),
       catalogs,
+      quotas: this.quotaCache.listCached(profiles.map(profile => profile.id)),
       history,
       sessions: [...this.sessions.values()].map(client => client.getSummary()),
     }
@@ -287,6 +277,24 @@ export class AcpService extends TypertRemoteService {
     const catalog = catalogFromProbeResult(result)
     if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
     return result
+  }
+
+  /** 查询或强制刷新指定 ACP 引擎的账号级剩余额度与重置时间。 */
+  @Remote
+  async accountQuota(
+    windowToken: string,
+    profileId: string,
+    force: boolean,
+    signal: AbortSignal,
+  ): Promise<AcpAccountQuotaSnapshot> {
+    this.authorize(windowToken)
+    await this.assertEnabled()
+    const profile = await this.findProfile(profileId)
+    return this.quotaCache.fetch(
+      profile,
+      Boolean(force),
+      AbortSignal.any([signal, this.lifetime.signal]),
+    )
   }
 
   /** 对指定引擎执行本机动态探测与 `initialize` 握手，并刷新探测缓存。 */
@@ -344,7 +352,10 @@ export class AcpService extends TypertRemoteService {
       enginePool: this.enginePool,
       lifetimeSignal: this.lifetime.signal,
       callerSignal: signal,
-      probeAfterAuth: probeSignal => this.probeAndCache(profile, probeSignal),
+      probeAfterAuth: probeSignal => {
+        this.quotaCache.invalidate(profile.id)
+        return this.probeAndCache(profile, probeSignal)
+      },
       onAuthenticated: () => {
         for (const client of this.sessions.values()) {
           if (client.getSummary().profileId === profile.id) client.notifyReauthenticated()
@@ -373,6 +384,7 @@ export class AcpService extends TypertRemoteService {
       closeProfileSessions: () => this.closeSessionsForProfile(profile.id),
       probeAfterLogout: probeSignal => {
         this.probeCache.delete(profile.id)
+        this.quotaCache.invalidate(profile.id)
         return this.probeAndCache(profile, probeSignal)
       },
     })
@@ -392,7 +404,10 @@ export class AcpService extends TypertRemoteService {
       const saved = await this.storage.saveProfile(request)
       const launchChanged = hasLaunchConfigChanged(before, saved)
       if (launchChanged || saved.disabled) {
-        if (launchChanged) this.probeCache.delete(saved.id)
+        if (launchChanged) {
+          this.probeCache.delete(saved.id)
+          this.quotaCache.invalidate(saved.id)
+        }
         await this.closeSessionsForProfile(saved.id)
         await this.enginePool.disposeProfile(saved.id)
       }
@@ -413,6 +428,7 @@ export class AcpService extends TypertRemoteService {
       await this.enginePool.disposeProfile(id)
       await this.storage.removeProfile(id, revision)
       this.probeCache.delete(id)
+      this.quotaCache.invalidate(id)
       return true
     })
   }

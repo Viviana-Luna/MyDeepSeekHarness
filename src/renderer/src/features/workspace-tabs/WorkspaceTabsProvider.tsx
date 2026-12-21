@@ -268,7 +268,8 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
         const nextTitle = title || existing.title
         const canReassign =
           reassignProject &&
-          existing.projectId !== projectId &&
+          existing.projectId === 'unassigned' &&
+          projectId !== 'unassigned' &&
           !splitGroupsRef.current.some(group => group.tabs.includes(`browser:${id}`))
         const nextProjectId = canReassign ? projectId : existing.projectId
         if (nextTitle !== existing.title || nextProjectId !== existing.projectId) {

@@ -116,6 +116,34 @@ export interface AcpModelQuota {
   label: string | null
 }
 
+/** 单个 ACP 账号额度窗口条目（例如 5 小时窗口或每周额度）。 */
+export interface AcpAccountQuotaBucket {
+  id: string
+  name: string
+  window: string | null
+  remainingPercent: number | null
+  resetAt: string | null
+  disabled: boolean
+  description: string | null
+}
+
+/** 按模型族聚合的 ACP 账号额度分组（例如 Gemini 模型、Claude 与 GPT 模型）。 */
+export interface AcpAccountQuotaGroup {
+  name: string
+  description: string | null
+  buckets: AcpAccountQuotaBucket[]
+}
+
+/** 单个 ACP 引擎的账号额度快照。 */
+export interface AcpAccountQuotaSnapshot {
+  profileId: string
+  supported: boolean
+  groups: AcpAccountQuotaGroup[]
+  description: string | null
+  error: string | null
+  fetchedAt: number
+}
+
 /** ACP 会话实时上下文占用与累计 Token/费用读数（来自 `usage_update` 或 `session/prompt`）。 */
 export interface AcpSessionUsage {
   contextUsed: number | null
@@ -275,13 +303,15 @@ export interface AcpPermissionRequest {
   createdAt: number
 }
 
-/** MyDSH 外围工具确认卡的单个可选项。 */
+/** MyDSH 外围工具确认卡或 ACP 引擎提问卡的单个可选项。 */
 export interface AcpInteractionOption {
   label: string
   description: string | null
+  /** 底层提交值（例如 ACP `elicitation/create` 的 `const` / `enum` 原始值）；缺省时按 `label` 提交。 */
+  value?: string | null
 }
 
-/** MyDSH 外围工具确认卡的单条问题项。 */
+/** MyDSH 外围工具确认卡或 ACP 引擎提问卡的单条问题项。 */
 export interface AcpInteractionQuestion {
   id: string
   header: string
@@ -289,11 +319,23 @@ export interface AcpInteractionQuestion {
   detail: string | null
   multiSelect: boolean
   options: AcpInteractionOption[]
+  /** 是否展示自定义文本输入框（例如自由文本题或配套 `_other` 字段）。 */
+  allowCustomText?: boolean
+  /** 自定义文本输入框提示语。 */
+  customPlaceholder?: string | null
+  /** 自由输入的值类型约束，供前端校验数字与整数输入。 */
+  inputKind?: 'text' | 'number' | 'integer'
+  /** 是否为必填项；必填题不可跳过。 */
+  required?: boolean
 }
 
-/** 由数据库、SSH、浏览器或 Computer Use 触发并转发至 ACP 浮岛的确认卡请求。 */
+/** 由 MyDSH 外围工具或外部 ACP 引擎（`elicitation/create`）转发至 ACP 浮岛的交互卡片请求。 */
 export interface AcpUserInteractionRequest {
   interactionId: string
+  /** 交互来源：`mydsh-tool` 为外围工具确认卡，`acp-elicitation` 为外部 ACP 引擎选择/表单卡。 */
+  source?: 'mydsh-tool' | 'acp-elicitation'
+  /** 卡片整体引导文案（如 ACP `elicitation/create` 的 `message`）。 */
+  message?: string | null
   questions: AcpInteractionQuestion[]
   createdAt: number
 }
@@ -311,6 +353,7 @@ export interface AcpStatusSnapshot {
   profiles: AcpEngineProfile[]
   probes: AcpProbeResult[]
   catalogs?: AcpProfileCatalog[]
+  quotas?: AcpAccountQuotaSnapshot[]
   history?: AcpHistorySessionItem[]
   sessions: AcpSessionSummary[]
 }

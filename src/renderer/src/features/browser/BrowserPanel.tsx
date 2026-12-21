@@ -17,6 +17,11 @@ import {
 } from '../../../../shared/automation.ts'
 import { EMPTY_BROWSER_STATE, type BrowserRequest } from '../../../../shared/browser.ts'
 import type { IslandPresentationProps } from '../../plugins/registry.ts'
+import {
+  computeSafeBrowserBounds,
+  hasBlockingBrowserOverlay,
+  isWorkbenchBlockingBrowser,
+} from './browser-layout-bounds.ts'
 import './browser.css'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
@@ -188,11 +193,10 @@ export function BrowserPanel({
       return
     }
     let frame = 0
+    let transitionTrackFrame = 0
+    let transitionTrackUntil = 0
     let last = ''
-    const workbenchBlocksPage = () =>
-      document.body.hasAttribute('data-workbench-dragging') ||
-      document.body.hasAttribute('data-workbench-resizing') ||
-      Boolean(element.closest('[data-layout-moving]'))
+    const workbenchBlocksPage = () => isWorkbenchBlockingBrowser(element)
     const update = () => {
       if (workbenchBlocksPage()) {
         cancelAnimationFrame(frame)
@@ -208,42 +212,19 @@ export function BrowserPanel({
       frame = requestAnimationFrame(() => {
         frame = 0
         const rect = element.getBoundingClientRect()
-        const overlay =
-          workbenchBlocksPage() ||
-          [
-            // AnchoredMenu 在退出交互后继续绘制，直到卸载才让出网页区域。
-            ...document.querySelectorAll<HTMLElement>(
-              'dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [data-menu-motion], .quick-open-backdrop, .project-search-backdrop, .ant-modal-wrap, .ant-tooltip, .ant-popover, .ant-select-dropdown',
-            ),
-          ].some(node => {
-            const style = getComputedStyle(node),
-              bounds = node.getBoundingClientRect()
-            return (
-              node.getClientRects().length > 0 &&
-              style.visibility !== 'hidden' &&
-              style.display !== 'none' &&
-              bounds.left < rect.right &&
-              bounds.right > rect.left &&
-              bounds.top < rect.bottom &&
-              bounds.bottom > rect.top
-            )
-          })
+        const overlay = workbenchBlocksPage() || hasBlockingBrowserOverlay(rect)
+        const bounds = computeSafeBrowserBounds(rect)
         const show =
           visibility === 'foreground' &&
           !overlay &&
-          rect.width > 1 &&
-          rect.height > 1 &&
+          bounds.width > 1 &&
+          bounds.height > 1 &&
           !state.error &&
           !error
         const input: BrowserRequest = {
           action: 'layout',
           visible: Boolean(show),
-          bounds: {
-            x: Math.max(0, rect.x),
-            y: Math.max(0, rect.y),
-            width: rect.width,
-            height: rect.height,
-          },
+          bounds,
         }
         const signature = JSON.stringify(input)
         if (signature === last) return
@@ -251,9 +232,61 @@ export function BrowserPanel({
         void api.request(input).catch(() => {})
       })
     }
+    const stopTransitionTracking = () => {
+      if (transitionTrackFrame !== 0) {
+        cancelAnimationFrame(transitionTrackFrame)
+        transitionTrackFrame = 0
+      }
+      transitionTrackUntil = 0
+    }
+    const startTransitionTracking = () => {
+      // 右侧浮岛展开/收起过渡期间每帧同步原生视图边界，防止 WebContentsView 滞后遮挡正在滑入的侧栏。
+      transitionTrackUntil = performance.now() + 500
+      if (transitionTrackFrame !== 0) return
+      const tick = () => {
+        transitionTrackFrame = 0
+        update()
+        if (performance.now() < transitionTrackUntil) {
+          transitionTrackFrame = requestAnimationFrame(tick)
+        }
+      }
+      transitionTrackFrame = requestAnimationFrame(tick)
+    }
+    const onDividerActivity = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('.panel-divider') !== null) {
+        update()
+      }
+    }
+    const shell = element.closest<HTMLElement>('.app-shell')
+    const onShellTransitionStart = (event: TransitionEvent) => {
+      if (
+        event.target === shell ||
+        (event.target instanceof HTMLElement && event.target.classList.contains('info-island'))
+      ) {
+        startTransitionTracking()
+      }
+    }
+    const onShellTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === shell) {
+        stopTransitionTracking()
+        update()
+      }
+    }
     const resize = new ResizeObserver(update)
     resize.observe(element)
-    const mutation = new MutationObserver(update)
+    const mutation = new MutationObserver(records => {
+      for (const record of records) {
+        if (
+          record.type === 'attributes' &&
+          (record.attributeName === 'data-information-collapsed' ||
+            record.attributeName === 'data-navigation-collapsed')
+        ) {
+          startTransitionTracking()
+          return
+        }
+      }
+      update()
+    })
     mutation.observe(document.body, {
       childList: true,
       subtree: true,
@@ -268,15 +301,34 @@ export function BrowserPanel({
         'data-workbench-dragging',
         'data-workbench-resizing',
         'data-layout-moving',
+        'data-panel-resizing',
+        'data-information-collapsed',
+        'data-navigation-collapsed',
+        'data-panel-capsules-persistent',
       ],
     })
+    document.addEventListener('pointerenter', onDividerActivity, true)
+    document.addEventListener('pointerleave', onDividerActivity, true)
+    document.addEventListener('focusin', onDividerActivity, true)
+    document.addEventListener('focusout', onDividerActivity, true)
+    shell?.addEventListener('transitionrun', onShellTransitionStart)
+    shell?.addEventListener('transitionend', onShellTransitionEnd)
+    shell?.addEventListener('transitioncancel', onShellTransitionEnd)
     window.addEventListener('resize', update)
     document.addEventListener('visibilitychange', update)
     update()
     return () => {
       cancelAnimationFrame(frame)
+      stopTransitionTracking()
       resize.disconnect()
       mutation.disconnect()
+      document.removeEventListener('pointerenter', onDividerActivity, true)
+      document.removeEventListener('pointerleave', onDividerActivity, true)
+      document.removeEventListener('focusin', onDividerActivity, true)
+      document.removeEventListener('focusout', onDividerActivity, true)
+      shell?.removeEventListener('transitionrun', onShellTransitionStart)
+      shell?.removeEventListener('transitionend', onShellTransitionEnd)
+      shell?.removeEventListener('transitioncancel', onShellTransitionEnd)
       window.removeEventListener('resize', update)
       document.removeEventListener('visibilitychange', update)
       void api.request({ action: 'layout', visible: false }).catch(() => {})

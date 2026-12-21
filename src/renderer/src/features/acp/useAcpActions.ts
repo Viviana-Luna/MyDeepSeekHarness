@@ -60,6 +60,7 @@ export interface AcpActionDeps {
   readonly setError: Dispatch<SetStateAction<string | null>>
   readonly onActivateAcpView: () => void
   readonly onRemoveWorkTab: (tabId: string) => void
+  readonly onOpenExplicitDraft?: (projectId: string | null) => void
 }
 
 function useRegisterOpenedSession(deps: AcpActionDeps) {
@@ -228,19 +229,36 @@ function useStartNewAcpSessionAction(
 }
 
 function useAcpOpenActions(deps: AcpActionDeps) {
-  const { setDraftProjectId, setDraftTurbo, setActiveSessionId, setError, onActivateAcpView } = deps
+  const {
+    resolveActiveProject,
+    setDraftProjectId,
+    setDraftTurbo,
+    setActiveSessionId,
+    setError,
+    onActivateAcpView,
+    onOpenExplicitDraft,
+  } = deps
   const registerOpenedSession = useRegisterOpenedSession(deps)
   const openHistorySession = useAcpHistoryOpenAction(deps, registerOpenedSession)
   const startNewSession = useStartNewAcpSessionAction(deps, registerOpenedSession)
   const openNewDraft = useCallback(
     (projectId?: string) => {
+      onOpenExplicitDraft?.(projectId ?? resolveActiveProject()?.projectId ?? null)
       if (projectId !== undefined) setDraftProjectId(projectId)
       setDraftTurbo(false)
       setActiveSessionId(null)
       setError(null)
       onActivateAcpView()
     },
-    [onActivateAcpView, setActiveSessionId, setDraftProjectId, setDraftTurbo, setError],
+    [
+      onActivateAcpView,
+      onOpenExplicitDraft,
+      resolveActiveProject,
+      setActiveSessionId,
+      setDraftProjectId,
+      setDraftTurbo,
+      setError,
+    ],
   )
   return { openNewDraft, startNewSession, openHistorySession }
 }

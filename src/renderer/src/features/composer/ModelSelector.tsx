@@ -2,7 +2,7 @@
  * 输入区模型菜单：单层直选模型，并在弹窗底部通过共用星云滑块调节当前模型的推理等级。
  * 运行在 renderer；不持有持久化资源，关闭或卸载时自动清理弹窗状态。
  */
-import { Check, ChevronUp, LoaderCircle, RefreshCw } from 'lucide-react'
+import { Check, ChevronUp, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react'
 import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type {
@@ -248,11 +248,31 @@ function useModelSelectorDraft(options: {
   return { preparingSession, openDraftModels }
 }
 
+function renderModelTriggerIcon(
+  busy: boolean,
+  providerId: string | undefined,
+  providerName: string | undefined,
+) {
+  if (busy) return <LoaderCircle className="spin" size={14} aria-hidden="true" />
+  if (providerId !== undefined && providerId !== '') {
+    return (
+      <ProviderBrandIcon
+        providerId={providerId}
+        displayName={providerName ?? providerId}
+        size="sm"
+      />
+    )
+  }
+  return <Sparkles size={14} aria-hidden="true" />
+}
+
 function ModelTriggerButton({
   triggerRef,
   open,
   busy,
   disabled,
+  providerId,
+  providerName,
   label,
   modelLabel,
   effort,
@@ -262,6 +282,8 @@ function ModelTriggerButton({
   readonly open: boolean
   readonly busy: boolean
   readonly disabled: boolean
+  readonly providerId: string | undefined
+  readonly providerName: string | undefined
   readonly label: string
   readonly modelLabel: string
   readonly effort: string | undefined
@@ -282,8 +304,8 @@ function ModelTriggerButton({
       onClick={onClick}
     >
       <GlassControlLayer disabled={disabled} active={open} />
-      {busy && <LoaderCircle className="spin" size={15} aria-hidden="true" />}
-      <span className={styles.glassTriggerLabel}>
+      {renderModelTriggerIcon(busy, providerId, providerName)}
+      <span className={styles.glassTriggerLabel} data-model-label="">
         <GlassTextSwap text={modelLabel} className={styles.glassTriggerSwap ?? ''} />
         {effort !== undefined && (
           <>
@@ -310,9 +332,8 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
   const pendingOpenRef = useRef(false)
   const directory = snapshot.sessionModels
   const current = directory?.current
-  const model = directory?.groups
-    .find(group => group.id === current?.provider)
-    ?.models.find(option => option.id === current?.model)
+  const provider = directory?.groups.find(group => group.id === current?.provider)
+  const model = provider?.models.find(option => option.id === current?.model)
 
   const dismiss = useCallback(() => {
     openRef.current = false
@@ -372,6 +393,8 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
         open={open}
         busy={initialLoading || snapshot.selectingSessionModel}
         disabled={disabled}
+        providerId={current?.provider}
+        providerName={provider?.name}
         label={label}
         modelLabel={modelLabel}
         effort={effort}

@@ -12,6 +12,7 @@ import {
 } from '../../../../shared/session-projection.ts'
 import { permissionPresetLabel } from '../../domain/session-controls.ts'
 import {
+  isAcpAccountQuotaSupported,
   localizeAcpMode,
   localizeAcpThoughtLevel,
   resolveAcpModelEfforts,
@@ -240,7 +241,21 @@ function buildAcpRightModel(input: {
           },
           { label: '会话标识', value: summary.remoteSessionId ?? summary.id },
         ]
-  return { environment, metadata, acpUsage: summary?.usage ?? null }
+  const resolvedProfileId = profile?.id ?? profileId
+  const acpQuota = resolvedProfileId ? (acp.quotas?.[resolvedProfileId] ?? null) : null
+  const acpQuotaLoading =
+    resolvedProfileId !== undefined && acp.loadingQuotaProfileId === resolvedProfileId
+  const acpQuotaSupported = isAcpAccountQuotaSupported(profile)
+  return {
+    environment,
+    metadata,
+    acpUsage: summary?.usage ?? null,
+    acpQuota,
+    acpQuotaLoading,
+    acpQuotaSupported,
+    acpModels: models,
+    profileId: resolvedProfileId,
+  }
 }
 
 function SessionRight() {
@@ -278,6 +293,17 @@ function SessionRight() {
         context={readChatContext({})}
         environment={acpModel.environment}
         acpUsage={acpModel.acpUsage}
+        acpQuota={acpModel.acpQuota}
+        acpQuotaLoading={acpModel.acpQuotaLoading}
+        acpQuotaSupported={acpModel.acpQuotaSupported}
+        acpModels={acpModel.acpModels}
+        onRefreshAcpQuota={
+          acp.refreshQuota && acpModel.profileId
+            ? () => {
+                void acp.refreshQuota?.(acpModel.profileId, true)
+              }
+            : undefined
+        }
         metadata={acpModel.metadata}
         projectScopeKey={acpProject?.id ?? projectScopeKey}
       />
