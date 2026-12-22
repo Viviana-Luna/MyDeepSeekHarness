@@ -6,6 +6,7 @@ import {
   AtSign,
   FileText,
   Image,
+  ListChecks,
   LoaderCircle,
   Paperclip,
   Sparkles,
@@ -548,9 +549,16 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         setPicker(null)
         setPaletteDismissed(true)
       }
+      if (
+        nextOpen &&
+        sessionId !== undefined &&
+        ['idle', 'stale', 'error'].includes(directoryState.status)
+      ) {
+        void store.loadSessionCommandDirectory?.(sessionId, directoryState.status === 'error')
+      }
       setPlusMenuOpen(nextOpen)
     },
-    [paletteOpen, picker],
+    [directoryState.status, paletteOpen, picker, sessionId, store],
   )
   const selectFileReference = (item: CommandPaletteItem) => {
     if (sessionId === undefined || fileReferenceToken === null || item.disabled) return
@@ -678,6 +686,11 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     [sessionId, store],
   )
 
+  const planCommandAvailable =
+    directoryState.value === null
+      ? directoryState.status !== 'ready'
+      : directoryState.value.commands.some(command => command.name === 'plan')
+
   const plusMenuItems = useMemo<readonly ComposerPlusMenuItem[]>(
     () => [
       {
@@ -711,11 +724,23 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         onSelect: triggerFileReference,
       },
       {
+        id: 'plan-mode',
+        label: planActive ? '退出 Plan 模式' : 'Plan 模式',
+        icon: <ListChecks size={15} aria-hidden="true" />,
+        shortcut: '/plan',
+        dividerBefore: true,
+        disabled: sessionId === undefined || commandActive || !planCommandAvailable,
+        title: planActive ? '退出只读规划模式，恢复正常执行' : '进入只读规划模式，先出方案再动手',
+        onSelect: () => {
+          if (sessionId === undefined || commandActive) return
+          void store.executeSessionCommand(planActive ? '/plan off' : '/plan', sessionId)
+        },
+      },
+      {
         id: 'commands',
         label: '命令',
         icon: <Terminal size={15} aria-hidden="true" />,
         shortcut: '/',
-        dividerBefore: true,
         title: '浏览或搜索会话斜杠命令',
         onSelect: () => {
           openCommandCategory('command')
@@ -731,7 +756,16 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         },
       },
     ],
-    [choosingAttachments, openCommandCategory, sessionId, store, triggerFileReference],
+    [
+      choosingAttachments,
+      commandActive,
+      openCommandCategory,
+      planActive,
+      planCommandAvailable,
+      sessionId,
+      store,
+      triggerFileReference,
+    ],
   )
 
   useEffect(() => {
@@ -808,6 +842,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
         className={`composer-card${draggingFiles ? ' is-dragging-files' : ''}`}
         aria-label="消息输入"
         data-session-id={sessionId}
+        data-plan-active={planActive ? 'true' : undefined}
         data-composer-ready={composerReady ? 'true' : 'false'}
         data-can-attach={canAttach ? 'true' : 'false'}
       >
@@ -1044,9 +1079,6 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
             />
             <PermissionSelector disabled={session === undefined || !hostReady} />
             <ModeSelector disabled={session === undefined || !hostReady} />
-            {snapshot.sessionQueue.totalCount > 0 && (
-              <span>{snapshot.sessionQueue.totalCount} 条待处理</span>
-            )}
           </div>
           <div className="composer-actions">
             <PluginActions

@@ -111,7 +111,11 @@ import {
   reconcilePinnedSessionIds,
   togglePinnedSessionId,
 } from '../../domain/session-pins.ts'
-import { parseSessionList, type SessionSummary } from '../../domain/session.ts'
+import {
+  isUntitledBlankSession,
+  parseSessionList,
+  type SessionSummary,
+} from '../../domain/session.ts'
 import {
   parseModelSelectionProjection,
   parsePermissionCatalog,
@@ -1788,6 +1792,9 @@ export class WorkspaceStore {
       this.snapshot.activeView === this.sessionHomeModeId
     ) {
       if (selectedProjectId !== null) this.lastCodeProjectId = selectedProjectId
+      if (this.snapshot.navigationView !== this.sessionHomeModeId) {
+        this.setView(this.sessionHomeModeId, { syncNavigation: true })
+      }
       return
     }
     if (!switchingSpaces) {
@@ -1898,9 +1905,25 @@ export class WorkspaceStore {
     this.set({ openedSessionIds })
   }
 
+  private resolveSessionSpaceId(session: SessionSummary | undefined): string | null {
+    if (session === undefined) return this.snapshot.selectedProjectId
+    const owner = findSessionOwnerSpace({
+      session,
+      projects: this.snapshot.projects,
+      workProject: this.snapshot.workProject,
+      sessions: this.snapshot.sessions,
+    })
+    const target = spaceSelectionTarget(owner)
+    return target.mode === 'work'
+      ? WORK_PROJECT_ID
+      : (target.projectId ?? this.snapshot.selectedProjectId)
+  }
+
   closeSessionTab(sessionId: string, closeFocused = false): void {
     const index = this.snapshot.openedSessionIds.indexOf(sessionId)
     if (index < 0) return
+    const closedSession = this.snapshot.sessions.find(session => session.sessionId === sessionId)
+    const closedSpaceId = this.resolveSessionSpaceId(closedSession)
     const openedSessionIds = this.snapshot.openedSessionIds.filter(id => id !== sessionId)
     if (
       this.snapshot.selectedSessionId !== sessionId ||
@@ -1912,71 +1935,59 @@ export class WorkspaceStore {
       this.set({ openedSessionIds })
       return
     }
-    const adjacentSessionId = openedSessionIds[Math.min(index, openedSessionIds.length - 1)]
+    // 仅在当前项目（或 Work 空间）内寻找同组相邻正式会话，绝不跨项目跳转。
+    const sameSpaceBefore = this.snapshot.openedSessionIds.filter(id => {
+      const candidate = this.snapshot.sessions.find(session => session.sessionId === id)
+      if (candidate === undefined) return false
+      if (id !== sessionId && isUntitledBlankSession(candidate)) return false
+      return this.resolveSessionSpaceId(candidate) === closedSpaceId
+    })
+    const indexInSpace = sameSpaceBefore.indexOf(sessionId)
+    const sameSpaceRemaining = sameSpaceBefore.filter(id => id !== sessionId)
+    const adjacentSessionId =
+      sameSpaceRemaining.length === 0
+        ? undefined
+        : sameSpaceRemaining[Math.min(Math.max(0, indexInSpace), sameSpaceRemaining.length - 1)]
     const adjacentSession =
       adjacentSessionId === undefined
         ? undefined
         : this.snapshot.sessions.find(session => session.sessionId === adjacentSessionId)
     if (adjacentSession !== undefined) {
-      const owner = findSessionOwnerSpace({
-        session: adjacentSession,
-        projects: this.snapshot.projects,
-        workProject: this.snapshot.workProject,
-        sessions: this.snapshot.sessions,
-      })
-      const target = spaceSelectionTarget(owner)
-      if (target.mode === 'work') {
-        this.selectSessionWithConversation(
-          adjacentSession,
-          WORK_PROJECT_ID,
-          openedSessionIds,
-          this.sessionHomeModeId,
-        )
-        return
-      }
-      const nextProjectId = target.projectId ?? this.snapshot.selectedProjectId
       this.selectSessionWithConversation(
         adjacentSession,
-        nextProjectId,
+        closedSpaceId,
         openedSessionIds,
         this.sessionHomeModeId,
       )
       return
     }
-    this.historyGeneration += 1
-    const homeMode = this.sessionHomeModeId
-    this.set({
-      openedSessionIds,
-      selectedSessionId: null,
-      sendingMessage: false,
-      sessionCommandDirectory: EMPTY_COMMAND_DIRECTORY_STATE,
-      sessionCommandExecution: null,
-      sessionQueue: EMPTY_DESKTOP_QUEUE_SNAPSHOT,
-      pendingInteractions: [],
-      history: null,
-      liveEvents: [],
-      sessionModels: null,
-      sessionPermission: null,
-      loadingSessionModels: false,
-      selectingSessionModel: false,
-      switchingPermissionPreset: false,
-      sessionModelsError: null,
-      loadingHistory: false,
-      loadingOlderHistory: false,
-      historyHasMore: false,
-      historyError: null,
-      ...this.viewTransitionPatch(homeMode),
-      ...this.rightLayoutPatch(null),
-      error: null,
-    })
+    if (closedSpaceId === WORK_PROJECT_ID) {
+      this.lastWorkSessionId = null
+    } else if (closedSpaceId !== null) {
+      this.lastProjectSessionIds.delete(closedSpaceId)
+    }
+    // 当前项目已无剩余正式会话：原地留在当前项目并回退到该项目的空白起草态，保持其他项目标签与后台任务继续运行。
+    this.enterNewSessionWelcome(
+      closedSpaceId,
+      closedSession?.blank === true
+        ? { openedSessionIds, excludeSessionId: sessionId }
+        : { openedSessionIds },
+    )
   }
 
   /**
-   * 关闭最后一个浏览器或终端标签后返回欢迎新聊天界面：
+   * 关闭当前项目最后一个会话、浏览器或终端标签后原地返回该项目的欢迎新聊天界面：
    * 若目标工作区已有未发送消息的空会话，直接复用该空会话以保留完整的预设、模型与权限控件；
    * 否则进入该工作区的新会话草稿态，方便用户直接选预设、选模型或输入首条消息开启新会话。
    */
-  enterNewSessionWelcome(preferredProjectId?: string | null): void {
+  enterNewSessionWelcome(
+    preferredProjectId?: string | null,
+    options?: {
+      readonly openedSessionIds?: readonly string[]
+      readonly excludeSessionId?: string
+    },
+  ): void {
+    const baseOpenedSessionIds = options?.openedSessionIds ?? this.snapshot.openedSessionIds
     const inWorkMode =
       preferredProjectId === WORK_PROJECT_ID ||
       (preferredProjectId === undefined && isWorkSpaceSelected(this.snapshot.selectedProjectId))
@@ -1994,14 +2005,18 @@ export class WorkspaceStore {
       const targetSpaceId = isWorkProject(targetProject) ? WORK_PROJECT_ID : targetProject.id
       this.lastSpaceChatModes.delete(targetSpaceId)
     }
+    // 仅复用未自定义标题的空白「新会话」以保留控件且不重新撑开顶栏标签，避免把刚关闭的命名会话复活回标签栏。
     const blankSession =
       targetProject === undefined
         ? undefined
-        : sessionsForProject(this.snapshot.sessions, targetProject).find(session => session.blank)
+        : sessionsForProject(this.snapshot.sessions, targetProject).find(
+            session =>
+              isUntitledBlankSession(session) && session.sessionId !== options?.excludeSessionId,
+          )
     if (blankSession !== undefined && targetProject !== undefined) {
-      const openedSessionIds = this.snapshot.openedSessionIds.includes(blankSession.sessionId)
-        ? this.snapshot.openedSessionIds
-        : [...this.snapshot.openedSessionIds, blankSession.sessionId]
+      const openedSessionIds = baseOpenedSessionIds.includes(blankSession.sessionId)
+        ? baseOpenedSessionIds
+        : [...baseOpenedSessionIds, blankSession.sessionId]
       const nextSelectedProjectId = isWorkProject(targetProject)
         ? WORK_PROJECT_ID
         : targetProject.id
@@ -2023,6 +2038,7 @@ export class WorkspaceStore {
     }
     this.historyGeneration += 1
     this.set({
+      openedSessionIds: baseOpenedSessionIds,
       selectedProjectId: newSessionProjectId ?? this.snapshot.selectedProjectId,
       selectedSessionId: null,
       newSessionProjectId,
@@ -2930,7 +2946,9 @@ export class WorkspaceStore {
     const targetMode = this.sessionHomeModeId
     const blankSession =
       agentPreset === undefined && project?.source === 'workspace'
-        ? sessionsForProject(this.snapshot.sessions, project).find(session => session.blank)
+        ? sessionsForProject(this.snapshot.sessions, project).find(session =>
+            isUntitledBlankSession(session),
+          )
         : undefined
     const nextProjectId = targetingWork
       ? WORK_PROJECT_ID
@@ -3064,7 +3082,7 @@ export class WorkspaceStore {
       )
     }
     const blankSession = sessionsForProject(this.snapshot.sessions, project).find(session => {
-      if (!session.blank) return false
+      if (!isUntitledBlankSession(session)) return false
       if (!hasCarriedContent) return true
       return (
         (this.snapshot.sessionDrafts[session.sessionId] ?? '') === '' &&
@@ -4980,9 +4998,9 @@ export class WorkspaceStore {
     persistConversationWidth(this.storage, conversationWidth)
   }
 
-  setPanelCapsulesPersistent(persistent: boolean): void {
-    this.set({ panelCapsulesPersistent: persistent })
-    persistPanelCapsulesPersistent(this.storage, persistent)
+  setPanelCapsulesPersistent(_persistent: boolean): void {
+    this.set({ panelCapsulesPersistent: false })
+    persistPanelCapsulesPersistent(this.storage, false)
   }
 
   resetPanelWidth(panel: PanelName): void {

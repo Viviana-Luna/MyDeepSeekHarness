@@ -127,12 +127,17 @@ export function MainPanel() {
           const visibility: IslandVisibility = main || (right && !compact) ? 'foreground' : 'hidden'
           const View = island.component
           const parked = !main && !right
+          const isCanvasDirect =
+            main &&
+            (island.id === 'conversation' || island.id === 'acp') &&
+            snapshot.activeView !== 'trajectory'
           return (
             <section
               key={`${String(contributionKey(island))}:${scopeKey(island, snapshot.selectedSessionId, snapshot.selectedProjectId)}`}
               id={main ? 'session-workspace' : right ? 'session-inspector' : undefined}
               role={right && !island.contextual ? 'tabpanel' : undefined}
               className={`island workspace-island${main ? ' main-island' : right ? ` info-island${island.className ? ` ${island.className}` : ''}` : ' workspace-island--parked'}`}
+              data-canvas-direct={isCanvasDirect ? 'true' : undefined}
               aria-label={
                 main
                   ? (island.ariaLabel ?? island.label)

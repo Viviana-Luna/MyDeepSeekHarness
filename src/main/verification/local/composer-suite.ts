@@ -47,7 +47,7 @@ async function verifyModeRailFocusTooltipAndHostEvents(state: LocalVerifyState):
   state.bridge.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
   state.modeTooltipReady = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      const tooltip = [...document.querySelectorAll('[role="tooltip"]')].find(element => element.textContent === '对话')
+      const tooltip = [...document.querySelectorAll('[role="tooltip"]')].find(element => element.textContent === 'Code')
       const rect = tooltip?.getBoundingClientRect()
       if (document.activeElement?.getAttribute('data-view') === 'conversation'
         && rect !== undefined && rect.width > 0 && rect.left >= 48 && rect.right <= innerWidth) return true
@@ -71,13 +71,22 @@ async function verifyModeRailFocusTooltipAndHostEvents(state: LocalVerifyState):
 
   const currentHost = state.bridge.getCurrentHost()
   if (currentHost === undefined) throw new Error('Host 事件流验收时 Host 已离线')
-  await callDshHost(
+  const createdSession = (await callDshHost(
     state.bridge.targetUrl,
     'createSession',
     { cwd: state.bridge.verifyProject ?? process.cwd() },
     state.bridge.fetch,
     currentHost.sessionCookie,
-  )
+  )) as { sessionId?: string } | null
+  if (typeof createdSession?.sessionId === 'string' && createdSession.sessionId !== '') {
+    await callDshHost(
+      state.bridge.targetUrl,
+      'renameSession',
+      { sessionId: createdSession.sessionId, title: '跨项目验收会话' },
+      state.bridge.fetch,
+      currentHost.sessionCookie,
+    )
+  }
   if (!(await waitForCondition(() => state.bridge.isHostEventStreamFrameObserved(), 2_000))) {
     throw new Error('没有观察到公开 $events 的 Session 生命周期帧')
   }

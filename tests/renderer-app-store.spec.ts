@@ -631,7 +631,7 @@ describe('renderer WorkspaceStore 浮岛尺寸与折叠状态', () => {
       informationWidth: 396,
       composerHeight: 244,
       conversationWidth: 1040,
-      panelCapsulesPersistent: true,
+      panelCapsulesPersistent: false,
       navigationCollapsed: true,
       informationCollapsed: true,
     })
@@ -930,20 +930,34 @@ describe('renderer WorkspaceStore 项目与会话选择', () => {
       activeRightIslandId: 'git-history',
     })
 
+    const alphaProjectId = store.getSnapshot().selectedProjectId
+    // 关闭甲项目最后一个标签时原地留在甲项目空白起草态，不跨项目跳转到乙项目，乙项目已打开标签仍保持不变。
     store.closeSessionTab('甲-最近')
     expect(store.getSnapshot()).toMatchObject({
       openedSessionIds: ['乙-会话'],
-      selectedSessionId: '乙-会话',
+      selectedProjectId: alphaProjectId,
+      selectedSessionId: null,
+      newSessionProjectId: alphaProjectId,
       activeView: 'conversation',
-      activeRightIslandId: 'file-outline-tasks',
+      activeRightIslandId: null,
+      rightIslandsInitialized: false,
       sessionDrafts: { '甲-最近': '保留的草稿' },
     })
 
+    store.selectSessionTab('乙-会话')
+    expect(store.getSnapshot()).toMatchObject({
+      selectedSessionId: '乙-会话',
+      activeView: 'conversation',
+      activeRightIslandId: 'file-outline-tasks',
+    })
+    const betaProjectId = store.getSnapshot().selectedProjectId
     store.closeSessionTab('乙-会话')
     await store.refreshSessions()
     expect(store.getSnapshot()).toMatchObject({
       openedSessionIds: [],
+      selectedProjectId: betaProjectId,
       selectedSessionId: null,
+      newSessionProjectId: betaProjectId,
       activeView: 'conversation',
       activeRightIslandId: null,
       rightIslandsInitialized: false,

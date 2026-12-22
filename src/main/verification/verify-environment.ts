@@ -12,7 +12,6 @@ import { app, nativeImage } from 'electron'
 import { PRODUCT_NAME, PRODUCT_USER_DATA_DIRECTORY } from '../../shared/product.ts'
 import { parseDesktopWorkspaceCreateResult } from '../../shared/workspace-capabilities.ts'
 import { callDshHost } from '../host/host-client.ts'
-import type { DesktopSettingsStore } from '../settings/desktop-settings.ts'
 import type { VerifyReport, VerifyStage } from './desktop-verifier.ts'
 
 const VERIFY_FLAG = '--verify'
@@ -165,17 +164,9 @@ export function initializeProcessEnvironment(): VerifyEnvironment {
   }
 }
 
-/** 为自动验收准备隔离的透明画布背景与棋盘格裁剪源图。 */
-export function prepareVerifyBackgroundFixtures(
-  verifyEnv: VerifyEnvironment,
-  settingsStore: DesktopSettingsStore,
-): string | undefined {
+/** 为自动验收准备隔离的棋盘格裁剪源图，不覆盖默认的内置抽象肌理画布预设。 */
+export function prepareVerifyBackgroundFixtures(verifyEnv: VerifyEnvironment): string | undefined {
   if (verifyEnv.verifyHome === undefined || verifyEnv.isVerifyInteractive) return undefined
-  const transparentBitmap = Buffer.alloc(2 * 2 * 4)
-  const transparentPng = nativeImage
-    .createFromBitmap(transparentBitmap, { width: 2, height: 2, scaleFactor: 1 })
-    .toPNG()
-  settingsStore.setBackground('canvas', transparentPng)
 
   const sourceWidth = 320
   const sourceHeight = 240

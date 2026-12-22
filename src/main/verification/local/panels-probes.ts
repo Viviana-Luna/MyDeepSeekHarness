@@ -133,43 +133,42 @@ export const COLLAPSED_SIDEBAR_BOUNDS_PROBE = `(() => {
   }
 })()`
 
-/** 验证拖拽分隔条时蓝色参考线显影且上下内缩避开圆角。 */
+/** 验证拖拽分隔条时实时更新左侧栏内容宽度、激活缩放态并展示居中胶囊把手，且不绘制贯穿全高的粗竖线。 */
 export const DIVIDER_DRAG_LINE_ACTIVE_PROBE = `(async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     const divider = document.querySelector('.panel-divider--navigation')
+    const capsule = divider?.querySelector('.panel-divider__capsule')
     const sidebar = document.querySelector('.sidebar-island')
-    if (divider instanceof HTMLElement && sidebar instanceof HTMLElement && divider.classList.contains('is-resizing')) {
-      await Promise.allSettled(
-        divider.getAnimations({ subtree: true })
-          .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
-          .map(animation => animation.finished),
-      )
-      const line = getComputedStyle(divider, '::before')
-      const dividerRect = divider.getBoundingClientRect()
-      const islandRadius = Number.parseFloat(getComputedStyle(sidebar).borderBottomLeftRadius)
-      if (Number(line.opacity) === 1
-        && new DOMMatrixReadOnly(line.transform).d === 1
-        && Math.abs(Number.parseFloat(line.width) - dividerRect.width) <= 0.1
-        && Number.parseFloat(line.top) >= islandRadius - 1
-        && Number.parseFloat(line.bottom) >= islandRadius - 1) return true
+    const navigation = document.querySelector('.navigation-island')
+    if (
+      divider instanceof HTMLElement &&
+      capsule instanceof HTMLElement &&
+      sidebar instanceof HTMLElement &&
+      navigation instanceof HTMLElement &&
+      divider.classList.contains('is-resizing')
+    ) {
+      const before = getComputedStyle(divider, '::before')
+      const sidebarRect = sidebar.getBoundingClientRect()
+      const navigationRect = navigation.getBoundingClientRect()
+      const liveWidthReady =
+        navigationRect.width >= 295 &&
+        navigationRect.width <= 297 &&
+        Math.abs(navigationRect.right - (sidebarRect.right - 1)) <= 1.5
+      if (before.content === 'none' && Number(getComputedStyle(capsule).opacity) === 1 && liveWidthReady) {
+        return true
+      }
     }
     await new Promise(resolve => setTimeout(resolve, 25))
   }
   return false
 })()`
 
-/** 验证释放鼠标后分隔条拖拽参考线完全淡出隐藏。 */
+/** 验证释放鼠标后分隔条退出缩放态。 */
 export const DIVIDER_DRAG_LINE_CLEARED_PROBE = `(async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     const divider = document.querySelector('.panel-divider--navigation')
     if (divider instanceof HTMLElement && !divider.classList.contains('is-resizing')) {
-      await Promise.allSettled(
-        divider.getAnimations({ subtree: true })
-          .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
-          .map(animation => animation.finished),
-      )
-      if (Number(getComputedStyle(divider, '::before').opacity) === 0
-        && new DOMMatrixReadOnly(getComputedStyle(divider, '::before').transform).d === 0) return true
+      if (getComputedStyle(divider, '::before').content === 'none') return true
     }
     await new Promise(resolve => setTimeout(resolve, 25))
   }

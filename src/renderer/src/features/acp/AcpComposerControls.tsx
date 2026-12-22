@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react'
-import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
@@ -122,9 +121,7 @@ export function AcpComposerBar(props: {
         ) : (
           <Bot size={13} aria-hidden="true" />
         )}
-        <span className={barStyles.label}>
-          <GlassTextSwap text={engineLabel} />
-        </span>
+        <span className={barStyles.label}>{engineLabel}</span>
         {!isProbing && !isInstalling && activeProbe && (
           <i
             className={activeProbe.available ? 'acp-dot acp-dot--ok' : 'acp-dot acp-dot--err'}
@@ -379,9 +376,7 @@ export function AcpModeSelector(props: {
         ) : (
           <ShieldCheck size={14} aria-hidden="true" />
         )}
-        <span>
-          <GlassTextSwap text={triggerLabel} />
-        </span>
+        <span>{triggerLabel}</span>
         <ChevronUp size={12} className={open ? styles.chevronOpen : undefined} aria-hidden="true" />
       </button>
       <AnchoredMenu

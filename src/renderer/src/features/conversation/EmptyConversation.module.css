@@ -15,7 +15,13 @@
   width: 100%;
   height: 100%;
   border-radius: inherit;
+  opacity: 0.68;
   pointer-events: none;
+}
+
+/* 自定义背景图片启用时隐藏像素工坊装饰层，避免旧空态图案叠加遮挡用户壁纸。 */
+:global(:root[data-custom-canvas='true']) .workshopCanvas {
+  display: none;
 }
 
 .content {
@@ -30,16 +36,16 @@
   text-align: center;
 }
 
-/* 轻微柔和光晕托底，在像素网格上提供稳定的文字与滑块对比度；外扩不超出舞台最小左右留白。 */
+/* 柔和无边界光晕托底，既保住标题与预设滑块在肌理画布上的对比度，又不套硬边框矩形卡片。 */
 .content::before {
   position: absolute;
   z-index: -1;
-  inset: -18px -20px;
-  border-radius: 36px;
+  inset: -24px -28px;
+  border-radius: 40px;
   background: radial-gradient(
     ellipse at 50% 48%,
-    color-mix(in srgb, var(--surface) 72%, transparent) 0%,
-    color-mix(in srgb, var(--surface) 38%, transparent) 58%,
+    color-mix(in srgb, var(--canvas-bg) 78%, transparent) 0%,
+    color-mix(in srgb, var(--canvas-bg) 42%, transparent) 54%,
     transparent 82%
   );
   pointer-events: none;
@@ -68,7 +74,7 @@
     padding: 12px 8px;
   }
   .content::before {
-    inset: -14px -12px;
+    inset: -16px -14px;
   }
 }
 

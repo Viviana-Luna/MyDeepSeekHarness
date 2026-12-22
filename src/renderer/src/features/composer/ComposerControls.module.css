@@ -9,16 +9,24 @@
   align-items: center;
   gap: 5px;
   padding: 0 9px;
-  border: 1px solid var(--composer-button-border);
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--line));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--warning) 12%, var(--composer-button-face));
-  box-shadow: var(--relief-recessed);
-  color: var(--warning);
+  background: color-mix(in srgb, var(--accent) 14%, var(--composer-button-face));
+  box-shadow: none;
+  color: light-dark(
+    color-mix(in srgb, var(--accent) 92%, var(--text)),
+    color-mix(in srgb, var(--accent) 76%, white)
+  );
   font-size: var(--text-control);
+  font-weight: var(--weight-medium);
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 .planChip:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--warning) 20%, var(--composer-button-face));
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent) 22%, var(--composer-button-face));
 }
 .planChip:disabled {
   cursor: default;

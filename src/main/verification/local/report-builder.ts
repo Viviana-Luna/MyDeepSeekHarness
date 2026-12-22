@@ -64,7 +64,9 @@ function assignShellAndSettingsFields(report: VerifyReport, state: LocalVerifySt
     settingsAccent: bridge.settingsStore.read().accentColor,
     settingsCanvasOpacity: state.material?.canvasAlpha ?? '',
     settingsCanvasAlpha: Number(state.material?.canvasAlpha ?? 0),
-    settingsCanvasImageApplied: state.material?.canvasImage === 'none',
+    settingsCanvasImageApplied:
+      state.material?.canvasImage === 'none' ||
+      state.material?.canvasImage.startsWith('url("data:image/png;base64,') === true,
     canvasColorSchemeReady: state.canvasColorSchemeReady,
     mediumCanvasReady: state.mediumCanvasReady,
     topControlsReadable: state.material?.topControlsReadable ?? false,
@@ -264,7 +266,7 @@ function areProjectAndVisualChecksOk(state: LocalVerifyState): boolean {
     state.forcedColorsReady &&
     mat !== null &&
     mat.backdrop === 'none' &&
-    mat.canvasImage === 'none' &&
+    (mat.canvasImage === 'none' || mat.canvasImage.startsWith('url("data:image/png;base64,')) &&
     Math.abs(Number(mat.canvasAlpha) - 0.68) <= 0.001 &&
     Math.abs(Number(mat.scrimAlpha) - 0.84) <= 0.001 &&
     mat.contentOpaque &&

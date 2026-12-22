@@ -18,7 +18,6 @@ function ProjectFocusMenu({
   open,
   anchorRef,
   inWorkMode,
-  workPath,
   projects,
   selectedProjectId,
   workspaceCapability,
@@ -30,7 +29,6 @@ function ProjectFocusMenu({
   readonly open: boolean
   readonly anchorRef: RefObject<HTMLButtonElement | null>
   readonly inWorkMode: boolean
-  readonly workPath: string
   readonly projects: readonly ProjectSummary[]
   readonly selectedProjectId: string | null
   readonly workspaceCapability: WorkspaceCapability
@@ -49,24 +47,6 @@ function ProjectFocusMenu({
       label="切换项目"
       onDismiss={onDismiss}
     >
-      <button
-        type="button"
-        role="menuitemradio"
-        aria-checked={inWorkMode}
-        onClick={() => {
-          onSelectProject(WORK_PROJECT_ID)
-          onDismiss()
-        }}
-      >
-        <span className="project-focus-menu__mark">
-          {inWorkMode && <Check size={14} aria-hidden="true" />}
-        </span>
-        <span>
-          <strong>Work</strong>
-          <small>{workPath}</small>
-        </span>
-      </button>
-      <hr />
       {projects.length === 0 ? (
         <p className="project-focus-menu__empty">尚未打开任何代码项目</p>
       ) : (
@@ -154,11 +134,13 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
   const focusedProject = snapshot.projects.find(
     project => project.id === snapshot.selectedProjectId,
   )
-  const railTabCount = modes.filter(
+  const visibleModes = modes.filter(
     item => !['trajectory', 'terminal', 'browser', 'acp'].includes(item.id),
-  ).length
+  )
+  // 对话模式在最左竖条拆分为 Code 与 Work 两个独立按钮，计数与按钮数量保持一致。
+  const railTabCount =
+    visibleModes.length + (visibleModes.some(item => item.id === 'conversation') ? 1 : 0)
   const selectorLabel = inWorkMode ? 'Work' : (focusedProject?.name ?? '选择项目')
-  const workPath = snapshot.workProject?.displayPath ?? '无项目通用工作空间'
   return (
     <div
       className="island sidebar-island"
@@ -190,7 +172,6 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
           open={focusMenuOpen && !snapshot.navigationCollapsed}
           anchorRef={focusMenuAnchor}
           inWorkMode={inWorkMode}
-          workPath={workPath}
           projects={snapshot.projects}
           selectedProjectId={snapshot.selectedProjectId}
           workspaceCapability={snapshot.workspaceCapability}

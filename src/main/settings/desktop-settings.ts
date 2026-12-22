@@ -16,7 +16,9 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import {
+  DEFAULT_DESKTOP_CANVAS_PRESET,
   DESKTOP_CANVAS_COLOR_SCHEMES,
+  DESKTOP_CANVAS_PRESETS,
   DESKTOP_CLOSE_BEHAVIORS,
   DESKTOP_COLOR_SCHEMES,
   DESKTOP_EDITOR_FONT_SIZE_RANGE,
@@ -26,6 +28,7 @@ import {
   DESKTOP_ISLAND_GAP_RANGE,
   DESKTOP_MARKDOWN_DEFAULT_VIEWS,
   type DesktopCanvasColorScheme,
+  type DesktopCanvasPreset,
   type DesktopCloseBehavior,
   type DesktopColorScheme,
   type DesktopEditorLineHeight,
@@ -58,6 +61,7 @@ import {
 
 export type {
   DesktopCanvasColorScheme,
+  DesktopCanvasPreset,
   DesktopCloseBehavior,
   DesktopColorScheme,
   DesktopEditorLineHeight,
@@ -102,6 +106,7 @@ export const DESKTOP_SETTINGS_CHANNELS = Object.freeze({
 export interface DesktopSettingsPatch {
   colorScheme?: DesktopColorScheme
   canvasColorScheme?: DesktopCanvasColorScheme
+  canvasPreset?: DesktopCanvasPreset
   fontFamily?: DesktopFontFamily
   fontSize?: number
   editorFontSize?: number
@@ -123,6 +128,7 @@ export interface DesktopSettingsSnapshot {
   revision: number
   colorScheme: DesktopColorScheme
   canvasColorScheme: DesktopCanvasColorScheme
+  canvasPreset: DesktopCanvasPreset
   fontFamily: DesktopFontFamily
   fontSize: number
   editorFontSize: number
@@ -146,6 +152,7 @@ interface StoredDesktopSettings {
   themeMode: DesktopThemeMode
   colorScheme: DesktopColorScheme
   canvasColorScheme: DesktopCanvasColorScheme
+  canvasPreset: DesktopCanvasPreset
   fontFamily: DesktopFontFamily
   fontSize: number
   editorFontSize: number
@@ -178,6 +185,7 @@ const DEFAULT_SETTINGS: StoredDesktopSettings = {
   themeMode: 'classic',
   colorScheme: 'system',
   canvasColorScheme: 'follow-interface',
+  canvasPreset: DEFAULT_DESKTOP_CANVAS_PRESET,
   fontFamily: 'system',
   fontSize: DESKTOP_FONT_SIZE_RANGE.default,
   editorFontSize: DESKTOP_EDITOR_FONT_SIZE_RANGE.default,
@@ -204,6 +212,7 @@ const HEX_COLOR = /^#[\da-f]{6}$/iu
 const PATCHABLE_FIELDS = [
   'colorScheme',
   'canvasColorScheme',
+  'canvasPreset',
   'fontFamily',
   'fontSize',
   'editorFontSize',
@@ -251,6 +260,7 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
     required: V7_FIELDS,
     optional: [
       'canvasColorScheme',
+      'canvasPreset',
       'editorAutoSave',
       'editorMarkdownDefaultView',
       'closeBehavior',
@@ -324,6 +334,20 @@ const STORED_FIELD_APPLIERS: {
       raw,
       DESKTOP_CANVAS_COLOR_SCHEMES,
       '画布配色必须是 follow-interface、light 或 dark',
+    )
+  },
+  canvasPreset: (t, raw) => {
+    const legacyPresetMap: Readonly<Record<string, DesktopCanvasPreset>> = {
+      'tg-meadow': 'contour',
+      'tg-mist': 'mist',
+      'tg-lavender': 'contour',
+      'tg-sand': 'linen',
+    }
+    const mapped = typeof raw === 'string' ? (legacyPresetMap[raw] ?? raw) : raw
+    t.canvasPreset = normalizeEnumValue(
+      mapped,
+      DESKTOP_CANVAS_PRESETS,
+      '画布预设必须是受支持的内置标识',
     )
   },
   fontFamily: (t, raw) => {

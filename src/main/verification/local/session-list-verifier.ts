@@ -152,15 +152,29 @@ async function createAndSelectPeerSessionTab(state: LocalVerifyState): Promise<v
 }
 
 async function restoreOriginalGroupFromWorkspaceMenu(state: LocalVerifyState): Promise<void> {
-  const markedOriginal = (await state.bridge.win.webContents.executeJavaScript(`(() => {
-    const target = [...document.querySelectorAll('.composer-workspace-menu [role="menuitemradio"][aria-checked="false"]')]
-      .find(item => item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(state.originalGroup)})
-    if (!(target instanceof HTMLElement)) return false
-    target.id = 'verify-restore-original-group'
-    return true
-  })()`)) as boolean
-  if (!markedOriginal) {
-    throw new Error(`输入区工作区菜单未找到原工作区条目：${state.originalGroup}`)
+  const menuAudit = (await state.bridge.win.webContents.executeJavaScript(`(() => {
+    const items = [...document.querySelectorAll('.composer-workspace-menu [role="menuitemradio"]')]
+    const target = items.find(
+      item =>
+        item.getAttribute('aria-checked') === 'false' &&
+        item.querySelector('strong')?.textContent?.trim() === ${JSON.stringify(state.originalGroup)},
+    )
+    if (target instanceof HTMLElement) {
+      target.id = 'verify-restore-original-group'
+      return { found: true, entries: [] }
+    }
+    return {
+      found: false,
+      entries: items.map(item => ({
+        name: item.querySelector('strong')?.textContent?.trim() ?? '',
+        checked: item.getAttribute('aria-checked'),
+      })),
+    }
+  })()`)) as { found: boolean; entries: Array<{ name: string; checked: string | null }> }
+  if (!menuAudit.found) {
+    throw new Error(
+      `输入区工作区菜单未找到原工作区条目：${state.originalGroup}（当前菜单：${JSON.stringify(menuAudit.entries)}）`,
+    )
   }
   await clickTrustedElement(state.bridge.win, '#verify-restore-original-group')
   state.groupSwitchReady =

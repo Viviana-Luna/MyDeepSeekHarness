@@ -435,6 +435,10 @@ async function verifyConversationPolishAndExports(state: LocalVerifyState): Prom
     setScheme,
     saveCapture,
   )
+  state.bridge.settingsController.publish(
+    state.bridge.settingsStore.update({ colorScheme: state.presentationScheme }),
+  )
+  await waitForColorScheme(state.bridge.win, state.presentationScheme)
   state.bridge.win.setSize(1280, 800)
   await waitForWindowSize(state.bridge.win, 1280, 800)
 }

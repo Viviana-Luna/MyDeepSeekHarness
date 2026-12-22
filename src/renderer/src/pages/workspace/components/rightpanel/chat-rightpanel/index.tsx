@@ -3,7 +3,7 @@
  * 同时兼容原生会话与 ACP 会话，保持浮岛通透感与高信息密度。
  * 运行在 renderer；纯展示组件，无外部副作用。
  */
-import { Bot, Clock, Cpu, Folder, GitBranch, ShieldCheck } from 'lucide-react'
+import { Bot, Cpu, Folder, GitBranch, ShieldCheck } from 'lucide-react'
 import { PluginActions } from '../../../../../plugins/react.tsx'
 import {
   parseHubContext,
@@ -122,16 +122,6 @@ function EnvironmentSection({ environment }: { readonly environment: ChatRightEn
             {environment.branch && environment.permissionLabel && (
               <span className={styles.envBadge}>{environment.permissionLabel}</span>
             )}
-          </li>
-        )}
-        {(environment.queuedCount ?? 0) > 0 && (
-          <li className={styles.envRow}>
-            <Clock size={14} className={styles.envIcon} aria-hidden="true" />
-            <span className={styles.envText}>
-              <span className={styles.envSecondary}>
-                待发队列 {String(environment.queuedCount)} 条
-              </span>
-            </span>
           </li>
         )}
       </ul>

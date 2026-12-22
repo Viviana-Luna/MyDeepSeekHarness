@@ -161,8 +161,8 @@ export const FILE_TREE_AND_VIEWER_PROBE = `(async () => {
       syntaxHighlightingReady = darkKeyword !== darkText
         && lightKeyword !== lightText
         && darkKeyword !== lightKeyword
-        && darkBackground === 'rgb(21, 23, 27)'
-        && lightBackground === 'rgb(251, 251, 252)'
+        && darkBackground === 'rgb(35, 35, 37)'
+        && lightBackground === 'rgb(248, 249, 251)'
         && codeEditor.querySelectorAll('.cm-line').length < 500
         && document.querySelector('.code-lines') === null
     }

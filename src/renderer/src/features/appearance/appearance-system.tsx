@@ -17,6 +17,7 @@ import {
 import { DESKTOP_FONT_SIZE_RANGE, DESKTOP_ISLAND_GAP_RANGE } from '../../../../shared/appearance.ts'
 import { useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import type { DesktopFontFamily, DesktopSettings } from '../../platform/contracts.ts'
+import { CANVAS_PRESETS, resolveCanvasPreset } from './canvas-presets.ts'
 
 /** 固定默认画布不透明度（对应 32% 默认透明度），不再受旧版自定义滑块配置影响。 */
 const FIXED_CANVAS_ALPHA = '0.68'
@@ -119,9 +120,16 @@ function setDatasetIfChanged(root: HTMLElement, key: string, value: string): voi
   }
 }
 
+function isSafeBackgroundDataUrl(value: string | null | undefined): value is string {
+  return (
+    typeof value === 'string' &&
+    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/u.test(value)
+  )
+}
+
 /**
  * 将桌面外观设置写入目标根节点的数据属性与 CSS 变量。
- * 历史版本中已移除的画布配色、透明度、遮罩、浮岛间隙与背景图片字段会兼容接收但固定投影为官方默认值。
+ * 保留画布自定义背景图与内置涂鸦画布预设投影，同时维持官方默认浮岛间隙与通透度基线。
  */
 export function applyAppearance(
   settings: DesktopSettings | null,
@@ -130,13 +138,16 @@ export function applyAppearance(
   if (settings === null) return
   setDatasetIfChanged(root, 'colorScheme', settings.colorScheme)
   setDatasetIfChanged(root, 'canvasColorScheme', 'follow-interface')
+  const presetId = resolveCanvasPreset(settings.canvasPreset)
+  const preset = CANVAS_PRESETS[presetId]
+  setDatasetIfChanged(root, 'canvasPreset', presetId)
   const nextColorScheme = settings.colorScheme === 'system' ? 'dark light' : settings.colorScheme
   if (root.style.colorScheme !== nextColorScheme) {
     root.style.colorScheme = nextColorScheme
   }
   setStylePropertyIfChanged(root, '--accent', settings.accentColor)
   setStylePropertyIfChanged(root, '--accent-contrast', accentContrastColor(settings.accentColor))
-  // 已下线的背景透明度、画布配色、遮罩与浮岛间隙固定采用官方基线，防止旧配置残留影响可读性。
+  // 浮岛间隙、通透度与遮罩维持官方基线，防止旧配置异常值破坏窗口可读性与缩放边界。
   setStylePropertyIfChanged(root, '--canvas-alpha', FIXED_CANVAS_ALPHA)
   setStylePropertyIfChanged(root, '--canvas-layer-bg', 'var(--canvas-bg)')
   setStylePropertyIfChanged(root, '--scrim-alpha', FIXED_SCRIM_ALPHA)
@@ -150,9 +161,27 @@ export function applyAppearance(
   for (const [name, value] of Object.entries(fontSizeVariables(settings.fontSize))) {
     setStylePropertyIfChanged(root, name, `${String(value)}px`)
   }
-  for (const layer of ['canvas', 'sidebar', 'content'] as const) {
-    setStylePropertyIfChanged(root, `--${layer}-image`, 'none')
-  }
+  const customCanvas = isSafeBackgroundDataUrl(settings.backgrounds?.canvas)
+    ? settings.backgrounds.canvas
+    : null
+  setStylePropertyIfChanged(
+    root,
+    '--canvas-image',
+    customCanvas === null ? 'none' : `url("${customCanvas}")`,
+  )
+  setDatasetIfChanged(root, 'customCanvas', customCanvas === null ? 'false' : 'true')
+  setStylePropertyIfChanged(
+    root,
+    '--canvas-pattern-image',
+    customCanvas === null && preset.hasPattern ? preset.patternUrl : 'none',
+  )
+  setStylePropertyIfChanged(root, '--canvas-pattern-size', preset.patternSize)
+  setStylePropertyIfChanged(root, '--canvas-preset-gradient-light', preset.lightGradient)
+  setStylePropertyIfChanged(root, '--canvas-preset-gradient-dark', preset.darkGradient)
+  setStylePropertyIfChanged(root, '--canvas-pattern-color-light', preset.lightPatternColor)
+  setStylePropertyIfChanged(root, '--canvas-pattern-color-dark', preset.darkPatternColor)
+  setStylePropertyIfChanged(root, '--sidebar-image', 'none')
+  setStylePropertyIfChanged(root, '--content-image', 'none')
 }
 
 const ANT_BUTTON_CONFIG = { autoInsertSpace: false } as const

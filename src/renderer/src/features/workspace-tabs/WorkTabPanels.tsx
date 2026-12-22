@@ -87,16 +87,29 @@ export function WorkTabPanels() {
       state?.focus(survivor.id)
       return
     }
-    // 关闭当前分组最后一个浏览器或终端标签时，不滞留在空浏览器/空终端占位页：
-    // 优先切回同组剩余标签，若该组已无标签则回到首页欢迎的新聊天界面。
+    // 关闭当前分组最后一个浏览器、终端或会话标签时：
+    // 仅在同项目剩余标签内回退，绝不跳去其他项目；若本项目已无剩余标签，则原地停在本项目欢迎起草态。
     const closedEphemeralKind =
       removedRaw && (before.rawKind === 'browser' || before.rawKind === 'terminal')
         ? before.rawKind
         : removedEphemeralForView?.kind
+    const closedSessionFallback =
+      removedRaw &&
+      before.rawKind === 'session' &&
+      rawActiveId === null &&
+      snapshot.activeView === 'conversation'
     const closedProjectId =
       removedRaw && before.rawProjectId !== null
         ? before.rawProjectId
         : (removedEphemeralForView?.projectId ?? null)
+    if (closedSessionFallback && closedProjectId !== null && closedProjectId !== 'unassigned') {
+      const sameGroupTab = tabs.findLast(tab => tab.projectId === closedProjectId)
+      if (sameGroupTab !== undefined) {
+        sameGroupTab.select()
+      }
+      state?.focus(null)
+      return
+    }
     if (
       closedEphemeralKind !== undefined &&
       rawActiveId === null &&
@@ -304,6 +317,12 @@ export function WorkTabPanels() {
     }
     return null
   }
+  const activeTab = tabs.find(tab => tab.id === activeId)
+  const isCanvasDirect =
+    !splitVisible &&
+    activeTab !== undefined &&
+    (activeTab.kind === 'acp' ||
+      (activeTab.kind === 'session' && snapshot.activeView !== 'trajectory'))
   const available =
     [
       'conversation',
@@ -319,8 +338,9 @@ export function WorkTabPanels() {
     <div
       ref={surface}
       id={available ? 'session-workspace' : undefined}
-      className="island main-island workbench-surface"
+      className={available ? 'island main-island workbench-surface' : 'workbench-surface'}
       data-workbench-split={splitVisible || undefined}
+      data-canvas-direct={available && isCanvasDirect ? 'true' : undefined}
       style={
         splitVisible
           ? {

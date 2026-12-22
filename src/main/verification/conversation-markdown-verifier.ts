@@ -59,9 +59,18 @@ const MARKDOWN_TABLE_SCRIPT = `(() => {
   viewport.scrollLeft = viewport.scrollWidth
   const scrolls = viewport.scrollLeft > 0 && viewport.scrollWidth > viewport.clientWidth
   viewport.scrollLeft = 0
-  const localSurface = [table.parentElement, quote, code].every(block => {
+  const assistantCard = message?.closest('li')?.querySelector(':scope > div')
+  const assistantCardStyle = assistantCard ? getComputedStyle(assistantCard) : null
+  const assistantCardReady = Boolean(
+    assistantCardStyle
+      && (assistantCardStyle.backgroundColor !== 'rgba(0, 0, 0, 0)'
+        || assistantCardStyle.backgroundImage !== 'none')
+      && assistantCardStyle.boxShadow !== 'none'
+      && parseFloat(assistantCardStyle.paddingLeft) >= 12,
+  )
+  const localSurface = assistantCardReady && [table.parentElement, quote, code].every(block => {
     const style = getComputedStyle(block)
-    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.boxShadow.split('inset').length === 3
+    return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '1px'
   })
   const userBubble = document.querySelector('#conversation-view [data-conversation-seq="2"] > div')
   const userShadow = userBubble && getComputedStyle(userBubble).boxShadow
@@ -72,12 +81,12 @@ const MARKDOWN_TABLE_SCRIPT = `(() => {
         const s = getComputedStyle(child).boxShadow
         return Boolean(s && s !== 'none')
       })) ||
-      (userShadow && userShadow !== 'none' && !userShadow.includes('inset')),
+      (userShadow && userShadow !== 'none'),
   )
   const send = document.querySelector('.send-button')
   const sendRecessed = Boolean(send && getComputedStyle(send).boxShadow.split('inset').length === 3)
   const quoteStyle = getComputedStyle(quote)
-  const quoteBorder = quoteStyle.borderWidth === '1px' && quoteStyle.borderColor === quoteStyle.borderTopColor
+  const quoteBorder = quoteStyle.borderTopWidth === '1px' && quoteStyle.borderLeftWidth === '3px'
   return {
     shortLabelsFit, scrolls, localSurface, userRaised, sendRecessed, quoteBorder,
     fitsWindow: document.documentElement.scrollWidth === innerWidth,

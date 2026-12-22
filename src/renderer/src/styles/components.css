@@ -96,69 +96,6 @@
 :root[data-platform='win32'] .session-navigation {
   border-bottom-right-radius: max(0px, calc(var(--island-radius) - 1px));
 }
-.chat-space-switch {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  margin: 4px 4px 6px;
-  padding: 3px;
-  border: 1px solid var(--mode-track-border);
-  border-radius: 10px;
-  background: var(--mode-track);
-  box-shadow: var(--relief-recessed);
-}
-.chat-space-switch__tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    box-shadow 140ms ease;
-}
-.chat-space-switch__tab:hover:not([aria-selected='true']) {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-.chat-space-switch__tab[aria-selected='true'] {
-  border-color: var(--mode-lens-border);
-  background: var(--mode-lens);
-  box-shadow: var(--mode-lens-shadow);
-  color: var(--text);
-  font-weight: var(--weight-semibold);
-}
-.chat-space-switch__tab:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
-  outline-offset: -2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .chat-space-switch__tab {
-    transition: none;
-  }
-}
-@media (forced-colors: active) {
-  .chat-space-switch {
-    border-color: CanvasText;
-    box-shadow: none;
-  }
-  .chat-space-switch__tab[aria-selected='true'] {
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-    box-shadow: none;
-  }
-}
 .session-navigation__section-title {
   margin: 7px 7px 5px;
   color: var(--muted);
@@ -771,10 +708,13 @@
 .session-row strong {
   overflow: hidden;
   font-size: var(--text-control);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.session-row.is-active strong {
+  font-weight: var(--weight-medium);
 }
 .session-row time {
   justify-self: end;

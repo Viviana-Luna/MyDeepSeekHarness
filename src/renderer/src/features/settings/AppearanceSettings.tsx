@@ -1,5 +1,5 @@
 /**
- * 外观设置页：管理界面字体、步进字号、主题色与缩放胶囊常驻偏好。
+ * 外观设置页：管理界面字体、步进字号、主题色与画布背景偏好。
  * 运行在 renderer；设置变更经工作台 Store 写入 Electron 主进程并即时投影到界面。
  */
 import { Check, Minus, Palette, Plus } from 'lucide-react'
@@ -14,12 +14,12 @@ import {
   accentContrastColor,
 } from '../appearance/appearance-system.tsx'
 import '../appearance/appearance.css'
+import { CanvasBackgroundSection } from './CanvasBackgroundSection.tsx'
 import {
   CapabilityNotice,
   SettingRow,
   SettingsSection,
   SettingsSelect,
-  SettingsSwitch,
 } from './SettingsPrimitives.tsx'
 
 const NUMERIC_DRAFT = /^\s*-?\d+(?:\.\d+)?\s*$/u
@@ -241,7 +241,7 @@ function AccentColorPicker({
   )
 }
 
-/** 外观设置页组件：提供界面字体、步进字号、主题色与缩放胶囊常驻配置。 */
+/** 外观设置页组件：提供界面字体、步进字号、主题色与画布背景配置。 */
 export function AppearanceSettings() {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
@@ -264,7 +264,7 @@ export function AppearanceSettings() {
     <div className="settings-page settings-appearance" aria-labelledby="settings-appearance-title">
       <header className="settings-page__heading">
         <h2 id="settings-appearance-title">外观</h2>
-        <p>管理 MyDSH 的字体、字号、交互细节与主题色。</p>
+        <p>管理 MyDSH 的画布背景、字体字号、主题色与交互细节。</p>
       </header>
 
       {settings.warning !== undefined && (
@@ -308,19 +308,9 @@ export function AppearanceSettings() {
             }}
           />
         </SettingRow>
-        <SettingRow
-          title="缩放胶囊常驻"
-          description="默认只在浮岛间隙悬停、键盘聚焦或拖动时显示；开启后始终显示。"
-        >
-          <SettingsSwitch
-            aria-label="缩放胶囊常驻"
-            checked={snapshot.panelCapsulesPersistent}
-            onChange={checked => {
-              store.setPanelCapsulesPersistent(checked)
-            }}
-          />
-        </SettingRow>
       </SettingsSection>
+
+      <CanvasBackgroundSection settings={settings} />
     </div>
   )
 }

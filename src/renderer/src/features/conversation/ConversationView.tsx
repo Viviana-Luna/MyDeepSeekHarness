@@ -8,6 +8,7 @@ import {
   FileCode2,
   FileText,
   Globe,
+  ListChecks,
   Search,
   Sparkles,
   TerminalSquare,
@@ -621,6 +622,36 @@ const ToolDisclosure = memo(function ToolDisclosure({
   )
 })
 
+function isPlanModeToggleItem(item: ConversationProjectionItem): boolean {
+  return item.type === 'command' && item.name === 'plan' && item.status !== 'error'
+}
+
+/** 过滤空会话首条消息之前仅由 Plan 模式开关产生的提示事件，避免空白新会话丢失预设与 ACP 入口。 */
+function trimLeadingPlanModeToggles(
+  items: readonly ConversationProjectionItem[],
+): readonly ConversationProjectionItem[] {
+  const firstSubstantiveIndex = items.findIndex(item => !isPlanModeToggleItem(item))
+  if (firstSubstantiveIndex < 0) return []
+  return firstSubstantiveIndex === 0 ? items : items.slice(firstSubstantiveIndex)
+}
+
+function resolvePlanModeEventLabel(
+  status: ConversationCommandItem['status'],
+  summary: string,
+): {
+  readonly label: string
+  readonly planState: 'on' | 'off' | undefined
+} {
+  // 后端开启 Plan 模式的文案常为 "Plan mode on. Use /plan off to leave."，须先匹配开启态再判退出态。
+  const isOn = /\bplan\s+mode\s+on\b|已?进入.*(?:plan|计划)/iu.test(summary)
+  const isOff = !isOn && /\bplan\s+mode\s+off\b|已?退出.*(?:plan|计划)|\boff\b/iu.test(summary)
+  const planState = isOn ? 'on' : isOff ? 'off' : undefined
+  if (status === 'running') return { label: '正在切换 Plan 模式…', planState }
+  if (isOn) return { label: '已进入 Plan 模式', planState }
+  if (isOff) return { label: '已退出 Plan 模式', planState }
+  return { label: summary.split(/\r?\n/u)[0] ?? 'Plan 模式已更新', planState }
+}
+
 const CommandDisclosure = memo(function CommandDisclosure({
   item,
 }: {
@@ -644,6 +675,25 @@ const CommandDisclosure = memo(function CommandDisclosure({
         summary={summary}
         details={item.details}
       />
+    )
+  }
+  if (item.name === 'plan' && item.status !== 'error') {
+    const { label, planState } = resolvePlanModeEventLabel(item.status, summary)
+    return (
+      <div
+        className={styles.planModeEvent}
+        data-command-id={item.commandId}
+        data-command-name={item.name}
+        data-state={item.status}
+        data-plan-state={planState}
+      >
+        <span className={styles.planModeEventRule} aria-hidden="true" />
+        <span className={styles.planModeEventPill}>
+          <ListChecks size={13} aria-hidden="true" />
+          <span>{label}</span>
+        </span>
+        <span className={styles.planModeEventRule} aria-hidden="true" />
+      </div>
     )
   }
   return (
@@ -882,7 +932,7 @@ export function ConversationView({
 }: ConversationViewProps) {
   const normalizedHistory = useMemo(() => normalizeSessionEvents(history), [history])
   const projectedItems = useMemo(
-    () => projectConversation(normalizedHistory, { running }),
+    () => trimLeadingPlanModeToggles(projectConversation(normalizedHistory, { running })),
     [normalizedHistory, running],
   )
   const items = useStableConversationProjection(projectedItems)
@@ -896,23 +946,37 @@ export function ConversationView({
     () => buildVisibleConversationRows(items, completed, expandedProcesses),
     [completed, expandedProcesses, items],
   )
+  const isCompactProcessRow = (row: VisibleConversationRow | undefined): boolean => {
+    if (row === undefined) return false
+    if (row.kind === 'process-toggle') return true
+    const { item } = row
+    if (
+      item.type !== 'user' &&
+      item.type !== 'assistant' &&
+      item.type !== 'error' &&
+      item.type !== 'warning'
+    ) {
+      return true
+    }
+    if (item.type !== 'assistant' || item.status === 'waiting' || item.status === 'interrupted') {
+      return false
+    }
+    const allBlocks = assistantBlocks(item)
+    const blocks =
+      row.process !== undefined && !row.expanded
+        ? allBlocks.filter(block => block.type !== 'reasoning')
+        : allBlocks
+    return (
+      !blocks.some(block => block.type === 'text' && block.text.length > 0) &&
+      blocks.some(block => block.type === 'reasoning' && block.text.length > 0)
+    )
+  }
   const virtualDescriptors = useMemo<readonly VirtualItemDescriptor[]>(
     () =>
       visibleRows.map((row, index) => {
         const nextRow = visibleRows[index + 1]
-        const currentIsEvent =
-          row.kind === 'process-toggle' ||
-          (row.item.type !== 'user' &&
-            row.item.type !== 'assistant' &&
-            row.item.type !== 'error' &&
-            row.item.type !== 'warning')
-        const nextIsEvent =
-          nextRow !== undefined &&
-          (nextRow.kind === 'process-toggle' ||
-            (nextRow.item.type !== 'user' &&
-              nextRow.item.type !== 'assistant' &&
-              nextRow.item.type !== 'error' &&
-              nextRow.item.type !== 'warning'))
+        const currentIsEvent = isCompactProcessRow(row)
+        const nextIsEvent = isCompactProcessRow(nextRow)
         return {
           key: row.key,
           estimatedHeight: estimateNativeRowHeight(row),
@@ -1440,6 +1504,15 @@ export function ConversationView({
                     ? allBlocks.filter(block => block.type !== 'reasoning')
                     : allBlocks
                 const lastBlock = blocks.at(-1)
+                const hasVisibleTextBlock = blocks.some(
+                  block => block.type === 'text' && block.text.length > 0,
+                )
+                const reasoningOnly =
+                  item.type === 'assistant' &&
+                  !waiting &&
+                  !interrupted &&
+                  !hasVisibleTextBlock &&
+                  blocks.some(block => block.type === 'reasoning' && block.text.length > 0)
                 const hasStreamingText =
                   streaming && lastBlock?.type === 'text' && lastBlock.text.length > 0
                 const activeThinkingIndex =
@@ -1466,6 +1539,7 @@ export function ConversationView({
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
                     data-message-status={item.status}
+                    data-reasoning-only={reasoningOnly ? 'true' : undefined}
                     aria-busy={
                       (waiting || streaming) && !(item.type === 'assistant' && item.retry)
                         ? 'true'

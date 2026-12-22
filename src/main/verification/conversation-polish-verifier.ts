@@ -55,7 +55,8 @@ async function verifyStreamingAppearance(win: BrowserWindow, options: Conversati
           }
           input.focus()
           const controls = [...card.querySelectorAll('.composer-tools button, button[title^="模型："]'), stop]
-          const recessed = controls.length >= 5 && controls.every(button => {
+          // Plan 模式未激活时工具栏仅常驻加号、权限、模型与停止 4 个控件，不再保留常驻模式下拉。
+          const recessed = controls.length >= 4 && controls.every(button => {
             if (button.hasAttribute('data-glass-host')) {
               return (button.hasAttribute('data-glass-ready') && button.querySelector('canvas') !== null)
                 || getComputedStyle(button).boxShadow.split('inset').length === 3

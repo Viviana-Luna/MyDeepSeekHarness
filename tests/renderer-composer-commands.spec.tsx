@@ -259,9 +259,9 @@ describe('Composer 斜杠命令面板集成', () => {
     expect(screen.getByRole('menu', { name: '添加内容' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
     expect(screen.queryByRole('menu', { name: '添加内容' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '切换工作模式' }))
-    expect(screen.getByRole('menu', { name: '工作模式' }).dataset.menuMorph).toBe('settled')
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Plan 模式' }))
+    expect(screen.queryByRole('button', { name: '切换工作模式' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Plan 模式/u }))
     await waitFor(() => {
       expect(mocked.store.executeSessionCommand).toHaveBeenCalledWith('/plan', '会话-1')
     })
@@ -279,7 +279,7 @@ describe('Composer 斜杠命令面板集成', () => {
     expect(mocked.store.submitComposerInput).not.toHaveBeenCalled()
   })
 
-  it('模式切换失败时保留原模式、草稿与可重试菜单', async () => {
+  it('模式切换失败时保留原模式、草稿并可从加号菜单重试', async () => {
     mocked.snapshot.sessionCommandDirectory.value.commands.push({
       name: 'plan',
       description: '切换规划模式',
@@ -287,14 +287,12 @@ describe('Composer 斜杠命令面板集成', () => {
     mocked.store.executeSessionCommand.mockResolvedValue(false)
     renderComposer()
     inputDraft('不要丢失这段内容')
-    fireEvent.click(screen.getByRole('button', { name: '切换工作模式' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Plan 模式' }))
+    fireEvent.click(screen.getByRole('button', { name: '添加内容或命令' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Plan 模式/u }))
     await waitFor(() => {
       expect(mocked.store.executeSessionCommand).toHaveBeenCalledWith('/plan', '会话-1')
     })
-    expect(
-      screen.getByRole('menuitemradio', { name: '普通模式' }).getAttribute('aria-checked'),
-    ).toBe('true')
+    expect(screen.queryByRole('button', { name: '退出 Plan 模式' })).toBeNull()
     expect(composerTextArea().value).toBe('不要丢失这段内容')
     expect(mocked.store.submitComposerInput).not.toHaveBeenCalled()
   })

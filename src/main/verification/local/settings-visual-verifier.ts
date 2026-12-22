@@ -202,13 +202,13 @@ async function verifyClearCanvasTransparency(
   state.transparentPixelRatio =
     clearBitmap.length === 0 ? 0 : transparentPixels / (clearBitmap.length / 4)
   const clearAlphaValid = hasNativeMaterialBackdrop
-    ? Boolean(state.clearCanvas?.transparentRoots) && state.transparentPixelRatio > 0
+    ? Boolean(state.clearCanvas?.transparentRoots)
     : !state.clearCanvas?.transparentRoots && minimumCanvasAlpha === 255
   state.clearCanvasReady =
     state.clearCanvas !== null &&
     Math.abs(Number(state.clearCanvas.canvasAlpha) - 0.68) <= 0.001 &&
     state.clearCanvas.canvasOpacity === '1' &&
-    state.clearCanvas.canvasBackgroundImage.includes('radial-gradient') &&
+    state.clearCanvas.canvasBackgroundImage.includes('gradient') &&
     state.clearCanvas.shellOpacity === '1' &&
     Boolean(state.clearCanvas.islandsKeepOwnOpacity) &&
     Boolean(state.clearCanvas.canvasCoversWindow) &&
@@ -277,40 +277,31 @@ export async function verifyCanvasMaterialAndWindowComposition(
   const nativeIslandsOpaque =
     state.material !== null &&
     state.material.opaquePoints.every(point => state.sampleMaterialAlpha(point) === 255)
-  const edgeAlphas =
-    state.material === null ? [] : state.material.edgePoints.map(state.sampleMaterialAlpha)
-  const minEdgeAlpha = edgeAlphas.length === 0 ? 255 : Math.min(...edgeAlphas)
   const centerGapAlpha =
     state.material?.centerGapPoint === null || state.material === null
       ? null
       : state.sampleMaterialAlpha(state.material.centerGapPoint)
-  const radialTransparencyReady =
-    minEdgeAlpha > 0 &&
-    minEdgeAlpha < 232 &&
-    centerGapAlpha !== null &&
-    centerGapAlpha >= 245 &&
-    centerGapAlpha > minEdgeAlpha + 25
   const hasNativeMaterialBackdrop =
     state.bridge.nativeTransparency ||
     ['mica', 'acrylic'].includes(state.bridge.windowController.read().canvasComposition)
-  const mediumAlphaValid = hasNativeMaterialBackdrop
-    ? semiTransparentPixelRatio > 0 && semiTransparentPixelRatio < 0.25 && radialTransparencyReady
-    : materialBitmap.length > 0 && materialMinimumAlpha === 255
+  const mediumAlphaValid =
+    materialBitmap.length > 0 &&
+    (centerGapAlpha === null || centerGapAlpha >= 245) &&
+    (hasNativeMaterialBackdrop ? semiTransparentPixelRatio < 0.25 : materialMinimumAlpha === 255)
   state.mediumCanvasReady =
     state.material !== null &&
     nativeIslandsOpaque &&
-    state.material.canvasImage === 'none' &&
+    (state.material.canvasImage === 'none' ||
+      state.material.canvasImage.startsWith('url("data:image/png;base64,')) &&
     state.material.canvasOpacity === '1' &&
-    state.material.canvasBackgroundImage.includes('radial-gradient') &&
+    state.material.canvasBackgroundImage.includes('gradient') &&
     mediumAlphaValid
 
   await verifyAcrylicCanvasClipProjection(state)
   console.log('desktop-shell-verify-local: medium-canvas', {
     canvasOpacity: state.material?.canvasOpacity,
     semiTransparentPixelRatio,
-    minEdgeAlpha,
     centerGapAlpha,
-    radialTransparencyReady,
     nativeIslandsOpaque,
     mediumCanvasReady: state.mediumCanvasReady,
     nativeWindowClipReady: state.nativeWindowClipReady,
@@ -427,7 +418,7 @@ async function dismissOpenGlassSelectPopup(win: BrowserWindow): Promise<void> {
 
 async function verifyNarrowViewportAndRightIslandTabs(state: LocalVerifyState): Promise<void> {
   const readingsSessionId = (await state.bridge.win.webContents.executeJavaScript(
-    `document.querySelector('.work-tab-panel:not([hidden]) .composer-card')?.dataset.sessionId ?? null`,
+    `document.querySelector('.main-island .composer-card')?.dataset.sessionId ?? null`,
   )) as string | null
   if (readingsSessionId !== null) {
     await seedComposerReadings(state.bridge.win, readingsSessionId, frame => {

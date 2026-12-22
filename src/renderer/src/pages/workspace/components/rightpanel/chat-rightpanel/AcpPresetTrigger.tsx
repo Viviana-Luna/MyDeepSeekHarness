@@ -4,7 +4,6 @@
  * 运行在 renderer；仅依赖可选 `useOptionalAcp()` 上下文，脱离 `AcpProvider` 时安全静默隐藏。
  */
 import { Bot, Check, ChevronDown, LoaderCircle } from 'lucide-react'
-import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useId, useRef, useState } from 'react'
 import { isAcpProbeAuthRequired } from '../../../../../features/acp/acp-auth.ts'
 import { useOptionalAcp } from '../../../../../features/acp/AcpProvider.tsx'
@@ -120,9 +119,7 @@ export function AcpPresetTrigger({
         ) : (
           <Bot size={14} aria-hidden="true" />
         )}
-        <span className={styles.acpTriggerLabel}>
-          <GlassTextSwap text={triggerLabel} />
-        </span>
+        <span className={styles.acpTriggerLabel}>{triggerLabel}</span>
         {active && !isBusyActive && activeProbe && (
           <i
             className={activeProbe.available ? styles.acpDotOk : styles.acpDotErr}

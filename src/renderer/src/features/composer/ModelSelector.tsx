@@ -3,7 +3,6 @@
  * 运行在 renderer；不持有持久化资源，关闭或卸载时自动清理弹窗状态。
  */
 import { Check, ChevronUp, LoaderCircle, RefreshCw, Sparkles } from 'lucide-react'
-import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type {
   ModelCatalogModel,
@@ -306,7 +305,7 @@ function ModelTriggerButton({
       <GlassControlLayer disabled={disabled} active={open} />
       {renderModelTriggerIcon(busy, providerId, providerName)}
       <span className={styles.glassTriggerLabel} data-model-label="">
-        <GlassTextSwap text={modelLabel} className={styles.glassTriggerSwap ?? ''} />
+        <span className={styles.glassTriggerSwap}>{modelLabel}</span>
         {effort !== undefined && (
           <>
             <span className={styles.triggerDot} aria-hidden="true">

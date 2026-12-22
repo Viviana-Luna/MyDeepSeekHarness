@@ -40,6 +40,7 @@ vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
 
 vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider.tsx', () => ({
   useProjectWorkspace: () => ({ selectProject: mockState.selectProject }),
+  useOptionalProjectWorkspace: () => ({ selectProject: mockState.selectProject }),
 }))
 
 vi.mock('../src/renderer/src/features/workspace-tabs/WorkspaceTabsProvider.tsx', () => ({

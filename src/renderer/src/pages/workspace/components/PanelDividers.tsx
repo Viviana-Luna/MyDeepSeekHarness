@@ -51,6 +51,22 @@ function writeShellVariables(shell: HTMLElement | null, patch: LivePanelPatch): 
   }
 }
 
+function commitShellVariables(shell: HTMLElement | null, patch: LivePanelPatch): void {
+  if (shell === null) return
+  if (patch.navigationWidth !== undefined) {
+    const clamped = Math.round(clampPanelWidth('navigation', patch.navigationWidth))
+    shell.style.setProperty('--navigation-expanded-width', `${String(clamped)}px`)
+  }
+  if (patch.informationWidth !== undefined) {
+    const clamped = Math.round(clampPanelWidth('information', patch.informationWidth))
+    shell.style.setProperty('--information-expanded-width', `${String(clamped)}px`)
+  }
+  if (patch.composerHeight !== undefined) {
+    const clamped = Math.round(clampComposerHeight(patch.composerHeight))
+    shell.style.setProperty('--composer-height', `${String(clamped)}px`)
+  }
+}
+
 function clearShellDragVariables(shell: HTMLElement | null): void {
   if (shell === null) return
   shell.style.removeProperty('--navigation-drag-width')
@@ -174,6 +190,12 @@ function PanelDivider({ panel }: { panel: PanelName }) {
     pendingWidthRef.current = null
     suppressNextToggle.current = startedOnCapsule
     resizeStartedOnCapsule.current = false
+    if (resized && finalWidth !== null && !cancelled) {
+      commitShellVariables(
+        shellRef.current,
+        panel === 'navigation' ? { navigationWidth: finalWidth } : { informationWidth: finalWidth },
+      )
+    }
     clearShellDragVariables(shellRef.current)
     setShellResizingState(shellRef.current, false)
     shellRef.current = null
@@ -329,6 +351,9 @@ export function ComposerDivider() {
     pointerId.current = null
     resizeStart.current = null
     pendingHeightRef.current = null
+    if (finalHeight !== null && !cancelled) {
+      commitShellVariables(shellRef.current, { composerHeight: finalHeight })
+    }
     clearShellDragVariables(shellRef.current)
     setShellResizingState(shellRef.current, false)
     shellRef.current = null
@@ -451,6 +476,9 @@ function WorkspaceResizeCorner() {
     pointerId.current = null
     resizeStart.current = null
     pendingPatchRef.current = null
+    if (finalPatch !== null && !cancelled) {
+      commitShellVariables(shellRef.current, finalPatch)
+    }
     clearShellDragVariables(shellRef.current)
     setShellResizingState(shellRef.current, false)
     shellRef.current = null

@@ -325,14 +325,16 @@ const AcpToolDisclosure = memo(function AcpToolDisclosure({
   )
 })
 
-/** ACP 运行中底部活动状态行；隐藏或切后台时暂停计时以节省主线程唤醒。 */
+/** ACP 运行中底部活动状态行；上方已有活跃思考或工具步骤时隐藏重复动画，只保留轻量俏皮话与计时。 */
 export function AcpTurnActivity({
   running,
   waitingPermission,
+  hasActiveStep = false,
   visible,
 }: {
   readonly running: boolean
   readonly waitingPermission: boolean
+  readonly hasActiveStep?: boolean
   readonly visible: boolean
 }) {
   const quip = useRotatingLoadingQuip(running && visible && !waitingPermission)
@@ -360,13 +362,23 @@ export function AcpTurnActivity({
 
   if (!running) return null
   const label = waitingPermission ? '等待权限确认…' : quip
+  const subtle = hasActiveStep && !waitingPermission
   return (
-    <li className={convStyles.eventRow}>
-      <span className={convStyles.replyActivity} role="status" aria-live="polite">
-        <PixelMatrix />
+    <li
+      className={
+        subtle ? `${convStyles.eventRow} ${convStyles.replyActivityRow}` : convStyles.eventRow
+      }
+    >
+      <span
+        className={convStyles.replyActivity}
+        data-subtle={subtle ? 'true' : undefined}
+        role="status"
+        aria-live="polite"
+      >
+        {!subtle && <PixelMatrix />}
         <span className="visually-hidden">{label}</span>
         <CrossfadeText text={label} className={convStyles.replyText} dataLoadingQuip />
-        {elapsedSeconds >= 1 && <span className="acp-elapsed">已工作 {elapsedSeconds} 秒</span>}
+        {elapsedSeconds >= 1 && <span className="acp-elapsed">· 已工作 {elapsedSeconds} 秒</span>}
       </span>
     </li>
   )

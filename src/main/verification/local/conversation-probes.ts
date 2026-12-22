@@ -12,27 +12,35 @@ export const CONVERSATION_PRESENTATION_PROBE = `(async () => {
     const modelLabel = composer?.querySelector('button[title^="模型："] > span[data-model-label]')
     const heading = view?.querySelector('li > div > div > h1')
     const paragraph = heading?.parentElement?.querySelector('p')
+    const answerCard = heading?.closest('li > div')
     const think = view?.querySelector('[data-thinking-disclosure] summary')
     const rows = view?.querySelectorAll('[data-conversation-seq="0"] summary, [data-thinking-disclosure] summary, [data-tool-disclosure] summary')
     const intermediate = view?.querySelector('[data-conversation-seq="2"][data-message-status]')
+    const intermediateCard = intermediate?.querySelector(':scope > div')
     const intermediateText = intermediate?.querySelector('p')
     if (list && composer && sendButton && modelLabel instanceof HTMLElement && heading
-      && paragraph && think && intermediateText && rows?.length === 4) {
+      && paragraph && answerCard && think && intermediateCard && intermediateText && rows?.length === 4) {
       const body = parseFloat(getComputedStyle(paragraph).fontSize)
       const labelBounds = modelLabel.getBoundingClientRect()
       const textRange = document.createRange()
       textRange.selectNodeContents(modelLabel)
       const textBounds = textRange.getBoundingClientRect()
+      const listLeft = list.getBoundingClientRect().left
+      const thinkBlock = think.closest('[data-thinking-disclosure]')
+      const cardGap = thinkBlock ? intermediateText.getBoundingClientRect().top - thinkBlock.getBoundingClientRect().bottom : 0
       return {
         width: list.getBoundingClientRect().width,
         modelNameVisible: modelLabel.checkVisibility() && labelBounds.width >= 60
           && textBounds.top >= labelBounds.top - 0.5 && textBounds.bottom <= labelBounds.bottom + 0.5,
-        aligned: Math.abs(list.getBoundingClientRect().left - composer.getBoundingClientRect().left) < 1
+        aligned: Math.abs(listLeft - composer.getBoundingClientRect().left) < 1
           && Math.abs(list.getBoundingClientRect().right - composer.getBoundingClientRect().right) < 1
-          && [heading, paragraph, intermediateText, ...rows].every(row => Math.abs(list.getBoundingClientRect().left - row.getBoundingClientRect().left) < 1)
+          && Math.abs(listLeft - answerCard.getBoundingClientRect().left) < 1
+          && Math.abs(listLeft - intermediateCard.getBoundingClientRect().left) < 1
+          && Math.abs(heading.getBoundingClientRect().left - paragraph.getBoundingClientRect().left) < 1
+          && heading.getBoundingClientRect().left > listLeft + 10
           && getComputedStyle(paragraph).textAlign === 'left',
         spacing: getComputedStyle(list).rowGap === '16px' && !view.querySelector('li > header')
-          && Math.abs(intermediateText.getBoundingClientRect().top - think.getBoundingClientRect().bottom - 16) < 1
+          && cardGap >= 12 && cardGap <= 18
           && [...view.querySelectorAll('time')].every(time => time.closest('[aria-label="消息操作"]')),
         processMetadataHidden: !intermediate.querySelector('[aria-label="消息操作"], time'),
         height: composer.getBoundingClientRect().height,
@@ -116,7 +124,8 @@ export const EXPAND_TURN_PROCESS_SUMMARY_PROBE = `(async () => {
       && toggle.getAttribute('aria-expanded') === 'false'
       && !view.querySelector('[data-tool-disclosure], [data-thinking-disclosure]')
       && answer) {
-      if (Math.abs(toggle.getBoundingClientRect().left - answer.getBoundingClientRect().left) >= 1) throw new Error('过程摘要与最终回答未对齐')
+      const answerCard = answer.closest('li > div')
+      if (!answerCard || Math.abs(toggle.getBoundingClientRect().left - answerCard.getBoundingClientRect().left) >= 1) throw new Error('过程摘要与最终回答卡片未对齐')
       if (view.querySelectorAll('[aria-label="消息操作"]').length !== 1) throw new Error('最终回答的消息操作数量异常')
       toggle.click()
       return true

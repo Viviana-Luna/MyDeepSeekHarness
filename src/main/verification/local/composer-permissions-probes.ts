@@ -322,7 +322,7 @@ export const LIGHT_ACTION_ERROR_SURFACE_PROBE = `(async () => {
     new Promise(resolve => setTimeout(resolve, 200)),
   ])
   return document.documentElement.dataset.colorScheme === 'light'
-    && getComputedStyle(document.documentElement).getPropertyValue('--surface-raised').trim() === '#eceef2'
+    && getComputedStyle(document.documentElement).getPropertyValue('--surface-raised').trim() === '#f0f1f4'
     && document.querySelector('.app-alert--error.app-alert--floating') !== null
 })()`
 

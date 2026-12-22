@@ -288,15 +288,33 @@ export async function settleElementAnimations(win: BrowserWindow, selector: stri
 /** 确保右侧信息浮岛中指定 ID 的面板处于选中态（支持直接标签或溢出菜单项）。 */
 export async function openRightVerificationPanel(win: BrowserWindow, id: string): Promise<void> {
   const selector = `[data-island-id=${JSON.stringify(id)}]`
+  const moreSelector = '[aria-label="更多右侧栏目"][aria-haspopup="menu"]'
+  await win.webContents.executeJavaScript(`Promise.race([
+    new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    new Promise(resolve => setTimeout(resolve, 200)),
+  ])`)
   const alreadySelected = (await win.webContents.executeJavaScript(
     `document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-selected') === 'true'`,
   )) as boolean
   if (alreadySelected) return
-  const existsInBar = (await win.webContents.executeJavaScript(
-    `document.querySelector(${JSON.stringify(selector)}) !== null`,
-  )) as boolean
-  if (!existsInBar) {
-    await clickTrustedElement(win, '[aria-label="更多右侧栏目"][aria-haspopup="menu"]')
+  const resolved = (await win.webContents.executeJavaScript(`(async () => {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (document.querySelector(${JSON.stringify(selector)}) !== null) return 'direct'
+      if (document.querySelector(${JSON.stringify(moreSelector)}) !== null) return 'more'
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    return 'missing'
+  })()`)) as 'direct' | 'more' | 'missing'
+  if (resolved === 'more') {
+    try {
+      await clickTrustedElement(win, moreSelector)
+    } catch (error) {
+      // 窗口放大后右侧标签栏可能在同一帧展开并卸载溢出按钮；若目标标签已直接出现则继续直点。
+      const directNow = (await win.webContents.executeJavaScript(
+        `document.querySelector(${JSON.stringify(selector)}) !== null`,
+      )) as boolean
+      if (!directNow) throw error
+    }
   }
   await clickTrustedElement(win, selector)
 }

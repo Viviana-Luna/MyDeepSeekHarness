@@ -1557,47 +1557,10 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
 
   const closeSessionTab = useCallback(
     (sessionId: string) => {
-      const index = snapshot.openedSessionIds.indexOf(sessionId)
-      if (index < 0) return
-      if (
-        snapshot.selectedSessionId !== sessionId ||
-        ['files', 'terminal', 'browser', 'changes', 'connections', 'acp'].includes(
-          snapshot.activeView,
-        )
-      ) {
-        store.closeSessionTab(sessionId)
-        return
-      }
-      const remaining = snapshot.openedSessionIds.filter(id => id !== sessionId)
-      const adjacentSessionId = remaining[Math.min(index, remaining.length - 1)]
-      const nextProjectId =
-        adjacentSessionId === undefined
-          ? snapshot.selectedProjectId
-          : sessionProjectId(adjacentSessionId)
-      const action = () => {
-        store.closeSessionTab(sessionId)
-      }
-      if (!hasDirtyDocuments || nextProjectId === projectId) {
-        action()
-        return
-      }
-      queueUnsavedAction({
-        kind: 'navigation',
-        reason: '关闭会话标签并切换到其他项目',
-        run: action,
-      })
+      // 关闭会话标签只在当前项目内回退，不再跨项目跳转，因此不会打断当前项目的未保存文件。
+      store.closeSessionTab(sessionId)
     },
-    [
-      hasDirtyDocuments,
-      projectId,
-      queueUnsavedAction,
-      sessionProjectId,
-      snapshot.openedSessionIds,
-      snapshot.selectedProjectId,
-      snapshot.selectedSessionId,
-      snapshot.activeView,
-      store,
-    ],
+    [store],
   )
 
   const createSession = useCallback(

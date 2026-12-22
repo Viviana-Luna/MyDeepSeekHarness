@@ -2,8 +2,14 @@
  * 统一工作标签聚合 Hook：汇总会话、文件、终端、SSH、浏览器与 Git 差异标签，并暴露共享分组计算函数。
  * 运行在 renderer；仅读取既有业务 Provider 快照，不持有额外副作用资源。
  */
+import {
+  normalizeSessionEvents,
+  type CanonicalSessionEvent,
+} from '../../../../shared/session-projection.ts'
+import { isRecord } from '../../../../shared/validation.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
-import { sessionTitle } from '../../domain/session.ts'
+import { isUntitledBlankSession, sessionTitle, type SessionSummary } from '../../domain/session.ts'
+import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { projectPathsOf, sessionsForProject } from '../../domain/project.ts'
 import {
   useOptionalProjectWorkspace,
@@ -18,6 +24,31 @@ export {
   type ResolvedWorkTabGroups,
   type WorkTabGroup,
 } from './work-tab-groups.ts'
+
+function isConversationActivityEvent(event: CanonicalSessionEvent): boolean {
+  if (event.type === 'assistant/message' || event.type === 'assistant/chunk') return true
+  if (event.type !== 'user/message') return false
+  const source = isRecord(event.data) && isRecord(event.data.source) ? event.data.source : null
+  return source?.kind !== 'plugin'
+}
+
+function hasSessionConversationActivity(
+  session: SessionSummary,
+  snapshot: WorkspaceSnapshot,
+  scoped: WorkspaceSnapshot | undefined,
+): boolean {
+  if (session.running || snapshot.awaitingResponseSessionIds?.includes(session.sessionId)) {
+    return true
+  }
+  if (snapshot.selectedSessionId === session.sessionId && snapshot.sendingMessage) {
+    return true
+  }
+  const view = scoped ?? (snapshot.selectedSessionId === session.sessionId ? snapshot : undefined)
+  if (view === undefined) return false
+  if ((view.sessionQueue?.items?.length ?? 0) > 0) return true
+  if ((view.liveEvents ?? []).some(isConversationActivityEvent)) return true
+  return normalizeSessionEvents(view.history).some(isConversationActivityEvent)
+}
 
 function resolveActiveTerminalAccessId(
   project: ReturnType<ReturnType<typeof useWorkspaceStore>['selectedProject']>,
@@ -53,6 +84,13 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
   const resources: WorkTab[] = openedSessionIds.flatMap(id => {
     const session = sessions.find(item => item.sessionId === id)
     if (session === undefined) return []
+    // 未发首条消息且无对话内容的空白「新会话」仅作为起草态呈现，发出消息或加载内容后再作为正式标签入栏。
+    if (
+      isUntitledBlankSession(session) &&
+      !hasSessionConversationActivity(session, snapshot, store.sessionSnapshot?.(id))
+    ) {
+      return []
+    }
     const owner = projects.find(item => sessionsForProject([session], item).length > 0)
     return [
       {

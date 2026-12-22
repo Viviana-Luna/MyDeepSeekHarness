@@ -159,7 +159,7 @@ function prepareAppReadyResources(): {
     app.dock.setIcon(appIcon)
   }
   const settingsStore = new DesktopSettingsStore(app.getPath('userData'))
-  const verifyBackgroundSource = prepareVerifyBackgroundFixtures(verifyEnv, settingsStore)
+  const verifyBackgroundSource = prepareVerifyBackgroundFixtures(verifyEnv)
   return { appIcon, settingsStore, verifyBackgroundSource }
 }
 

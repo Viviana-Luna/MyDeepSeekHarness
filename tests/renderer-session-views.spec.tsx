@@ -146,13 +146,75 @@ describe('对话视图', () => {
     expect(screen.queryByText('不重复显示的压缩注入')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /已压缩 3 条历史记录（约 123 tokens）/u }))
     expect(screen.getByText('保留的压缩摘要')).toBeTruthy()
-    expect(screen.getByText('已进入计划模式')).toBeTruthy()
+    expect(screen.getByText('已进入 Plan 模式')).toBeTruthy()
     const failure = screen.getByRole('button', { name: /export.*导出失败/u })
     expect(failure.closest('[data-error]')?.getAttribute('data-error')).toBe('true')
     fireEvent.click(failure)
     expect(view.container.querySelector('[data-command-id="导出-1"] pre')?.textContent).toContain(
       '没有可写入的目标目录',
     )
+  })
+
+  it('空会话仅开关 Plan 模式时保留空状态入口，且进入文案不受 /plan off 提示词误判', () => {
+    const emptyOnlyPlan = [
+      event('command/run', 1, 100, {
+        commandId: 'plan-open',
+        name: 'plan',
+        args: '',
+        source: { kind: 'user' },
+      }),
+      event('command/done', 2, 110, {
+        commandId: 'plan-open',
+        kind: 'success',
+        text: 'Plan mode on. Use /plan off to leave.',
+      }),
+    ]
+    const view = render(
+      <ConversationView
+        sessionId="会话-空"
+        history={emptyOnlyPlan}
+        emptyState={<div data-testid="empty-preset-stage">预设与 ACP 入口</div>}
+      />,
+    )
+    expect(screen.getByTestId('empty-preset-stage')).toBeTruthy()
+
+    view.rerender(
+      <ConversationView
+        sessionId="会话-空"
+        history={[
+          event('user/message', 1, 100, {
+            source: { kind: 'user' },
+            content: [{ type: 'text', text: '先看一下结构' }],
+          }),
+          event('command/run', 2, 110, {
+            commandId: 'plan-on',
+            name: 'plan',
+            args: '',
+            source: { kind: 'user' },
+          }),
+          event('command/done', 3, 120, {
+            commandId: 'plan-on',
+            kind: 'success',
+            text: 'Plan mode on. Use /plan off to leave.',
+          }),
+          event('command/run', 4, 130, {
+            commandId: 'plan-off',
+            name: 'plan',
+            args: 'off',
+            source: { kind: 'user' },
+          }),
+          event('command/done', 5, 140, {
+            commandId: 'plan-off',
+            kind: 'success',
+            text: 'Plan mode off.',
+          }),
+        ]}
+        emptyState={<div data-testid="empty-preset-stage">预设与 ACP 入口</div>}
+      />,
+    )
+    expect(screen.queryByTestId('empty-preset-stage')).toBeNull()
+    expect(screen.getByText('已进入 Plan 模式')).toBeTruthy()
+    expect(screen.getByText('已退出 Plan 模式')).toBeTruthy()
   })
 
   it('将标题、表格和围栏代码渲染为块级结构，并显示用户图片附件', async () => {

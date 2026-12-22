@@ -15,6 +15,15 @@ export const DESKTOP_CANVAS_COLOR_SCHEMES = ['follow-interface', 'light', 'dark'
 /** 历史画布配色模式类型。 */
 export type DesktopCanvasColorScheme = (typeof DESKTOP_CANVAS_COLOR_SCHEMES)[number]
 
+/** 内置桌面画布背景预设列表：四款极细抽象肌理画布与一款纯净素底。 */
+export const DESKTOP_CANVAS_PRESETS = ['contour', 'drafting', 'mist', 'linen', 'clean'] as const
+
+/** 桌面画布背景预设标识类型。 */
+export type DesktopCanvasPreset = (typeof DESKTOP_CANVAS_PRESETS)[number]
+
+/** 默认桌面画布背景预设。 */
+export const DEFAULT_DESKTOP_CANVAS_PRESET: DesktopCanvasPreset = 'contour'
+
 /** 桌面界面字体预设列表。 */
 export const DESKTOP_FONT_FAMILIES = ['system', 'humanist', 'monospace'] as const
 

@@ -24,6 +24,7 @@ export interface WorkshopRenderState {
   gridCache: HTMLCanvasElement | null
   maskCache: HTMLCanvasElement | null
   windowFocused: boolean
+  showGrid: boolean
 }
 
 const RIPPLE_DURATION_MS = 750
@@ -85,10 +86,12 @@ function drawGridLines(
   ctx.stroke()
 }
 
-/** 尺寸或主题变更时重建静态背景网格线的离屏画布缓存。 */
+/** 尺寸或主题变更时重建静态背景网格线的离屏画布缓存；底画布自带纹理或图片时跳过网格避免重影冲突。 */
 export function rebuildStaticGridCache(state: WorkshopRenderState): HTMLCanvasElement | null {
-  const { layout, palette, dpr } = state
-  if (layout.width <= 0 || layout.height <= 0 || typeof document === 'undefined') return null
+  const { layout, palette, dpr, showGrid } = state
+  if (!showGrid || layout.width <= 0 || layout.height <= 0 || typeof document === 'undefined') {
+    return null
+  }
   const offscreen = state.gridCache ?? document.createElement('canvas')
   offscreen.width = Math.max(1, Math.round(layout.width * dpr))
   offscreen.height = Math.max(1, Math.round(layout.height * dpr))
@@ -321,10 +324,12 @@ export function renderWorkshopFrame(
 
   ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0)
   ctx.clearRect(0, 0, layout.width, layout.height)
-  if (state.gridCache !== null) {
-    ctx.drawImage(state.gridCache, 0, 0, layout.width, layout.height)
-  } else {
-    drawGridLines(ctx, layout, palette)
+  if (state.showGrid) {
+    if (state.gridCache !== null) {
+      ctx.drawImage(state.gridCache, 0, 0, layout.width, layout.height)
+    } else {
+      drawGridLines(ctx, layout, palette)
+    }
   }
 
   const { hoveredCellRect, hoveredCellGlow, hasActiveGlowTransition } = advanceGlowTransitions(

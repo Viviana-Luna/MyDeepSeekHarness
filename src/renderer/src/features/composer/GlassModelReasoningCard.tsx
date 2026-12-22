@@ -5,7 +5,6 @@
  */
 import {
   GlassReasoningBar,
-  GlassTextSwap,
   type ReasoningEffortLevel,
   type ReasoningEffortOption,
 } from 'my-liquid-glass-ui'
@@ -148,9 +147,7 @@ export function GlassModelReasoningCard({
     >
       <div className={styles.glassReasoningHeader}>
         <span className={styles.glassReasoningTitle}>{label}</span>
-        <span className={styles.glassReasoningValue}>
-          <GlassTextSwap text={mapped.activeChoice?.label ?? ''} />
-        </span>
+        <span className={styles.glassReasoningValue}>{mapped.activeChoice?.label ?? ''}</span>
       </div>
       <GlassReasoningBar
         title={label}

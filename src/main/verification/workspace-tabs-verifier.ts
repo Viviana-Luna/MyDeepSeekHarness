@@ -91,8 +91,8 @@ export async function verifyWorkspaceTabs(
     await wait(
       `document.querySelector('.session-tab[aria-selected="true"]')?.dataset.sessionTab===${JSON.stringify(id)}`,
     )
-    if (index === 0) {
-      // 打开第 2 个标签后顶栏平滑展开，不渲染冗余浮动胶囊或顶栏右侧平铺/新建按钮。
+    if (index === 1) {
+      // 空白「新会话」不占标签栏，打开第 2 个正式会话标签后顶栏平滑展开，不渲染冗余浮动胶囊或顶栏右侧平铺/新建按钮。
       await wait(
         `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-chrome')?.inert===false&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0`,
       )

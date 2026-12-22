@@ -51,6 +51,11 @@ export function sessionTitle(session: SessionSummary): string {
   return session.blank ? '新会话' : '未命名会话'
 }
 
+/** 判断会话是否属于尚未发出首条消息且无自定义标题的空白「新会话」（不占据顶部工作标签栏）。 */
+export function isUntitledBlankSession(session: SessionSummary): boolean {
+  return session.blank === true && sessionTitle(session) === '新会话'
+}
+
 export function relativeTime(value: number, now = Date.now()): string {
   if (!Number.isFinite(value) || value <= 0) return '最近'
   const seconds = Math.max(0, Math.round((now - value) / 1_000))

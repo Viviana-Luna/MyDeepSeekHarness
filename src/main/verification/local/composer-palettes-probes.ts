@@ -69,38 +69,26 @@ export const COMMAND_AND_SKILL_PALETTE_PROBE = `(async () => {
   await wait(() => list()?.querySelectorAll('[role="option"]').length === 1)
   search()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   const preserved = await wait(() => composer.value === skillName + ' ' + draft && palette() === null)
-  const findOpenModeMenu = () => {
-    const menu = document.querySelector('[role="menu"][aria-label="工作模式"]')
-    return menu instanceof HTMLElement
-      && !menu.hasAttribute('inert')
-      && menu.dataset.menuMotion === 'open'
-      && menu.checkVisibility()
-      ? menu
-      : null
-  }
-  const modeTrigger = document.querySelector('[aria-label="切换工作模式"]')
-  if (modeTrigger instanceof HTMLButtonElement && !modeTrigger.disabled) modeTrigger.click()
+  const plusForPlan = document.querySelector('[aria-label="添加内容或命令"]')
+  if (plusForPlan instanceof HTMLButtonElement && !plusForPlan.disabled) plusForPlan.click()
   const planModeReady = await wait(() => {
-    const menu = findOpenModeMenu()
-    const button = [...(menu?.querySelectorAll('[role="menuitemradio"]') ?? [])]
-      .find(item => item.textContent?.trim() === 'Plan 模式')
+    const button = [...document.querySelectorAll('[role="menu"][aria-label="添加内容"] [role="menuitem"]')]
+      .find(item => item.textContent?.includes('Plan 模式'))
     return button instanceof HTMLButtonElement && !button.disabled && button.checkVisibility()
   })
   if (planModeReady) {
-    const menu = findOpenModeMenu()
-    ;[...(menu?.querySelectorAll('[role="menuitemradio"]') ?? [])]
+    ;[...document.querySelectorAll('[role="menu"][aria-label="添加内容"] [role="menuitem"]')]
       .find(
         button =>
           button instanceof HTMLButtonElement
           && !button.disabled
-          && button.textContent?.trim() === 'Plan 模式',
+          && button.textContent?.includes('Plan 模式'),
       )
       ?.click()
   }
   const planOn = await wait(() => {
     const chip = document.querySelector('[aria-label="退出 Plan 模式"]')
     return document.querySelector('[data-plan-active="true"]') !== null
-      && document.querySelector('[role="menu"][aria-label="工作模式"]') === null
       && chip instanceof HTMLButtonElement
       && !chip.disabled
       && chip.checkVisibility()
@@ -108,8 +96,8 @@ export const COMMAND_AND_SKILL_PALETTE_PROBE = `(async () => {
   const planChip = document.querySelector('[aria-label="退出 Plan 模式"]')
   const planPlaceholder = composer.placeholder === '描述你的任务以生成计划…'
   if (planChip instanceof HTMLButtonElement && !planChip.disabled) planChip.click()
-  const planOff = await wait(() => document.querySelector('[data-plan-active="false"]') !== null
-    && document.querySelector('[role="menu"][aria-label="工作模式"]') === null)
+  const planOff = await wait(() => document.querySelector('[aria-label="退出 Plan 模式"]') === null
+    && document.querySelector('.composer-card[data-plan-active="true"]') === null)
   const modePreservedDraft = composer.value === skillName + ' ' + draft
   write(composer, '')
   const closedAfterClear = await wait(() => palette() === null)

@@ -3,9 +3,9 @@
   min-width: 0;
   max-width: 100%;
   margin: 0.85em 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-raised);
+  border: 1px solid var(--assistant-inner-border, var(--line));
+  border-radius: 11px;
+  background: var(--assistant-inner-surface, var(--surface-raised));
 }
 .toolbar {
   display: flex;
@@ -13,7 +13,7 @@
   gap: 4px;
   min-height: 32px;
   padding: 3px 7px 3px 12px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--assistant-inner-border, var(--line));
   color: var(--muted);
   font-size: var(--text-meta);
   user-select: none;

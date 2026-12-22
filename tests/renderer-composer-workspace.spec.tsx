@@ -260,6 +260,10 @@ describe('输入区上方工作区胶囊', () => {
 
   it('左侧栏收缩且空白会话无草稿时优先切入目标工作区已打开的未读标签；有未发草稿时仍迁移草稿', () => {
     uiMocks.snapshot.navigationCollapsed = true
+    uiMocks.snapshot.sessions = [
+      { sessionId: 'session-a', cwd: '/work/alpha', updatedAt: 200, running: false, blank: true },
+      { sessionId: 'session-b', cwd: '/work/beta', updatedAt: 100, running: false, blank: false },
+    ]
     uiMocks.snapshot.openedSessionIds = ['session-a', 'session-b']
     uiMocks.snapshot.unreadSessionIds = ['session-b']
     uiMocks.snapshot.sessionDrafts = {}

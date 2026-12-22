@@ -195,7 +195,6 @@ export function AcpComposerFooter(props: {
   readonly canAttach: boolean
   readonly attaching: boolean
   readonly canSend: boolean
-  readonly queuedCount: number
   readonly plusMenuOpen: boolean
   readonly pickerButtonRef: { readonly current: HTMLButtonElement | null }
   readonly onPlusMenuOpenChange: (open: boolean) => void
@@ -215,7 +214,6 @@ export function AcpComposerFooter(props: {
     canAttach,
     attaching,
     canSend,
-    queuedCount,
     plusMenuOpen,
     pickerButtonRef,
     onPlusMenuOpenChange,
@@ -278,7 +276,6 @@ export function AcpComposerFooter(props: {
             else acp.setDraftTurbo(enabled)
           }}
         />
-        {queuedCount > 0 && <span>{String(queuedCount)} 条待处理</span>}
       </div>
       <div className="composer-actions">
         <AcpModelSelector

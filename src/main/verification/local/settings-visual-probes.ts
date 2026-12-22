@@ -102,7 +102,7 @@ export const CANVAS_FOLLOW_INTERFACE_PROBE = `(async () => {
       && root.dataset.canvasColorScheme === 'follow-interface'
       && root.style.getPropertyValue('--canvas-layer-bg').trim() === 'var(--canvas-bg)'
       && canvasStyle !== null
-      && canvasStyle.backgroundImage.includes('radial-gradient')
+      && canvasStyle.backgroundImage.includes('gradient')
       && !canvasStyle.backgroundImage.includes('rgb(16, 17, 19)')
       && canvasStyle.backgroundColor !== 'rgb(16, 17, 19)') return true
     await new Promise(resolve => setTimeout(resolve, 25))
@@ -139,7 +139,7 @@ export const MEDIUM_CANVAS_MATERIAL_PROBE = `(async () => {
       const transparent = value => value === 'rgba(0, 0, 0, 0)' || value === 'transparent'
       return {
         backdrop: islandStyle.backdropFilter,
-        opaquePoints: [...document.querySelectorAll('.app-shell > .island:not([hidden])')].map(element => {
+        opaquePoints: [...document.querySelectorAll('.app-shell > .island:not([hidden]):not([data-canvas-direct="true"])')].map(element => {
           const rect = element.getBoundingClientRect()
           return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
         }),
@@ -160,9 +160,12 @@ export const MEDIUM_CANVAS_MATERIAL_PROBE = `(async () => {
         canvasImage: document.documentElement.style.getPropertyValue('--canvas-image').trim(),
         contentBackground: contentStyle.backgroundColor,
         contentOpaque:
-          !transparent(contentStyle.backgroundColor)
-          && contentStyle.backgroundColor === mainIslandStyle.backgroundColor
-          && contentStyle.backgroundImage === 'none',
+          mainIsland.dataset.canvasDirect === 'true'
+            ? transparent(contentStyle.backgroundColor)
+              && transparent(mainIslandStyle.backgroundColor)
+            : !transparent(contentStyle.backgroundColor)
+              && contentStyle.backgroundColor === mainIslandStyle.backgroundColor
+              && contentStyle.backgroundImage === 'none',
         topControlsReadable: rail.contains(tabs)
           && !transparent(railStyle.backgroundColor)
           && railStyle.backdropFilter === 'none'
@@ -204,7 +207,7 @@ export const CLEAR_CANVAS_TRANSPARENCY_PROBE = `(async () => {
       }
       if (Math.abs(Number(latest.canvasAlpha) - 0.68) <= 0.001
         && latest.canvasOpacity === '1'
-        && latest.canvasBackgroundImage.includes('radial-gradient')
+        && latest.canvasBackgroundImage.includes('gradient')
         && latest.canvasCoversWindow) return latest
     }
     await new Promise(resolve => setTimeout(resolve, 25))

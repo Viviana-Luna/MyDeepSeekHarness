@@ -129,6 +129,10 @@ export const AcpMessageList = memo(function AcpMessageList({
 
   const waitingPermission = running && hasPendingTool(items)
   const assistantStreaming = last?.kind === 'assistant' && last.streaming && running
+  const hasActiveStep =
+    running &&
+    ((last?.kind === 'thought' && last.streaming) ||
+      (last?.kind === 'tool' && (last.status === 'running' || last.status === 'pending')))
   const compactingTurn = running && !assistantStreaming && isLatestTurnCompacting(items)
   const visibleRows = virtual.virtualized
     ? flatRows.slice(virtual.startIndex, virtual.endIndex)
@@ -179,6 +183,7 @@ export const AcpMessageList = memo(function AcpMessageList({
             <AcpTurnActivity
               running={running}
               waitingPermission={waitingPermission}
+              hasActiveStep={hasActiveStep}
               visible={visible}
             />
           )}

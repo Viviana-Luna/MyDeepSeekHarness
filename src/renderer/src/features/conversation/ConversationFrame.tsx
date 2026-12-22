@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { CONVERSATION_WIDTH_RANGE, clampConversationWidth } from '../../domain/panel-layout.ts'
 import styles from './ConversationView.module.css'
+import { OverlayScrollbar } from './OverlayScrollbar.tsx'
 
 function useComposerDock(frame: RefObject<HTMLDivElement | null>, overlayComposer: boolean) {
   useLayoutEffect(() => {
@@ -172,6 +173,7 @@ export function ConversationFrame({
           aria-hidden="true"
         />
       )}
+      {overlayComposer && <OverlayScrollbar frameRef={frame} />}
       {onWidthChange &&
         (['left', 'right'] as const).map(side => (
           <div

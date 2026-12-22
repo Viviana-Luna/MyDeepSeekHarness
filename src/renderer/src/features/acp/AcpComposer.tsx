@@ -253,7 +253,6 @@ function AcpComposerInputCard(props: {
   readonly inputDisabled: boolean
   readonly draft: string
   readonly canSend: boolean
-  readonly queuedCount: number
   readonly bindCardRef: (node: HTMLElement | null) => void
   readonly composerAnchor: HTMLElement | null
   readonly textareaRef: { readonly current: HTMLTextAreaElement | null }
@@ -278,7 +277,6 @@ function AcpComposerInputCard(props: {
     inputDisabled,
     draft,
     canSend,
-    queuedCount,
     bindCardRef,
     composerAnchor,
     textareaRef,
@@ -356,7 +354,6 @@ function AcpComposerInputCard(props: {
         canAttach={!inputDisabled}
         attaching={attachments.busy}
         canSend={canSend}
-        queuedCount={queuedCount}
         plusMenuOpen={plusMenuOpen}
         pickerButtonRef={pickerButtonRef}
         onPlusMenuOpenChange={onPlusMenuOpenChange}
@@ -524,7 +521,6 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
           inputDisabled={inputDisabled}
           draft={draft}
           canSend={canSend}
-          queuedCount={queuedPrompts.length}
           bindCardRef={bindCardRef}
           composerAnchor={composerAnchor}
           textareaRef={textareaRef}

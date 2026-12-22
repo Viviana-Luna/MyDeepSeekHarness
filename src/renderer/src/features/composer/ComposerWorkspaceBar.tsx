@@ -13,7 +13,6 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-react'
-import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   resolveDraftProject,
@@ -406,8 +405,7 @@ function useWorkspaceBarState() {
     () => resolveWorkTabGroups(workTabs, allSpaces, activeProject?.id),
     [activeProject?.id, allSpaces, workTabs],
   )
-  const activeKey =
-    activeProject?.id ?? activeGroup?.id ?? (!isDraftSession ? 'unassigned' : undefined)
+  const activeKey = activeProject?.id ?? (session !== undefined ? 'unassigned' : activeGroup?.id)
   const menuSummary = useMemo(
     () =>
       buildWorkspaceMenuSummary({
@@ -529,9 +527,7 @@ export function ComposerWorkspaceBar() {
         ) : (
           <Folder size={13} aria-hidden="true" />
         )}
-        <span className={styles.label}>
-          <GlassTextSwap text={state.workspaceLabel} />
-        </span>
+        <span className={styles.label}>{state.workspaceLabel}</span>
         {state.otherRunning && <SessionRunningIndicator size={12} label="其他项目进行中" />}
         {state.otherUnread > 0 && (
           <span
@@ -561,9 +557,7 @@ export function ComposerWorkspaceBar() {
         >
           <GlassControlLayer />
           <GitBranch size={13} aria-hidden="true" />
-          <span className={styles.label}>
-            <GlassTextSwap text={state.activeBranch.branch} />
-          </span>
+          <span className={styles.label}>{state.activeBranch.branch}</span>
         </span>
       )}
       <AnchoredMenu

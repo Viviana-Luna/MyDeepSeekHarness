@@ -17,16 +17,23 @@ import { buildPixelWorkshopGrid, resolveWorkshopPalette } from './pixel-workshop
 
 const INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"], [role="menu"]'
 
-function readCurrentTheme(): { readonly accent: string; readonly isDark: boolean } {
+function readCurrentTheme(): {
+  readonly accent: string
+  readonly isDark: boolean
+  readonly showGrid: boolean
+  readonly suppressed: boolean
+} {
   const root = document.documentElement
   const computed = getComputedStyle(root)
   const accent = computed.getPropertyValue('--accent').trim() || '#5e7cff'
   const explicit = root.dataset.colorScheme ?? root.dataset.theme
-  if (explicit === 'light') return { accent, isDark: false }
-  if (explicit === 'dark') return { accent, isDark: true }
+  const suppressed = root.dataset.customCanvas === 'true'
+  const showGrid = root.dataset.canvasPreset === 'clean' && !suppressed
+  if (explicit === 'light') return { accent, isDark: false, showGrid, suppressed }
+  if (explicit === 'dark') return { accent, isDark: true, showGrid, suppressed }
   const prefersDark =
     typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)').matches : true
-  return { accent, isDark: prefersDark }
+  return { accent, isDark: prefersDark, showGrid, suppressed }
 }
 
 function observeThemeChanges(onChange: () => void): () => void {
@@ -35,7 +42,14 @@ function observeThemeChanges(onChange: () => void): () => void {
   const mutationObserver = new MutationObserver(onChange)
   mutationObserver.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['style', 'class', 'data-theme', 'data-color-scheme'],
+    attributeFilter: [
+      'style',
+      'class',
+      'data-theme',
+      'data-color-scheme',
+      'data-canvas-preset',
+      'data-custom-canvas',
+    ],
   })
   darkQuery?.addEventListener('change', onChange)
   return () => {
@@ -145,6 +159,7 @@ function createWorkshopLoopController(
 function createInitialWorkshopState(
   host: HTMLElement,
   palette: WorkshopRenderState['palette'],
+  showGrid: boolean,
 ): WorkshopRenderState {
   return {
     layout: buildPixelWorkshopGrid(host.clientWidth, host.clientHeight),
@@ -158,65 +173,20 @@ function createInitialWorkshopState(
     gridCache: null,
     maskCache: null,
     windowFocused: typeof document.hasFocus === 'function' ? document.hasFocus() : true,
+    showGrid,
   }
 }
 
-function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): () => void {
-  const initialTheme = readCurrentTheme()
-  const initialPalette = resolveWorkshopPalette(initialTheme.accent, initialTheme.isDark)
-  canvas.dataset.accent = initialPalette.accent
-
-  const ctx = canvas.getContext('2d')
-  if (ctx === null) {
-    return observeThemeChanges(() => {
-      const theme = readCurrentTheme()
-      canvas.dataset.accent = resolveWorkshopPalette(theme.accent, theme.isDark).accent
-    })
-  }
-
-  const reducedQuery =
-    typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
-  const isReduced = () => reducedQuery?.matches === true
-  let lastThemeSignature = `${initialTheme.accent}|${String(initialTheme.isDark)}`
-  const state = createInitialWorkshopState(host, initialPalette)
-  const loop = createWorkshopLoopController(ctx, state, reducedQuery)
-
-  let lastWidth = 0
-  let lastHeight = 0
-  let lastDpr = 0
-  let resizeTimer = 0
-  const syncCanvasSize = (): boolean => {
-    const width = host.clientWidth
-    const height = host.clientHeight
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    if (width <= 0 || height <= 0) return false
-    if (width === lastWidth && height === lastHeight && dpr === lastDpr) return false
-    lastWidth = width
-    lastHeight = height
-    lastDpr = dpr
-    state.dpr = dpr
-    canvas.width = Math.max(1, Math.round(width * state.dpr))
-    canvas.height = Math.max(1, Math.round(height * state.dpr))
-    state.layout = buildPixelWorkshopGrid(width, height)
-    state.glowByKey.clear()
-    state.gridCache = rebuildStaticGridCache(state)
-    state.maskCache = rebuildSoftMaskCache(state)
-    return true
-  }
-
-  const refreshTheme = () => {
-    const theme = readCurrentTheme()
-    const signature = `${theme.accent}|${String(theme.isDark)}`
-    if (signature === lastThemeSignature) return
-    lastThemeSignature = signature
-    state.palette = resolveWorkshopPalette(theme.accent, theme.isDark)
-    canvas.dataset.accent = state.palette.accent
-    state.gridCache = rebuildStaticGridCache(state)
-    if (isReduced()) loop.drawStatic()
-    else if (loop.isVisible() && !document.hidden) loop.refreshLoop()
-  }
-
+function attachWorkshopPointerHandlers(options: {
+  readonly host: HTMLElement
+  readonly state: WorkshopRenderState
+  readonly loop: WorkshopLoopController
+  readonly isSuppressed: () => boolean
+  readonly isReduced: () => boolean
+}): () => void {
+  const { host, state, loop, isSuppressed, isReduced } = options
   const onPointerMove = (event: PointerEvent) => {
+    if (isSuppressed()) return
     const rect = host.getBoundingClientRect()
     const hit = findHitCell(state.layout, event.clientX - rect.left, event.clientY - rect.top)
     const nextKey = hit.cell?.key ?? null
@@ -242,7 +212,7 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
   }
 
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0 || isReduced()) return
+    if (isSuppressed() || event.button !== 0 || isReduced()) return
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_SELECTOR) !== null) {
       return
     }
@@ -256,14 +226,101 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
     loop.wakeInteractiveLoop()
   }
 
+  host.addEventListener('pointermove', onPointerMove)
+  host.addEventListener('pointerleave', onPointerLeave)
+  host.addEventListener('pointerdown', onPointerDown)
+  return () => {
+    host.removeEventListener('pointermove', onPointerMove)
+    host.removeEventListener('pointerleave', onPointerLeave)
+    host.removeEventListener('pointerdown', onPointerDown)
+  }
+}
+
+function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): () => void {
+  const initialTheme = readCurrentTheme()
+  const initialPalette = resolveWorkshopPalette(initialTheme.accent, initialTheme.isDark)
+  canvas.dataset.accent = initialPalette.accent
+
+  const ctx = canvas.getContext('2d')
+  if (ctx === null) {
+    return observeThemeChanges(() => {
+      const theme = readCurrentTheme()
+      canvas.dataset.accent = resolveWorkshopPalette(theme.accent, theme.isDark).accent
+    })
+  }
+
+  const reducedQuery =
+    typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+  const isReduced = () => reducedQuery?.matches === true
+  let suppressed = initialTheme.suppressed
+  let lastThemeSignature = `${initialTheme.accent}|${String(initialTheme.isDark)}|${String(initialTheme.showGrid)}|${String(initialTheme.suppressed)}`
+  const state = createInitialWorkshopState(host, initialPalette, initialTheme.showGrid)
+  const loop = createWorkshopLoopController(ctx, state, reducedQuery)
+
+  const clearCanvas = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+  }
+
+  let lastWidth = 0
+  let lastHeight = 0
+  let lastDpr = 0
+  let resizeTimer = 0
+  const syncCanvasSize = (): boolean => {
+    if (suppressed) return false
+    const width = host.clientWidth
+    const height = host.clientHeight
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    if (width <= 0 || height <= 0) return false
+    if (width === lastWidth && height === lastHeight && dpr === lastDpr) return false
+    lastWidth = width
+    lastHeight = height
+    lastDpr = dpr
+    state.dpr = dpr
+    canvas.width = Math.max(1, Math.round(width * state.dpr))
+    canvas.height = Math.max(1, Math.round(height * state.dpr))
+    state.layout = buildPixelWorkshopGrid(width, height)
+    state.glowByKey.clear()
+    state.gridCache = rebuildStaticGridCache(state)
+    state.maskCache = rebuildSoftMaskCache(state)
+    return true
+  }
+
+  const refreshTheme = () => {
+    const theme = readCurrentTheme()
+    const signature = `${theme.accent}|${String(theme.isDark)}|${String(theme.showGrid)}|${String(theme.suppressed)}`
+    if (signature === lastThemeSignature) return
+    lastThemeSignature = signature
+    suppressed = theme.suppressed
+    state.palette = resolveWorkshopPalette(theme.accent, theme.isDark)
+    state.showGrid = theme.showGrid
+    canvas.dataset.accent = state.palette.accent
+    if (suppressed) {
+      loop.stopLoop()
+      clearCanvas()
+      return
+    }
+    syncCanvasSize()
+    state.gridCache = rebuildStaticGridCache(state)
+    if (isReduced()) loop.drawStatic()
+    else if (loop.isVisible() && !document.hidden) loop.refreshLoop()
+  }
+
   const onWindowFocus = () => {
     state.windowFocused = true
-    loop.refreshLoop()
+    if (!suppressed) loop.refreshLoop()
   }
 
   const onWindowBlur = () => {
     state.windowFocused = false
     loop.stopLoop()
+  }
+
+  const onVisibilityOrMotionChange = () => {
+    if (suppressed) {
+      loop.stopLoop()
+      return
+    }
+    loop.refreshLoop()
   }
 
   const resizeObserver =
@@ -273,7 +330,7 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
           if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
           resizeTimer = window.setTimeout(() => {
             resizeTimer = 0
-            if (!syncCanvasSize()) return
+            if (suppressed || !syncCanvasSize()) return
             if (isReduced()) loop.drawStatic()
             else loop.refreshLoop()
           }, 90)
@@ -285,22 +342,30 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
     typeof IntersectionObserver === 'function'
       ? new IntersectionObserver(entries => {
           loop.setVisible(entries.some(entry => entry.isIntersecting))
-          loop.refreshLoop()
+          if (!suppressed) loop.refreshLoop()
         })
       : null
   intersectionObserver?.observe(canvas)
 
   const stopThemeObserver = observeThemeChanges(refreshTheme)
-  host.addEventListener('pointermove', onPointerMove)
-  host.addEventListener('pointerleave', onPointerLeave)
-  host.addEventListener('pointerdown', onPointerDown)
+  const detachPointerHandlers = attachWorkshopPointerHandlers({
+    host,
+    state,
+    loop,
+    isSuppressed: () => suppressed,
+    isReduced,
+  })
   window.addEventListener('focus', onWindowFocus)
   window.addEventListener('blur', onWindowBlur)
-  document.addEventListener('visibilitychange', loop.refreshLoop)
-  reducedQuery?.addEventListener('change', loop.refreshLoop)
+  document.addEventListener('visibilitychange', onVisibilityOrMotionChange)
+  reducedQuery?.addEventListener('change', onVisibilityOrMotionChange)
 
-  syncCanvasSize()
-  loop.refreshLoop()
+  if (suppressed) {
+    clearCanvas()
+  } else {
+    syncCanvasSize()
+    loop.refreshLoop()
+  }
 
   return () => {
     if (resizeTimer !== 0) window.clearTimeout(resizeTimer)
@@ -308,13 +373,11 @@ function mountWorkshopCanvasHost(canvas: HTMLCanvasElement, host: HTMLElement): 
     resizeObserver?.disconnect()
     intersectionObserver?.disconnect()
     stopThemeObserver()
-    host.removeEventListener('pointermove', onPointerMove)
-    host.removeEventListener('pointerleave', onPointerLeave)
-    host.removeEventListener('pointerdown', onPointerDown)
+    detachPointerHandlers()
     window.removeEventListener('focus', onWindowFocus)
     window.removeEventListener('blur', onWindowBlur)
-    document.removeEventListener('visibilitychange', loop.refreshLoop)
-    reducedQuery?.removeEventListener('change', loop.refreshLoop)
+    document.removeEventListener('visibilitychange', onVisibilityOrMotionChange)
+    reducedQuery?.removeEventListener('change', onVisibilityOrMotionChange)
   }
 }
 

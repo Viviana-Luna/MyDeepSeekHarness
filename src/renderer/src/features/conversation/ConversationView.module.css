@@ -113,12 +113,12 @@
   align-items: center;
   gap: 5px;
   margin: 0;
-  padding: 5px 9px;
+  padding: 5px 12px;
   cursor: pointer;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface-raised) 92%, var(--surface));
-  box-shadow: 0 7px 24px rgb(0 0 0 / 0.22);
+  background: var(--canvas-pill-bg-hover);
+  box-shadow: var(--assistant-card-shadow);
   color: var(--text);
   font-size: var(--text-meta);
 }
@@ -223,15 +223,20 @@
   gap: 6px;
 }
 
-/* 仅对已落定的助手正文与过程事件行启用离屏跳过；用户气泡带有外扩浮雕阴影，不能施加 paint 裁剪。 */
+/* 仅对已落定的助手卡片与过程事件行启用离屏跳过；留出足够裁剪余量以免裁断卡片柔和阴影。 */
 .message.assistant[data-message-status='settled'] {
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  contain-intrinsic-size: auto 96px;
+}
+@supports (overflow-clip-margin: 28px) {
+  .message.assistant[data-message-status='settled'] {
+    overflow-clip-margin: 28px;
+  }
 }
 
 .eventRow[data-row-status='settled'] {
   content-visibility: auto;
-  contain-intrinsic-size: auto 34px;
+  contain-intrinsic-size: auto 38px;
 }
 
 /* 虚拟化启用时已由虚拟列表卸载离屏行；禁用 content-visibility 避免缓冲区回传占位高度引发锚点跳动。 */
@@ -242,12 +247,19 @@
 }
 
 .messageActions {
-  display: flex;
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
   height: 28px;
   align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-  color: var(--text-tertiary, var(--faint, #676b75));
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--canvas-pill-border);
+  border-radius: 999px;
+  background: var(--canvas-pill-bg);
+  box-shadow: var(--canvas-pill-shadow);
+  color: var(--muted);
 }
 
 /* 保留操作行高度，悬浮时正文与阅读位置不跳动；键盘与触屏仍可使用。 */
@@ -294,7 +306,7 @@
 .messageAction[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent, #4d6bfe) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #4d6bfe) 54%, transparent);
-  color: var(--accent, #4d6bfe);
+  color: light-dark(var(--accent, #4d6bfe), color-mix(in srgb, var(--accent, #4d6bfe) 74%, white));
 }
 
 .messageAction[aria-pressed='true'] svg {
@@ -323,8 +335,9 @@
   max-width: 100%;
   width: 100%;
 }
-.eventRow + .eventRow {
-  margin-top: -11px;
+:is(.eventRow, .assistant[data-reasoning-only='true'])
+  + :is(.eventRow, .assistant[data-reasoning-only='true']) {
+  margin-top: -8px;
 }
 
 /* 只让正在发生的过程入场，历史记录和加载更早内容保持静止；直接匹配行属性以避开 :has() 树扫描。 */
@@ -347,25 +360,27 @@
 
 .processToggle {
   display: inline-flex;
-  min-height: 26px;
+  min-height: 28px;
   max-width: 100%;
   align-items: center;
   gap: 5px;
-  padding: 2px 6px 2px 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
+  padding: 3px 10px 3px 11px;
+  border: 1px solid var(--canvas-pill-border);
+  border-radius: 999px;
+  background: var(--canvas-pill-bg);
+  box-shadow: var(--canvas-pill-shadow);
   cursor: pointer;
   color: var(--muted);
-  font-size: var(--text-body);
+  font-size: var(--text-meta);
   text-align: left;
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    border-color 140ms ease,
+    color 140ms ease;
 }
 .processToggle:hover {
+  border-color: var(--line-strong);
   color: var(--text);
-  background: var(--surface-hover);
+  background: var(--canvas-pill-bg-hover);
 }
 .processToggle svg {
   flex: none;
@@ -502,32 +517,48 @@
 }
 
 .thinking,
-.toolDisclosure {
+.toolDisclosure,
+.contextDisclosure,
+.commandDisclosure {
   overflow: hidden;
-  border-radius: 12px;
-  background: transparent;
-  box-shadow: none;
-  outline: 1px solid transparent;
+  border-radius: 13px;
+  background: var(--canvas-pill-bg);
+  box-shadow: var(--canvas-pill-shadow);
+  outline: 1px solid var(--canvas-pill-border);
   outline-offset: -1px;
-  transition:
-    background-color 140ms ease,
-    outline-color 140ms ease,
-    box-shadow 140ms ease;
+  transition: outline-color 140ms ease;
 }
 
 .thinking:hover,
-.toolDisclosure:hover {
-  background: color-mix(in srgb, var(--surface-hover) 58%, transparent);
+.toolDisclosure:hover,
+.contextDisclosure:hover,
+.commandDisclosure:hover {
+  background: var(--canvas-pill-bg-hover);
+  outline-color: var(--line-strong);
 }
 
 .thinking[open],
 .toolDisclosure[open],
+.contextDisclosure[open],
 .thinking[data-active='true'],
 .toolDisclosure[data-state='running'],
 .toolDisclosure[data-error] {
-  background: light-dark(rgb(255 255 255 / 0.72), rgb(31 32 37 / 0.62));
-  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.65), rgb(255 255 255 / 0.08));
-  outline-color: light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.13));
+  background: var(--assistant-card-solid);
+  box-shadow: var(--assistant-card-shadow);
+  outline-color: var(--assistant-card-border);
+}
+
+/* 助手回复卡片内部的思考折叠块退为更轻的嵌套底色，避免与外层卡片形成双层投影；纯思考过程行保持独立胶囊外观。 */
+.assistant:not([data-reasoning-only='true']) .thinking {
+  background: var(--assistant-inner-surface);
+  box-shadow: none;
+  outline-color: var(--assistant-inner-border);
+}
+.assistant:not([data-reasoning-only='true']) .thinking[open],
+.assistant:not([data-reasoning-only='true']) .thinking[data-active='true'] {
+  background: var(--assistant-inner-surface);
+  box-shadow: none;
+  outline-color: var(--line-strong);
 }
 
 .toolDisclosure[data-error] {
@@ -575,9 +606,11 @@
 }
 
 .thinking summary,
-.toolDisclosure summary {
-  min-height: 32px;
-  padding: 4px 10px;
+.toolDisclosure summary,
+.contextDisclosure summary,
+.commandRow {
+  min-height: 34px;
+  padding: 5px 11px;
 }
 
 .eventDisclosure summary::-webkit-details-marker,
@@ -734,6 +767,40 @@
 }
 .commandDisclosure[data-error='true'] :is(.disclosureLeading, .disclosureSummary, .commandBody) {
   color: var(--negative);
+}
+
+/* Plan 模式切换以极简居中细线与轻徽标呈现，避免刷屏式命令大卡片。 */
+.planModeEvent {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+}
+.planModeEventRule {
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+}
+.planModeEventPill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 999px;
+  background: var(--canvas-pill-bg);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.planModeEvent[data-plan-state='on'] .planModeEventPill {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+  color: light-dark(
+    color-mix(in srgb, var(--accent) 88%, var(--text)),
+    color-mix(in srgb, var(--accent) 68%, white)
+  );
 }
 
 .thinkingBody {
@@ -923,17 +990,30 @@
   }
 }
 
+.replyActivityRow {
+  margin-top: -8px;
+}
+
 .replyActivity {
   display: inline-flex;
-  min-height: 28px;
+  min-height: 26px;
   align-items: center;
-  gap: 9px;
-  padding: 0 10px 0 6px;
-  border-radius: 999px;
-  color: var(--text-secondary, var(--muted, #989ba4));
-  font-size: var(--text-meta);
-  line-height: 1.5;
+  gap: 8px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary, var(--muted, #8f919a));
   font-size: 12.5px;
+  line-height: 1.5;
+}
+.replyActivity[data-subtle='true'] {
+  min-height: 20px;
+  gap: 6px;
+  padding: 0 6px 0 12px;
+  font-size: var(--text-caption);
+  opacity: 0.88;
 }
 .replyText {
   display: inline-block;
@@ -988,7 +1068,7 @@
   cursor: pointer;
   border: 0;
   background: none;
-  color: var(--accent, #4d6bfe);
+  color: light-dark(var(--accent, #4d6bfe), color-mix(in srgb, var(--accent, #4d6bfe) 74%, white));
   font: inherit;
   font-weight: 500;
   text-align: inherit;
@@ -997,7 +1077,7 @@
 }
 
 .messageLink {
-  color: var(--accent, #4d6bfe);
+  color: light-dark(var(--accent, #4d6bfe), color-mix(in srgb, var(--accent, #4d6bfe) 74%, white));
   font-weight: 500;
   text-decoration: none;
 }
@@ -1026,6 +1106,9 @@
 }
 
 .user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   justify-self: end;
   width: fit-content;
   max-width: min(100%, 760px);
@@ -1034,35 +1117,29 @@
 .user .messageBody {
   position: relative;
   isolation: isolate;
-  /* 气泡按正文收缩，不随下方复制按钮与时间戳的宽度拉伸；材质与圆角对齐 GlassMessageBubble。 */
+  /* 用户气泡按正文收缩，右对齐右下微收圆角，以柔和主题微彩表面与纯白/柔炭助手卡片形成呼应。 */
   width: fit-content;
   margin-inline-start: auto;
-  padding: 10px 14px;
-  border: 1px solid light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.22));
-  border-radius: 18px 18px 6px 18px;
-  background: light-dark(rgb(255 255 255 / 0.82), rgb(38 39 44 / 0.66));
-  backdrop-filter: blur(6px) saturate(145%);
-  -webkit-backdrop-filter: blur(6px) saturate(145%);
-  box-shadow: 0 6px 18px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.26));
-}
-
-/* Windows 100% 缩放下，对话层内任意 backdrop-filter 或气泡 WebGL2 canvas 都会关闭 ClearType 亚像素渲染；
-   Windows 端停用 CSS backdrop-filter 并由 GlassBubbleLayer 跳过 canvas，微提底色不透明度保留气泡层次。 */
-:global(:root[data-platform='win32']) .user .messageBody {
-  background: light-dark(rgb(255 255 255 / 0.88), rgb(38 39 44 / 0.84));
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  padding: 10px 15px;
+  border: 1px solid var(--user-bubble-border);
+  border-radius: 16px 16px 5px 16px;
+  background: var(--user-bubble-bg);
+  box-shadow: var(--user-bubble-shadow);
 }
 
 @media (prefers-contrast: more) {
   .view {
     --conversation-surface-shadow: none;
   }
-  .user .messageBody {
+  .user .messageBody,
+  .assistant > .messageBody {
     border-color: var(--line-strong);
+    box-shadow: none;
   }
   .thinking,
-  .toolDisclosure {
+  .toolDisclosure,
+  .contextDisclosure,
+  .commandDisclosure {
     outline: 1px solid var(--line-strong);
     outline-offset: -1px;
   }
@@ -1087,16 +1164,52 @@
 }
 
 .user .messageActions {
-  justify-content: flex-end;
+  margin-inline-start: auto;
 }
 
+/* 助手回复独立卡片：非对称气泡大圆角、柔和悬浮影与顶部微光，短文紧致、长文与代码优雅铺展。 */
 .assistant {
-  --message-block-shadow: var(--relief-recessed);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   justify-self: start;
 }
 
 .assistant > .messageBody {
-  gap: 16px;
+  position: relative;
+  width: fit-content;
+  min-width: min(100%, 220px);
+  max-width: 100%;
+  gap: 14px;
+  padding: 15px 19px;
+  border: 1px solid var(--assistant-card-border);
+  border-radius: 16px 16px 16px 5px;
+  background: var(--assistant-card-bg);
+  box-shadow: var(--assistant-card-shadow);
+  transition:
+    border-color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.assistant[data-message-status='streaming'] > .messageBody {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--assistant-card-border));
+  box-shadow:
+    var(--assistant-card-shadow),
+    0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 仅含思考过程、尚无正文回答的中间步骤不套外层气泡卡片，直接呈现与工具条一致的轻量过程条。 */
+.assistant[data-reasoning-only='true'] {
+  width: 100%;
+}
+.assistant[data-reasoning-only='true'] > .messageBody {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .state {
@@ -1125,6 +1238,10 @@
 
   .message {
     width: 100%;
+  }
+
+  .assistant:not([data-reasoning-only='true']) > .messageBody {
+    padding: 11px 14px;
   }
 
   .user {
@@ -1171,13 +1288,21 @@
     animation: none;
   }
   .user .messageBody,
+  .assistant > .messageBody,
+  .processToggle,
+  .replyActivity,
+  .messageActions,
   .thinking,
   .contextBody,
   .commandBody,
   .toolBody {
     border-color: CanvasText;
   }
-  .user .messageBody {
+  .user .messageBody,
+  .assistant > .messageBody,
+  .processToggle,
+  .replyActivity,
+  .messageActions {
     background: Canvas;
     box-shadow: none;
   }
@@ -1278,18 +1403,19 @@
   border-inline-start: 3px solid var(--line-strong);
 }
 
-/* 块底露出原有的聊天背景，助手内容用内阴影与用户气泡区分。 */
+/* 独立助手卡片内的代码块、表格与引用采用干净柔和的内嵌表面，消除嵌套脏影并拉开阅读层次。 */
 .view .messageText :where(.tableScroll, [data-code-block], blockquote) {
-  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
-  border-radius: var(--radius-card);
-  background: transparent;
-  box-shadow: var(--message-block-shadow, var(--relief-raised));
+  border: 1px solid var(--assistant-inner-border);
+  border-radius: 11px;
+  background: var(--assistant-inner-surface);
+  box-shadow: none;
 }
 .view .messageText .tableScroll th {
-  background: color-mix(in srgb, var(--relief-light) 55%, transparent);
+  background: color-mix(in srgb, var(--text) 4.5%, var(--assistant-inner-surface));
 }
 .view .messageText blockquote {
-  padding: 8px 12px;
+  padding: 9px 13px;
+  border-inline-start: 3px solid color-mix(in srgb, var(--accent) 52%, var(--line-strong));
 }
 @media (prefers-contrast: more) {
   .view .messageText :is(.tableScroll, [data-code-block], blockquote) {
@@ -1370,11 +1496,95 @@
     var(--composer-scrim) 100%
   );
 }
+/* 直出画布模式下采用纯光学渐进模糊（不叠纯白/纯黑底色），上下左右齐平窗口与浮岛边缘，消除浮岛盒形与自定义壁纸脏雾。 */
+:global(.main-island[data-canvas-direct='true']) .frame {
+  overflow: visible;
+  border-radius: 0;
+}
+:global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay]::after {
+  left: calc(-1 * var(--window-gap, 8px) - 1px);
+  right: calc(-1 * var(--window-edge, 8px) - 1px);
+  bottom: calc(-1 * var(--window-edge, 8px) - 1px);
+  height: calc(var(--conversation-dock-space, 180px) + var(--window-edge, 8px) + 22px);
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  mask-image: linear-gradient(
+    to top,
+    black 0%,
+    black 46%,
+    rgb(0 0 0 / 0.62) 70%,
+    rgb(0 0 0 / 0.18) 88%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to top,
+    black 0%,
+    black 46%,
+    rgb(0 0 0 / 0.62) 70%,
+    rgb(0 0 0 / 0.18) 88%,
+    transparent 100%
+  );
+}
+:global(.main-island[data-canvas-direct='true']) .topProgressiveBlur {
+  top: calc(-1 * var(--workspace-top, 8px) - 1px);
+  left: calc(-1 * var(--window-gap, 8px) - 1px);
+  right: calc(-1 * var(--window-edge, 8px) - 1px);
+  height: calc(var(--workspace-top, 8px) + 34px);
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - 34px),
+    rgb(0 0 0 / 0.62) calc(100% - 20px),
+    rgb(0 0 0 / 0.18) calc(100% - 8px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - 34px),
+    rgb(0 0 0 / 0.62) calc(100% - 20px),
+    rgb(0 0 0 / 0.18) calc(100% - 8px),
+    transparent 100%
+  );
+}
+:global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] .view {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgb(0 0 0 / 0.52) 10px,
+    black 24px,
+    black calc(100% - var(--conversation-dock-space, 180px) + 24px),
+    rgb(0 0 0 / 0.52) calc(100% - 54px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgb(0 0 0 / 0.52) 10px,
+    black 24px,
+    black calc(100% - var(--conversation-dock-space, 180px) + 24px),
+    rgb(0 0 0 / 0.52) calc(100% - 54px),
+    transparent 100%
+  );
+}
+:global(.main-island[data-canvas-direct='true']) .topProgressiveBlur::after {
+  display: none;
+}
+
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .user .messageBody {
     background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+  .assistant > .messageBody {
+    background: var(--surface);
   }
   .latestButton {
     background: var(--surface);
@@ -1383,15 +1593,104 @@
   .frame[data-composer-overlay]::after {
     background: var(--composer-scrim);
   }
+  :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay]::after,
+  :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur,
+  :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] .view {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
 }
 .frame[data-composer-overlay] .view {
   padding-bottom: var(--conversation-dock-space, 180px);
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
 }
-.frame[data-composer-overlay] .view::-webkit-scrollbar-track:vertical {
-  margin-bottom: 8px;
+.frame[data-composer-overlay] .view::-webkit-scrollbar {
+  display: none;
 }
 .frame[data-composer-overlay] .latestButton {
   bottom: var(--conversation-dock-space, 180px);
+}
+
+/* 对话浮层滚动条：固定绘制在顶部与底部光学渐进模糊之上，悬停与点击拖动时平滑变宽。 */
+.overlayScrollbar {
+  position: absolute;
+  z-index: 7;
+  top: 6px;
+  right: 0;
+  bottom: 6px;
+  width: 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-app-region: no-drag;
+  transition:
+    opacity 180ms ease,
+    background-color 150ms ease;
+}
+.overlayScrollbar[data-visible='false'] {
+  opacity: 0;
+  pointer-events: none;
+}
+.overlayScrollbar[data-visible='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.overlayScrollbar:hover {
+  background-color: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.055));
+}
+.overlayScrollbar[data-dragging='true'] {
+  background-color: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.095));
+}
+.overlayScrollbarThumb {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  width: 4px;
+  min-height: 32px;
+  border-radius: 999px;
+  background-color: light-dark(rgb(0 0 0 / 0.26), rgb(255 255 255 / 0.28));
+  box-shadow: 0 0 0 0.5px light-dark(rgb(255 255 255 / 0.42), rgb(0 0 0 / 0.34));
+  will-change: transform;
+  transition:
+    width 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    right 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+.overlayScrollbar:hover .overlayScrollbarThumb {
+  right: 2px;
+  width: 7px;
+  background-color: light-dark(rgb(0 0 0 / 0.44), rgb(255 255 255 / 0.46));
+}
+.overlayScrollbar[data-dragging='true'] .overlayScrollbarThumb {
+  right: 2px;
+  width: 9px;
+  background-color: color-mix(in srgb, var(--accent) 44%, light-dark(#3b3b42, #d8d8e0));
+  box-shadow:
+    0 0 0 0.5px light-dark(rgb(255 255 255 / 0.48), rgb(0 0 0 / 0.4)),
+    0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlayScrollbar,
+  .overlayScrollbarThumb {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .overlayScrollbarThumb {
+    border: 1px solid ButtonText;
+    background-color: ButtonText;
+    box-shadow: none;
+  }
+  .overlayScrollbar[data-dragging='true'] .overlayScrollbarThumb {
+    border-color: Highlight;
+    background-color: Highlight;
+  }
 }
 
 /* 对话与空会话顶部单层渐隐遮罩：以实色多段透明度平滑吸收滚出文字，避免三层 backdrop-filter 在滚动时触发整区重采样。 */

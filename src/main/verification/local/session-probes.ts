@@ -36,30 +36,28 @@ export const PROJECT_FOCUS_FILTER_PROBE = `(async () => {
   )
   selector.click()
   const menu = await waitFor(findOpenProjectMenu)
-  const workOption = menu instanceof HTMLElement
-    ? [...menu.querySelectorAll('[role="menuitemradio"]')]
-        .find(
-          item =>
-            item instanceof HTMLButtonElement
-            && !item.disabled
-            && item.checkVisibility()
-            && item.querySelector('strong')?.textContent?.trim() === 'Work',
-        )
-    : undefined
-  if (!(workOption instanceof HTMLButtonElement)) return false
-  workOption.click()
+  const noDuplicateWorkInMenu = menu instanceof HTMLElement
+    && [...menu.querySelectorAll('[role="menuitemradio"]')]
+      .every(item => item.querySelector('strong')?.textContent?.trim() !== 'Work')
+  if (!noDuplicateWorkInMenu) return false
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await waitFor(() => document.querySelector('.project-focus-menu') === null)
+  const workRailButton = document.querySelector('.view-tabs button[data-view="work"]')
+  if (!(workRailButton instanceof HTMLButtonElement)) return false
+  workRailButton.click()
   const enteredWork = (await waitFor(() => {
     const flatList = document.querySelector('.project-session-list--flat')
-    const conversationTab = document.querySelector('.view-tabs button[data-view="conversation"]')
-    const workSwitch = document.querySelector('.chat-space-switch [data-space-mode="work"]')
+    const workTab = document.querySelector('.view-tabs button[data-view="work"]')
+    const codeTab = document.querySelector('.view-tabs button[data-view="conversation"]')
     const workspaceRoot = document.querySelector('#session-workspace')
     const visibleComposer = [...document.querySelectorAll('#session-workspace .composer-card')]
       .find(node => node instanceof HTMLElement && node.checkVisibility())
     const workComposerBar = document.querySelector('#session-workspace [data-composer-workspace-bar="true"]')
     return selector.querySelector('.project-selector__title')?.textContent?.trim() === 'Work'
-      && workSwitch?.getAttribute('aria-selected') === 'true'
+      && document.querySelector('.chat-space-switch') === null
       && document.querySelector('.project-section-heading h2')?.textContent?.trim() === 'Work 会话'
-      && conversationTab?.getAttribute('aria-current') === 'page'
+      && workTab?.getAttribute('aria-current') === 'page'
+      && codeTab?.getAttribute('aria-current') === null
       && workspaceRoot instanceof HTMLElement
       && workspaceRoot.checkVisibility()
       && Boolean(visibleComposer)
@@ -68,17 +66,19 @@ export const PROJECT_FOCUS_FILTER_PROBE = `(async () => {
       && !flatList.hidden
       && document.querySelectorAll('.project-session-group, [data-project-toggle]').length === 0
   })) === true
-  const projectSwitch = document.querySelector('.chat-space-switch [data-space-mode="project"]')
-  if (!(projectSwitch instanceof HTMLButtonElement)) return false
-  projectSwitch.click()
+  const codeRailButton = document.querySelector('.view-tabs button[data-view="conversation"]')
+  if (!(codeRailButton instanceof HTMLButtonElement)) return false
+  codeRailButton.click()
   const visible = element => element instanceof HTMLElement && element.getClientRects().length > 0
   const restoredProject = (await waitFor(() => {
     const flatList = document.querySelector('.project-session-list--flat')
-    const projectSwitchTab = document.querySelector('.chat-space-switch [data-space-mode="project"]')
+    const codeTab = document.querySelector('.view-tabs button[data-view="conversation"]')
+    const workTab = document.querySelector('.view-tabs button[data-view="work"]')
     const rows = [...document.querySelectorAll('.project-session-list .session-row')].filter(visible)
     const projectIds = new Set(rows.map(row => row.getAttribute('data-project-id')).filter(Boolean))
     return selector.querySelector('.project-selector__title')?.textContent?.trim() === initialTitle
-      && projectSwitchTab?.getAttribute('aria-selected') === 'true'
+      && codeTab?.getAttribute('aria-current') === 'page'
+      && workTab?.getAttribute('aria-current') === null
       && document.querySelector('.project-section-heading h2')?.textContent?.trim() === '会话'
       && flatList instanceof HTMLElement
       && !flatList.hidden

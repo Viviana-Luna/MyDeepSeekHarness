@@ -58,6 +58,7 @@ describe('Electron 自有桌面设置', () => {
       revision: 0,
       colorScheme: 'system',
       canvasColorScheme: 'follow-interface',
+      canvasPreset: 'contour',
       fontFamily: 'system',
       fontSize: 12,
       editorFontSize: 13,
@@ -83,6 +84,7 @@ describe('Electron 自有桌面设置', () => {
       store.update({
         colorScheme: 'dark',
         canvasColorScheme: 'light',
+        canvasPreset: 'mist',
         fontFamily: 'humanist',
         fontSize: 15,
         editorFontSize: 17,
@@ -101,6 +103,7 @@ describe('Electron 自有桌面设置', () => {
       revision: 1,
       colorScheme: 'dark',
       canvasColorScheme: 'light',
+      canvasPreset: 'mist',
       fontFamily: 'humanist',
       fontSize: 15,
       editorFontSize: 17,
@@ -119,6 +122,7 @@ describe('Electron 自有桌面设置', () => {
       version: 7,
       colorScheme: 'dark',
       canvasColorScheme: 'light',
+      canvasPreset: 'mist',
       fontFamily: 'humanist',
       fontSize: 15,
       editorFontSize: 17,
@@ -135,6 +139,7 @@ describe('Electron 自有桌面设置', () => {
       revision: 0,
       colorScheme: 'dark',
       canvasColorScheme: 'light',
+      canvasPreset: 'mist',
       fontFamily: 'humanist',
       fontSize: 15,
       editorFontSize: 17,
@@ -149,6 +154,15 @@ describe('Electron 自有桌面设置', () => {
       canvasTransparency: 0.42,
       contentScrimOpacity: 0.74,
     })
+
+    // 已持久化的旧版涂鸦预设标识应平滑映射到新版抽象肌理预设，不触发整份配置重置。
+    const legacyJson = JSON.parse(readFileSync(join(root, 'desktop-settings.json'), 'utf8'))
+    legacyJson.canvasPreset = 'tg-meadow'
+    writeFileSync(join(root, 'desktop-settings.json'), JSON.stringify(legacyJson))
+    expect(new DesktopSettingsStore(root).read()).toMatchObject({
+      canvasPreset: 'contour',
+      accentColor: '#c45a84',
+    })
   })
 
   it('拒绝 IPC 中的未知字段、无效颜色、越界透明度和未知背景层', () => {
@@ -156,6 +170,9 @@ describe('Electron 自有桌面设置', () => {
       fontFamily: 'monospace',
       fontSize: 11,
     })
+    expect(() => parseDesktopSettingsPatch({ canvasPreset: 'invalid' })).toThrow(
+      DesktopSettingsValidationError,
+    )
     expect(parseDesktopSettingsPatch({ fontSize: 18 })).toEqual({ fontSize: 18 })
     expect(
       parseDesktopSettingsPatch({

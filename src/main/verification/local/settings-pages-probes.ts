@@ -69,7 +69,7 @@ export const APPEARANCE_SETTINGS_PAGE_PROBE = `(() => {
       const fontSize = document.querySelector('input[aria-label="界面字号"]')
       const fontSizeDec = document.querySelector('button[aria-label="减小界面字号"]')
       const fontSizeInc = document.querySelector('button[aria-label="增大界面字号"]')
-      const capsulesSwitch = dialog?.querySelector('button[role="switch"][aria-label="缩放胶囊常驻"]')
+      const capsulesSwitchRemoved = dialog?.querySelector('button[role="switch"][aria-label="缩放胶囊常驻"]') === null
       const automaticLayoutReady = document.querySelector('input[aria-label="对话内容宽度"]') === null
         && document.querySelector('input[aria-label="代码字号"]') === null
         && document.querySelector('[role="combobox"][aria-label="代码行高"]') === null
@@ -110,13 +110,35 @@ export const APPEARANCE_SETTINGS_PAGE_PROBE = `(() => {
         && dialog.querySelector('select') === null
         && fontSize instanceof HTMLInputElement && fontSize.getAttribute('role') === 'spinbutton' && fontSize.value === '12'
         && fontSizeDec instanceof HTMLButtonElement && fontSizeInc instanceof HTMLButtonElement
-        && capsulesSwitch instanceof HTMLButtonElement && capsulesSwitch.hasAttribute('data-glass-host')
+        && capsulesSwitchRemoved
         && automaticLayoutReady
         && accents.length === 6 && accentShapesReady && accentValuePill instanceof HTMLElement
         && navOrderReady
         && (focusInside || attempt >= 95)) {
+        const draftingCard = dialog.querySelector('button[role="radio"][aria-label="建筑点阵"]')
+        const contourCard = dialog.querySelector('button[role="radio"][aria-label="极简等高线"]')
+        let presetSwitchingReady = false
+        if (draftingCard instanceof HTMLButtonElement && contourCard instanceof HTMLButtonElement) {
+          draftingCard.click()
+          for (let step = 0; step < 40; step += 1) {
+            if (draftingCard.getAttribute('aria-checked') === 'true'
+              && document.documentElement.dataset.canvasPreset === 'drafting') break
+            await sleep(25)
+          }
+          const switchedToDrafting = draftingCard.getAttribute('aria-checked') === 'true'
+            && document.documentElement.dataset.canvasPreset === 'drafting'
+          contourCard.click()
+          for (let step = 0; step < 40; step += 1) {
+            if (contourCard.getAttribute('aria-checked') === 'true'
+              && document.documentElement.dataset.canvasPreset === 'contour') break
+            await sleep(25)
+          }
+          presetSwitchingReady = switchedToDrafting
+            && contourCard.getAttribute('aria-checked') === 'true'
+            && document.documentElement.dataset.canvasPreset === 'contour'
+        }
         return {
-          open: true,
+          open: presetSwitchingReady,
           focusInside,
           panelFits,
           layerCount: dialog.querySelectorAll('.background-setting').length,

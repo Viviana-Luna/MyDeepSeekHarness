@@ -1,5 +1,6 @@
 import type {
   DesktopCanvasColorScheme,
+  DesktopCanvasPreset,
   DesktopCloseBehavior,
   DesktopClosePromptDecision,
   DesktopColorScheme,
@@ -49,6 +50,7 @@ import type { DesktopUpdateState } from '../../../shared/updates.ts'
 
 export type BackgroundLayer = 'canvas' | 'sidebar' | 'content'
 export type {
+  DesktopCanvasPreset,
   DesktopCloseBehavior,
   DesktopClosePromptDecision,
   DesktopEditorLineHeight,
@@ -79,6 +81,7 @@ export interface DesktopSettings {
   revision: number
   colorScheme: DesktopColorScheme
   canvasColorScheme: DesktopCanvasColorScheme
+  canvasPreset?: DesktopCanvasPreset
   fontFamily: DesktopFontFamily
   fontSize: number
   editorFontSize: number

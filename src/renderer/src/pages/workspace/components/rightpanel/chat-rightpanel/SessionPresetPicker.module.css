@@ -41,8 +41,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 34px;
-  max-width: min(196px, 100%);
+  min-height: 34px;
+  max-width: min(240px, 100%);
   padding: 0 13px;
   border: 1px solid var(--mode-track-border);
   border-radius: 17px;
@@ -81,6 +81,8 @@
 }
 
 .acpTriggerLabel {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

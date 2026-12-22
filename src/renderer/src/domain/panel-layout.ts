@@ -121,10 +121,8 @@ export function readPanelLayout(storage: PanelLayoutStorage): PanelLayoutState {
       Number.isFinite(storedComposerHeight) && storedComposerHeight > 0
         ? clampComposerHeight(storedComposerHeight)
         : COMPOSER_HEIGHT_RANGE.defaultValue,
-    panelCapsulesPersistent: storedCollapsed(
-      storage,
-      PANEL_LAYOUT_STORAGE_KEYS.panelCapsulesPersistent,
-    ),
+    // 分隔胶囊常驻选项已下线，始终关闭并忽略旧本地存储值，避免常驻遮挡画布间隙。
+    panelCapsulesPersistent: false,
     navigationCollapsed: storedCollapsed(storage, PANEL_LAYOUT_STORAGE_KEYS.navigationCollapsed),
     informationCollapsed: storedCollapsed(storage, PANEL_LAYOUT_STORAGE_KEYS.informationCollapsed),
   }
@@ -140,9 +138,9 @@ export function persistConversationWidth(storage: PanelLayoutStorage, width: num
 
 export function persistPanelCapsulesPersistent(
   storage: PanelLayoutStorage,
-  persistent: boolean,
+  _persistent: boolean,
 ): void {
-  writeStorage(storage, PANEL_LAYOUT_STORAGE_KEYS.panelCapsulesPersistent, String(persistent))
+  writeStorage(storage, PANEL_LAYOUT_STORAGE_KEYS.panelCapsulesPersistent, 'false')
 }
 
 export function persistComposerHeight(storage: PanelLayoutStorage, height: number): void {

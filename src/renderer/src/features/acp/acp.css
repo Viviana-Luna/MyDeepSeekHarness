@@ -101,9 +101,10 @@
 }
 
 .acp-plan-card {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-raised);
+  border: 1px solid var(--assistant-card-border);
+  border-radius: 14px;
+  background: var(--assistant-card-solid);
+  box-shadow: var(--assistant-card-shadow);
   overflow: hidden;
 }
 
@@ -174,9 +175,11 @@
 }
 
 .acp-notice {
-  padding: 8px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line);
+  padding: 9px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--canvas-pill-border);
+  background: var(--canvas-pill-bg);
+  box-shadow: var(--canvas-pill-shadow);
   font-size: var(--text-meta);
   user-select: text;
   -webkit-user-select: text;
@@ -418,14 +421,19 @@
 }
 
 .acp-readings {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
+  align-self: center;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
   min-height: 24px;
   margin-top: 2px;
-  padding: 0 8px;
+  padding: 0 11px;
+  border: 1px solid light-dark(rgb(0 0 0 / 0.055), rgb(255 255 255 / 0.08));
+  border-radius: 999px;
+  background: light-dark(rgb(250 250 252 / 0.78), rgb(42 42 44 / 0.8));
+  box-shadow: none;
   color: var(--muted);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;

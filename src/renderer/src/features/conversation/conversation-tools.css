@@ -1,7 +1,7 @@
 /* renderer 会话右侧的独立光学胶囊工具列；布局盒严格保持 28px 宽，通过伪元素承载完整玻璃外衣。 */
 .conversation-tools {
   position: absolute;
-  z-index: 6;
+  z-index: 8;
   isolation: isolate;
   top: 13px;
   right: 8px;

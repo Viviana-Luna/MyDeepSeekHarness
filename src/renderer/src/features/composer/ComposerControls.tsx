@@ -11,8 +11,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react'
-import { GlassTextSwap } from 'my-liquid-glass-ui'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import {
   PERMISSION_RISK_PRESETS,
@@ -24,15 +23,10 @@ import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import styles from './ComposerControls.module.css'
 
-/** 模式切换使用运行时现有命令，正文草稿和附件不参与提交。 */
+/** Plan 模式激活状态胶囊：常态隐藏不占底栏空间，启用后在输入区左栏以紧凑标签展示并支持一键退出。 */
 export function ModeSelector({ disabled = false }: { readonly disabled?: boolean }) {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
-  const [open, setOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const dismiss = useCallback(() => {
-    setOpen(false)
-  }, [])
   const plan = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
     ?.projections?.values?.plan
   const active =
@@ -40,131 +34,41 @@ export function ModeSelector({ disabled = false }: { readonly disabled?: boolean
   const pending =
     typeof plan === 'object' && plan !== null && 'pending' in plan && plan.pending === true
   const selected = pending ? !active : active
-  const directory = snapshot.sessionCommandDirectory
-  const available = directory?.value?.commands.some(command => command.name === 'plan') === true
-  const loading = directory === undefined || ['idle', 'stale', 'loading'].includes(directory.status)
   const executing = ['submitting', 'running'].includes(
     snapshot.sessionCommandExecution?.phase ?? '',
   )
 
-  useEffect(() => {
-    setOpen(false)
-  }, [snapshot.selectedSessionId, disabled])
-  useEffect(() => {
-    if (open) {
-      void store.loadSessionCommandDirectory(snapshot.selectedSessionId, true)
-    }
-  }, [open, snapshot.selectedSessionId, store])
+  if (!selected) return null
 
-  const select = async (next: boolean) => {
-    if (next === selected) {
-      dismiss()
-      return
-    }
+  const exitPlan = async () => {
     const sessionId = snapshot.selectedSessionId
-    if (sessionId === null || !available || executing) return
-    if (await store.executeSessionCommand(next ? '/plan' : '/plan off', sessionId)) {
-      dismiss()
-      triggerRef.current?.focus()
-    }
+    if (sessionId === null || executing) return
+    await store.executeSessionCommand('/plan off', sessionId)
   }
 
   return (
     <div className={styles.control}>
-      {selected ? (
-        <button
-          ref={triggerRef}
-          data-glass-host=""
-          type="button"
-          className={`${styles.planChip} ${styles.glassModelTrigger}`}
-          aria-label="退出 Plan 模式"
-          title={pending ? 'Plan 模式将在下一步生效，点击退出' : '退出 Plan 模式'}
-          disabled={disabled || executing || !available}
-          data-plan-active="true"
-          onClick={() => {
-            void select(false)
-          }}
-        >
-          <GlassControlLayer disabled={disabled || executing || !available} active />
-          <span>Plan</span>
-          <X size={12} aria-hidden="true" />
-        </button>
-      ) : (
-        <button
-          ref={triggerRef}
-          data-glass-host=""
-          type="button"
-          className={`${styles.trigger} ${styles.glassModelTrigger}`}
-          aria-label="切换工作模式"
-          title={
-            pending
-              ? `${selected ? 'Plan' : '普通模式'}将在下一步生效`
-              : selected
-                ? 'Plan 模式'
-                : '普通模式'
-          }
-          aria-haspopup="menu"
-          aria-expanded={open}
-          disabled={disabled}
-          data-plan-active={selected}
-          onClick={() => {
-            setOpen(value => !value)
-          }}
-        >
-          <GlassControlLayer disabled={disabled} active={open} />
-          {executing && snapshot.sessionCommandExecution?.name === 'plan' ? (
-            <LoaderCircle className="spin" size={16} aria-hidden="true" />
-          ) : (
-            <ListChecks size={16} aria-hidden="true" />
-          )}
-          <span>
-            <GlassTextSwap text={selected ? 'Plan' : '普通'} />
-          </span>
-          <ChevronUp size={12} aria-hidden="true" />
-        </button>
-      )}
-      <AnchoredMenu
-        open={open}
-        anchorRef={triggerRef}
-        motion="morph"
-        onDismiss={dismiss}
-        label="工作模式"
-        className={`${styles.menu} ${styles.modelMenu}`}
+      <button
+        data-glass-host=""
+        type="button"
+        className={`${styles.planChip} ${styles.glassModelTrigger}`}
+        aria-label="退出 Plan 模式"
+        title={pending ? 'Plan 模式将在下一步生效，点击退出' : '当前处于 Plan 模式，点击退出'}
+        disabled={disabled || executing}
+        data-plan-active="true"
+        onClick={() => {
+          void exitPlan()
+        }}
       >
-        {loading ? (
-          <p className={styles.empty} role="status">
-            正在加载工作模式…
-          </p>
-        ) : !available ? (
-          <p className={styles.menuError} role="status">
-            {directory?.commandError ?? directory?.error ?? '当前预设未提供 Plan 模式'}
-          </p>
+        <GlassControlLayer disabled={disabled || executing} active />
+        {executing && snapshot.sessionCommandExecution?.name === 'plan' ? (
+          <LoaderCircle className="spin" size={14} aria-hidden="true" />
         ) : (
-          <>
-            {[false, true].map(value => (
-              <button
-                key={String(value)}
-                type="button"
-                className={styles.modelOption}
-                role="menuitemradio"
-                aria-checked={selected === value}
-                disabled={executing}
-                onClick={() => {
-                  void select(value)
-                }}
-              >
-                <span>{value ? 'Plan 模式' : '普通模式'}</span>
-                <Check
-                  size={15}
-                  className={selected === value ? undefined : styles.hiddenCheck}
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
-            {pending && <p className={styles.empty}>模式将在下一步生效</p>}
-          </>
+          <ListChecks size={14} aria-hidden="true" />
         )}
-      </AnchoredMenu>
+        <span>Plan</span>
+        <X size={12} aria-hidden="true" />
+      </button>
     </div>
   )
 }
@@ -347,9 +251,7 @@ export function PermissionSelector({ disabled = false }: { readonly disabled?: b
         ) : (
           permissionGlyph(currentValue)
         )}
-        <span>
-          <GlassTextSwap text={currentLabel} />
-        </span>
+        <span>{currentLabel}</span>
         <ChevronUp className={open ? styles.chevronOpen : undefined} size={13} aria-hidden="true" />
       </button>
       <AnchoredMenu

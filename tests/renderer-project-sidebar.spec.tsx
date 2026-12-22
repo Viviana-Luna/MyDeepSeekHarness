@@ -205,11 +205,9 @@ describe('单工作区会话导航与工作模式列表', () => {
     expect(screen.getByRole('button', { name: /乙项目会话/u })).toBeTruthy()
   })
 
-  it('无代码项目时展示打开项目目录或进入 Work 对话的引导，且支持对话内 Code / Work 模式切换', () => {
+  it('无代码项目时展示打开项目目录或进入 Work 对话的引导，且侧栏内不再重复渲染 Code / Work 切换条', () => {
     const onCreateWorkspace = vi.fn()
     const onEnterWorkMode = vi.fn()
-    const onSelectProjectMode = vi.fn()
-    const onSelectWorkMode = vi.fn()
     const onCreateSessionForProject = vi.fn()
     const view = render(
       <ProjectSessionNavigation
@@ -219,17 +217,12 @@ describe('单工作区会话导航与工作模式列表', () => {
         selectedSessionId={null}
         workspaceCapability="available"
         onSelectSession={() => {}}
-        onSelectProjectMode={onSelectProjectMode}
-        onSelectWorkMode={onSelectWorkMode}
         onCreateWorkspace={onCreateWorkspace}
         onEnterWorkMode={onEnterWorkMode}
       />,
     )
 
-    expect(screen.getByRole('tablist', { name: '对话模式切换' })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Code' }).getAttribute('aria-selected')).toBe('true')
-    fireEvent.click(screen.getByRole('tab', { name: 'Work' }))
-    expect(onSelectWorkMode).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('tablist', { name: '对话模式切换' })).toBeNull()
 
     expect(screen.getByText('还没有打开项目')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '打开项目目录' }))
@@ -266,15 +259,11 @@ describe('单工作区会话导航与工作模式列表', () => {
         selectedProjectId={WORK_PROJECT_ID}
         selectedSessionId="work-1"
         onSelectSession={() => {}}
-        onSelectProjectMode={onSelectProjectMode}
-        onSelectWorkMode={onSelectWorkMode}
         onCreateSessionForProject={onCreateSessionForProject}
       />,
     )
 
-    expect(screen.getByRole('tab', { name: 'Work' }).getAttribute('aria-selected')).toBe('true')
-    fireEvent.click(screen.getByRole('tab', { name: 'Code' }))
-    expect(onSelectProjectMode).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('tablist', { name: '对话模式切换' })).toBeNull()
     expect(screen.getByRole('heading', { name: 'Work 会话' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /整理周报/u })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()

@@ -528,7 +528,7 @@ describe('完整设置中心', () => {
       expect(document.documentElement.style.getPropertyValue('--text-body')).toBe('13px')
     })
 
-    expect(screen.getByRole('switch', { name: '缩放胶囊常驻' })).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: '缩放胶囊常驻' })).toBeNull()
     expect(
       within(screen.getByRole('radiogroup', { name: '主题色' })).getAllByRole('radio'),
     ).toHaveLength(6)

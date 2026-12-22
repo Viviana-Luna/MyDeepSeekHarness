@@ -134,12 +134,13 @@
 .session-tab-track::before {
   position: absolute;
   inset: -3px;
+  border: 1px solid var(--floating-glass-border);
   border-radius: 18px;
   content: '';
-  background: var(--surface-raised);
+  background: var(--floating-glass-bg);
   box-shadow:
-    inset 0 1px 1px color-mix(in srgb, var(--text) 5%, transparent),
-    0 1px 0 rgb(255 255 255 / 0.08);
+    inset 0 1px 0 var(--floating-glass-sheen),
+    0 1px 2px light-dark(rgb(15 23 42 / 0.08), rgb(0 0 0 / 0.22));
 }
 .session-tab-content {
   position: relative;
@@ -302,11 +303,11 @@
   height: 26px;
   border-radius: 13px;
   pointer-events: none;
-  background: color-mix(in srgb, var(--surface) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  background: light-dark(rgb(255 255 255 / 0.44), rgb(255 255 255 / 0.09));
+  border: 1px solid light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.14));
   box-shadow:
-    0 2px 5px rgb(0 0 0 / 0.09),
-    inset 0 1px 0 rgb(255 255 255 / 0.16);
+    0 2px 5px light-dark(rgb(15 23 42 / 0.08), rgb(0 0 0 / 0.16)),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.18));
   transform-origin: center;
   will-change: transform, scale;
 }

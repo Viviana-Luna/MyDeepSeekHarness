@@ -267,7 +267,6 @@
         "src/renderer/src/features/browser/BrowserPanel.tsx",
         "src/renderer/src/features/composer/CommandPalette.tsx",
         "src/renderer/src/features/composer/Composer.tsx",
-        "src/renderer/src/features/composer/ComposerControls.tsx",
         "src/renderer/src/features/composer/ComposerStatus.tsx",
         "src/renderer/src/features/composer/ComposerTodos.tsx",
         "src/renderer/src/features/composer/PendingInteractionPanel.tsx",

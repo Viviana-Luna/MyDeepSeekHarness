@@ -267,7 +267,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && getComputedStyle(toolbar).getPropertyValue('-webkit-app-region') === 'drag'
         && getComputedStyle(document.querySelector('.workspace-toolbar-content')).getPropertyValue('-webkit-app-region') === 'drag'
         && toolbar.scrollWidth <= toolbar.clientWidth + 1
-        && tabs.length === 6 && ['conversation', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
+        && tabs.length === 7 && ['conversation', 'work', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
         && viewDividers.length === 1
         && tabs.every((tab, index) => {
           const rect = tab.getBoundingClientRect()
@@ -342,7 +342,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
       const projectGroupingReady = Object.values(projectGroupingAudit).every(value => value === true || typeof value === 'number')
       const densityReady = bodyStyle.fontSize === '12px'
         && (bodyStyle.fontWeight === '400' || bodyStyle.fontWeight === 'normal')
-        && tabs.length === 6 && ['conversation', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
+        && tabs.length === 7 && ['conversation', 'work', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
         && viewDividers.length === 1
         && tabs.every(tab => tab.getAttribute('aria-label') && tab.querySelector('svg') !== null
           && tab.querySelector('span:not(.count-badge)') === null)
@@ -375,9 +375,16 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         islandCount: currentIslands.length,
         pageScrollable: document.documentElement.scrollHeight > innerHeight
           || document.documentElement.scrollWidth > innerWidth,
-        islandsOpaque: styles.every(style => !['rgba(0, 0, 0, 0)', 'transparent'].includes(style.backgroundColor)
-          && !style.backgroundColor.includes(' / ') && !style.backgroundColor.startsWith('rgba('))
-          && styles.every(style => style.backdropFilter === 'none'),
+        islandsOpaque: currentIslands
+          .filter(island => island.dataset.canvasDirect !== 'true')
+          .map(island => getComputedStyle(island))
+          .every(
+            style =>
+              !['rgba(0, 0, 0, 0)', 'transparent'].includes(style.backgroundColor) &&
+              !style.backgroundColor.includes(' / ') &&
+              !style.backgroundColor.startsWith('rgba(') &&
+              style.backdropFilter === 'none',
+          ),
         trajectoryVisible,
         trajectoryFocusReady,
         initialHeight,

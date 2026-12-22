@@ -40,8 +40,9 @@ vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
     activeView: mocks.view,
     navigationCollapsed: mocks.navigationCollapsed,
     sessions: [
-      { sessionId: 'chat', title: '项目聊天', cwd: '/project', running: true },
-      { sessionId: 'other', title: '无项目聊天', cwd: '/project' },
+      { sessionId: 'chat', title: '项目聊天', cwd: '/project', running: true, blank: false },
+      { sessionId: 'other', title: '无项目聊天', cwd: '/project', blank: false },
+      { sessionId: 'blank-draft', title: '新会话', cwd: '/project', blank: true },
     ],
     projects: [
       { id: 'project', name: '项目', cwd: '/project', source: 'legacy', sessionIds: ['chat'] },
@@ -157,9 +158,12 @@ function stubTabActionBridge() {
 }
 
 describe('统一工作标签导航', () => {
-  it('侧栏展开与收起时顶栏均不显示左上角标签组按钮与搜索按钮，并保留既有标签状态', () => {
+  it('侧栏展开与收起时顶栏均不显示左上角标签组按钮与搜索按钮，并保留既有标签状态且过滤空白新会话', () => {
+    mocks.openedSessionIds = ['chat', 'blank-draft']
     const view = render(<Topbar visible />)
     const file = screen.getByRole('tab', { name: 'demo.ts' })
+    expect(screen.getByRole('tab', { name: '项目聊天' })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: '新会话' })).toBeNull()
     expect(screen.queryByRole('button', { name: /切换标签组/u })).toBeNull()
     expect(document.querySelector('.session-group-switcher')).toBeNull()
     expect(document.querySelector('.session-search-trigger')).toBeNull()
@@ -605,11 +609,7 @@ describe('统一工作标签导航', () => {
 
     // 关闭无项目对话，仅剩活跃的窗口级 SSH 标签（activeGroup === undefined）。
     mocks.openedSessionIds = []
-    view.rerender(
-      <WorkspaceTabsProvider>
-        <SshHarness />
-      </WorkspaceTabsProvider>,
-    )
+    view.rerender(<WorkspaceTabsProvider>{<SshHarness />}</WorkspaceTabsProvider>)
     const sshGroup = screen.getByRole('group', { name: 'SSH' })
     const sshTab = screen.getByRole('tab', { name: '生产主机' })
     expect(sshGroup.contains(sshTab)).toBe(true)
@@ -627,11 +627,7 @@ describe('统一工作标签导航', () => {
 
     // 切换到无非 SSH 标签的项目时，同样保留 SSH 展示且不提供工作区整组关闭。
     mocks.allProjectsMode = false
-    view.rerender(
-      <WorkspaceTabsProvider>
-        <SshHarness />
-      </WorkspaceTabsProvider>,
-    )
+    view.rerender(<WorkspaceTabsProvider>{<SshHarness />}</WorkspaceTabsProvider>)
     expect(screen.getByRole('group', { name: '项目' }).contains(sshTab)).toBe(true)
     fireEvent.contextMenu(sshTab)
     expect(screen.queryByText('关闭当前工作区全部标签')).toBeNull()

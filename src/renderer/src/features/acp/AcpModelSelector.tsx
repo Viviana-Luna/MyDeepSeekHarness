@@ -4,7 +4,6 @@
  * 运行在 renderer；无持久副作用。
  */
 import { Check, ChevronUp, Sparkles } from 'lucide-react'
-import { GlassTextSwap } from 'my-liquid-glass-ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
@@ -198,7 +197,7 @@ export function AcpModelSelector(props: {
         <GlassControlLayer disabled={disabled} active={open} />
         <Sparkles size={14} aria-hidden="true" />
         <span className={styles.glassTriggerLabel} data-model-label="">
-          <GlassTextSwap text={current.name} className={styles.glassTriggerSwap ?? ''} />
+          <span className={styles.glassTriggerSwap}>{current.name}</span>
           {currentEffortLabel !== null && (
             <>
               <span className={styles.triggerDot} aria-hidden="true">

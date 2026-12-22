@@ -362,14 +362,10 @@ async function verifyNewTabMenuBehavior(
   }
   await capture('verify-adjustments-new-tab-menu.png')
   await click('[data-window-tab-action="new-session"]')
+  // 空白新会话进入起草欢迎态且不占用顶部标签栏，保持标签数量不变。
   await wait(
-    `document.querySelectorAll('.session-tab').length === ${String(beforeTabs + 1)} && document.querySelector('[data-work-tab="session"][aria-selected="true"]') !== null`,
-    '通过开关/应用菜单打开会话标签',
-  )
-  await closeSessionTab(
-    '.session-tab-shell:has([data-work-tab="session"][aria-selected="true"]) .session-tab-close',
-    '清理验证新建的会话标签',
-    beforeTabs,
+    `document.querySelectorAll('.session-tab').length === ${String(beforeTabs)} && document.querySelector('.main-island #composer') !== null`,
+    '通过开关/应用菜单进入空白新会话起草态且不新增空白标签',
   )
 }
 

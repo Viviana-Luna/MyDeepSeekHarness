@@ -33,7 +33,6 @@ import {
   type AcpDeleteTarget,
 } from './ChatLeftAcpItems.tsx'
 import { SessionRenameDialog, type ProjectDialogAction } from './ChatLeftDialogs.tsx'
-import { ChatSpaceModeSwitch } from './ChatSpaceModeSwitch.tsx'
 import {
   NoProjectEmptyState,
   SpaceNavigationBody,
@@ -52,8 +51,6 @@ import {
 /** 左侧单一工作区/工作空间会话列表展示与交互属性。 */
 export interface ProjectSessionNavigationProps {
   readonly spaceKind?: 'project' | 'work'
-  readonly onSelectProjectMode?: () => void
-  readonly onSelectWorkMode?: () => void
   readonly projects: readonly ProjectSummary[]
   readonly sessions: readonly SessionSummary[]
   readonly selectedProjectId: string | null
@@ -228,13 +225,6 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
       className="session-navigation"
       aria-label={spaceKind === 'work' ? 'Work 会话列表' : '当前项目会话列表'}
     >
-      {props.onSelectProjectMode && props.onSelectWorkMode && (
-        <ChatSpaceModeSwitch
-          spaceKind={spaceKind}
-          onSelectProjectMode={props.onSelectProjectMode}
-          onSelectWorkMode={props.onSelectWorkMode}
-        />
-      )}
       {currentSpace === undefined ? (
         <NoProjectEmptyState
           workspaceCapability={props.workspaceCapability ?? 'legacy'}
@@ -374,12 +364,6 @@ export function ChatLeftPanel() {
   return (
     <ProjectSessionNavigation
       spaceKind={inWorkMode ? 'work' : 'project'}
-      onSelectProjectMode={() => {
-        workspace.selectProject(null)
-      }}
-      onSelectWorkMode={() => {
-        workspace.selectProject(WORK_PROJECT_ID)
-      }}
       projects={visibleProjects}
       sessions={snapshot.sessions}
       selectedProjectId={selectedProjectId}
