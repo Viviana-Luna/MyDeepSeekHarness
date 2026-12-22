@@ -1,9 +1,9 @@
 /** Host catalog, durable projection caches, and explicitly retained Client instances. */
-import type { SubagentAddress, SubagentCatalog } from '@deepseek-ai/dsh-subagent/client';
+import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client';
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types';
-import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types';
+import type { SessionProjectionMap, SessionProjectionViewValues } from '@deepseek-ai/dsh-session-projection/types';
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types';
-import type { SessionControlFrame, SessionSummary, SessionJob as JobView } from '../../types.ts';
+import type { SessionControlFrame, SessionRenameValue, SessionSummary } from '../../types.ts';
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { SessionListEntry } from './lineage.ts';
 import { Session } from './session.ts';
@@ -30,23 +30,34 @@ export interface SessionListSnapshot {
     /** Arrival lifecycle (see {@link SessionListPhase}); `state` stays the pull-activity axis. */
     phase: SessionListPhase;
     error: RemoteFailure | null;
-    subagentsByParent: Readonly<Record<SessionId, SubagentCatalogSnapshot>>;
-    /** Background jobs per session; an absent key is an empty set. */
-    jobsBySession: Readonly<Record<SessionId, readonly JobView[]>>;
+    projectionsBySession: Readonly<Record<SessionId, SessionProjectionSnapshot>>;
 }
-/** One parent-addressed durable catalog projected through the sessions snapshot. */
-export type SubagentCatalogSnapshot = Omit<SubagentCatalog, 'parentAvailable'> & {
-    /** Absent until the first successful catalog read. */
-    readonly parentAvailable?: boolean;
-    state: 'loading' | 'ready' | 'error';
-    error: RemoteFailure | null;
-};
+/**
+ * Every projection value the store currently holds, with the summary mark
+ * stripped, and the lifecycle of its explicit baseline read. This is the full
+ * attached-Session set, not a list row's summary contract (see
+ * `SessionListEntry.projectionValues`).
+ */
+export interface SessionProjectionSnapshot {
+    readonly values: Readonly<Partial<SessionProjectionViewValues>>;
+    readonly state: 'idle' | 'loading' | 'ready' | 'migration-required' | 'error';
+    readonly error: RemoteFailure | null;
+}
 /** Instance cluster + frame entry + the session list. */
 export declare class SessionManager {
     private readonly remote;
     private readonly sessions;
     /** In-flight Session disposals remain here after instances leave `sessions`, so manager disposal can await quiescence. */
     private readonly sessionDisposals;
+    /**
+     * Accepted/running presentation must survive a later empty-history list
+     * response. Host-asserted running is recorded even before a row, instance, or
+     * address holds the identity — the listing that would hold it may not have
+     * landed yet — while the client-local acceptance callback requires a current
+     * holder, because it can arrive from a replaced or already-dropped Session.
+     */
+    private readonly engagedSessions;
+    private disposed;
     /** Per-session projection value stores, retained independently of instance arrival (the
      *  title-snapshot precedent, generalized): push frames land here whether or not the Session
      *  is instantiated (list rows read the 'title' key), and an instantiated Session adopts the
@@ -61,18 +72,8 @@ export declare class SessionManager {
     /** Active list request's mutation log; its identity also fences completion after reconnect. */
     private listMutations;
     private readonly addresses;
-    private readonly catalogs;
-    private readonly catalogInflight;
-    /** Catalog owners whose membership changed while a pull was in flight: one trailing refresh after it settles. */
-    private readonly catalogStale;
-    private readonly openCatalogs;
-    private readonly catalogDebounce;
-    /**
-     * Background jobs per session, last-wins from Session Controller's control
-     * stream. An empty set is stored as an absent key, so absence and `[]` are
-     * one representation.
-     */
-    private readonly jobsBySession;
+    private readonly projectionLoads;
+    private readonly projectionInflight;
     private listSnapshotCache;
     /** Entry-identity cache (reference stability): list rebuilds reuse the previous entry
      *  object when every field matches — wire refreshes mint all-new summary objects, so identity
@@ -89,17 +90,12 @@ export declare class SessionManager {
      */
     resolveTarget(target: SessionTarget): SessionId;
     /**
-     * Return the durable catalog address retained for one child.
-     * @param sessionId - possible addressed child id.
-     * @returns The direct-parent address, when navigation discovered one.
+     * Resolve an address for breadcrumb navigation without retaining transport authority.
+     * @param sessionId - possible child id in received Session metadata.
+     * @returns A retained address, then a catalog address, then an unknown-mode address
+     *   from a listed subagent header; undefined without that evidence.
      */
     subagentAddress(sessionId: SessionId): SubagentAddress | undefined;
-    /**
-     * Resolve an address for breadcrumb navigation without retaining transport authority.
-     * @param sessionId - possible child id in an already-loaded catalog.
-     * @returns A retained or catalog-derived direct-parent address.
-     */
-    navigationAddress(sessionId: SessionId): SubagentAddress | undefined;
     /**
      * Withdraw an exact Client instance before running its teardown callbacks.
      * @param sessionId - identity to withdraw.
@@ -117,24 +113,34 @@ export declare class SessionManager {
     /**
      * Lazy build: return the existing instance or construct one (no auto-open —
      * the reference allocator opens history after binding the scope).
+     * New instances reconcile retained metadata before returning.
      * @param sessionId - the session to get.
      * @returns the resident instance.
      */
     get(sessionId: SessionId): Session;
     private createSession;
+    private effectiveBlank;
+    /**
+     * Identities an engagement may still belong to: the given list rows, resident
+     * Session instances, and retained child addresses.
+     * @param summaries - list rows of the caller's snapshot.
+     * @returns the retained identity set.
+     */
+    private retainedIds;
+    /**
+     * Forget one engagement that no retained identity holds.
+     * @param sessionId - identity whose engagement may be dropped.
+     * @param retained - identities from {@link retainedIds} for the caller's snapshot.
+     */
+    private pruneEngagement;
     /** Resident per-session projection store (create-on-demand; outlives instantiation). */
     private projectionStore;
     /**
-     * Refresh one direct-child catalog, reusing its in-flight request.
-     * @param parentSessionId - catalog owner.
+     * Read projections without starting migration; retry failed or migration-deferred reads.
+     * @param sessionId - Session to inspect without opening its conversation.
+     * @returns completion of the current or newly started read.
      */
-    refreshSubagents(parentSessionId: SessionId): Promise<void>;
-    /**
-     * Mark whether a catalog menu is consuming live membership updates.
-     * @param parentSessionId - catalog owner.
-     * @param open - current menu state.
-     */
-    setSubagentCatalogOpen(parentSessionId: SessionId, open: boolean): void;
+    refreshProjections(sessionId: SessionId): Promise<void>;
     /** Full refresh via session.list (single-flight within one Host generation). */
     refreshList(): Promise<void>;
     /**
@@ -152,36 +158,45 @@ export declare class SessionManager {
      * Contract session.create; on success merge into summaries immediately (no
      * wait for the next refresh). A created session is blank by definition
      * (entity birth precedes the first message).
-     * @param opts - target workspace or working directory, plus an optional caller-owned id.
-     * @returns the create result.
+     * @param opts - target workspace or working directory, an optional blank Session to reuse, and an optional Agent preset.
+     * @returns the create result, naming the Session the Host created or reused.
     */
     create(opts?: {
         workspaceId?: WorkspaceId;
         cwd?: string;
         sessionId?: SessionId;
+        agentPreset?: string;
     }): Promise<RemoteResult<{
         sessionId: SessionId;
     }>>;
     /**
      * Contract session.fork; on success merge the child into summaries
-     * immediately (same synchronous-addressability guarantee as create). The
-     * child carries the source's history, so it is never blank; lineage rides
-     * parentSessionId so the list nests it under its source. A child published
-     * before Workspace attachment fails is also reconciled into the list.
-     * @param opts - source session and the optional seq anchoring the cut.
+     * immediately (same synchronous-addressability guarantee as create).
+     * Blankness starts provisionally true so the authoritative Host summary can
+     * preserve it or lower it after an exact cut before the first `turn/start`;
+     * only a `side` child records its source, as `parentSessionId`. A child published before Workspace
+     * attachment fails is also reconciled into the list.
+     * @param opts - source session, optional exact inclusive boundary seq, permission to start migration, and child origin.
      * @returns the fork result (the child session id).
      */
     fork(opts: {
         sessionId: SessionId;
         atSeq?: SessionSeq;
+        allowMigration?: boolean;
+        origin?: 'side';
     }): Promise<RemoteResult<{
         sessionId: SessionId;
     }>>;
     /**
-     * Insert-or-enrich a locally synthesized summary: a new id prepends; an
-     * existing entry only gains fields it lacks (the session-added frame and the
-     * create() echo race — whichever lands second must fill the placeholder's
-     * missing cwd/parentSessionId, never overwrite list-refresh data).
+     * Rename a Session and update its title projection without opening its history.
+     * @param sessionId - Session to rename.
+     * @param title - raw title text for Host normalization.
+     * @returns the accepted title and event position, or the Remote failure.
+     */
+    rename(sessionId: SessionId, title: string): Promise<RemoteResult<SessionRenameValue>>;
+    /**
+     * Merge a Host summary, replacing live state and filling missing metadata.
+     * Local create/fork placeholders only fill metadata on an existing row.
      */
     private mergeSummary;
     /** Apply immediately and retain for replay when a list response is in flight. */
@@ -204,8 +219,8 @@ export declare class SessionManager {
      */
     projectionValues(sessionId: SessionId): Readonly<Partial<SessionProjectionMap>> | undefined;
     /**
-     * Apply a complete control baseline or one later replacement frame.
-     * @param frame - baseline or live control replacement from Session Controller.
+     * Apply a complete control baseline or one later per-event projection frame.
+     * @param frame - baseline or live per-event projection change from Session Controller.
      */
     handleControlFrame(frame: SessionControlFrame): void;
     private replaceControlBaseline;
@@ -214,6 +229,15 @@ export declare class SessionManager {
      * @param summary - current Host summary for the added Session.
      */
     handleSessionAdded(summary: SessionSummary): void;
+    /**
+     * Merge one list-surface projection block by the sequence space it declares.
+     * A `sequenced` block came from the Host's live registry for an attached
+     * Session, so each key lands under higher-seq-wins against that Session's
+     * baselines and frames. A `cached` block was viewed from the persisted
+     * checkpoint by a header-only listing: its watermark is not comparable with
+     * this connection's seqs, so it only fills keys no sequenced row holds.
+     */
+    private applyListBlock;
     /**
      * Apply one Session removal forwarded through `ctx.remote.$on`.
      * @param sessionId - removed Session identity.
@@ -244,16 +268,5 @@ export declare class SessionManager {
      * Opened Session follow streams resume independently through API Gateway.
      */
     handleConnected(): void;
-    /** Debounce membership refetches for an explicitly consumed catalog. */
-    private scheduleCatalogRefresh;
-    /** Apply one Agent-driver transition to loaded and in-flight catalogs. */
-    private updateCatalogActivity;
-    /** Preserve and project a positive expandability hint after one direct subagent publishes. */
-    private markCatalogParentExpandable;
-    /** Apply one positive expandability hint to every loaded catalog containing that unique row id. */
-    private applyCatalogParentExpandable;
-    /** Fold request-local row mutations into one catalog result before publication. */
-    private withCatalogMutations;
     private buildListSnapshot;
 }
-//# sourceMappingURL=manager.d.ts.map

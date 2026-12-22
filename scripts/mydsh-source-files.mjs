@@ -16,10 +16,7 @@ const SOURCE_ROOTS = ['src', 'scripts', 'tests', 'packages']
 const SKIPPED_DIRECTORY_NAMES = new Set(['node_modules', 'lib'])
 
 /** 位于上游模块目录、但由 MyDSH 新增和维护的文件，需要纳入检查。 */
-const MYDSH_FILES_IN_UPSTREAM = [
-  'packages/preset/agent-presets/coding-tools.js',
-  'packages/preset/agent-presets/patch-format.js',
-]
+const MYDSH_FILES_IN_UPSTREAM = []
 
 /**
  * 读取上游来源清单中的模块目录。

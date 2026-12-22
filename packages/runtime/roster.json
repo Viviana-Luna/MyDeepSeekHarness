@@ -13,7 +13,7 @@
   },
   {
     "id": "session",
-    "name": "@deepseek-ai/dsh-session"
+    "name": "@deepseek-ai/dsh-session-store"
   },
   {
     "id": "session-log-deepseek",
@@ -25,11 +25,20 @@
   },
   {
     "id": "typert-loader",
-    "name": "@deepseek-ai/dsh-typert-loader"
+    "name": "@deepseek-ai/dsh-typert-loader",
+    "config": {
+      "packages": [
+        "@deepseek-ai/dsh-file-reference"
+      ]
+    }
   },
   {
     "id": "typert-gateway",
     "name": "@deepseek-ai/dsh-api-gateway"
+  },
+  {
+    "id": "remote-access",
+    "name": "@deepseek-ai/dsh-api-remote-access"
   },
   {
     "id": "session-title",
@@ -47,7 +56,7 @@
       "targetWords": 5,
       "targetCjkCharacters": 10,
       "maxInputBytes": 4096,
-      "maxOutputTokens": 64,
+      "maxOutputTokens": 4096,
       "timeoutMs": 60000
     }
   },
@@ -77,15 +86,24 @@
   },
   {
     "id": "settings",
-    "name": "@deepseek-ai/dsh-settings-file"
+    "name": "@deepseek-ai/dsh-settings"
   },
   {
     "id": "credentials",
     "name": "@deepseek-ai/dsh-credentials-local"
   },
-  { "id": "mydsh-ssh", "name": "@mydsh/ssh" },
-  { "id": "mydsh-database", "name": "@mydsh/database" },
-  { "id": "mydsh-connection-access", "name": "@mydsh/connection-access" },
+  {
+    "id": "mydsh-ssh",
+    "name": "@mydsh/ssh"
+  },
+  {
+    "id": "mydsh-database",
+    "name": "@mydsh/database"
+  },
+  {
+    "id": "mydsh-connection-access",
+    "name": "@mydsh/connection-access"
+  },
   {
     "id": "llm-pi-ai",
     "name": "@deepseek-ai/dsh-llm-pi-ai"
@@ -93,6 +111,10 @@
   {
     "id": "authorization",
     "name": "@deepseek-ai/dsh-authorization"
+  },
+  {
+    "id": "deepseek-auth",
+    "name": "@deepseek-ai/dsh-deepseek-auth"
   },
   {
     "id": "llm-chatgpt",
@@ -108,6 +130,10 @@
     }
   },
   {
+    "id": "session-data-persisted",
+    "name": "@deepseek-ai/dsh-session-data-persisted"
+  },
+  {
     "id": "attachment-local",
     "name": "@deepseek-ai/dsh-attachment-local"
   },
@@ -118,6 +144,14 @@
       "path": ":memory:",
       "openAt": "never"
     }
+  },
+  {
+    "id": "working-directory",
+    "name": "@deepseek-ai/dsh-working-directory"
+  },
+  {
+    "id": "working-directory-context",
+    "name": "@deepseek-ai/dsh-working-directory-context"
   },
   {
     "id": "session-projection",
@@ -239,11 +273,6 @@
     "name": "@deepseek-ai/dsh-skill"
   },
   {
-    "id": "skill-badge",
-    "name": "@deepseek-ai/dsh-skill-badge",
-    "disabled": true
-  },
-  {
     "id": "commands",
     "name": "@deepseek-ai/dsh-commands"
   },
@@ -293,7 +322,7 @@
     "id": "spill-policy",
     "name": "@deepseek-ai/dsh-spill-policy",
     "config": {
-      "maxInlineBytes": 50000
+      "maxInlineTokens": 12500
     }
   },
   {
@@ -313,6 +342,15 @@
         5,
         8
       ],
+      "exclude": [
+        "todo_write",
+        "update_goal"
+      ],
+      "restartCountAfter": [
+        "wait_agent",
+        "job_output",
+        "ask_user_question"
+      ],
       "argumentsPreviewChars": 500
     }
   },
@@ -325,6 +363,10 @@
     "name": "@deepseek-ai/dsh-tools"
   },
   {
+    "id": "tool-registry-native",
+    "name": "@deepseek-ai/dsh-tool-registry-native"
+  },
+  {
     "id": "system-prompt",
     "name": "@deepseek-ai/dsh-system-prompt",
     "config": {
@@ -333,10 +375,7 @@
   },
   {
     "id": "agent-loop",
-    "name": "@deepseek-ai/dsh-agent-loop",
-    "config": {
-      "agents": []
-    }
+    "name": "@deepseek-ai/dsh-agent-loop"
   },
   {
     "id": "fs-sandbox",
@@ -344,7 +383,7 @@
   },
   {
     "id": "llm-deepseek",
-    "name": "@deepseek-ai/dsh-llm-deepseek"
+    "name": "@deepseek-ai/dsh-llm-deepseek-api-key"
   },
   {
     "id": "workspace",
@@ -372,6 +411,10 @@
     "config": {
       "maxNoteBytes": 8192
     }
+  },
+  {
+    "id": "plugin-inventory",
+    "name": "@deepseek-ai/dsh-host-plugin-inventory"
   },
   {
     "id": "api-session-controller",
@@ -403,7 +446,11 @@
   },
   {
     "id": "agent-presets",
-    "name": "@deepseek-ai/dsh-agent-presets"
+    "name": "@deepseek-ai/dsh-agent-preset-registry"
+  },
+  {
+    "id": "mydsh-presets",
+    "name": "@mydsh/presets"
   },
   {
     "id": "mydsh-cli-bridge",
@@ -425,7 +472,6 @@
     "id": "web",
     "name": "@deepseek-ai/dsh-web",
     "config": {
-      "searchProvider": "deepseek-official",
       "fetchProvider": "http"
     }
   },
@@ -435,6 +481,10 @@
     "config": {
       "apiKeyEnv": "DEEPSEEK_API_KEY"
     }
+  },
+  {
+    "id": "web-deepseek-api",
+    "name": "@deepseek-ai/dsh-web-deepseek-api"
   },
   {
     "id": "web-fetch-http",

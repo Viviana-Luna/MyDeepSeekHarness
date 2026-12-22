@@ -5,6 +5,14 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
+import type { ContextFormed } from '@deepseek-ai/dsh-llm';
+declare module '@deepseek-ai/dsh-llm' {
+    interface MessageSourceMap {
+        'tool-goal': {
+            kind: 'tool-goal';
+        } & ContextFormed;
+    }
+}
 export declare const name = "tool-goal";
 export declare const inject: string[];
 /** Model policy and hard lower bounds for goal-state updates. */
@@ -14,6 +22,12 @@ export interface Config {
 }
 /** Schemastery config for the goal-tool policy. */
 export declare const Config: z<Config>;
-/** Register the three Codex-shaped goal tools and their shared policy section. */
-export declare function apply(ctx: Context, config: Config): void;
-//# sourceMappingURL=index.d.ts.map
+/**
+ * Register the open-turn projection, then the three Codex-shaped goal tools
+ * that read it and their shared policy section. Invalid config rejects before
+ * anything registers.
+ * @param ctx - Plugin context carrying every {@link inject} service.
+ * @param config - Goal-tool policy.
+ * @returns after the projection, policy section, and tools are registered.
+ */
+export declare function apply(ctx: Context, config: Config): Promise<void>;

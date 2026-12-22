@@ -12,6 +12,7 @@ import {
   BlockAssembler,
   createUserMessage,
   createAssistantMessage,
+  createToolResultMessage,
   ToolCallId,
   ReasoningEffortId,
 } from '../packages/llm/llm/lib/index.js'
@@ -171,15 +172,10 @@ it('独立注册后完成分块流、推理与工具往返，并在桌面出口�
         messages: [
           prompt,
           restored,
-          createUserMessage({
-            content: [
-              {
-                type: 'tool-result',
-                toolCallId: ToolCallId('call_1'),
-                content: [{ type: 'text', text: '文件内容' }],
-              },
-            ],
-            source: { kind: 'tool', callId: ToolCallId('call_1') },
+          createToolResultMessage({
+            callId: ToolCallId('call_1'),
+            isError: false,
+            content: [{ type: 'text', text: '文件内容' }],
           }),
         ],
       }),

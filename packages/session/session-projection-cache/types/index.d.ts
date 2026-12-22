@@ -1,6 +1,6 @@
 /**
  * Persisted projection cache (`ctx.sessionProjectionCache`): durable
- * checkpoints of every projection unit's state, one record per session on
+ * checkpoints of every persisted Session state, one record per session on
  * the `session_projcache` domain (`per-record` layout — the shipped json
  * backend stores one document per session under its root). Reads and writes
  * share ONE coherent state: the domain's in-memory tables serve every read
@@ -11,16 +11,24 @@
  * is possibly stale (its `seq` says how stale) but never wrong, so every
  * write path is fail-soft (a lost write costs a longer tail replay on the
  * next cold read) and a `ver` mismatch discards the row instead of migrating
- * it. Design authority: the session-projection RFC
- * (.agents/notes/proposed/architecture/2026-07-27-session-projection-and-command-log.md).
+ * it. The `sessionData` provider reads the rows back through the service's two
+ * identity-checked reads: {@link SessionProjectionCache.checkpointRowsFor} for
+ * the data view it opens and {@link SessionProjectionCache.checkpointRowsForHeader}
+ * for zero-I/O snapshots. Design rationale: the session-projection decision
+ * (.agents/notes/implemented/architecture/2026-07-27-session-projection-and-command-log.md).
  * @module @deepseek-ai/dsh-session-projection-cache
  */
 import { Context, Service } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
-import { SessionLogOffset } from '@deepseek-ai/dsh-session';
-import type { Session, SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session';
-import type { ProjectionSnapshot, SessionProjectionMap } from '@deepseek-ai/dsh-session-projection';
-export { checkpointIdentity, checkpointRecord, checkpointRow, projectionCacheDomainSpec } from './spec.ts';
+import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
+import type { ReadonlySessionData, SessionStoredStateRows } from '@deepseek-ai/dsh-session-data';
+/**
+ * The rows of one checkpoint, `key → {ver, seq, val}`: a write's rows before
+ * JSON validation, and a stored record's rows as the reads serve them to the
+ * `sessionData` State Map.
+ */
+export type CheckpointRows = SessionStoredStateRows;
+export { checkpointIdentity, checkpointRecord, projectionCacheDomainSpec } from './spec.ts';
 export type { CheckpointIdentity, CheckpointRecord } from './spec.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
@@ -41,19 +49,33 @@ export interface Config {
     writeIntervalMs: number;
 }
 export declare const Config: z<Config>;
+/** Options of {@link SessionProjectionCache.checkpointRowsForHeader}. */
+export interface CachedSnapshotOptions {
+    /**
+     * `true` accepts a record written under the header's Session format version
+     * or a lower one; `false` or omitted requires the header's format version. A
+     * record written under a higher format version is never served. A caller
+     * that passes `true` names the keys whose meaning it trusts across the
+     * format edge, since an omitted selection serves every row of the record
+     * for the State Map to decode.
+     * @default false
+     */
+    readonly acceptLowerFormatVersion?: boolean;
+}
 /**
  * The persisted projection cache service. Opens the `session_projcache`
  * domain at init, checkpoints live sessions on a throttled write-behind
  * (count/interval triggers from {@link Config}) plus three mandatory points —
  * session creation, `turn/end`, and session disposal (the live-to-cold
- * moment) — and serves the
- * cached rows for a session header. Every durable write is fail-soft:
+ * moment) — and serves the stored rows of a session id to the `sessionData`
+ * provider. Every durable write is fail-soft:
  * failures log a warning and the cache self-heals on the next write.
  */
 export declare class SessionProjectionCache extends Service {
-    /** 删除会话投影缓存并阻止在途写回。 */
-    deleteSession(id: SessionId): Promise<void>;
     config: Config;
+    private readonly deletedSessionIds;
+    /** 删除后禁止在途冷读或最终刷盘重新写回缓存。 */
+    deleteSession(id: SessionId): Promise<void>;
     static inject: string[];
     static Config: z<Config>;
     private table?;
@@ -75,75 +97,47 @@ export declare class SessionProjectionCache extends Service {
      */
     private recordFor;
     /**
-     * The zero-I/O listing read: whole values viewed straight from the stored
-     * rows (version-matching keys only), each cut carried with its watermark so
-     * a client value store can seed under its higher-seq-wins rule — as stale
-     * as the last durable checkpoint but never wrong, and never from an
-     * unrelated log (the caller's header is the identity witness). Fresher
-     * paths (the history tail baseline) supersede these values whenever a
-     * session is actually opened.
-     * @param meta - the listed session's header (identity witness; no log read).
-     * @param inheritedEventCount - exact inherited prefix length that completes
-     * the checkpoint identity.
-     * @param keys - optional projection keys required by the caller's audience.
-     * @returns the cut (`asOfSeq` = lowest served-row watermark), or
-     *   `undefined` when no usable row exists for this lifecycle.
+     * The stored rows that may seed the fold of `data`: the record of its
+     * session id, accepted only when its bound identity carries the data's
+     * lifecycle at the current Session format and its exact inherited cut
+     * ({@link recordFor}). Synchronous from the domain's in-memory state.
+     * @param data - the opened data whose header and inherited cut witness the identity.
+     * @returns the record's rows, or `undefined` when no record exists or its identity differs.
      */
-    cachedSnapshot(meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys?: readonly Extract<keyof SessionProjectionMap, string>[]): ProjectionSnapshot | undefined;
+    checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined;
     /**
-     * Read only a predecessor checkpoint's title as a zero-I/O listing hint.
-     *
-     * The authoritative Session header supplies the lifecycle identity. A cache
-     * checkpoint can lag that log but cannot lead it because writes flush the
-     * log first, so a matching predecessor title is a genuine (possibly stale)
-     * fact from this Session. The registry still requires the current title
-     * projection's row version and schema. No other predecessor projection is
-     * exposed: format normalization can change their current meaning, and the
-     * strict {@link cachedSnapshot} / hydration paths continue to reject them.
-     * @param meta - authoritative listed Session header.
-     * @param inheritedEventCount - exact inherited cut completing the lifecycle identity.
-     * @returns a title-only checkpoint view with `asOfSeq: -1`, or `undefined`
-     *   when the record is current, newer, unrelated, missing, or incompatible
-     *   with the title unit. The sentinel avoids reusing a sequence that a
-     *   cardinality-changing Session migration may have remapped.
+     * The stored rows a header alone can claim, for a read that opens no log:
+     * the record of `header.id`, accepted only when its bound identity carries
+     * the header's lifecycle (`formatVersion`, `createdAt`, `cwd`, `isSeeded`)
+     * at the header's Session format version, or at a lower one with
+     * `acceptLowerFormatVersion: true`; a higher one is never served. The
+     * inherited cut is not checked: within one
+     * format generation it is fixed at fork time, so it distinguishes no
+     * lifecycle the other fields do not, and a served row never seeds a fold.
+     * The rows are not decoded here: the `sessionData` State Map checks each
+     * row's version and schema against the registered definitions.
+     * Synchronous from the domain's in-memory state, as {@link checkpointRowsFor}.
+     * @param header - the Session's header, the only identity witness.
+     * @param options - whether a record written under a lower Session format version is accepted too.
+     * @returns the record's rows, or `undefined` when no record exists or its identity differs.
      */
-    cachedPredecessorTitle(meta: SessionHeader, inheritedEventCount: SessionLogOffset): ProjectionSnapshot | undefined;
-    /** View selected wire rows and bind them to their lowest served watermark. */
-    private viewRecord;
-    /**
-     * Hydrate projection cells for an already-prepared Session without another
-     * persistence read. The cache seeds matching rows; the supplied exact log
-     * advances every unit to the observation cut. No checkpoint is written
-     * because the logical observation may contain recovery events not yet durable.
-     * @param session - exact unpublished Session retained by persistence.
-     * @param events - exact logical event prefix represented by the observation.
-     * @returns all projection values at the event cut.
-     */
-    hydratePrepared(session: Session, events: readonly SessionEvent[]): ProjectionSnapshot;
+    checkpointRowsForHeader(header: SessionHeader, options?: CachedSnapshotOptions): CheckpointRows | undefined;
     /**
      * Durably checkpoint one live session NOW (all mandatory points call
-     * this; tests and carriers may too). The registry cut is snapshotted at
-     * this boundary (states are live references), then the session's record is
+     * this; tests and carriers may too). The state cut is read from
+     * `sessionData` at this boundary: one row per key with a `stateVersion`,
+     * released generations with a cell for this Session included, each `val` a
+     * detached structured clone of the live state (plain JSON by the unit
+     * contract). A key stopped by a failed transition keeps its row at the seq
+     * it stopped at: the accepted prefix is exact up to there, so the zero-I/O
+     * read serves it; a read open that seeds from it and meets the same failure
+     * drops the seeded cell and refolds the key from `init`. Then the session's record is
      * replaced on the domain's write chain. NOT fail-soft — callers on the
      * fail-soft paths contain it.
      * @param session - the live session to checkpoint.
      * @returns resolution after durability and event emission.
      */
     write(session: Session): Promise<void>;
-    /**
-     * Cold-read one session's projections from its complete log. Each unit is
-     * seeded from the identity-checked cached rows — the registry skips `apply`
-     * for the already-folded prefix (events at or below the row's `seq`) — and
-     * the refreshed checkpoint is written back (fail-soft, fire-and-forget), so
-     * the first cold read creates the cache row and later ones seed from it.
-     * The caller supplies the complete log in seq order: this service never
-     * consults the persistence layer.
-     * @param meta - the stored session header (identity witness).
-     * @param inheritedEventCount - exact inherited prefix length for projection initialization and identity.
-     * @param events - the session's complete log, in seq order.
-     * @returns the projection cut at the log end.
-     */
-    coldSnapshot(meta: SessionHeader, inheritedEventCount: SessionLogOffset, events: readonly SessionEvent[]): ProjectionSnapshot;
     private installWritePath;
     /**
      * One fail-soft durable checkpoint. Every caller has work by construction:
@@ -158,4 +152,3 @@ export declare class SessionProjectionCache extends Service {
     private requireTable;
 }
 export default SessionProjectionCache;
-//# sourceMappingURL=index.d.ts.map

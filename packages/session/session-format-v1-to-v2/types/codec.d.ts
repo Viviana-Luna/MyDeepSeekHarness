@@ -7,4 +7,3 @@ export declare const releasedV2SessionFormatCodec: Readonly<{
     encodeHeader(header: SessionFormatHeader, inheritedEventCount: number): SessionFormatJsonObject;
     encodeEvent(event: SessionFormatEvent): SessionFormatJsonObject;
 }>;
-//# sourceMappingURL=codec.d.ts.map

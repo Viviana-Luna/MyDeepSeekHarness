@@ -5,7 +5,7 @@ import { createLocalJWKSet, jwtVerify } from 'jose'
 import { attributionHeaders, LlmError } from '@deepseek-ai/dsh-llm'
 import type { AuthorizationSession } from '@deepseek-ai/dsh-authorization'
 import type { CredentialRecord } from '@deepseek-ai/dsh-credentials'
-import { record } from './protocol.ts'
+import { chatgptError, record } from './protocol.ts'
 import { receiveAuthorization } from './oauth-callback.ts'
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
@@ -110,7 +110,7 @@ export async function request(
     })
   } catch {
     signal.throwIfAborted()
-    throw new LlmError('ChatGPT 连接未完成，请检查网络后重试', 'NETWORK')
+    throw chatgptError('ChatGPT 连接未完成，请检查网络后重试', 'NETWORK')
   }
 }
 export async function json(response: Response): Promise<Record<string, unknown>> {
@@ -143,7 +143,7 @@ async function discovery(signal: AbortSignal): Promise<{ jwks: string; revoke: s
   const response = await request(`${AUTH_ORIGIN}/.well-known/openid-configuration`, signal)
   if (!response.ok) {
     await response.body?.cancel()
-    throw new LlmError('无法读取 ChatGPT 身份验证配置', 'NETWORK')
+    throw chatgptError('无法读取 ChatGPT 身份验证配置', 'NETWORK')
   }
   const data = await json(response)
   const endpoint = (value: unknown): string => {
@@ -167,7 +167,7 @@ async function identity(
   const response = await request(config.jwks, signal)
   if (!response.ok) {
     await response.body?.cancel()
-    throw new LlmError('无法读取 ChatGPT 身份验证公钥', 'NETWORK')
+    throw chatgptError('无法读取 ChatGPT 身份验证公钥', 'NETWORK')
   }
   const keys = await json(response)
   if (!Array.isArray(keys.keys))
@@ -188,7 +188,7 @@ async function identity(
       throw new Error('身份不匹配')
     return payload.sub
   } catch {
-    throw new LlmError('ChatGPT 身份签名或授权上下文校验失败，请重新连接', 'AUTH_REQUIRED')
+    throw chatgptError('ChatGPT 身份签名或授权上下文校验失败，请重新连接', 'AUTH_REQUIRED')
   }
 }
 async function token(
@@ -220,7 +220,7 @@ async function token(
         'refresh_token_reused',
         'refresh_token_invalidated',
       ].includes(String(code))
-    throw new LlmError(
+    throw chatgptError(
       permanent
         ? 'ChatGPT 授权已失效，请重新连接'
         : `ChatGPT 授权请求未完成（HTTP ${response.status}），请重试`,
@@ -228,20 +228,20 @@ async function token(
     )
   }
   const idToken = data.id_token ?? (nonce === undefined ? previous?.tokens?.idToken : undefined)
-  if (!text(idToken)) throw new LlmError('ChatGPT 未返回身份令牌', 'AUTH_REQUIRED')
+  if (!text(idToken)) throw chatgptError('ChatGPT 未返回身份令牌', 'AUTH_REQUIRED')
   const subject =
     data.id_token === undefined && nonce === undefined && previous
       ? previous.subject
       : await identity(idToken, clientId, signal, nonce)
   if (previous && (previous.subject !== subject || previous.clientId !== clientId))
-    throw new LlmError('返回的 ChatGPT 账号与所选注册不匹配', 'AUTH_REQUIRED')
+    throw chatgptError('返回的 ChatGPT 账号与所选注册不匹配', 'AUTH_REQUIRED')
   const scopes =
     typeof data.scope === 'string'
       ? data.scope.split(/\s+/u).filter(Boolean)
       : nonce === undefined
         ? previous?.scopes
         : undefined
-  if (!scopes) throw new LlmError('ChatGPT 未返回授权范围', 'AUTH_REQUIRED')
+  if (!scopes) throw chatgptError('ChatGPT 未返回授权范围', 'AUTH_REQUIRED')
   const grant: AccountGrant = {
     kind: 'mydsh-siwc',
     clientId,
@@ -261,7 +261,7 @@ async function token(
     !Number.isFinite(data.expires_in) ||
     data.expires_in <= 0
   ) {
-    throw new LlmError('ChatGPT 订阅令牌响应不完整，请重新连接', 'AUTH_REQUIRED')
+    throw chatgptError('ChatGPT 订阅令牌响应不完整，请重新连接', 'AUTH_REQUIRED')
   }
   grant.tokens = {
     accessToken: data.access_token,
@@ -272,7 +272,7 @@ async function token(
   return grant
 }
 export function refreshGrant(previous: AccountGrant, signal: AbortSignal): Promise<AccountGrant> {
-  if (!previous.tokens) throw new LlmError('请重新连接 ChatGPT 订阅', 'AUTH_REQUIRED')
+  if (!previous.tokens) throw chatgptError('请重新连接 ChatGPT 订阅', 'AUTH_REQUIRED')
   return token(
     new URLSearchParams({
       grant_type: 'refresh_token',
@@ -304,7 +304,7 @@ export async function revokeGrant(grant: AccountGrant, signal: AbortSignal): Pro
       // oxlint-disable-next-line no-await-in-loop
       await response.body?.cancel()
       if (response.status === 200) return
-      if (response.status < 500) throw new LlmError('尚未确认远端授权已撤销', 'REVOCATION_FAILED')
+      if (response.status < 500) throw chatgptError('尚未确认远端授权已撤销', 'REVOCATION_FAILED')
     } catch (error) {
       if (signal.aborted || attempt > 0 || !(error instanceof LlmError) || error.code !== 'NETWORK')
         throw error
@@ -312,7 +312,7 @@ export async function revokeGrant(grant: AccountGrant, signal: AbortSignal): Pro
     // oxlint-disable-next-line no-await-in-loop
     if (attempt === 0) await delay(250, undefined, { signal })
   }
-  throw new LlmError('尚未确认远端授权已撤销', 'NETWORK')
+  throw chatgptError('尚未确认远端授权已撤销', 'NETWORK')
 }
 export async function authorize(
   session: AuthorizationSession,
@@ -366,8 +366,8 @@ export async function authorize(
     )
   } catch (error) {
     if (deadline.aborted && !session.signal.aborted)
-      throw new LlmError('ChatGPT 授权已超时，请重新连接', 'AUTH_TIMEOUT')
+      throw chatgptError('ChatGPT 授权已超时，请重新连接', 'AUTH_TIMEOUT')
     if (signal.aborted || error instanceof LlmError) throw error
-    throw new LlmError('ChatGPT 授权未完成，请重新连接', 'AUTH_REQUIRED')
+    throw chatgptError('ChatGPT 授权未完成，请重新连接', 'AUTH_REQUIRED')
   }
 }

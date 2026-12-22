@@ -253,7 +253,10 @@ export function BrowserPanel({
       transitionTrackFrame = requestAnimationFrame(tick)
     }
     const onDividerActivity = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('.panel-divider') !== null) {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.panel-divider, .workbench-divider') !== null
+      ) {
         update()
       }
     }

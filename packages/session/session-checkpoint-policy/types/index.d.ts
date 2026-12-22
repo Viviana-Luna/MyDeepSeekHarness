@@ -20,4 +20,3 @@ export declare const inject: string[];
  * @param ctx - plugin context that owns the listeners.
  */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

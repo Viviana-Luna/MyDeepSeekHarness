@@ -8,4 +8,3 @@ import type { GoalView } from '@deepseek-ai/dsh-goal';
  * @returns a fresh one-block prompt for `Agent.followup()`.
  */
 export declare function renderGoalRoundPrompt(goal: GoalView, round: number): ContentBlock[];
-//# sourceMappingURL=prompt.d.ts.map

@@ -10,4 +10,3 @@ import type { Session, SessionSeq } from '@deepseek-ai/dsh-session';
  * @returns whether any occurrence remained to offload.
  */
 export declare function offloadOldestImages(session: Session, sourceEventSeqs: readonly SessionSeq[], count: number): boolean;
-//# sourceMappingURL=image-offload.d.ts.map

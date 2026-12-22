@@ -18,4 +18,3 @@ import type { PiAiAuthInjection } from './adapter.ts';
  * @param auth - the injectables every collection here is built with.
  */
 export declare function registerPiAiFlows(ctx: Context, auth: PiAiAuthInjection): void;
-//# sourceMappingURL=login.d.ts.map

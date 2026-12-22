@@ -16,4 +16,3 @@ export declare function controlPipe(child: {
  * @returns the same environment with the provider-owned launch marker when requested.
  */
 export declare function controlEnvironment<T extends NodeJS.ProcessEnv>(env: T, control?: 'pipe'): T;
-//# sourceMappingURL=control-spawn.d.ts.map

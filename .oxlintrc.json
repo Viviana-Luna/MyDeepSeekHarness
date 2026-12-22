@@ -19,6 +19,7 @@
     "packages/*/*/src/**",
     "packages/*/*/types/**",
     "packages/*/*/contracts/**",
+    "packages/preset/agent-preset/skills/**",
     "!packages/connections/access/src/**",
     "!packages/connections/database/src/agent-structure.ts",
     "!packages/connections/database/src/tools.ts",
@@ -127,7 +128,6 @@
     },
     {
       "files": [
-        "packages/preset/agent-presets/coding-tools.js",
         "packages/runtime/entry.mjs",
         "packages/runtime/plugin-tools.mjs",
         "packages/runtime/plugin-typert.mjs",
@@ -220,7 +220,6 @@
     },
     {
       "files": [
-        "packages/preset/agent-presets/patch-format.js",
         "scripts/core-smoke-windows.mjs",
         "scripts/core/import-dsh.mjs",
         "src/main/verification/compaction-verifier.ts",
@@ -235,7 +234,6 @@
     },
     {
       "files": [
-        "packages/preset/agent-presets/coding-tools.js",
         "src/main/browser/browser-controller.ts",
         "src/main/runtime/import-controller.ts",
         "src/main/runtime/runtime-supervisor.ts",
@@ -256,7 +254,6 @@
     },
     {
       "files": [
-        "packages/preset/agent-presets/patch-format.js",
         "packages/runtime/entry.mjs",
         "packages/runtime/plugin-tools.mjs",
         "scripts/core/import-dsh.mjs",

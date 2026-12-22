@@ -417,8 +417,8 @@ export async function emitControlFrame(
   if (input.type === 'baseline') {
     if (
       !isRecord(input.value) ||
-      !isRecord(input.value.jobs) ||
-      !isRecord(input.value.projections)
+      !isRecord(input.value.projections) ||
+      (input.value.jobs !== undefined && !isRecord(input.value.jobs))
     ) {
       throw streamProtocolError('Session control 基线无效')
     }
@@ -431,6 +431,26 @@ export async function emitControlFrame(
     return
   }
   if (input.type === 'projection') {
+    if (Array.isArray(input.changes)) {
+      /* oxlint-disable no-await-in-loop -- 同序号的投影变更按注册顺序交付。 */
+      for (const change of input.changes) {
+        if (!isRecord(change) || typeof change.key !== 'string') {
+          throw streamProtocolError('收到无效的 session/control 投影变更')
+        }
+        await emitParsedFrame(
+          {
+            type: 'session/projection',
+            sessionId: input.sessionId,
+            key: change.key,
+            value: change.val,
+            seq: input.seq,
+          },
+          onFrame,
+        )
+      }
+      /* oxlint-enable no-await-in-loop */
+      return
+    }
     await emitParsedFrame(
       {
         type: 'session/projection',

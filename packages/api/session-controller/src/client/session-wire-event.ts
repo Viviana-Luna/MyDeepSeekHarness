@@ -1,6 +1,6 @@
 /** Event-local acceptance for raw Session journal responses; payloads remain owner-defined JSON. */
 
-import { validateSessionEventData, validateSurfaceMetadata } from '@deepseek-ai/dsh-session/surface'
+import { validateSessionEventData, validateSurfaceMetadata } from '@deepseek-ai/dsh-session/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { SessionWireEvent } from '../types.ts'
 
@@ -40,7 +40,7 @@ export function assertSessionWireEvent(value: unknown): asserts value is Session
     throw new Error(`${subject} has an invalid envelope`)
   }
   // Event names and payloads are merge-extensible; only event-local owner rules run here.
-  const current = event as unknown as SessionEvent
+  const current = event as SessionEvent
   validateSurfaceMetadata(current)
   validateSessionEventData(current, subject)
 }

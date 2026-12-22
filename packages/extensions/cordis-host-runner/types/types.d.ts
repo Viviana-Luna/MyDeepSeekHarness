@@ -37,7 +37,7 @@ export interface CordisInspectProviderManifest {
     /** Explicit read-only queries. */
     methods: readonly CordisInspectMethodManifest[];
 }
-/** Provider directory row returned by `cordis_inspect_list`. */
+/** Provider directory row returned by `cordis_inspect`. */
 export interface CordisInspectProviderView extends CordisInspectProviderManifest {
     /** Runtime plane that executes these methods. */
     platform: CordisInspectPlatform;
@@ -71,7 +71,10 @@ export interface CordisInspectQueryResolved {
 }
 /** Whether a Client answer claimed the still-pending query. */
 export interface CordisInspectResolveAck {
-    /** False for unknown, cancelled, stale, or late answers. */
+    /**
+     * True only for a valid success that settles the query;
+     * false for retained failures and unknown, timed out, cancelled, or late answers.
+     */
     accepted: boolean;
 }
 /** Whether a package starts the current version or replaces it. */
@@ -357,4 +360,3 @@ declare module '@deepseek-ai/cordis' {
         'cordis/inspect-query-resolved'(resolved: CordisInspectQueryResolved): void;
     }
 }
-//# sourceMappingURL=types.d.ts.map

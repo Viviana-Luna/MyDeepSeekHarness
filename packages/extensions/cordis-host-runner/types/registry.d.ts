@@ -222,4 +222,3 @@ export declare class DynamicCordisRegistry {
      */
     pendingRequestFor(pluginId: CordisDynamicPluginId): ApprovalRequestId | undefined;
 }
-//# sourceMappingURL=registry.d.ts.map

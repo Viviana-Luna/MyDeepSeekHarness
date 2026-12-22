@@ -3,15 +3,17 @@
  *
  * @module @deepseek-ai/dsh-compaction-basic
  */
-import { Context } from '@deepseek-ai/cordis';
+import { Context, Service } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { CompactionEngine } from '@deepseek-ai/dsh-compaction';
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction';
-import type { SessionSeq } from '@deepseek-ai/dsh-session';
+import type { EpochHeader, SessionSeq } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
-import type { SummarizationInput, SummaryResult } from './summarizer.ts';
+import type { CommandId } from '@deepseek-ai/dsh-commands/types';
+import type { AnsweredRoute } from './answered-route.ts';
+import type { SummarizationInput, SummaryResult, SummaryRoute } from './summarizer.ts';
 import type { BasicCompactionConfig, ResolvedConfig } from './types.ts';
+export type { EpochHeader } from '@deepseek-ai/dsh-session';
 export type { BasicCompactionConfig, CompactionPolicyConfig, ModelCompactPolicyConfig, ResolvedCompactSpec, ResolvedConfig, ResolvedRetention, ResolvedTargetPolicy, } from './types.ts';
 /**
  * Dependency-light compaction backend using `ctx.tokenMeter` for pressure,
@@ -29,23 +31,33 @@ export declare class BasicCompactionEngine extends CompactionEngine {
     private readonly warnedPressureConfigTargets;
     private readonly overflowRetries;
     private readonly overflowAgents;
+    /** Registered at construction; `summarize()` awaits it, so no read precedes readiness. */
+    private readonly answeredRoute;
     constructor(ctx: Context, config?: BasicCompactionConfig);
+    /** Fail plugin activation when the answered-route projection cannot register. */
+    protected [Service.init](): Promise<void>;
     /**
-     * Register automatic between-step pressure and model-request overflow
-     * recovery. `compactIfNeeded` stays dynamically dispatched so subclass
-     * overrides are honored at event time.
+     * Register between-step pressure, model-switch pressure, and request-overflow
+     * recovery. Pressure and overflow dispatch through `compactIfNeeded`; a model
+     * switch prices the step's selected route at pre-step, before the claimed
+     * input is committed to the step. All summaries use `summarize`.
      */
     private _registerAutomaticCompaction;
     /**
      * Summarize the replayed conversation region through a direct one-shot
      * `ctx.llm.stream()` call whose prefix reuses the conversation's own system
      * prompt, tools, and messages so the provider's KV cache is not invalidated.
+     * Without a configured summary target the call goes to the route recorded
+     * on the latest assistant message, then the latest request header, then the
+     * agent options. A model selected for a later request is not used.
      * Override this sole hook for a template or remote summarizer.
      * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
-     * @param agent - supplies routed-model history, fallback model, and session id.
+     * @param agent - supplies the session history, fallback model, and session id.
      * @param signal - optional cancellation forwarded to the adapter.
      * @returns safe text summary blocks and the exact auxiliary call envelope and output.
      */
+    /** 决定摘要请求与阻断键使用的目标路由；子类可在切出原生压缩提供方时覆写。 */
+    protected resolveSummaryTarget(agent: Agent, answered: AnsweredRoute): SummaryRoute | undefined;
     protected summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>;
     /**
      * Compact for replayed step-boundary pressure or one provider-confirmed context
@@ -58,6 +70,8 @@ export declare class BasicCompactionEngine extends CompactionEngine {
      * @returns the latest summary compaction result, or `null` when no summary ran.
      */
     compactIfNeeded(agent: Agent, trigger: CompactionTrigger, signal: AbortSignal): Promise<CompactionResult | null>;
+    /** Price the proposed header; switch checks require history below its threshold. */
+    protected compactPressure(agent: Agent, header: EpochHeader, signal: AbortSignal, requireBelowThreshold: boolean): Promise<CompactionResult | null>;
     /**
      * Compact one inclusive positional range from the agent-owned surface using
      * the effective token meter for all retention and shrink pricing.
@@ -81,7 +95,7 @@ export declare class BasicCompactionEngine extends CompactionEngine {
     private summaryPolicyKey;
     /** 从持久日志恢复失败策略；新输入不会让相同的不支持参数再次发送。 */
     private assertSummaryRetryAllowed;
+    /** Bind the effective token meter and dynamically dispatched summarizer hook. */
     private regionDependencies;
 }
 export default BasicCompactionEngine;
-//# sourceMappingURL=index.d.ts.map

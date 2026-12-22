@@ -53,4 +53,3 @@ export declare class SessionFeedbackService extends TypertRemoteService {
  * @param ctx - Host context.
  */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

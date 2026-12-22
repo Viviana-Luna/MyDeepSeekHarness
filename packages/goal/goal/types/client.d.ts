@@ -7,4 +7,3 @@
  * @module @deepseek-ai/dsh-goal/client
  */
 export type * from './types.ts';
-//# sourceMappingURL=client.d.ts.map

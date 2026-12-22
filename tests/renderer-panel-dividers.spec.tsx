@@ -35,6 +35,7 @@ import {
   ComposerDivider,
   PanelDividers,
 } from '../src/renderer/src/pages/workspace/components/PanelDividers.tsx'
+import { WorkbenchSplitDivider } from '../src/renderer/src/features/workspace-tabs/WorkbenchSplitDivider.tsx'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -171,5 +172,57 @@ describe('浮岛面板分隔线', () => {
     expect(shell.style.getPropertyValue('--navigation-drag-width')).toBe('')
     expect(mocked.store.resizeNavigation).toHaveBeenCalledTimes(1)
     expect(mocked.store.resizeNavigation).toHaveBeenCalledWith(304)
+  })
+
+  it('分屏中央缝隙胶囊支持轻点合并分屏，直接拖动胶囊调整比例且不误触合并', () => {
+    const surface = document.createElement('div')
+    surface.getBoundingClientRect = () => ({
+      x: 100,
+      y: 0,
+      left: 100,
+      top: 0,
+      right: 1100,
+      bottom: 800,
+      width: 1000,
+      height: 800,
+      toJSON: () => ({}),
+    })
+    const onRatioChange = vi.fn()
+    const onMergeSplit = vi.fn()
+    render(
+      <WorkbenchSplitDivider
+        surfaceRef={{ current: surface }}
+        ratio={0.5}
+        minimumRatio={0.32}
+        clampRatio={value => Math.max(0.32, Math.min(0.68, value))}
+        onRatioChange={onRatioChange}
+        onMergeSplit={onMergeSplit}
+      />,
+    )
+    const divider = screen.getByRole('separator', { name: '调整分屏比例' })
+    const capsule = screen.getByRole('button', { name: '合并分屏' })
+
+    // 1. 直接拖动胶囊调整分屏比例，松手后不误触合并分屏。
+    fireEvent.pointerDown(capsule, { button: 0, pointerId: 12, clientX: 600 })
+    fireEvent.pointerMove(divider, { pointerId: 12, clientX: 660 })
+    expect(document.body.dataset.workbenchResizing).toBe('true')
+    fireEvent.pointerUp(divider, { pointerId: 12, clientX: 660 })
+    fireEvent.click(capsule)
+    expect(document.body.dataset.workbenchResizing).toBeUndefined()
+    expect(onRatioChange).toHaveBeenCalledWith(0.56)
+    expect(onMergeSplit).not.toHaveBeenCalled()
+
+    // 2. 不拖动仅轻点胶囊时合并分屏。
+    fireEvent.pointerDown(capsule, { button: 0, pointerId: 13, clientX: 600 })
+    fireEvent.pointerUp(divider, { pointerId: 13, clientX: 600 })
+    fireEvent.click(capsule)
+    expect(onMergeSplit).toHaveBeenCalledTimes(1)
+
+    // 3. 双击分隔线轨道恢复等宽，双击胶囊不触发重置。
+    onRatioChange.mockClear()
+    fireEvent.doubleClick(capsule)
+    expect(onRatioChange).not.toHaveBeenCalled()
+    fireEvent.doubleClick(divider)
+    expect(onRatioChange).toHaveBeenCalledWith(0.5)
   })
 })

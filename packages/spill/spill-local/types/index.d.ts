@@ -99,4 +99,3 @@ export declare class LocalSpillStore extends SpillStore {
     saveText(input: SaveTextSpill): Promise<SpillRef>;
 }
 export default LocalSpillStore;
-//# sourceMappingURL=index.d.ts.map

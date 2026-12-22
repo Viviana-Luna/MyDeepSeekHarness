@@ -82,8 +82,7 @@ export declare class DomainFacility {
      */
     open<S extends DomainSpec>(spec: S): Promise<Domain<S>>;
     /**
-     * Look up an open domain by name, untyped. Diagnostic surface (the package
-     * invariant cross-checks change events against live domain state); typed
+     * Look up an open domain by name, untyped. Diagnostic surface; typed
      * consumers hold the handle returned by {@link open}.
      * @param name - Domain name.
      * @returns the open domain runtime, or `undefined` when not open.
@@ -104,4 +103,3 @@ export declare class DomainFacility {
  * @returns resolution after an already-available backend set activates the form.
  */
 export declare function apply(ctx: Context, config: Config): Promise<void>;
-//# sourceMappingURL=index.d.ts.map

@@ -1,7 +1,8 @@
 /**
  * One opened JSON unit in `single` layout: the whole unit is one document at
  * `<root>/<name>.json`. The in-memory state is authoritative; every write
- * primitive mutates it and republishes the whole file atomically. Writes are
+ * primitive mutates it and republishes the whole file atomically, including a
+ * batch delete, which changes several records but publishes once. Writes are
  * NOT queued here — per the backend contract, write ordering belongs to the
  * caller (the domain layer's write chain); this unit only guarantees that
  * each single call publishes a complete, durable file. The `per-record`
@@ -18,4 +19,3 @@ import type { KvUnit, KvUnitDescriptor } from '@deepseek-ai/dsh-storage';
  * @returns the opened unit.
  */
 export declare function openSingleUnit(descriptor: KvUnitDescriptor, root: string, onClose: () => void): Promise<KvUnit>;
-//# sourceMappingURL=single-unit.d.ts.map

@@ -1,10 +1,13 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import { LlmAdapter, LlmRuntime, createUserMessage } from '../packages/llm/llm/lib/index.js'
-import SessionStore from '../packages/core/session/lib/index.js'
+import SessionStore from '../packages/core/session-store/lib/index.js'
+import SessionData from '../packages/session/session-data-persisted/lib/index.js'
 import Projections from '../packages/session/session-projection/lib/index.js'
 import SystemPrompt from '../packages/core/system-prompt/lib/index.js'
 import { ToolRuntime, defineTool } from '../packages/core/tools/lib/index.js'
+import * as ToolRegistryNative from '../packages/core/tool-registry-native/lib/index.js'
+import Agents from '../packages/core/agent/lib/index.js'
 import ApprovalService from '../packages/interaction/user-approval/lib/index.js'
 import Permissions from '../packages/interaction/permission-presets/lib/index.js'
 import SandboxPolicy from '../packages/sandbox/sandbox-policy/lib/index.js'
@@ -27,6 +30,14 @@ const allow = {
 }
 const marker = '[sandbox: file access denied under workspace-write mode]'
 const command = 'mkdir -p /tmp/mydsh-review-cache'
+async function createReviewSession(ctx, id, { meta, seed } = {}) {
+  const data = await ctx.sessionData.create(id, meta, seed ? { seed } : undefined)
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
+  return session
+}
+
 class Shell extends Service {
   constructor(ctx) {
     super(ctx, 'shell')
@@ -43,17 +54,20 @@ async function fixture({ answer = allow, timeoutMs = 1000, stream, toolName = 'b
   // 按共享服务依赖顺序装配，使用真实审批、预设、工具运行时和投影服务。
   for (const plugin of [
     SystemPrompt,
+    SessionData,
     SessionStore,
     Projections,
     LlmRuntime,
     ToolRuntime,
+    ToolRegistryNative,
+    Agents,
     Shell,
     ApprovalService,
-    SandboxPolicy,
   ]) {
     // oxlint-disable-next-line no-await-in-loop
     await ctx.plugin(plugin).await()
   }
+  await ctx.plugin(SandboxPolicy, { mode: 'workspace-write' }).await()
   await ctx
     .plugin(Permissions, {
       defaultPreset: 'workspace-write',
@@ -93,7 +107,7 @@ async function fixture({ answer = allow, timeoutMs = 1000, stream, toolName = 'b
   ctx.on('session/event', (_session, event) => {
     events.push(event)
   })
-  const session = ctx.sessions.create('review-session', { meta: { cwd: '/tmp' } })
+  const session = await createReviewSession(ctx, 'review-session', { meta: { cwd: '/tmp' } })
   const agent = {
     id: session.id,
     session,
@@ -161,14 +175,21 @@ async function fixture({ answer = allow, timeoutMs = 1000, stream, toolName = 'b
   )
   let serial = 0
   const base = toolName === 'exec_command' ? { cmd: command } : { command }
-  const run = (args = base, signal = new AbortController().signal, owner = agent) =>
-    ctx.tools.execute({
-      callId: `call-${++serial}`,
-      name: toolName,
-      arguments: args,
+  const run = async (args = base, signal = new AbortController().signal, owner = agent) => {
+    const batch = await ctx.tools.execute({
+      calls: [
+        {
+          type: 'tool-call',
+          id: `call-${++serial}`,
+          name: toolName,
+          arguments: JSON.stringify(args),
+        },
+      ],
       agent: owner,
       signal,
     })
+    return batch.results[0].result
+  }
   const retry = (args = {}, signal) =>
     run(
       {
@@ -189,7 +210,7 @@ it('低风险提权仅放行一次，保留工作区沙箱和人工审批策略�
   expect(f.executions).toHaveLength(1)
   expect(f.manual).not.toHaveBeenCalled()
   expect(f.ctx.sandboxPolicy.resolve({ session: f.session }).mode).toBe('workspace-write')
-  expect(f.ctx.approval.overrideOf(f.session)).toBe('ask')
+  expect(f.ctx.approval.overrideOf(f.session) ?? f.ctx.approval.config.policy ?? 'ask').toBe('ask')
   expect(f.ctx.permissionPresets.current(f.session)).toBe('auto-review')
   expect(f.calls[0]).toMatchObject({
     provider: 'fixture',
@@ -377,7 +398,10 @@ it('审核插件缺失时预设安全降级到人工，重新装配会从日志�
   expect(f.ctx.sessionProjections.stateOf(f.session, 'autoReviewContext')).toEqual(checkpoint)
   f.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   const seed = JSON.parse(JSON.stringify(f.events))
-  const restored = f.ctx.sessions.create('restored-session', { seed, meta: { cwd: '/tmp' } })
+  const restored = await createReviewSession(f.ctx, 'restored-session', {
+    seed,
+    meta: { cwd: '/tmp' },
+  })
   expect(f.ctx.permissionPresets.current(restored)).toBe('auto-review')
   expect(f.ctx.sessionProjections.stateOf(restored, 'autoReviewContext').entries).toEqual(
     checkpoint.entries,

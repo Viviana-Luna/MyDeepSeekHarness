@@ -5,9 +5,10 @@ import type { SpillRef } from '@deepseek-ai/dsh-spill';
  * Format the notice appended to a retained preview, preserving its persisted spelling.
  * @param omitted - bytes omitted by the retention policy.
  * @param ref - saved text locator and retrieval guidance.
+ * @param images - number of whole images omitted alongside text.
  * @returns the complete notice without a leading preview separator.
  */
-export declare function formatSpillNotice(omitted: Omitted, ref: Pick<SpillRef, 'locator' | 'retrievalHint'>): string;
+export declare function formatSpillNotice(omitted: Omitted, ref: Pick<SpillRef, 'locator' | 'retrievalHint'>, images?: number): string;
 /**
  * Recognize a final spill-policy notice in persisted text, including notice-only output.
  * This identifies the text convention, not authenticated tool-output origin.
@@ -15,4 +16,3 @@ export declare function formatSpillNotice(omitted: Omitted, ref: Pick<SpillRef, 
  * @returns whether a complete notice occupies the end of the result.
  */
 export declare function hasSpillNotice(text: string): boolean;
-//# sourceMappingURL=notice.d.ts.map

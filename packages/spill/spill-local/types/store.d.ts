@@ -66,4 +66,3 @@ export interface SavedText {
  * @returns The saved path and UTF-8 byte length.
  */
 export declare function saveTextFile(options: SaveTextOptions): Promise<SavedText>;
-//# sourceMappingURL=store.d.ts.map

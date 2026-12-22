@@ -71,13 +71,19 @@ async function verifyCodingModes(ctx, workspace) {
       )
         throw new Error('ChatGPT 模式工具暴露面不符合 Codex 契约：' + names.join(','))
       const call = async (name, args, errorExpected = false) => {
-        const result = await ctx.tools.execute({
-          callId: 'mode-' + preset + '-' + name,
-          name,
-          arguments: args,
+        const batch = await ctx.tools.execute({
+          calls: [
+            {
+              type: 'tool-call',
+              id: 'mode-' + preset + '-' + name,
+              name,
+              arguments: JSON.stringify(args),
+            },
+          ],
           agent,
           signal: AbortSignal.timeout(20000),
         })
+        const result = batch.results[0].result
         if (Boolean(result.isError) !== errorExpected)
           throw new Error('模式工具验收失败：' + name + ':' + JSON.stringify(result))
         return result.value
@@ -121,7 +127,7 @@ async function verifyCodingModes(ctx, workspace) {
           cmd: "mydsh --help | Out-Null; Write-Output 'codex-mode-ok'",
           yield_time_ms: 10000,
         })
-        const job = ctx.jobs.get(command.session_id, agent)
+        const job = ctx.jobs.get(command.session_id, agent.id)
         if (
           command.status !== 'completed' ||
           job.detail !== 'exit code: 0' ||
@@ -130,16 +136,23 @@ async function verifyCodingModes(ctx, workspace) {
           throw new Error('标准模式命令执行失败：' + JSON.stringify({ command, job }))
         const marker = join(workspace, 'codex-cancel.pid')
         const abort = new AbortController()
-        const cancelled = ctx.tools.execute({
-          callId: 'mode-standard-cancel',
-          name: 'exec_command',
-          arguments: {
-            cmd: `[IO.File]::WriteAllText(${quote(marker)},[string]$PID); Start-Sleep -Seconds 30`,
-            yield_time_ms: 20000,
-          },
-          agent,
-          signal: abort.signal,
-        })
+        const cancelled = ctx.tools
+          .execute({
+            calls: [
+              {
+                type: 'tool-call',
+                id: 'mode-standard-cancel',
+                name: 'exec_command',
+                arguments: JSON.stringify({
+                  cmd: `[IO.File]::WriteAllText(${quote(marker)},[string]$PID); Start-Sleep -Seconds 30`,
+                  yield_time_ms: 20000,
+                }),
+              },
+            ],
+            agent,
+            signal: abort.signal,
+          })
+          .then(batch => batch.results[0].result)
         try {
           const pid = Number(await waitFile(marker))
           if (!Number.isSafeInteger(pid) || pid <= 1)
@@ -240,18 +253,20 @@ export async function apply(ctx) {
   }
   if ((await confined("[IO.File]::WriteAllText('禁止.txt','禁止')", 'read-only')).exitCode === 0)
     throw new Error('只读沙箱没有阻止写入')
-  const shell = await ctx.shell.run(
-    ctx.shell.resolve({
-      command: "[IO.File]::WriteAllText('shell.txt','正常')",
-      workdir: workspace,
-      timeoutMs: 10_000,
-      sandboxPolicy: { mode: 'workspace-write', workspaceRoot: workspace },
-    }),
-  )
+  const shell = await (
+    await ctx.shell.execute(
+      ctx.shell.resolve({
+        command: "[IO.File]::WriteAllText('shell.txt','正常')",
+        workdir: workspace,
+        timeoutMs: 10_000,
+        sandboxPolicy: { mode: 'workspace-write', workspaceRoot: workspace },
+      }),
+    )
+  ).result()
   if (shell.exitCode !== 0) throw new Error('Agent PowerShell 执行失败：' + JSON.stringify(shell))
   const ptc = await ctx.ptcRuntime.run(
     ctx.ptcRuntime.resolve({
-      program: 'return 6 * 7',
+      program: '6 * 7',
       bindings: [],
       cwd: workspace,
       timeoutMs: 15_000,

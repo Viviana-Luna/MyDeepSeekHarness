@@ -184,7 +184,7 @@ export function createAcpBridgeAgent(options: CreateBridgeAgentOptions): AcpBrid
     onInteractionAdded,
     onInteractionResolved,
   })
-  const detachAgent = ctx.agents.enter(agent, undefined)
+  const detachAgent = ctx.agents.enter(agent)
 
   return {
     agent,

@@ -23,4 +23,3 @@ export declare class SessionAssistantStreamAccumulator {
      */
     snapshot(): SessionAssistantStreamBaseline;
 }
-//# sourceMappingURL=assistant-stream.d.ts.map

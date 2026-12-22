@@ -5,14 +5,13 @@
  * @module @deepseek-ai/dsh-compaction-basic/region
  */
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
+import type { CommandId } from '@deepseek-ai/dsh-commands/types';
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter';
-import { SessionSeq, type EpochHeader, type Session } from '@deepseek-ai/dsh-session';
+import { SessionSeq, type Session } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { SummarizationInput, SummaryResult } from './summarizer.ts';
 interface RegionDependencies {
     readonly meter: TokenMeter;
-    readonly requestHeader?: EpochHeader;
     readonly policyKey?: string;
     summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>;
     recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean;
@@ -65,4 +64,3 @@ export declare function compactSurfaceRegion(dependencies: RegionDependencies, s
  */
 export declare function assertNoActiveCompaction(session: Session, stage: string): void;
 export {};
-//# sourceMappingURL=region.d.ts.map

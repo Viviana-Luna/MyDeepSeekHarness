@@ -24,4 +24,3 @@ export declare class SessionReferenceError extends Error {
     /** @param message Human-readable diagnosis. @param code Stable routing code. @param options Optional cause. */
     constructor(message: string, code: SessionReferenceErrorCode, options?: ErrorOptions);
 }
-//# sourceMappingURL=config.d.ts.map

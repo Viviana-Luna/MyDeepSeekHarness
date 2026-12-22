@@ -5,4 +5,3 @@
  * @throws when the runtime cannot provide a non-empty zone.
  */
 export declare function resolvedClientTimeZone(): string;
-//# sourceMappingURL=time-zone.d.ts.map

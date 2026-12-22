@@ -8,4 +8,3 @@ export { isRunnerSpawnFailure, classifyRunnerFailure, matchesSignature } from '@
  * @returns whether the failed run matches that denial dialect.
  */
 export declare function classifyDenial(result: ShellRunResult, signatures: readonly string[]): boolean;
-//# sourceMappingURL=helpers.d.ts.map

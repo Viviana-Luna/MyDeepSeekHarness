@@ -2,12 +2,12 @@
  * Compaction vocabulary: the result type and the `compaction/*` session events.
  * Those declaration-merged events record the lock and summary inputs without entering the surface, so they are not
  * surface events; a separate replacement `user/message` carries the summary.
- * Backend packages own configuration and retention policy; see
- * `.agents/notes/implemented/feature/2026-06-18-compaction-capability-seam.md`.
+ * Backend packages own configuration and retention policy; see the
+ * [compaction reference](../README.md#understand-the-implementation).
  * @module @deepseek-ai/dsh-compaction/types
  */
 import type { ContentBlock, LlmFailure, TokenUsage } from '@deepseek-ai/dsh-llm';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
+import type { CommandId } from '@deepseek-ai/dsh-commands/types';
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types';
 import type { CompactionId } from './brand.ts';
 export type { CompactionId };
@@ -75,7 +75,7 @@ declare module '@deepseek-ai/dsh-session/types' {
             sourceCommandId?: CommandId;
             turn: number | null;
             error?: string;
-            /** 恢复后按同一摘要配置抑制确定性失败。 */
+            /** 恢复后按同一摘要配置抑制确定性失败，不依赖后台警告文本。 */
             failure?: LlmFailure;
             policyKey?: string;
         };
@@ -132,4 +132,3 @@ export interface CompactionResult {
     /** Estimated token count of the shadowed content. */
     shadowedTokenCount: number;
 }
-//# sourceMappingURL=types.d.ts.map

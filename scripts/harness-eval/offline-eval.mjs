@@ -161,24 +161,22 @@ async function mountExecutableCliFixtures(isolated, queries) {
 }
 
 async function configureEvalRoster(options) {
-  const { tempHome, settingsPath, credentialsPath, includeUserRoot, mountExtraTools } = options
+  const { tempHome, credentialsPath, mountExtraTools } = options
   const roster = JSON.parse(await readFile(join(REPO_ROOT, 'packages/runtime/roster.json'), 'utf8'))
   roster.find(row => row.id === 'subprocess').name = 'cordis:mydsh-subprocess'
   roster.find(row => row.name === '@deepseek-ai/dsh-fs-sandbox').name = 'cordis:mydsh-filesystem'
-  roster.find(row => row.id === 'settings').config = {
-    path: settingsPath ?? join(tempHome, 'config/settings.yaml'),
-  }
   roster.find(row => row.id === 'credentials').config = {
     path: credentialsPath ?? join(tempHome, 'config/credentials.yaml'),
   }
   roster.find(row => row.id === 'agent-presets').config = {
     default: 'standard',
-    includeShippedRoot: true,
-    includeUserRoot: includeUserRoot ?? true,
   }
   roster.find(row => row.id === 'ptc-runtime').config = {
-    nodeExecutable: process.execPath,
-    bootstrapPath: join(REPO_ROOT, 'packages/ptc-runtime/ptc-runtime-node/lib/process-entry.js'),
+    launch: {
+      kind: 'node-script',
+      executable: process.execPath,
+      bootstrapPath: join(REPO_ROOT, 'packages/ptc-runtime/ptc-runtime-node/lib/process-entry.js'),
+    },
   }
   roster.find(row => row.id === 'mydsh-cli-bridge').config = {
     nodeExecutable: process.execPath,
@@ -192,6 +190,7 @@ async function loadEvalRuntimeModules() {
     { Context },
     LoaderMod,
     IncludeMod,
+    { MydshConfigEditor, applyPersistedConfigOverrides },
     { MydshSubprocessRuntime },
     { privateFileSystem },
     { SandboxedFileSystem },
@@ -202,6 +201,7 @@ async function loadEvalRuntimeModules() {
     import(/* @vite-ignore */ resolveWorkspaceModuleUrl('@deepseek-ai/cordis')),
     import(/* @vite-ignore */ resolveWorkspaceModuleUrl('@deepseek-ai/cordis-plugin-loader')),
     import(/* @vite-ignore */ resolveWorkspaceModuleUrl('@deepseek-ai/cordis-plugin-include')),
+    import('../../packages/runtime/config-editor.mjs'),
     import('../../packages/runtime/subprocess.mjs'),
     import('../../packages/runtime/private-files.mjs'),
     import(/* @vite-ignore */ resolveWorkspaceModuleUrl('@deepseek-ai/dsh-fs-sandbox')),
@@ -213,6 +213,8 @@ async function loadEvalRuntimeModules() {
     Context,
     LoaderMod,
     IncludeMod,
+    MydshConfigEditor,
+    applyPersistedConfigOverrides,
     MydshSubprocessRuntime,
     privateFileSystem,
     SandboxedFileSystem,
@@ -230,29 +232,21 @@ function configureBundledWindowsPwsh() {
   process.env.MYDSH_PWSH_EXECUTABLE = bundledPwsh
 }
 
-/**
- * 装载真实 `roster.json` 启动隔离评测 Runtime 上下文（供离线评测与 `--live` 端到端基准复用）。
- * 调用方必须在结束后调用 `ctx.fiber.dispose()` 释放所有服务与临时套接字。
- */
-export async function bootRealRosterForEval(tempHome, options = {}) {
-  const {
-    settingsPath,
-    credentialsPath,
-    includeUserRoot = true,
-    mountFixtures = true,
-    onConverterInstall,
-  } = options
-  await mkdir(join(tempHome, 'data'), { recursive: true })
-  await mkdir(join(tempHome, 'config'), { recursive: true })
-  configureBundledWindowsPwsh()
-  process.env.MYDSH_HOME = tempHome
-  process.env.DSH_HOME = join(tempHome, 'data')
-  process.env.DSH_TELEMETRY_DISABLED = '1'
-
-  const mods = await loadEvalRuntimeModules()
+async function createEvalContext(mods, tempHome, patchPath) {
   const ctx = new mods.Context()
   ctx.baseUrl = new URL('../../package.json', import.meta.url).href
   ctx.provide('dshHomePath', (...parts) => join(tempHome, 'data', ...parts))
+  ctx.provide('profileContext', {
+    name: 'mydsh-eval',
+    dir: join(tempHome, 'config'),
+    home: join(tempHome, 'config'),
+    patchPath,
+    installAnchor: REPO_ROOT,
+    cwd: process.cwd(),
+    startedBundles: [],
+    overlayPaths: [],
+    telemetryDisabledEnv: '1',
+  })
   await ctx.plugin(mods.LoaderMod.Loader ?? mods.LoaderMod.default)
   ctx.loader.builtins.include = mods.IncludeMod.default ?? mods.IncludeMod.Include
   ctx.loader.builtins.group = mods.LoaderMod.Group ?? mods.IncludeMod.Group
@@ -262,7 +256,6 @@ export async function bootRealRosterForEval(tempHome, options = {}) {
     join(tempHome, 'config'),
   )
   installWorkspacePresetResolver(ctx)
-
   await ctx.plugin(mods.CordisInspectRegistryService).await()
   await mods.installDirectoryPicker(ctx, async () => null).await()
   ctx.provide('mydshConnectionSystem', {
@@ -276,14 +269,37 @@ export async function bootRealRosterForEval(tempHome, options = {}) {
       takeover: { active: false, kind: null, stepCount: 0 },
     }),
   })
+  return ctx
+}
+
+/**
+ * 装载真实 `roster.json` 启动隔离评测 Runtime 上下文（供离线评测与 `--live` 端到端基准复用）。
+ * 调用方必须在结束后调用 `ctx.fiber.dispose()` 释放所有服务与临时套接字。
+ */
+export async function bootRealRosterForEval(tempHome, options = {}) {
+  const { settingsPath, credentialsPath, mountFixtures = true, onConverterInstall } = options
+  await mkdir(join(tempHome, 'data'), { recursive: true })
+  await mkdir(join(tempHome, 'config'), { recursive: true })
+  configureBundledWindowsPwsh()
+  process.env.MYDSH_HOME = tempHome
+  process.env.DSH_HOME = join(tempHome, 'data')
+  process.env.DSH_TELEMETRY_DISABLED = '1'
+  if (mountFixtures && !process.env.DEEPSEEK_API_KEY) {
+    // 0.3.0 起 web_search 仅在搜索提供方可鉴权时对模型暴露；离线评测不联网，注入占位键以完整度量标准预设暴露面。
+    process.env.DEEPSEEK_API_KEY = 'eval-offline-probe-key'
+  }
+
+  const mods = await loadEvalRuntimeModules()
+  const patchPath = settingsPath
+    ? join(resolve(settingsPath, '..'), 'cordis.patch.yml')
+    : join(tempHome, 'config/cordis.patch.yml')
+  const ctx = await createEvalContext(mods, tempHome, patchPath)
 
   const queries = []
   const installedIds = []
   const roster = await configureEvalRoster({
     tempHome,
-    settingsPath,
     credentialsPath,
-    includeUserRoot,
     mountExtraTools: async isolatedScope => {
       await mods
         .installPluginTools(isolatedScope, {
@@ -300,6 +316,14 @@ export async function bootRealRosterForEval(tempHome, options = {}) {
       if (mountFixtures) await mountExecutableCliFixtures(isolatedScope, queries)
     },
   })
+  const { baselineConfigs, overrides } = await mods.applyPersistedConfigOverrides(roster, patchPath)
+  await ctx
+    .plugin(mods.MydshConfigEditor, {
+      documentPath: patchPath,
+      baselineConfigs,
+      overrides,
+    })
+    .await()
   await ctx.loader.root.update(roster)
   await ctx.loader.await()
   return { ctx, queries, installedIds }
@@ -401,13 +425,19 @@ async function verifyScreenshotAndApprovalFlows(ctx, runShell, handle, installed
   if (!shotPayload.image_path || 'image' in shotPayload) {
     throw new Error(`浏览器截图输出未正确走渲染裁剪或缺少 image_path：${shotRun.stdout.text}`)
   }
-  const readImg = await ctx.tools.execute({
-    callId: 'eval-read-screenshot',
-    name: 'read',
-    arguments: { path: shotPayload.image_path },
+  const readImgBatch = await ctx.tools.execute({
+    calls: [
+      {
+        type: 'tool-call',
+        id: 'eval-read-screenshot',
+        name: 'read',
+        arguments: JSON.stringify({ path: shotPayload.image_path }),
+      },
+    ],
     agent: handle.agent,
     signal: AbortSignal.timeout(10_000),
   })
+  const readImg = readImgBatch.results[0].result
   if (readImg.isError || readImg.value?.kind !== 'image') {
     throw new Error(`Agent 通过 read 工具读取截图路径失败：${JSON.stringify(readImg)}`)
   }
@@ -469,19 +499,25 @@ async function verifySandboxCliAndSecurity(ctx, tempHome, queries, installedIds)
   try {
     const shellName = process.platform === 'win32' ? 'powershell' : 'bash'
     const runShell = async (command, agentOverride = handle.agent) => {
-      const res = await ctx.tools.execute({
-        callId: `eval-call-${Math.random().toString(36).slice(2, 8)}`,
-        name: shellName,
-        arguments: { command, timeout: 20 },
+      const batch = await ctx.tools.execute({
+        calls: [
+          {
+            type: 'tool-call',
+            id: `eval-call-${Math.random().toString(36).slice(2, 8)}`,
+            name: shellName,
+            arguments: JSON.stringify({ command, timeout: 20 }),
+          },
+        ],
         agent: agentOverride,
         signal: AbortSignal.timeout(20_000),
       })
+      const res = batch.results[0].result
       if (res.isError) throw new Error(`Shell 工具执行报错：${JSON.stringify(res)}`)
       return res.value
     }
 
     const helpRun = await runShell(
-      'mydsh --help && mydsh help db query && mydsh browser diagnostics --help && mydsh plugin inspect-list',
+      'mydsh --help && mydsh help db query && mydsh browser diagnostics --help && mydsh plugin inspect',
     )
     if (
       helpRun.exitCode !== 0 ||

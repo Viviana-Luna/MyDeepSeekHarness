@@ -16,4 +16,3 @@ export declare namespace Time {
     function toDigits(source: number, length?: number): string;
     function template(template: string, time?: Date): string;
 }
-//# sourceMappingURL=time.d.ts.map

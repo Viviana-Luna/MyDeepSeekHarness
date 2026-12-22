@@ -4,10 +4,12 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { LlmRuntime, LlmAdapter, createUserMessage } from '../../packages/llm/llm/lib/index.js'
-import Sessions from '../../packages/core/session/lib/index.js'
+import Sessions from '../../packages/core/session-store/lib/index.js'
+import SessionData from '../../packages/session/session-data-persisted/lib/index.js'
 import Projections from '../../packages/session/session-projection/lib/index.js'
 import SystemPrompt from '../../packages/core/system-prompt/lib/index.js'
 import Tools from '../../packages/core/tools/lib/index.js'
+import * as ToolRegistryNative from '../../packages/core/tool-registry-native/lib/index.js'
 import Agents from '../../packages/core/agent/lib/index.js'
 import AgentLoop from '../../packages/core/agent-loop/lib/index.js'
 import UserQuestions from '../../packages/interaction/user-questions/lib/index.js'
@@ -114,8 +116,14 @@ function installDeniedQuestionHandler(ctx) {
 }
 
 async function verifyToolBoundaries({ ctx, agent, id, signal, permissionPrompts }) {
-  const exec = (name, callId, args) =>
-    ctx.tools.execute({ name, callId, agent, signal, arguments: args })
+  const exec = async (name, callId, args) => {
+    const batch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
+      agent,
+      signal,
+    })
+    return batch.results[0].result
+  }
 
   const listed = await exec('database_connections_list', 'list-check', {})
   assert.equal(listed.isError, false, JSON.stringify(listed.content))
@@ -162,10 +170,12 @@ export async function verifyDatabaseAgent(config, signal) {
     signal.throwIfAborted()
     for (const plugin of [
       LlmRuntime,
+      SessionData,
       Sessions,
       Projections,
       SystemPrompt,
       Tools,
+      ToolRegistryNative,
       Agents,
       UserQuestions,
     ])
@@ -210,7 +220,7 @@ function assertAgentResults(events, password) {
   assert.equal(results.length, 3, '结构动作必须经过真实 Agent 调度')
   for (const event of results) {
     assert.equal(
-      event.data.message.content[0].isError,
+      Boolean(event.data.message.isError),
       false,
       JSON.stringify(event.data.message.content),
     )

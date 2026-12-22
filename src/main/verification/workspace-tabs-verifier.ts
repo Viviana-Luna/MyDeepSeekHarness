@@ -499,12 +499,25 @@ export async function verifyWorkspaceTabs(
     await wait(
       `document.querySelector('.session-tab[aria-selected="true"]')?.dataset.sessionTab===${JSON.stringify(id)}&&document.querySelector('.work-tab-panel[data-focused]')?.dataset.workPanel===${JSON.stringify(id)}`,
     )
-    if (
-      !(await js(
-        `document.querySelector('.navigation-island').innerHTML===${JSON.stringify(navigation)}&&!document.getAnimations().some(animation=>animation.effect?.getKeyframes().some(frame=>String(frame.transform).includes('translateY')))`,
-      ))
-    )
-      throw new Error('终端与聊天之间切换焦点仍触发全局模式动画或改变侧栏')
+    const focusCheck = (await js(`(() => {
+      const currentNav = document.querySelector('.navigation-island')?.innerHTML ?? ''
+      const navEqual = currentNav === ${JSON.stringify(navigation)}
+      const translateYAnims = document.getAnimations()
+        .filter(animation =>
+          animation.playState === 'running'
+          && animation.effect?.getKeyframes().some(frame => String(frame.transform).includes('translateY')))
+        .map(animation => ({
+          target: animation.effect && 'target' in animation.effect ? animation.effect.target?.className ?? animation.effect.target?.tagName : null,
+          playState: animation.playState,
+          name: 'animationName' in animation ? animation.animationName : ('transitionProperty' in animation ? animation.transitionProperty : null),
+        }))
+      return { navEqual, translateYAnims }
+    })()`)) as { navEqual: boolean; translateYAnims: unknown[] }
+    if (!focusCheck.navEqual || focusCheck.translateYAnims.length > 0) {
+      throw new Error(
+        `终端与聊天之间切换焦点仍触发全局模式动画或改变侧栏：${JSON.stringify({ id, ...focusCheck })}`,
+      )
+    }
   }
   await fill(`${panel(sessions[1]!)} textarea`, '混合分屏：焦点、左右交换后保留草稿')
   await click(`[data-session-tab=${JSON.stringify(terminalTabs[1])}]`)
@@ -793,6 +806,13 @@ export async function verifyWorkspaceTabs(
   }
   await js(
     `window.dshDesktop.host.call('promptSession',{sessionId:${JSON.stringify(sessions[0])},mode:'queue',content:[{type:'text',text:'归档多选验收正文'}]})`,
+  )
+  await wait(
+    `(await window.dshDesktop.host.call('listSessions',{})).items.some(item=>item.sessionId===${JSON.stringify(sessions[0])}&&!item.blank)`,
+  )
+  // 离线验收注入了占位凭据，消息已落盘后显式中止不可达端点的重试循环。
+  await js(
+    `window.dshDesktop.host.call('cancelSession',{sessionId:${JSON.stringify(sessions[0])}})`,
   )
   await wait(
     `(await window.dshDesktop.host.call('listSessions',{})).items.some(item=>item.sessionId===${JSON.stringify(sessions[0])}&&!item.blank&&!item.running)`,

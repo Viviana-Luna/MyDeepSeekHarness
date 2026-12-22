@@ -46,4 +46,3 @@ export declare class DirectoryPickerController extends TypertRemoteService {
     /** Resolve the capability one wire verb needs, or refuse with the kind this backend serves. */
     private requireCapability;
 }
-//# sourceMappingURL=directory-picker.d.ts.map

@@ -22,8 +22,6 @@
     "packages/llm/llm-chatgpt/src/protocol.ts",
     "packages/llm/llm-chatgpt/src/responses.ts",
     "packages/plugin-sdk/index.js",
-    "packages/preset/agent-presets/coding-tools.js",
-    "packages/preset/agent-presets/patch-format.js",
     "packages/runtime/directory-picker.mjs",
     "packages/runtime/plugin-tools.mjs",
     "packages/runtime/subprocess.mjs",

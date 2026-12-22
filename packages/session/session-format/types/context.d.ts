@@ -14,4 +14,3 @@ export declare class SessionFormatEventCollector implements SessionFormatMigrati
      */
     emitRun(run: SessionFormatEventRun): void;
 }
-//# sourceMappingURL=context.d.ts.map

@@ -18,4 +18,3 @@ export declare function restoreReleasedV3Artifact(artifact: SessionFormatArtifac
  * @param event - event envelope whose type and ignorable admission markers are available.
  */
 export declare function assertV3EventAdmission(event: SessionFormatEvent): void;
-//# sourceMappingURL=validation.d.ts.map

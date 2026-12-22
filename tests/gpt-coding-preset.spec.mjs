@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { zstdDecompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 import { LlmRuntime, createUserMessage } from '../packages/llm/llm/lib/index.js'
 import { BasicCompactionEngine } from '../packages/compaction/compaction-basic/lib/index.js'
 import {
@@ -12,11 +12,11 @@ import {
 import { summarizeWithLlm } from '../packages/compaction/compaction-basic/lib/summarizer.js'
 import { ChatGPTAdapter, PROVIDER } from '../packages/llm/llm-chatgpt/lib/index.js'
 
-const { load, DEFAULT_SCHEMA, Type } = createRequire(
-  new URL('../packages/preset/agent-presets/package.json', import.meta.url),
-)('js-yaml')
 // 仅检查装配，不执行预设中的平台条件表达式。
-const presetSchema = DEFAULT_SCHEMA.extend([new Type('tag:yaml.org,2002:js', { kind: 'scalar' })])
+const loadPresetYaml = raw =>
+  parseYaml(raw, {
+    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => ({ __jsExpr: value }) }],
+  })
 const model = {
   id: 'fixture-gpt',
   name: '隔离 GPT',
@@ -25,7 +25,11 @@ const model = {
 }
 const agent = {
   options: { provider: PROVIDER, model: model.id },
-  session: { id: 'fixture-session', requestHeader: () => undefined },
+  session: {
+    id: 'fixture-session',
+    requestHeader: () => undefined,
+    toolHistory: () => undefined,
+  },
 }
 const input = {
   messages: [
@@ -39,16 +43,16 @@ const input = {
 it('所有已有压缩预设按提供方分流，其他提供方仍使用原摘要上限', async () => {
   for (const preset of ['standard', 'minimal']) {
     const presetFile = new URL(
-      `../packages/preset/agent-presets/presets/${preset}/agent.cordis.yml`,
+      `../packages/preset/mydsh-presets/presets/${preset}/agent.cordis.yml`,
       import.meta.url,
     )
     // oxlint-disable-next-line no-await-in-loop -- 按预设逐个验证，失败时保留对应路径。
-    const rows = load(await readFile(presetFile, 'utf8'), { schema: presetSchema })
+    const rows = loadPresetYaml(await readFile(presetFile, 'utf8'))
     const plugin = rows
       .find(row => row.id === 'compaction')
       .config.find(row => row.id === 'compaction-chatgpt')
     expect(plugin.name).toBe('@mydsh/compaction-chatgpt')
-    expect(resolveConfig(plugin.config).maxTokens).toBe(8192)
+    expect(resolveConfig(plugin.config).maxTokens).toBe(65_536)
   }
 })
 
@@ -78,15 +82,14 @@ function summaryResponse(text) {
 }
 
 it('GPT 预设装配独立原生压缩插件，通用摘要仍保留省略硬上限的能力', async () => {
-  const rows = load(
+  const rows = loadPresetYaml(
     await readFile(
       new URL(
-        '../packages/preset/agent-presets/presets/gpt-coding/agent.cordis.yml',
+        '../packages/preset/mydsh-presets/presets/gpt-coding/agent.cordis.yml',
         import.meta.url,
       ),
       'utf8',
     ),
-    { schema: presetSchema },
   )
   const plugin = rows
     .find(row => row.id === 'compaction')
@@ -95,7 +98,7 @@ it('GPT 预设装配独立原生压缩插件，通用摘要仍保留省略硬上
   const settings = plugin.config
   const config = resolveConfig(BasicCompactionEngine.Config(settings))
   expect(config.maxTokens).toBeNull()
-  expect(resolveConfig().maxTokens).toBe(8192)
+  expect(resolveConfig().maxTokens).toBe(65_536)
   const target = { provider: PROVIDER, model: model.id }
   expect(
     resolveTargetPolicy(
@@ -129,6 +132,7 @@ it('GPT 预设装配独立原生压缩插件，通用摘要仍保留省略硬上
       config,
       input,
       agent,
+      target,
       new AbortController().signal,
     )
     expect(result.summary).toEqual([
@@ -166,6 +170,7 @@ it('省略硬上限仍拒绝无效配置和失败摘要，不把失败响应当�
         resolveConfig({ maxTokens: null }),
         input,
         agent,
+        { provider: PROVIDER, model: model.id },
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ code: 'subscription_sharing_usage_limit_exceeded' })

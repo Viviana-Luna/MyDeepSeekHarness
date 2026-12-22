@@ -33,4 +33,3 @@ export declare function brandString<T extends Branded<string>>(value: string | T
  */
 export declare function brandNumber<T extends BrandedNumber<string>>(value: number | T): T;
 export {};
-//# sourceMappingURL=index.d.ts.map

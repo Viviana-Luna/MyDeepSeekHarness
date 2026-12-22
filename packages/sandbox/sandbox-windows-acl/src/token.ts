@@ -94,29 +94,19 @@ export function makeWellKnownSid(api: Win32Bindings, type: number): NativePtr {
 }
 
 /**
- * Merge full-access allow ACEs for the token user and `sidPtr` into the
- * token's DEFAULT DACL — the DACL every NEW object the token holder creates
- * (without an explicit security descriptor) takes.
- *
- * The restricted token inherits the caller's default DACL verbatim:
- *  - Pass 2 (`WRITE_RESTRICTED`): the inherited DACL names no restricting SID,
- *    so a new anonymous pipe (child stdio) fails pass-2 (`ERROR_ACCESS_DENIED`).
- *    Merging `sidPtr` (the private temp SID under workspace-write, or Everyone
- *    under read-only) satisfies pass-2 while keeping parent-container ACLs intact.
- *  - Pass 1 (elevated Administrator / `LUA_TOKEN` hosts such as Windows CI):
- *    an elevated token's default DACL grants only `BUILTIN\Administrators` and
- *    `NT AUTHORITY\SYSTEM`, without `TokenUser`. `LUA_TOKEN` turns
- *    `BUILTIN\Administrators` into `USE_FOR_DENY_ONLY` without rewriting the
- *    default DACL, and `sidPtr` is not in the normal SID list — so pass-1 also
- *    fails `CreatePipe` with `ERROR_ACCESS_DENIED` (which PowerShell then falls
- *    back from via `ShellExecute`, silently dropping stdin and `$LASTEXITCODE`).
- *    Merging `TokenUser` (`GENERIC_ALL`) restores standard non-elevated pass-1
- *    semantics without adding it to `SidsToRestrict`, preserving sibling-session
- *    and read-only write isolation.
- *
- * Fails closed: any Win32 failure throws before the spawn.
+ * Merge one full-access allow ACE for `sidPtr` into the token's DEFAULT DACL
+ * — the DACL every NEW object the token holder creates (without an explicit
+ * security descriptor) takes. The restricted token inherits the user's
+ * default DACL verbatim, which names no restricting SID: a new anonymous pipe
+ * (child stdio) therefore fails the write pass-2 check at creation
+ * (ERROR_ACCESS_DENIED; Node surfaces it as spawn EPERM), breaking every
+ * piped-stdio grandchild spawn. The merged ACE names a RESTRICTING SID (the
+ * write SID under workspace-write, Everyone under read-only), so each new
+ * object's own DACL passes pass-2 while object creation itself stays gated by
+ * the parent container's DACL (files outside the granted trees remain
+ * uncreatable). Fails closed: any Win32 failure throws before the spawn.
  * @param api - the binding table.
- * @param token - the restricted token to adjust (requires TOKEN_QUERY | TOKEN_ADJUST_DEFAULT).
+ * @param token - the restricted token to adjust (requires TOKEN_ADJUST_DEFAULT).
  * @param sidPtr - the restricting SID whose full-access ACE joins the default DACL.
  */
 export function setTokenDefaultDaclGrant(api: Win32Bindings, token: NativePtr, sidPtr: NativePtr): void {
@@ -261,7 +251,7 @@ export function createRestrictedToken(
   const tokenSlot = allocPtrSlot()
   const created = api.createRestrictedToken(
     currentToken,
-    abi.DISABLE_MAX_PRIVILEGE | abi.LUA_TOKEN | abi.WRITE_RESTRICTED,
+    abi.DISABLE_MAX_PRIVILEGE | abi.WRITE_RESTRICTED,
     0, null, // no SIDs disabled
     0, null, // no privileges deleted
     restrictingSids.length / abi.SID_AND_ATTRIBUTES_SIZE,

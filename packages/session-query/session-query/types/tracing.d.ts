@@ -30,4 +30,3 @@ export declare function traceEvent(sessionId: SessionId, events: readonly Sessio
  * @returns complete or explicitly partial lineage.
  */
 export declare function traceSession(records: readonly SessionRecord[], sessionId: SessionId): SessionLineageTrace;
-//# sourceMappingURL=tracing.d.ts.map

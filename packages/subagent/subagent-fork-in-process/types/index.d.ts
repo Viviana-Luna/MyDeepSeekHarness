@@ -1,9 +1,7 @@
 /**
- * The in-process FORK subagent backend: registers a {@link SubagentProvider} on
- * `ctx.subagents` that runs each child as a child {@link Agent} SEEDED with a prefix of the
- * parent's session log — so the child inherits the parent's conversation context instead of
- * starting fresh. The seed ends at the last `turn/end`: the current tool-call turn is
- * unbalanced and cannot be replayed as a valid child session.
+ * The in-process fork provider: a continuable provider whose children start
+ * with the parent's completed turns. The subagent
+ * manager selects and forks that history.
  * @module @deepseek-ai/dsh-subagent-fork-in-process
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -17,4 +15,3 @@ export interface Config {
 }
 export declare const Config: z<Config>;
 export declare function apply(ctx: Context, config: Config): void;
-//# sourceMappingURL=index.d.ts.map

@@ -63,4 +63,3 @@ export declare const RetryPolicySchema: z<RetryPolicyConfig>;
  * @returns an immutable policy safe to capture in provider registration state.
  */
 export declare function resolveRetryPolicy(config: RetryPolicyConfig | undefined, path: string): ResolvedRetryPolicy;
-//# sourceMappingURL=retry-policy.d.ts.map

@@ -184,10 +184,10 @@ export function buildArchiveHistorySeedPluginSource(sessionId: string): string {
     export async function apply(ctx) {
       const session = ctx.sessions.get(${JSON.stringify(sessionId)});
       if (!session) throw new Error('缺少隔离验收会话');
-      session.append('turn/start', { turn: 0 });
+      session.append('turn/start', { turn: 1 });
       session.append('user/message', { id: 'archive-verification-message', role: 'user',
         content: [{ type: 'text', text: '归档恢复验收：保留这条历史消息。' }], source: { kind: 'user' } }, { surfaceOp: 'append' });
-      session.append('turn/end', { turn: 0, reason: { kind: 'completed' } });
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
       await ctx.sessions.flush(session);
     }
   `
@@ -268,6 +268,11 @@ export function buildRunningSessionArchiveGuardPluginSource(sessionId: string): 
       const agent = found.agent;
       const entered = Promise.withResolvers();
       let aborted = false;
+      let agentError;
+      const unhookError = agent.ctx.on('agent/error', ({ error }) => {
+        agentError = error;
+        entered.reject(error);
+      });
       const unhook = agent.ctx.on('agent/pre-step', ({ signal }) => new Promise(resolve => {
         entered.resolve();
         const stop = () => { aborted = true; resolve({ kind: 'reject' }) };
@@ -277,7 +282,7 @@ export function buildRunningSessionArchiveGuardPluginSource(sessionId: string): 
       let timer;
       try {
         agent.followup(message('运行中的归档验收'));
-        await Promise.race([entered.promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('验收任务没有开始')), 5000) })]);
+        await Promise.race([entered.promise, new Promise((_, reject) => { timer = setTimeout(() => reject(agentError ?? new Error('验收任务没有开始')), 5000) })]);
         if (agent.status !== 'running') throw new Error('验收任务未处于运行中');
         agent.followup(message('归档后不能继续的排队消息'));
         await ctx.sessionController.archiveSession(id);
@@ -286,14 +291,14 @@ export function buildRunningSessionArchiveGuardPluginSource(sessionId: string): 
         }
         if (!('error' in await ctx.sessionController.resolveAgent(id))) throw new Error('归档会话被重新激活');
       } finally {
-        clearTimeout(timer); unhook();
+        clearTimeout(timer); unhook(); unhookError();
         if (ctx.agents.get(id) === agent) { agent.cancel({ kind: 'user' }); await agent.whenIdle() }
       }
       await ctx.workspaceRegistry.unarchiveSession(id);
       const restored = await ctx.sessionController.resolveAgent(id);
       if ('error' in restored) throw restored.error;
       if (restored.agent.inbox.nextTurn.length || restored.agent.inbox.nextStep.length) throw new Error('恢复后重新执行了归档前的队列');
-      restored.agent.inject(message('旧归档中的权限变化通知', { kind: 'plugin', plugin: 'permissions' }));
+      restored.agent.inject(message('旧归档中的权限变化通知', { kind: 'user' }));
       await ctx.workspaceRegistry.archiveSession(id);
     }
   `
@@ -446,7 +451,7 @@ export const STANDALONE_PLUGIN_MANAGER_PROBE = `(async () => {
 export const HOST_SETTINGS_LIVE_MUTATION_PROBE = `(async () => {
   const host = window.dshDesktop.host
   const document = await host.call('describeSettings', {})
-  const namespace = document.namespaces.find(item => item.ns === 'shell')
+  const namespace = document.namespaces.find(item => ['shell', 'pwsh-sandbox', 'bash-sandbox'].includes(item.ns))
   if (!namespace || typeof namespace.value.timeoutMs !== 'number') return false
   const summary = window.document.querySelector('.plugin-manager--standalone [aria-label="配置 终端"]')
   if (!(summary instanceof HTMLButtonElement)) return false
@@ -457,7 +462,7 @@ export const HOST_SETTINGS_LIVE_MUTATION_PROBE = `(async () => {
   }
   const next = namespace.value.timeoutMs + 1
   try {
-    await host.call('mutateSettings', { ns: 'shell', expectedRevision: namespace.revision,
+    await host.call('mutateSettings', { ns: namespace.ns, expectedRevision: namespace.revision,
       ops: [{ op: 'set', path: ['timeoutMs'], value: next }] })
     for (let attempt = 0; attempt < 80; attempt += 1) {
       if (window.document.getElementById('plugin-shell-timeoutMs')?.value === String(next)) return true
@@ -465,7 +470,7 @@ export const HOST_SETTINGS_LIVE_MUTATION_PROBE = `(async () => {
     }
     return false
   } finally {
-    await host.call('mutateSettings', { ns: 'shell', ops: [Object.hasOwn(namespace.user ?? {}, 'timeoutMs')
+    await host.call('mutateSettings', { ns: namespace.ns, ops: [Object.hasOwn(namespace.user ?? {}, 'timeoutMs')
       ? { op: 'set', path: ['timeoutMs'], value: namespace.user.timeoutMs }
       : { op: 'unset', path: ['timeoutMs'] }] })
     window.document.querySelector('.plugin-manager__back')?.click()

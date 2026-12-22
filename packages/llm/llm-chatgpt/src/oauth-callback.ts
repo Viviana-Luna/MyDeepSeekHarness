@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { LlmError } from '@deepseek-ai/dsh-llm'
+import { chatgptError } from './protocol.ts'
 
 /** 单次 OAuth 回调：仅绑定 IPv4 回环地址，不承载桌面业务，也不接受其他路由。 */
 export async function receiveAuthorization(
@@ -52,7 +53,7 @@ export async function receiveAuthorization(
       consumed = true
       const fail = (message: string) => {
         response.writeHead(400).end(message)
-        reject(new LlmError(message, 'AUTH_REQUIRED'))
+        reject(chatgptError(message, 'AUTH_REQUIRED'))
       }
       const params = url.searchParams
       if (
@@ -97,7 +98,7 @@ export async function receiveAuthorization(
     signal.throwIfAborted()
     const address = server.address()
     if (!address || typeof address === 'string')
-      throw new LlmError('无法建立本机授权回调', 'AUTH_REQUIRED')
+      throw chatgptError('无法建立本机授权回调', 'AUTH_REQUIRED')
     redirectUri = `http://127.0.0.1:${address.port}/auth/callback`
     ready(redirectUri)
     return await pending

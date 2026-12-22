@@ -46,4 +46,3 @@ export declare function snapshotSessionFormatJson(value: unknown, label?: string
  * @returns immutable detached header.
  */
 export declare function snapshotSessionFormatHeader(header: SessionFormatHeader, label?: string): SessionFormatHeader;
-//# sourceMappingURL=json.d.ts.map

@@ -63,4 +63,3 @@ export declare class SessionCorpus {
      */
     projectMany<Value>(sessionIds: readonly SessionId[], project: (source: LogicalSessionSource) => Value, signal?: AbortSignal): Promise<LogicalProjectionResult<Value>[]>;
 }
-//# sourceMappingURL=corpus.d.ts.map

@@ -1,11 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { currentModelSelection } from '@deepseek-ai/dsh-agent'
 import type { CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
-import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
+import type { BasicCompactionConfig, EpochHeader } from '@deepseek-ai/dsh-compaction-basic'
 import { PROVIDER } from '@mydsh/llm-chatgpt'
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import type { CommandId } from '@deepseek-ai/dsh-commands'
 
 /** GPT 使用服务端原生压缩；其他提供方沿用既有摘要策略和手动命令。 */
 export default class ChatGPTCompactionEngine extends BasicCompactionEngine {
@@ -34,19 +33,42 @@ export default class ChatGPTCompactionEngine extends BasicCompactionEngine {
     })
   }
 
-  private isChatGPT(agent: Agent, assembled = false): boolean {
+  private isChatGPT(agent: Agent): boolean {
     return (
-      (currentModelSelection(agent.ctx, assembled)?.provider ??
+      (agent.model.current()?.provider ??
         agent.session.requestHeader()?.config.provider ??
         agent.options.provider) === PROVIDER
     )
   }
 
+  protected override resolveSummaryTarget(
+    agent: Agent,
+    answered: { readonly provider: string; readonly model: string } | null,
+  ): { readonly provider: string; readonly model: string } | undefined {
+    // 从 ChatGPT 切回通用提供方时，不在 ChatGPT 订阅上跑通用文本摘要，改用新选定的通用目标。
+    const current = agent.model.current()
+    if (current !== undefined && current.provider !== PROVIDER && answered?.provider === PROVIDER) {
+      return { provider: current.provider, model: current.model }
+    }
+    return super.resolveSummaryTarget(agent, answered)
+  }
+
+  protected override async compactPressure(
+    agent: Agent,
+    header: EpochHeader,
+    signal: AbortSignal,
+    requireBelowThreshold: boolean,
+  ) {
+    // 切换目标为 ChatGPT 订阅时交由 Responses 原生压缩处理，不抢先生成文本摘要。
+    if (header.config.provider === PROVIDER) return null
+    return super.compactPressure(agent, header, signal, requireBelowThreshold)
+  }
+
   override async compactIfNeeded(agent: Agent, trigger: CompactionTrigger, signal: AbortSignal) {
     // 原生压缩在 Responses 请求中完成，不在前一步抢先生成文本摘要。
-    if (!this.isChatGPT(agent, true)) return super.compactIfNeeded(agent, trigger, signal)
+    if (!this.isChatGPT(agent)) return super.compactIfNeeded(agent, trigger, signal)
     signal.throwIfAborted()
-    const selected = currentModelSelection(agent.ctx, true) ?? agent.options
+    const selected = agent.model.current() ?? agent.options
     const previous = agent.session.requestHeader()?.config
     if (
       previous?.provider === PROVIDER &&

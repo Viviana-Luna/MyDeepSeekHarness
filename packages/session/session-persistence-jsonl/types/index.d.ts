@@ -8,14 +8,24 @@
 import { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { SessionPersistence, type SessionAccess, type SessionHandle, type SessionHandleReadResult, type SessionPersistenceCreateOptions, type SessionPersistenceListOptions, type SessionPersistenceOpenOptions, type SessionPersistenceSnapshot, type SessionPersistenceStatOptions, type SessionPersistenceRevision as PersistenceRevision } from '@deepseek-ai/dsh-session-persistence';
-import { JsonlSessionHandle } from './storage.ts';
+import { JsonlBackendTracker, JsonlSessionHandle } from './storage.ts';
 import { SessionWriteLease } from './lease.ts';
 import type { SessionEvent, SessionId, SessionHeader, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session';
 import { type JsonlCompression } from './format.ts';
+/** Logical JSONL history retained until its destination commits under write ownership. */
+interface LegacySessionSnapshot {
+    readonly header: SessionHeader;
+    readonly inheritedEventCount: SessionLogOffsetType;
+    readonly events: readonly SessionEvent[];
+}
+/** Prepared legacy history whose related sources are checked before destination publication. */
+interface PreparedLegacySession {
+    commit(publish: (snapshot: LegacySessionSnapshot) => Promise<void>): Promise<void>;
+}
 export type { JsonlCompression } from './format.ts';
 /** Loader schema for the JSONL artifact's physical encoding. */
 export declare const JsonlCompressionSchema: z<JsonlCompression>;
-/** Plugin config for the JSONL backend's root and physical encoding. */
+/** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
 export interface Config {
     /**
      * Root directory for all session files. Required (no default): a default of
@@ -27,6 +37,12 @@ export interface Config {
     root: string;
     /** Physical encoding; defaults to checksummed Zstandard frames. */
     compression?: JsonlCompression;
+    /**
+     * Maximum directory, header, and stat reads in flight across all concurrent
+     * listings of this backend (`list()`, the root encoding check, and historical
+     * fingerprints). Defaults to 3.
+     */
+    listConcurrency?: number;
 }
 /** One stored event graph whose producer has established immutable sharing. */
 interface FrozenStoredEvents extends SessionHandleReadResult {
@@ -47,20 +63,23 @@ interface CurrentStoredLog extends StoredLogBase {
     readonly status: 'current';
 }
 /**
- * The JSONL persistence backend. Load as a plugin; it registers as
- * `ctx.sessionPersistence`. Sessions materialize lazily: a created session is
+ * JSONL Session persistence with historical-format migration.
+ * Sessions materialize lazily: a created session is
  * visible to this process immediately, reaches disk on its first append or
  * flush, and never existed if the process crashes before that.
  */
-declare class JsonlSessionPersistence extends SessionPersistence {
+export declare class JsonlSessionPersistence extends SessionPersistence {
     config: Config;
-    static Config: z<Config>;
-    /** Backend label for diagnostics and effects; shadows `Service.name` without changing the service key. */
-    readonly name = "session-persistence-jsonl";
+    private readonly tracker;
     private root;
     private compression;
+    /**
+     * Bounds directory, header, and stat I/O across every concurrent listing of
+     * this backend (`list()`, the root encoding check, historical fingerprints).
+     * Queued tasks of a cancelled listing run and reject at their signal check.
+     */
+    private readonly listLimit;
     private rootEncodingCheck;
-    private readonly tracker;
     private readonly generationFormat;
     /**
      * Bounded LRU of parsed, validated stored logs keyed by session id and
@@ -70,9 +89,27 @@ declare class JsonlSessionPersistence extends SessionPersistence {
      * revision guard.
      */
     private readonly coldLogMemo;
+    /**
+     * Generation headers observed by the latest complete listing, keyed by
+     * source path and guarded by the stat-derived revision, so a listing reads
+     * only the first frame of logs whose file changed. Each complete listing
+     * replaces the map, which drops deleted paths.
+     *
+     * Reuse relies on this backend never rewriting a generation's header line
+     * in place: publication creates a new file, append grows it, and repair
+     * truncates its tail, so every content change moves the revision. The
+     * revision is file metadata, not a byte checksum. A reused entry also
+     * reuses the path-identity check its first read passed.
+     */
+    private listedHeaders;
     /** One joinable decode/migration operation per selected historical Session file revision. */
     private readonly migrationPreparations;
-    constructor(ctx: Context, config: Config);
+    /**
+     * @param ctx - context used for scoped diagnostics and filesystem reads.
+     * @param config - JSONL root, physical encoding, and listing concurrency.
+     * @param tracker - handle bookkeeping; omitted creates bookkeeping for legacy reads.
+     */
+    constructor(ctx: Context, config: Config, tracker?: JsonlBackendTracker);
     /**
      * Refusal-diagnostics hook: the absolute target path, without touching the filesystem.
      * @param meta - the stored header naming the session and its cwd.
@@ -80,12 +117,42 @@ declare class JsonlSessionPersistence extends SessionPersistence {
      */
     private locate;
     /**
+     * Prepare logical history while the caller retains Session write ownership.
+     * @param id - stored Session identity.
+     * @param signal - optional cancellation for decoding and destination publication.
+     * @returns a commit operation that validates related sources before publishing the history.
+     */
+    prepare(id: SessionId, signal?: AbortSignal): Promise<PreparedLegacySession>;
+    /**
+     * Check whether a JSONL artifact occupies the Session identity.
+     * @param id - stored Session identity.
+     * @returns whether the artifact exists.
+     */
+    hasStoredJsonl(id: SessionId): Promise<boolean>;
+    /** 校验会话目录真实位于本存储根下且无符号链接越界，防止跨目录误删或误迁。 */
+    private assertSessionDirectoryContained;
+    /** 在获取目录内核锁后复核该目录仍为会话权威位置，若并发迁移已移走则释放旧锁并重试。 */
+    private acquireAuthoritativeLease;
+    /** 按非标记日志先删、同步后再移除 `.relocating` 标记的顺序清空指定会话目录，避免中断后残留无标记旧副本。 */
+    private purgeSessionDirectory;
+    /** 清理因历史迁移中断而残留的 `.relocating` 源副本，避免删除权威目标后旧源副本重新复活。 */
+    private purgeSupersededRelocatingCopies;
+    /** 在同进程写入声明与内核锁内删除全部日志代际，锁文件保留以维持跨进程互斥。 */
+    delete(id: SessionId): Promise<void>;
+    /**
+     * 在写入声明与源目录内核锁内把会话原子迁移到新工作目录（含历史代际解码与身份复核）。
+     * 写目标前在源目录落盘 `.relocating` 标记：即使目标写入后进程中断，发现逻辑也能以无标记的目标目录为准，
+     * 避免双副本阻断读取；目标校验通过后再清理源目录全部代际与标记文件。
+     */
+    relocateCwd(id: SessionId, nextCwd: string): Promise<SessionHeader>;
+    /**
      * Create a new stored session and take its write ownership. The session is
      * visible to this process immediately; the physical artifact appears on the
-     * first append or flush.
+     * first append or flush. A fork source copies its complete history into
+     * the child artifact before creation resolves.
      * @param header - the immutable header to store; must be losslessly
      *   JSON-serializable with a non-negative safe-integer `createdAt`.
-     * @param options - optional cancellation.
+     * @param options - optional cancellation, inherited prefix length, and fork source.
      * @returns the owned write handle.
      */
     create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle>;
@@ -199,7 +266,29 @@ declare class JsonlSessionPersistence extends SessionPersistence {
     acquireWriteLease(header: SessionHeader): Promise<SessionWriteLease>;
     /** Decode complete frames and retain complete JSONL records from a torn final frame. */
     private readZstdPrefix;
+    /** Enumerate selected physical generations without interpreting their headers or bodies. */
+    private listGenerations;
+    /**
+     * Apply `task` to every Session directory through the shared listing
+     * limiter. Results and the first failure follow the sequential
+     * project-then-directory order; a project whose listing fails ends the
+     * traversal after the directories of the projects before it.
+     * @param task - per-directory operation; must not wait on the listing limiter.
+     * @param signal - optional cancellation for directory listings.
+     * @returns per-directory results in traversal order.
+     */
+    private mapSessionDirectories;
+    /** Historical logical events depend on the corpus, including members with unreadable headers. */
+    private historicalCorpusRevision;
+    /**
+     * Read every listed Session's generation header with one stat per generation.
+     * @param signal - optional cancellation.
+     * @returns the readable artifacts, and the revision of every generation
+     *   (`missing` when it vanished) for {@link corpusDigest}.
+     */
     private listArtifacts;
+    /** Read one listed generation header; an unsupported or corrupt log is not a listed Session. */
+    private readListedHeader;
     /** Read and translate one selected generation header without inspecting its body. */
     private readGenerationHeader;
     /** Convert format-catalog string identities to current branded Session metadata. */
@@ -231,7 +320,7 @@ declare class JsonlSessionPersistence extends SessionPersistence {
      * Reads in bounded chunks so a huge log costs only the header read.
      */
     private readFirstLine;
-    /** Read and validate only the independently compressed header frame. */
+    /** Read only the header frame; compression failures reject as corruption, while I/O and cancellation propagate. */
     private readFirstZstdLine;
     /** Select the numerically highest canonical generation in one Session directory. */
     private resolveGenerationInDirectory;
@@ -255,7 +344,21 @@ declare class JsonlSessionPersistence extends SessionPersistence {
     private listSessionDirs;
     /** Reject a root that already belongs to the other physical encoding. */
     private ensureRootEncoding;
+    /**
+     * Start the one root encoding check. Its traversal is a complete generation
+     * selection, which the listing that starts the check reuses.
+     * @returns the check and the selection it traversed.
+     */
     private checkRootEncoding;
+    /**
+     * Select every Session directory's generation once the root encoding check
+     * passes. A listing that starts the check returns the check's traversal,
+     * which ignores `signal`; later listings traverse again, so no result
+     * predates its listing's pending-Session snapshot.
+     * @param signal - optional cancellation.
+     * @returns the selected generations in traversal order.
+     */
+    private listCheckedGenerations;
     private rejectLegacyFlatArtifact;
     private rejectOppositeArtifact;
     /** Return the highest canonical generation encoded with the other configured suffix. */
@@ -266,10 +369,16 @@ declare class JsonlSessionPersistence extends SessionPersistence {
     private exists;
     private assertLogParentAllowsAbsence;
 }
+/** JSONL persistence plugin label. */
+export declare const name = "session-persistence-jsonl";
+/** Loader schema for the backend's root, physical encoding, and listing concurrency. */
+export declare const Config: z<Config>;
 /**
- * One open channel onto a JSONL-stored session: the shared storage-handle
- * scaffolding over this backend's file primitives. Reads re-scan the artifact
- * under the stable-read loop.
+ * Mount persistence with live routing and handles retained through the
+ * consumer unloads triggered by removing this provider. Consumers must own
+ * cleanup in their injecting scope; concurrent root disposal is not ordered.
+ * @param ctx - the owning plugin context.
+ * @param config - the storage root, physical encoding, and listing concurrency.
+ * @returns resolves when the service is ready.
  */
-export default JsonlSessionPersistence;
-//# sourceMappingURL=index.d.ts.map
+export declare function apply(ctx: Context, config: Config): Promise<void>;

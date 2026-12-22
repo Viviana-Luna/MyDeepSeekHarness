@@ -33,6 +33,8 @@ export declare const ERROR_BROKEN_PIPE = 109;
 export declare const ERROR_NO_DATA = 232;
 /** Job limit that terminates every member when the final Job handle closes. */
 export declare const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 8192;
+/** Job limit that lets a child created with CREATE_BREAKAWAY_FROM_JOB leave the Job. */
+export declare const JOB_OBJECT_LIMIT_BREAKAWAY_OK = 2048;
 /** QueryInformationJobObject class for basic accounting and active-process count. */
 export declare const JobObjectBasicAccountingInformation = 1;
 /** SetInformationJobObject class for JOBOBJECT_EXTENDED_LIMIT_INFORMATION. */
@@ -49,4 +51,3 @@ export declare const JOBOBJECT_EXTENDED_LIMIT_FLAGS_OFFSET = 16;
 export declare const STARTUPINFOW_SIZE = 104;
 /** x64 PROCESS_INFORMATION byte size verified by the native probe. */
 export declare const PROCESS_INFORMATION_SIZE = 24;
-//# sourceMappingURL=abi.d.ts.map

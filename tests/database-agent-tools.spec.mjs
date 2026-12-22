@@ -465,7 +465,7 @@ it('系统库与无表查询被拒绝时引导模型改用 database_schema，且
       },
     ],
   }
-  const schemas = f.ctx.tools.schemas(f.handle.agent)
+  const schemas = f.ctx.tools.getAll(f.handle.agent)
   const queryTool = schemas.find(item => item.name === 'database_query')
   const structureTool = schemas.find(item => item.name === 'database_schema')
   expect(queryTool?.description).toContain('database_schema')

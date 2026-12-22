@@ -9,4 +9,3 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session';
  * @returns newline-joined semantic text, or an empty string when non-searchable.
  */
 export declare function extractSessionEventText(event: SessionEvent): string;
-//# sourceMappingURL=extraction.d.ts.map

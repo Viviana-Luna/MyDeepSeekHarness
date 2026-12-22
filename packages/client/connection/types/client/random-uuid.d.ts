@@ -4,4 +4,3 @@
  * @returns a UUID backed by `crypto.getRandomValues()`, which browsers expose on insecure origins.
  */
 export declare function randomUuid(): string;
-//# sourceMappingURL=random-uuid.d.ts.map

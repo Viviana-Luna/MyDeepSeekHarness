@@ -4,10 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LlmRuntime } from '../packages/llm/llm/lib/index.js'
-import SessionStore from '../packages/core/session/lib/index.js'
+import SessionStore from '../packages/core/session-store/lib/index.js'
+import SessionData from '../packages/session/session-data-persisted/lib/index.js'
 import Projections from '../packages/session/session-projection/lib/index.js'
 import SystemPrompt from '../packages/core/system-prompt/lib/index.js'
 import Tools from '../packages/core/tools/lib/index.js'
+import * as ToolRegistryNative from '../packages/core/tool-registry-native/lib/index.js'
 import Agents from '../packages/core/agent/lib/index.js'
 import AgentLoop from '../packages/core/agent-loop/lib/index.js'
 import UserQuestions from '../packages/interaction/user-questions/lib/index.js'
@@ -35,10 +37,12 @@ async function createComputerFixture(options = {}) {
   const ctx = new Context()
   for (const plugin of [
     LlmRuntime,
+    SessionData,
     SessionStore,
     Projections,
     SystemPrompt,
     Tools,
+    ToolRegistryNative,
     Agents,
     UserQuestions,
   ]) {
@@ -187,14 +191,14 @@ async function createComputerFixture(options = {}) {
     await ctx.fiber.dispose()
   })
 
-  const runTool = (name, args = {}, caller = handle.agent) =>
-    ctx.tools.execute({
-      name,
-      callId: randomUUID(),
+  const runTool = async (name, args = {}, caller = handle.agent) => {
+    const batch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) }],
       agent: caller,
       signal: AbortSignal.timeout(5000),
-      arguments: args,
     })
+    return batch.results[0].result
+  }
 
   return {
     ctx,
@@ -215,7 +219,7 @@ async function createComputerFixture(options = {}) {
 describe('@mydsh/computer-use/tools 集成测试', () => {
   it('注册全部 8 个工具，支持按应用会话授权、切换应用重新确认以及每步强制确认模式', async () => {
     const fixture = await createComputerFixture({ confirmEveryAction: false })
-    const names = fixture.ctx.tools.schemas(fixture.handle.agent).map(item => item.name)
+    const names = fixture.ctx.tools.getAll(fixture.handle.agent).map(item => item.name)
     for (const tool of [
       'computer_status',
       'computer_screenshot',

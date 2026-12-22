@@ -1,8 +1,8 @@
-/** Unified JSON-value schema DSL, inference, compilation, and typed tool helper. @module dsh-tools/schema */
+/** Unified JSON-value schema DSL, inference, compilation, and tool definition helpers. @module dsh-tools/schema */
 import { HarnessError } from '@deepseek-ai/dsh-llm';
-import type { ContentBlock } from '@deepseek-ai/dsh-llm';
+import type { ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
-import type { ToolDefinition, ToolExecution, ToolExecutionResult, ToolRunContext, ToolResult } from './index.ts';
+import type { ToolDefinition, ToolHostMode, ToolExecution, ToolExecutionResult, ToolGuidance, ToolRunContext, ToolResult } from './contracts.ts';
 import type { JsonSchemaNode, ObjectJsonSchema } from './json-schema.ts';
 import type { ToolCallView, ToolResultView } from './presentation.ts';
 /** Annotation keywords shared by every author-facing schema node. */
@@ -188,11 +188,17 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
         readonly schema: O;
         /** Pure Native/model rendering of one validated canonical value. */
         render(args: InferArgs<S>, value: InferValue<NoInfer<O>>): ContentBlock[];
-        /** Pure replayable presentation metadata for direct top-level calls. */
+        /** Pure replayable presentation metadata for native and nested calls. */
         presentationMeta?(args: InferArgs<S>, value: InferValue<NoInfer<O>>): JsonValue;
     };
+    /** Requests deferred loading of the tool definition; see {@link @deepseek-ai/dsh-llm#ToolSchema.deferLoading}. */
+    readonly deferLoading?: true;
     /** Optional positive cooperative timeout budget in milliseconds. */
     readonly timeoutMs?: number;
+    /** How `execute` relates to the machine a call runs on; see {@link ToolDefinition.host}. */
+    readonly host?: ToolHostMode;
+    /** Existing prompt guidance; see {@link ToolDefinition.guidance}. */
+    readonly guidance?: ToolGuidance;
     /**
      * Pure classifier for sibling overlap.
      * @param args - typed validated arguments.
@@ -206,6 +212,13 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
      * @returns The canonical value declared by `output.schema`.
      */
     execute(args: InferArgs<S>, exec: ToolRunContext): Promise<InferValue<NoInfer<O>>>;
+    /**
+     * Install execution-prepared content before result policies.
+     * @param exec - immutable execution identity and arguments.
+     * @param result - normalized outcome entering post-execute.
+     * @returns replacement content, or undefined to preserve it.
+     */
+    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;
     /**
      * Optional last-mile content transform for every normalized outcome. Unlike
      * `execute`, arguments remain `unknown` because invalid-input failures also
@@ -237,5 +250,11 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
  * @returns A registry-ready definition.
  */
 export declare function defineTool<const S extends ParameterSchemaSpec, const O extends ValueSchemaSpec>(options: DefineToolOptions<S, O>): ToolDefinition;
+/**
+ * Omit execution and presentation callbacks from a tool definition.
+ * @param definition - visible capability or executor-owned transport.
+ * @param detachParameters - copy parameters for a caller-owned inspection result.
+ * @returns the model-facing schema fields.
+ */
+export declare function projectToolSchema(definition: ToolDefinition, detachParameters: boolean): ToolSchema;
 export {};
-//# sourceMappingURL=schema.d.ts.map

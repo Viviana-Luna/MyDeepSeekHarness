@@ -133,4 +133,3 @@ export declare function resolveProxyPolicy(env: EnvLookup): ProxyResolution;
  * @returns the proxy URL to tunnel through, or `undefined` for a direct connection.
  */
 export declare function proxyForUrl(policy: ProxyPolicy, url: URL): string | undefined;
-//# sourceMappingURL=policy.d.ts.map

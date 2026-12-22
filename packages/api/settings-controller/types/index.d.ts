@@ -1,28 +1,25 @@
 /**
  * Host Remote owner for the configuration surfaces over the settings-domain
- * seams. Two namespaces: `settings`, the redacted reads and writes of
- * `ctx.settings`, owned by the class below; and `credentials`, mounted from
- * here as its own plugin.
+ * services. Settings owns redacted reads and writes. Its sibling controllers
+ * expose credentials and the model catalog.
  *
  * @module @deepseek-ai/dsh-api-settings-controller
  */
 import { Context } from '@deepseek-ai/cordis';
-import Schema from '@deepseek-ai/schemastery';
 import type { SettingsDescribeValue, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-settings/types';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
-import type { AgentPresetDirectoryOpenValue, SettingsDocumentOpenValue } from './types.ts';
+import type { SettingsDocumentOpenValue } from './types.ts';
 export { CredentialsController } from './credentials.ts';
+export { ModelController } from './models.ts';
 export type * from './types.ts';
-/** Native document-opening policy. */
-export interface Config {
-    /** Override platform desktop-opener detection. */
-    readonly nativeOpen?: boolean;
-}
 /** Host integrations replaceable by direct unit tests. */
 export interface SettingsControllerInternals {
-    readonly openPath?: (path: string, signal: AbortSignal) => Promise<void>;
+    /** Host text-editor integration used to open the settings document. */
     readonly openTextFile?: (path: string, signal: AbortSignal) => Promise<void>;
+    /** Host path-opener integration used to reveal an agent preset directory. */
+    readonly openPath?: (path: string, signal: AbortSignal) => Promise<void>;
+    /** Capability check for opening local directories on this host. */
     readonly canOpenPath?: () => boolean;
 }
 declare module '@deepseek-ai/cordis' {
@@ -39,17 +36,18 @@ declare module '@deepseek-ai/cordis' {
  * `settings/conflict` or `settings/rejected` with the service's message.
  */
 export declare class SettingsController extends TypertRemoteService {
-    static Config: Schema<Config>;
-    private readonly openPath;
     private readonly openTextFile;
+    private readonly openPath;
     private readonly canOpenPath;
     /**
-     * Register the settings namespace and mount the credentials namespace beside
-     * it. Both namespaces stay registered when a provider is absent so calls can
-     * return the configuration API's actionable missing-provider diagnostic.
+     * Register the settings namespace and mount the credentials and models
+     * namespaces beside it. Settings and credentials stay registered when a
+     * provider is absent so calls can return the configuration API's actionable
+     * missing-provider diagnostic; models is registered only while the LLM
+     * registry and the Agent default-model service are present.
      * @param ctx - Host context where settings and credential providers may be mounted.
      */
-    constructor(ctx: Context, config?: Config, internals?: SettingsControllerInternals);
+    constructor(ctx: Context, internals?: SettingsControllerInternals);
     /**
      * Describe every registered namespace for a configuration page: redacted
      * layered values plus the serialized schema the page renders its form from.
@@ -57,11 +55,6 @@ export declare class SettingsController extends TypertRemoteService {
      * @throws RemoteError when no settings provider is mounted.
      */
     describe(): SettingsDescribeValue;
-    /**
-     * Report whether this deployment can open an authored Agent preset directory natively.
-     * @returns true when the matching open operation is available.
-     */
-    canOpenAgentPresetDirectory(): boolean;
     /**
      * Merge a patch into one namespace's stored user section.
      * @param ns - namespace key to write.
@@ -98,17 +91,12 @@ export declare class SettingsController extends TypertRemoteService {
      * @throws RemoteError when no document exists, preparation fails, or opening fails.
      */
     openSettingsDocument(signal: AbortSignal): Promise<SettingsDocumentOpenValue>;
-    /**
-     * Open one user-authored Agent preset directory or return its path when no native opener exists.
-     * @param agentPreset - preset id resolved against Host-owned roots.
-     * @param signal - caller lifetime; abort terminates the native command.
-     * @returns an opened confirmation or the resolved directory for text display.
-     * @throws RemoteError when the preset is missing, read-only, invalid, or cannot be opened.
-     */
-    openAgentPresetDirectory(agentPreset: string, signal: AbortSignal): Promise<AgentPresetDirectoryOpenValue>;
+    /** 是否支持在系统文件管理器中打开 Agent 预设目录。 */
+    canOpenAgentPresetDirectory(): boolean;
+    /** 使用系统文件管理器打开指定 Agent 预设的目录。 */
+    openAgentPresetDirectory(agentPreset: string, signal: AbortSignal): Promise<SettingsDocumentOpenValue>;
     private write;
     /** Resolve the optional provider or report how to supply it. */
     private provider;
 }
 export default SettingsController;
-//# sourceMappingURL=index.d.ts.map

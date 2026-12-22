@@ -1,11 +1,13 @@
 /** Web presentation fold joining transient Assistant frames to one durable v2 settlement. */
 import type { SessionAssistantStreamBaseline, SessionAssistantStreamFrame } from '../../types.ts';
-import type { LlmAttemptId } from '@deepseek-ai/dsh-llm/brand';
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm/types';
 import type { SessionAssistantSettlementEntry, SessionEventLikeEntry, SessionLiveEventEntry, SessionTransientEventEntry } from '../contract/events.ts';
 /** One Web publication decision from the assistant stream fold. */
 export type ClientAssistantStreamResult = {
     readonly type: 'publish';
     readonly entry: SessionLiveEventEntry;
+    /** Retire the successful attempt's transient rows after publishing its Step end. */
+    readonly retireAttemptId?: LlmAttemptId;
 } | {
     readonly type: 'settlement';
     readonly attemptId: LlmAttemptId;
@@ -22,6 +24,7 @@ export type ClientAssistantStreamResult = {
 /** Keeps transient Assistant presentation behind one settlement-aware interface. */
 export declare class ClientAssistantStream {
     private activeAttempt;
+    private retainedAttempt;
     private readonly pending;
     private publishedSeqs;
     private durableCursor;
@@ -41,6 +44,8 @@ export declare class ClientAssistantStream {
     acceptDurable(entry: SessionLiveEventEntry): ClientAssistantStreamResult;
     /**
      * Fold one dense transient frame and release its named durable settlement.
+     * Successful messages retain their transient rows until the owning Step ends;
+     * interrupted messages, failed attempts, and abandonment retire them immediately.
      * @param frame - next Assistant stream frame received by the follow connection.
      * @returns a transient, publication, or rebaseline decision, or `undefined` when no entry becomes visible.
      */
@@ -48,4 +53,3 @@ export declare class ClientAssistantStream {
     private attemptForSettlement;
     private publish;
 }
-//# sourceMappingURL=assistant-stream.d.ts.map

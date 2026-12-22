@@ -35,4 +35,3 @@ export interface PruneResult {
     /** Total Unicode code points removed across replacements. */
     readonly charsRemoved: number;
 }
-//# sourceMappingURL=types.d.ts.map

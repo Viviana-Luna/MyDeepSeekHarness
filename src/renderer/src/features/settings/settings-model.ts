@@ -279,21 +279,27 @@ export function parseModelSelection(value: unknown): ModelSelection | null {
   return { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
 }
 
+function parsePresetTrust(value: Record<string, unknown>): 'system' | 'user' | null {
+  if (value.trust !== undefined) {
+    return value.trust === 'system' || value.trust === 'user' ? value.trust : null
+  }
+  // 0.3.0 预设清单改用 `source`（'shipped' | 'user'）替代 `trust`，省略时视为内置预设。
+  if (value.source === 'user') return 'user'
+  if (value.source === 'shipped' || value.source === undefined) return 'system'
+  return null
+}
+
 function parsePreset(value: unknown): AgentPresetEntry | null {
-  if (
-    !isRecord(value) ||
-    (value.trust !== 'system' && value.trust !== 'user') ||
-    typeof value.isDefault !== 'boolean'
-  )
-    return null
+  if (!isRecord(value) || typeof value.isDefault !== 'boolean') return null
+  const trust = parsePresetTrust(value)
   const id = boundedText(value.id, 160)
   const name = optionalText(value.name, 240)
   const description = optionalText(value.description, 4_000)
   const broken = optionalText(value.broken, 4_000)
-  if (id === null) return null
+  if (id === null || trust === null) return null
   return {
     id,
-    trust: value.trust,
+    trust,
     isDefault: value.isDefault,
     ...(name === undefined ? {} : { name }),
     ...(description === undefined ? {} : { description }),
@@ -305,7 +311,7 @@ export function parseAgentPresetRoster(value: unknown): AgentPresetRoster | null
   if (
     !isRecord(value) ||
     typeof value.authorable !== 'boolean' ||
-    typeof value.hasDocument !== 'boolean' ||
+    (value.hasDocument !== undefined && typeof value.hasDocument !== 'boolean') ||
     !Array.isArray(value.presets) ||
     value.presets.length > MAX_PRESETS
   )
@@ -315,7 +321,7 @@ export function parseAgentPresetRoster(value: unknown): AgentPresetRoster | null
   return {
     presets: presets as AgentPresetEntry[],
     authorable: value.authorable,
-    hasDocument: value.hasDocument,
+    hasDocument: typeof value.hasDocument === 'boolean' ? value.hasDocument : true,
   }
 }
 

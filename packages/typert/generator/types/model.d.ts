@@ -95,9 +95,10 @@ export interface InvocationParameterModel {
     /** Authored as an optional parameter, so consumers may omit the wire field. */
     readonly optional?: true;
     readonly boundary: RemoteBoundaryModel;
+    readonly description?: string;
 }
 /** One strictly analyzed Host method exported through Typert Gateway. */
-export interface InvocationModel {
+export interface InvocationModel extends DocumentationModel {
     readonly id: string;
     readonly service: string;
     readonly namespace: string;
@@ -117,6 +118,10 @@ export interface InvocationModel {
         readonly wire: string;
     };
     readonly parameters: readonly InvocationParameterModel[];
+    /** Per-item boundary of the Client uplink, from the `In` type argument of `RemoteStream<Out, In>`; absent when the method reads none. */
+    readonly uplink?: {
+        readonly boundary: RemoteBoundaryModel;
+    };
     readonly cancellation?: {
         readonly parameter: 'signal';
     };
@@ -298,7 +303,7 @@ export interface TemplateSpanModel {
     readonly text: string;
 }
 /** Compiler-independent TypeScript type expression. */
-export type TypeNodeModel = {
+export type TypeNodeModel = ({
     readonly id: TypeNodeId;
     readonly kind: 'keyword';
     readonly name: KeywordTypeName;
@@ -399,6 +404,9 @@ export type TypeNodeModel = {
 } | {
     readonly id: TypeNodeId;
     readonly kind: 'this';
+}) & {
+    /** Canonical lossless JsonValue, represented without recursive tool-schema references. */
+    readonly json?: true;
 };
 /**
  * Return the direct type-expression edges owned by one node.
@@ -411,4 +419,3 @@ export interface TypeGraph {
     readonly declarations: readonly TypeDeclarationModel[];
     readonly nodes: readonly TypeNodeModel[];
 }
-//# sourceMappingURL=model.d.ts.map

@@ -21,10 +21,19 @@ interface ConversationMessageBase {
   readonly text: string
 }
 
+export interface ConversationUserImageAttachment {
+  readonly attachmentId: string
+  readonly name: string
+  readonly mediaType?: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+  readonly width?: number
+  readonly height?: number
+  readonly bytes?: number
+}
+
 export interface ConversationUserMessageItem extends ConversationMessageBase {
   readonly type: 'user'
   readonly status: 'settled'
-  readonly images?: readonly { readonly attachmentId: string; readonly name: string }[]
+  readonly images?: readonly ConversationUserImageAttachment[]
   readonly fileAttachments?: readonly {
     readonly attachmentId: string
     readonly name: string
@@ -1090,11 +1099,41 @@ export function projectConversation(
               typeof block.attachment.attachmentId !== 'string'
             )
               return []
+            const rawMediaType = block.attachment.mediaType
+            const mediaType: ConversationUserImageAttachment['mediaType'] | undefined =
+              rawMediaType === 'image/png' ||
+              rawMediaType === 'image/jpeg' ||
+              rawMediaType === 'image/webp' ||
+              rawMediaType === 'image/gif'
+                ? rawMediaType
+                : undefined
+            const width =
+              typeof block.attachment.width === 'number' &&
+              Number.isSafeInteger(block.attachment.width) &&
+              block.attachment.width > 0
+                ? block.attachment.width
+                : undefined
+            const height =
+              typeof block.attachment.height === 'number' &&
+              Number.isSafeInteger(block.attachment.height) &&
+              block.attachment.height > 0
+                ? block.attachment.height
+                : undefined
+            const bytes =
+              typeof block.attachment.bytes === 'number' &&
+              Number.isSafeInteger(block.attachment.bytes) &&
+              block.attachment.bytes > 0
+                ? block.attachment.bytes
+                : undefined
             return [
               {
                 attachmentId: block.attachment.attachmentId,
                 name:
                   typeof block.attachment.name === 'string' ? block.attachment.name : '图片附件',
+                ...(mediaType === undefined ? {} : { mediaType }),
+                ...(width === undefined ? {} : { width }),
+                ...(height === undefined ? {} : { height }),
+                ...(bytes === undefined ? {} : { bytes }),
               },
             ]
           })

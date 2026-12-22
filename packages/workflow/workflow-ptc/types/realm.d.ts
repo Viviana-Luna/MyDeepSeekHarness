@@ -32,4 +32,3 @@ export declare function renderThrown(error: unknown): string;
  *   prototypes, or property reads that throw.
  */
 export declare function materializeFromRealm(value: unknown, root?: string): unknown;
-//# sourceMappingURL=realm.d.ts.map

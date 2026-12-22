@@ -7,4 +7,3 @@ export type CompactionId = Branded<'CompactionId'>;
  * @returns the same string, branded; no validation is performed.
  */
 export declare function CompactionId(id: string): CompactionId;
-//# sourceMappingURL=brand.d.ts.map

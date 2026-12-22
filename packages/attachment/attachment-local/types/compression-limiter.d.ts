@@ -21,4 +21,3 @@ export declare class CompressionLimiter {
      */
     run<T>(task: () => Promise<T>): Promise<T>;
 }
-//# sourceMappingURL=compression-limiter.d.ts.map

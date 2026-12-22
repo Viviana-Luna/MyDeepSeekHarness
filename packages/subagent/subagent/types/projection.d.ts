@@ -20,17 +20,15 @@ export interface TimingState {
     pendingTurnStart?: number | undefined;
     /** Whether the fold has crossed a descriptor in this logical log. */
     descriptorSeen: boolean;
-}
-declare module '@deepseek-ai/dsh-session-projection/types' {
-    interface SessionProjectionStateMap {
-        subagentTiming: TimingState;
-        subagent: IdentityState;
-    }
+    /** Whether the latest closed post-descriptor turn completed normally; absent while a turn is open or before one closes. */
+    lastTurnCompleted?: boolean | undefined;
+    /** Epoch ms when the latest closed post-descriptor turn ended; absent while a turn is open or before one closes. */
+    lastTurnEndedAt?: number | undefined;
 }
 /**
  * Fold turn boundaries around the child's own durable descriptor.
  *
- * A fork seed may contain an ancestor descriptor and completed turns. Every
+ * A fork seed may contain an ancestor descriptor and parent turns. Every
  * descriptor therefore resets the accumulated state; the healthy catalog
  * admits only a child with exactly one descriptor in its own suffix, making
  * the final reset the child's authoritative timing origin.
@@ -52,10 +50,16 @@ export declare const subagentTimingProjectionDefinition: {
         } | undefined;
         /** Whether the fold has crossed a descriptor in this logical log. */
         descriptorSeen: boolean;
+        /** Whether the latest closed post-descriptor turn completed normally; absent while a turn is open or before one closes. */
+        lastTurnCompleted?: boolean | undefined;
+        /** Epoch ms when the latest closed post-descriptor turn ended; absent while a turn is open or before one closes. */
+        lastTurnEndedAt?: number | undefined;
     };
     wire: {
         viewSchema: z.ZodType<SubagentTimingProjection, unknown, z.core.$ZodTypeInternals<SubagentTimingProjection, unknown>>;
         view: (state: NoInfer<TimingState>) => {
+            lastTurnEndedAt?: number;
+            lastTurnCompleted?: boolean;
             active?: {
                 since: number;
                 through: number;
@@ -65,7 +69,8 @@ export declare const subagentTimingProjectionDefinition: {
     };
     stateVersion: number;
 };
-interface IdentityState {
+/** Descriptor identity retained by the subagent projection. */
+export interface IdentityState {
     /** Identity from the last valid descriptor; absent before one, and after an invalid one. */
     identity?: SubagentIdentityProjection | undefined;
 }
@@ -91,5 +96,3 @@ export declare const subagentIdentityProjectionDefinition: {
     };
     stateVersion: number;
 };
-export {};
-//# sourceMappingURL=projection.d.ts.map

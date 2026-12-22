@@ -8,4 +8,3 @@ export type SessionSearchCursor = Branded<'SessionSearchCursor'>;
  * @returns the same runtime string with session-search cursor identity.
  */
 export declare function SessionSearchCursor(value: string): SessionSearchCursor;
-//# sourceMappingURL=cursor.d.ts.map

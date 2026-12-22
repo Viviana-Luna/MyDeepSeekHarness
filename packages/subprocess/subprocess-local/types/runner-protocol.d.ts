@@ -3,6 +3,8 @@
 export interface LinuxLaunchRequest {
     cwd: string;
     env: Record<string, string>;
+    /** Only child-owned pipe endpoints may have their shared file status flags changed. */
+    pipeFds?: number[];
     control?: 'pipe';
 }
 /** Bounded Node-shaped error fields allowed across a private runner boundary. */
@@ -108,4 +110,3 @@ export declare function deserializeRunnerError(serialized: SerializedRunnerError
  * @param files - exact private paths owned by this launch.
  */
 export declare function cleanupLinuxLaunchFiles(files: LinuxLaunchFiles): void;
-//# sourceMappingURL=runner-protocol.d.ts.map

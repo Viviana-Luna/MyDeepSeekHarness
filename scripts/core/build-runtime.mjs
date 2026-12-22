@@ -37,6 +37,7 @@ const LOCAL_PACKAGE_PATHS = [
   'packages/automation/browser',
   'packages/automation/computer-use',
   'packages/cli/cli-bridge',
+  'packages/preset/mydsh-presets',
 ]
 
 const SKIPPED_HASH_DIRS = new Set([
@@ -259,7 +260,7 @@ async function compileSourceFile(sourceRoot, filePath, libDirectory) {
   await writeFile(
     out,
     result.code.replace(
-      /(from\s*['"]|import\s*\(\s*['"])([^'"]+)\.(?:tsx?|mts)(['"])/gu,
+      /(\b(?:from|import)\s*['"]|\bimport\s*\(\s*['"])([^'"]+)\.(?:tsx?|mts)(['"])/gu,
       '$1$2.js$3',
     ),
   )
@@ -415,6 +416,7 @@ async function copyRuntimeAssetsAndServices(appVersion, context) {
   await cp(join(root, 'packages/runtime/roster.json'), join(payload, 'roster.json'))
   await cp(join(root, 'packages/runtime/entry.mjs'), join(payload, 'entry.js'))
   for (const name of [
+    'config-editor',
     'directory-picker',
     'plugin-tools',
     'plugin-resolution',

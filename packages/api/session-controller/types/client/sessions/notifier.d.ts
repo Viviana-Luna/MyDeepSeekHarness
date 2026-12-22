@@ -36,4 +36,3 @@ export declare class Notifier {
     private invalidateSchedule;
     private flush;
 }
-//# sourceMappingURL=notifier.d.ts.map

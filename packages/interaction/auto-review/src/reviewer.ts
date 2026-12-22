@@ -1,8 +1,22 @@
 /** 独立审核请求与有界只读取证循环，不调用主 Agent 的工具注册表。 */
 import type { Context } from '@deepseek-ai/cordis'
-import { BlockAssembler, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import {
+  BlockAssembler,
+  createAssistantMessage,
+  createToolResultMessage,
+  createUserMessage,
+} from '@deepseek-ai/dsh-llm'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
+
+declare module '@deepseek-ai/dsh-llm/types' {
+  interface LlmRequestPurposeMap {
+    'approval-review': true
+  }
+  interface MessageSourceMap {
+    'mydsh-auto-review': { kind: 'mydsh-auto-review' }
+  }
+}
 import type { ReviewContext } from './context.ts'
 import { EVIDENCE_TOOLS, ReviewBudgetError, type ReviewEvidence } from './evidence.ts'
 import {
@@ -33,7 +47,7 @@ export async function reviewWithModel(
   const { provider, model } = input
   const messages: Message[] = [
     createUserMessage({
-      source: { kind: 'plugin', plugin: 'mydsh-auto-review' },
+      source: { kind: 'mydsh-auto-review' },
       content: [
         {
           type: 'text',
@@ -112,15 +126,10 @@ export async function reviewWithModel(
       // oxlint-disable-next-line no-await-in-loop
       const result = await evidence.inspect(call.name, call.arguments, signal)
       messages.push(
-        createUserMessage({
-          source: { kind: 'tool', callId: call.id },
-          content: [
-            {
-              type: 'tool-result',
-              toolCallId: call.id,
-              content: [{ type: 'text', text: JSON.stringify(result) }],
-            },
-          ],
+        createToolResultMessage({
+          callId: call.id,
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+          isError: false,
         }),
       )
     }

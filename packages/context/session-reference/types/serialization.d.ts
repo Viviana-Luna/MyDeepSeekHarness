@@ -5,4 +5,3 @@
  * @returns JSON whose parse result is unchanged and whose data contains no literal `<`.
  */
 export declare function stringifyTagSafeJson(value: unknown): string;
-//# sourceMappingURL=serialization.d.ts.map

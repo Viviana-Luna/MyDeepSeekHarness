@@ -101,13 +101,30 @@ export async function generatePluginTypert(
       dirname(requireTool.resolve('@deepseek-ai/dsh-typert-protocol/package.json')),
     )
     await cp(join(protocolPackage, 'types'), join(protocolDirectory, 'types'), { recursive: true })
+    const hasRemoteInfo = existsSync(join(protocolDirectory, 'types/remote-info.d.ts'))
     await json(join(protocolDirectory, 'package.json'), {
       name: '@deepseek-ai/dsh-typert-protocol',
       type: 'module',
-      exports: { '.': './types/index.d.ts', './types': './types/types.d.ts' },
+      exports: {
+        '.': './types/index.d.ts',
+        './types': './types/types.d.ts',
+        ...(hasRemoteInfo ? { './remote-info': './types/remote-info.d.ts' } : {}),
+      },
     })
     await json(join(protocolDirectory, 'tsconfig.json'), {
-      files: ['./types/index.d.ts', './types/types.d.ts'],
+      extends: join(source, configFile),
+      compilerOptions: {
+        rootDir: protocolDirectory,
+        allowImportingTsExtensions: true,
+        noEmit: true,
+      },
+      files: [
+        './types/index.d.ts',
+        './types/types.d.ts',
+        ...(hasRemoteInfo ? ['./types/remote-info.d.ts'] : []),
+      ],
+      include: [],
+      exclude: [],
     })
     const sdkDirectory = join(compiler, 'packages', 'sdk')
     const sdkSource = preferUnpackedPath(dirname(requireTool.resolve('@mydsh/sdk')))
@@ -118,22 +135,35 @@ export async function generatePluginTypert(
       type: 'module',
       exports: { '.': './index.d.ts' },
     })
-    await json(join(sdkDirectory, 'tsconfig.json'), { files: ['./index.d.ts'] })
-    await symlink(
-      join(source, 'node_modules'),
-      join(sdkDirectory, 'node_modules'),
-      DIRECTORY_LINK_TYPE,
-    )
-    await symlink(
-      join(source, 'node_modules'),
-      join(protocolDirectory, 'node_modules'),
-      DIRECTORY_LINK_TYPE,
-    )
+    await json(join(sdkDirectory, 'tsconfig.json'), {
+      extends: join(source, configFile),
+      compilerOptions: {
+        rootDir: sdkDirectory,
+        allowImportingTsExtensions: true,
+        noEmit: true,
+      },
+      files: ['./index.d.ts'],
+      include: [],
+      exclude: [],
+    })
+    const toolchainModules = preferUnpackedPath(join(toolchain, 'node_modules'))
+    const sharedModules = existsSync(toolchainModules)
+      ? toolchainModules
+      : join(source, 'node_modules')
+    await symlink(sharedModules, join(sdkDirectory, 'node_modules'), DIRECTORY_LINK_TYPE)
+    await symlink(sharedModules, join(protocolDirectory, 'node_modules'), DIRECTORY_LINK_TYPE)
     const paths = {
       ...parsed.options.paths,
-      '@mydsh/sdk': [join(sdkDirectory, 'index.d.ts')],
-      '@deepseek-ai/dsh-typert-protocol': [join(protocolDirectory, 'types/index.d.ts')],
-      '@deepseek-ai/dsh-typert-protocol/types': [join(protocolDirectory, 'types/types.d.ts')],
+      '@mydsh/sdk': ['./packages/sdk/index.d.ts'],
+      '@deepseek-ai/dsh-typert-protocol': ['./packages/protocol/types/index.d.ts'],
+      '@deepseek-ai/dsh-typert-protocol/types': ['./packages/protocol/types/types.d.ts'],
+      ...(hasRemoteInfo
+        ? {
+            '@deepseek-ai/dsh-typert-protocol/remote-info': [
+              './packages/protocol/types/remote-info.d.ts',
+            ],
+          }
+        : {}),
     }
     // references 仅包含当前扩展。原配置通过绝对路径继承，保持用户的模块解析约定。
     // TypeScript 返回正斜杠路径，Windows 上直接与本地反斜杠前缀比较会把全部文件滤掉，先统一再比较与写入。
@@ -149,7 +179,7 @@ export async function generatePluginTypert(
     })
     await json(join(compiler, 'tsconfig.host.json'), {
       extends: join(source, configFile),
-      compilerOptions: { rootDir: compiler, paths },
+      compilerOptions: { rootDir: compiler, paths, allowImportingTsExtensions: true, noEmit: true },
       files: [],
       include: [],
       references: [
@@ -158,22 +188,47 @@ export async function generatePluginTypert(
         { path: './packages/sdk/tsconfig.json' },
       ],
     })
-    const { WorkspaceTypertGenerator } = await import(
+    const { WorkspaceAnalyzer, FaceModelEmitter } = await import(
       pathToFileURL(requireTool.resolve('@deepseek-ai/dsh-typert-generator')).href
     )
-    const generator = new WorkspaceTypertGenerator(compiler, { checkDiagnostics: false })
-    const generated = generator.generate([manifest.name], ['host'])
-    const host = generated.find(item => item.package === manifest.name && item.face === 'host')
+    // 仅分析当前扩展本身：protocol 与 sdk 留在 allRegistrations 中提供装饰器符号归属，
+    // 不作为贡献包重复分析，避免宿主依赖包合并扩展 TypertResourceMap 时触发跨 face 拒绝。
+    const workspace = new WorkspaceAnalyzer({
+      root: compiler,
+      packages: [manifest.name],
+      faces: ['host'],
+      checkDiagnostics: false,
+    }).analyze()
+    const hostFace = workspace.faces.find(item => item.face === 'host')
+    const host =
+      hostFace && hostFace.packages.some(item => item.name === manifest.name)
+        ? new FaceModelEmitter(hostFace).emit(manifest.name)
+        : undefined
     if (!host?.remote)
       throw new Error(
         '检测到 @Remote，但公共导出未生成调用契约。请公开服务入口、显式类型和相关类型子路径。',
       )
+    const files = Array.isArray(manifest.files) ? manifest.files : []
+    for (const requiredFile of [
+      'lib/typert.host.js',
+      'lib/typert.host.d.ts',
+      'lib/typert.remote-client.js',
+      'lib/typert.remote-client.d.ts',
+      'lib/typert.remote-client.d.ts.map',
+    ]) {
+      if (!files.includes(requiredFile)) {
+        throw new Error(`typert(host): ${manifest.name} package files must include ${requiredFile}`)
+      }
+    }
     const directory = join(artifact, 'lib')
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, 'typert.host.js'), host.js)
     await writeFile(join(directory, 'typert.host.d.ts'), host.dts)
     await writeFile(join(directory, 'typert.remote-client.js'), host.remote.js)
     await writeFile(join(directory, 'typert.remote-client.d.ts'), host.remote.dts)
+    if (host.remote.dtsMap !== undefined) {
+      await writeFile(join(directory, 'typert.remote-client.d.ts.map'), host.remote.dtsMap)
+    }
     // 为生成的客户端声明保留插件公开类型；绝不把整个 TypeScript 项目放进产物。
     const declarationProgram = ts.createProgram(parsed.fileNames, {
       ...parsed.options,

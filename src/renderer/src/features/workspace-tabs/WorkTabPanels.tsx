@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { SessionScope, useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { ConversationMain } from '../../plugins/builtin/session.tsx'
 import { BrowserPanel } from '../browser/BrowserPanel.tsx'
@@ -6,6 +6,7 @@ import { FileViewer } from '../files/FileViewer.tsx'
 import { FileDocumentScope } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { diffKey, useOptionalSourceControlTabs } from '../source-control/SourceControlProvider.tsx'
 import { SourceControlView } from '../source-control/SourceControlView.tsx'
+import { WorkbenchSplitDivider } from './WorkbenchSplitDivider.tsx'
 import { useWorkspaceTabs, type WorkTab } from './WorkspaceTabsProvider.tsx'
 import { useWorkTabs } from './useWorkTabs.ts'
 
@@ -21,7 +22,7 @@ export function WorkTabPanels() {
   const [surfaceWidth, setSurfaceWidth] = useState(1000)
   const surfaceWidthRef = useRef(1000)
   const splitActiveRef = useRef(false)
-  const resizeStart = useRef<number | null>(null)
+  const resizingSplitRef = useRef(false)
   const geometry = useRef(new Map<string, DOMRect>())
   const animations = useRef<Animation[]>([])
   const [mounted, setMounted] = useState<ReadonlySet<string>>(new Set())
@@ -170,7 +171,7 @@ export function WorkTabPanels() {
     const host = surface.current
     if (!host) return
     const observer = new ResizeObserver(() => {
-      if (!host.hasAttribute('data-drop-side') && resizeStart.current === null) return
+      if (!host.hasAttribute('data-drop-side') && !resizingSplitRef.current) return
       for (const panel of host.querySelectorAll<HTMLElement>(
         ':scope > [data-work-panel]:not([hidden])',
       ))
@@ -238,30 +239,27 @@ export function WorkTabPanels() {
   useEffect(
     () => () => {
       for (const animation of animations.current) animation.cancel()
-      delete document.body.dataset.workbenchResizing
     },
     [],
   )
-  const endResize = (cancel = false) => {
-    if (cancel && resizeStart.current !== null) state?.setSplitRatio(resizeStart.current)
-    resizeStart.current = null
-    delete document.body.dataset.workbenchResizing
-    // 下一次分屏/合并应从调整后的可见尺寸出发。
-    for (const panel of surface.current?.querySelectorAll<HTMLElement>(
-      ':scope > [data-work-panel]:not([hidden])',
-    ) ?? [])
-      geometry.current.set(panel.dataset.workPanel!, panel.getBoundingClientRect())
-  }
-  useEffect(() => {
-    if (!splitVisible) endResize()
-    const cancel = () => {
-      endResize(true)
+  const handleSplitResizeStateChange = useCallback((resizing: boolean) => {
+    resizingSplitRef.current = resizing
+    if (!resizing) {
+      // 下一次分屏/合并应从调整后的可见尺寸出发。
+      for (const panel of surface.current?.querySelectorAll<HTMLElement>(
+        ':scope > [data-work-panel]:not([hidden])',
+      ) ?? [])
+        geometry.current.set(panel.dataset.workPanel!, panel.getBoundingClientRect())
     }
-    window.addEventListener('blur', cancel)
-    return () => {
-      window.removeEventListener('blur', cancel)
-    }
-  }, [splitVisible])
+  }, [])
+  const mergeActiveSplit = useCallback(() => {
+    if (!activeGroup) return
+    const targetId = activeGroup.tabs.includes(state?.focusedTabId ?? '')
+      ? state!.focusedTabId!
+      : (activeId ?? activeGroup.tabs[0])
+    tabs.find(tab => tab.id === targetId)?.navigate?.()
+    state?.merge(targetId)
+  }, [activeGroup, activeId, state, tabs])
   const render = (tab: WorkTab, visible: boolean) => {
     if (tab.kind === 'session')
       return (
@@ -371,57 +369,16 @@ export function WorkTabPanels() {
           )
         })}
       {splitVisible && (
-        <div
-          role="separator"
-          aria-label="调整分屏比例"
-          aria-orientation="vertical"
-          tabIndex={0}
-          aria-valuemin={Math.round(minimumRatio * 100)}
-          aria-valuemax={Math.round((1 - minimumRatio) * 100)}
-          aria-valuenow={Math.round(ratio * 100)}
-          className="workbench-divider"
-          onDoubleClick={() => {
-            state?.setSplitRatio(0.5)
+        <WorkbenchSplitDivider
+          surfaceRef={surface}
+          ratio={ratio}
+          minimumRatio={minimumRatio}
+          clampRatio={clampRatio}
+          onRatioChange={next => {
+            state?.setSplitRatio(next)
           }}
-          onPointerDown={event => {
-            if (event.button !== 0) return
-            event.preventDefault()
-            event.currentTarget.focus()
-            event.currentTarget.setPointerCapture(event.pointerId)
-            resizeStart.current = ratio
-            document.body.dataset.workbenchResizing = 'true'
-          }}
-          onPointerMove={event => {
-            if (resizeStart.current === null) return
-            const bounds = surface.current!.getBoundingClientRect()
-            state?.setSplitRatio(clampRatio((event.clientX - bounds.left) / bounds.width))
-          }}
-          onPointerUp={event => {
-            endResize()
-            if (event.currentTarget.hasPointerCapture(event.pointerId))
-              event.currentTarget.releasePointerCapture(event.pointerId)
-          }}
-          onPointerCancel={() => {
-            endResize(true)
-          }}
-          onLostPointerCapture={() => {
-            endResize()
-          }}
-          onKeyDown={event => {
-            if (event.key === 'Escape') {
-              endResize(true)
-              return
-            }
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-            event.preventDefault()
-            state?.setSplitRatio(
-              event.key === 'Home'
-                ? minimumRatio
-                : event.key === 'End'
-                  ? 1 - minimumRatio
-                  : clampRatio(ratio + (event.key === 'ArrowLeft' ? -0.02 : 0.02)),
-            )
-          }}
+          onMergeSplit={mergeActiveSplit}
+          onResizeStateChange={handleSplitResizeStateChange}
         />
       )}
     </div>

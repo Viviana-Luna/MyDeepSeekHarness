@@ -103,13 +103,6 @@ function compactionOf(event: SessionEvent): 'created' | 'replayed' | 'none' | un
     ? 'created' : undefined
 }
 
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    tokenUsage: TokenUsageState
-    contextPressure: ContextPressureState
-  }
-}
-
 /** The context-pressure state schema and source of its inferred type. */
 const contextPressureStateSchema = z.object({
   provider: z.string().optional(),
@@ -127,7 +120,8 @@ const contextPressureStateSchema = z.object({
   }).optional(),
 }).strict()
 
-type ContextPressureState = z.infer<typeof contextPressureStateSchema>
+/** Host fold state for provider pressure and surface adjustments. */
+export type ContextPressureState = z.infer<typeof contextPressureStateSchema>
 
 /**
  * Token-meter's session projection unit.
@@ -172,14 +166,29 @@ export const tokenUsageProjectionDefinition = {
 } satisfies ProjectionDefinition<'tokenUsage', TokenUsageState>
 
 /**
- * 请求占用以最近成功请求的输入用量为锚点，加上此后的本地表层增减估算。
- * 锚点记录在回复进入表层之前；普通摘要替换由 foldSurfaceProjection 计入减量。
- * 原生检查点不删除本地历史，因此不能从本地体积推断其占用：提交后隐藏旧样本，
- * 等待下一次成功请求重新建立锚点。切换提供方或模型同样使旧样本失效。
+ * Token-meter's context-occupancy projection unit.
+ *
+ * Independent last-wins slots: the newest usage sample supplies the provider
+ * numerator, the newest `request/context` record the denominator. Both are
+ * whole values, so replay order alone decides the result and no cross-field
+ * consistency is claimed — the pair is explicitly not one atomic request
+ * observation (see {@link ContextPressureProjection}).
+ *
+ * `pressureTokens` is prompt-side only, so it holds still while a turn streams
+ * and steps forward once the next request reports its usage. Because nothing
+ * but a request reports usage, it also cannot see a compaction: the fold
+ * therefore carries a running surface total alongside it and publishes
+ * `projectedTokens` — the sample plus the surface's signed movement since it
+ * was taken — so occupancy answers for the next request rather than the last
+ * one. The total rides {@link foldSurfaceProjection}, so the state stays O(1)
+ * and a replacement shrinks it by its logged shadow price. A replacement
+ * without a claim preserves the previous total. A usage sample is stamped
+ * BEFORE the same event joins the surface, so an `assistant/message` anchors
+ * against the surface its own request saw.
  */
 export const contextPressureProjectionDefinition = {
   key: 'contextPressure',
-  stateVersion: 6,
+  stateVersion: 7,
   stateSchema: contextPressureStateSchema,
   init: () => ({ surfaceTokens: 0 }),
   apply: (state, event) => {
@@ -209,8 +218,13 @@ export const contextPressureProjectionDefinition = {
       next = { ...next, awaitingUsage: true, nativeCompaction: true }
     } else if (usage !== undefined && event.type === 'assistant/message' && !event.data.interrupted) {
       const pressureTokens = pressureFrom(usage)
-      next = { ...next, pressureTokens, sampledSurfaceTokens: next.surfaceTokens, awaitingUsage: false,
-        nativeCompaction: compaction === 'replayed' || compaction !== 'none' && next.nativeCompaction === true }
+      next = {
+        ...next,
+        pressureTokens,
+        sampledSurfaceTokens: next.surfaceTokens,
+        awaitingUsage: false,
+        nativeCompaction: compaction === 'replayed' || (compaction !== 'none' && next.nativeCompaction === true),
+      }
     }
     if (fold.deltaTokens !== 0) {
       next = { ...next, surfaceTokens: next.surfaceTokens + fold.deltaTokens }
@@ -232,5 +246,6 @@ export const contextPressureProjectionDefinition = {
         ? {}
         : { projectedTokens: Math.max(0, pressureTokens + surfaceTokens - sampledSurfaceTokens) },
     }),
+    summary: false,
   },
 } satisfies ProjectionDefinition<'contextPressure', ContextPressureState>

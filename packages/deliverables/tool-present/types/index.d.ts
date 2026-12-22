@@ -1,4 +1,3 @@
-/** Scoped tool that declares filesystem deliveries in their owning Session. */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 /** Stable Loader identity. */
@@ -18,4 +17,3 @@ export declare const inject: string[];
  * @param config - maximum files per call.
  */
 export declare function apply(ctx: Context, config: Config): void;
-//# sourceMappingURL=index.d.ts.map

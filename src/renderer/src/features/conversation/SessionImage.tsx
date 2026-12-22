@@ -5,10 +5,18 @@ export function SessionImage({
   sessionId,
   attachmentId,
   name,
+  mediaType,
+  width,
+  height,
+  bytes,
 }: {
   sessionId: string
   attachmentId: string
   name: string
+  mediaType?: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+  width?: number
+  height?: number
+  bytes?: number
 }) {
   const [source, setSource] = useState<string | null>(null)
   const [error, setError] = useState(false)
@@ -17,8 +25,23 @@ export function SessionImage({
     let active = true
     setSource(null)
     setError(false)
+    const request =
+      mediaType !== undefined && width !== undefined && height !== undefined && bytes !== undefined
+        ? {
+            sessionId,
+            attachmentId,
+            attachment: {
+              attachmentId,
+              mediaType,
+              width,
+              height,
+              bytes,
+              ...(name ? { name } : {}),
+            },
+          }
+        : { sessionId, attachmentId }
     void getDesktopBridge()
-      .host.call('getSessionAttachment', { sessionId, attachmentId })
+      .host.call('getSessionAttachment', request)
       .then(
         value => {
           if (!active) return
@@ -38,7 +61,7 @@ export function SessionImage({
     return () => {
       active = false
     }
-  }, [sessionId, attachmentId, revision])
+  }, [sessionId, attachmentId, name, mediaType, width, height, bytes, revision])
   if (error)
     return (
       <button type="button" onClick={() => setRevision(value => value + 1)}>

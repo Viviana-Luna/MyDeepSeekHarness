@@ -5,8 +5,7 @@
  * path for records read at a durable boundary.
  */
 import { BlockAssembler } from './assembler.ts';
-import type { ToolCallId } from './brand.ts';
-import type { StreamChunk } from './types.ts';
+import type { StreamChunk, ToolCallId } from './types.ts';
 /** One model chunk paired with its original Session timestamp. */
 export interface TimedStreamChunk {
     readonly time: number;
@@ -163,4 +162,3 @@ export declare function joinAssistantStreamText(stream: readonly AssistantStream
  * @returns the same assembler after every record was pushed.
  */
 export declare function assembleAssistantStream(stream: readonly AssistantStreamRecord[], assembler?: BlockAssembler): BlockAssembler;
-//# sourceMappingURL=assistant-stream.d.ts.map

@@ -7,7 +7,7 @@
 import type { Branded } from '@deepseek-ai/dsh-brand';
 import type { Scoped } from '@deepseek-ai/dsh-scope';
 import type { Agent } from '@deepseek-ai/dsh-agent/types';
-import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand';
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types';
 /**
  * Pairs one `approval/asked` audit event with its `approval/decided`.
  * Service-issued (one fresh id per {@link ApprovalService.request} call).
@@ -57,9 +57,9 @@ export interface ApprovalRequestEvent {
     readonly agent: Agent;
     /** Tool whose operation requires a decision. */
     readonly toolName: string;
-    /** 宿主生成的本次审批标识。 */
+    /** 宿主为本次审批生成的审计标识；调用方传入的值会被覆盖。 */
     readonly requestId?: ApprovalRequestId;
-    /** 执行入口提供的结构化提权描述。 */
+    /** 由提权执行入口提供，不从展示理由中解析权限。 */
     readonly escalation?: {
         readonly from: 'read-only' | 'workspace-write' | 'danger-full-access';
         readonly to: 'workspace-write' | 'danger-full-access';
@@ -68,6 +68,11 @@ export interface ApprovalRequestEvent {
     readonly callId?: ToolCallId;
     /** Human-readable reason supplied by the asker. */
     readonly reason?: string;
+    /** Localized presentation only; never persisted in approval audit events. */
+    readonly displayReason?: {
+        readonly en: string;
+        readonly [locale: string]: string;
+    };
     /** Cancellation lifetime of the pending request. */
     readonly signal?: AbortSignal;
 }
@@ -83,4 +88,3 @@ declare module '@deepseek-ai/cordis' {
         'approval/request'(this: Scoped<Agent>, req: ApprovalRequestEvent, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome>;
     }
 }
-//# sourceMappingURL=types.d.ts.map

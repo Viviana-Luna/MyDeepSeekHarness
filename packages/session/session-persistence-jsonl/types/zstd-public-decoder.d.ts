@@ -12,4 +12,3 @@ export declare class PublicZstdFrameDecoder implements ZstdFrameDecoder {
     /** @inheritdoc */
     close(): void;
 }
-//# sourceMappingURL=zstd-public-decoder.d.ts.map

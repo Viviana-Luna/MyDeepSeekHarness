@@ -10,21 +10,21 @@
  * @module @deepseek-ai/dsh-session-projection-cache/src/spec
  */
 import { z } from 'zod';
-import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session';
-import type { SessionId } from '@deepseek-ai/dsh-session';
+import type { JsonValue } from '@deepseek-ai/dsh-util-values';
+import { SessionLogOffset } from '@deepseek-ai/dsh-session';
+import type { SessionId, SessionSeqCursor } from '@deepseek-ai/dsh-session';
 /**
  * One persisted checkpoint row (the RFC's `(sessionId, key, ver, seq, val)`
  * minus the two record keys). `val` is the unit's internal state — plain
- * JSON by the unit contract; `z.json()` enforces that at the durable
- * boundary. A row is never wrong, only possibly stale: `seq` says exactly
- * how stale, and a `ver` mismatch against the live unit's `stateVersion`
- * discards it at read time (never a migration).
+ * JSON by the unit contract. A row is never wrong, only possibly stale: `seq`
+ * says exactly how stale, and a `ver` mismatch against the live unit's
+ * `stateVersion` discards it at read time (never a migration).
  */
-export declare const checkpointRow: z.ZodObject<{
-    ver: z.ZodNumber;
-    seq: z.ZodPipe<z.ZodNumber, z.ZodTransform<-1 | SessionSeq, number>>;
-    val: z.ZodJSONSchema;
-}, z.core.$strip>;
+type CheckpointRow = {
+    ver: number;
+    seq: SessionSeqCursor;
+    val: JsonValue;
+};
 /**
  * The stored-log identity a record is bound to: the immutable header fields
  * that distinguish one session lifecycle from another under the same id. A
@@ -64,11 +64,7 @@ export declare const checkpointRecord: z.ZodObject<{
         isSeeded: z.ZodOptional<z.ZodBoolean>;
         inheritedEventCount: z.ZodOptional<z.ZodPipe<z.ZodNumber, z.ZodTransform<SessionLogOffset, number>>>;
     }, z.core.$strip>;
-    rows: z.ZodRecord<z.ZodString, z.ZodObject<{
-        ver: z.ZodNumber;
-        seq: z.ZodPipe<z.ZodNumber, z.ZodTransform<-1 | SessionSeq, number>>;
-        val: z.ZodJSONSchema;
-    }, z.core.$strip>>;
+    rows: z.ZodCustom<Record<string, CheckpointRow>, Record<string, CheckpointRow>>;
 }, z.core.$strip>;
 /** One stored per-session checkpoint record, inferred from {@link checkpointRecord}. */
 export type CheckpointRecord = z.infer<typeof checkpointRecord>;
@@ -81,14 +77,14 @@ export type CheckpointRecord = z.infer<typeof checkpointRecord>;
  * keep structurally valid predecessor records available for a later current
  * checkpoint rewrite. Records without `formatVersion` remain unusable as fold
  * shortcuts because they cannot prove which Session event semantics produced
- * their rows; the per-record version map and disposition live in the read-compat Agent Note
- * (.agents/notes/implemented/architecture/2026-09-02-projcache-cross-version-read-compat.md).
+ * their rows; the per-record version map and disposition live in this package's README.
  * The per-row `ver` guard and the identity match still discard anything the
  * current fold semantics cannot vouch for.
  *
- * A lifecycle-matching predecessor may still expose its version-compatible
- * title through the cache service's listing-only hint; this never relaxes the
- * format requirement for hydration or another fold shortcut.
+ * A lifecycle-matching predecessor is still served by `checkpointRowsForHeader`
+ * with `acceptLowerFormatVersion: true`, whose rows the `sessionData` State Map
+ * decodes per key once they pass the version and schema checks; this never
+ * relaxes the format requirement for a read open's seeding or another fold shortcut.
  *
  * `invalidRecords: 'backup-and-skip'`: a stored record that fails the schema
  * anyway is disposable derived data, so it must never cost the boot — the
@@ -111,12 +107,8 @@ export declare const projectionCacheDomainSpec: {
                 isSeeded?: boolean | undefined;
                 inheritedEventCount?: SessionLogOffset | undefined;
             };
-            rows: Record<string, {
-                ver: number;
-                seq: -1 | SessionSeq;
-                val: z.core.util.JSONType;
-            }>;
+            rows: Record<string, CheckpointRow>;
         }>;
     };
 };
-//# sourceMappingURL=spec.d.ts.map
+export {};

@@ -143,14 +143,9 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
         summary: '经用户审批安装已验证的转换产物',
       },
       {
-        action: 'inspect-list',
-        toolName: 'cordis_inspect_list',
-        summary: '列出宿主与前端公开的 Cordis 自省提供方',
-      },
-      {
-        action: 'inspect-query',
-        toolName: 'cordis_inspect_query',
-        summary: '查询指定 Cordis 服务、事件或插槽契约',
+        action: 'inspect',
+        toolName: 'cordis_inspect',
+        summary: '列出宿主与前端公开的 Cordis 自省提供方，或查询指定接口契约',
       },
     ],
   },

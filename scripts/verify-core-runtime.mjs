@@ -54,12 +54,18 @@ export async function apply(ctx) {
     try {
       const codex = preset === 'gpt-coding'
       const command = "mydsh --help >/dev/null && printf 'mydsh-shell-ok' > shell-smoke.txt; printf 'mydsh-shell-ok'"
-      const result = await ctx.tools.execute({ callId: 'mydsh-native-smoke-' + preset,
-        name: codex ? 'exec_command' : 'bash', agent: handle.agent,
-        arguments: codex ? { cmd: command, yield_time_ms: 10000 } : { command, timeout: 10 },
+      const batch = await ctx.tools.execute({
+        calls: [{
+          type: 'tool-call',
+          id: 'mydsh-native-smoke-' + preset,
+          name: codex ? 'exec_command' : 'bash',
+          arguments: JSON.stringify(codex ? { cmd: command, yield_time_ms: 10000 } : { command, timeout: 10 }),
+        }],
+        agent: handle.agent,
         signal: AbortSignal.timeout(20000),
       })
-      const job = result.value?.session_id ? ctx.jobs.get(result.value.session_id, handle.agent) : undefined
+      const result = batch.results[0].result
+      const job = result.value?.session_id ? ctx.jobs.get(result.value.session_id, handle.agent.id) : undefined
       const ready = !result.isError && (codex
         ? result.value.status === 'completed' && job?.detail === 'exit code: 0' && result.value.output.includes('mydsh-shell-ok')
         : result.value.exitCode === 0 && result.value.stdout.text.includes('mydsh-shell-ok'))

@@ -39,4 +39,3 @@ export interface AnonymousUserIdOptions {
  * @returns the stable per-harness-home anonymous user id.
  */
 export declare function getOrCreateAnonymousUserId(options?: AnonymousUserIdOptions): AnonymousUserId;
-//# sourceMappingURL=index.d.ts.map

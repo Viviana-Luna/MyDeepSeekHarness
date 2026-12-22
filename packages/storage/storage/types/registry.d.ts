@@ -31,4 +31,3 @@ export declare class BackendRegistry {
      */
     names(): string[];
 }
-//# sourceMappingURL=registry.d.ts.map

@@ -5,4 +5,3 @@ import { type JsonlGenerationRuntime, type JsonlGenerationRuntimeOverrides } fro
  * @returns bound generation operations.
  */
 export declare function createJsonlGenerationTestRuntime(overrides?: JsonlGenerationRuntimeOverrides): JsonlGenerationRuntime;
-//# sourceMappingURL=generation.d.ts.map

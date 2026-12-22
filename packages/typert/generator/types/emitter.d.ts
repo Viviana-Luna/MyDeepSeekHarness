@@ -44,6 +44,9 @@ export declare class FaceModelEmitter {
     private renderJs;
     private renderDts;
     private emitRemote;
+    private remoteMethodTypes;
+    private remoteInputType;
+    private remoteInfoLiteral;
     private invocationLiteral;
     private renderRemoteDts;
     private pushRemoteSignature;
@@ -52,4 +55,3 @@ export declare class FaceModelEmitter {
     private remoteSignature;
     private remoteFunctionType;
 }
-//# sourceMappingURL=emitter.d.ts.map

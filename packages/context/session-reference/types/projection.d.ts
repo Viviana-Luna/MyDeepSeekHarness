@@ -31,4 +31,3 @@ export declare function retainReferencedSession(snapshot: SessionSurfaceSnapshot
     fullData: ReferencedSessionData;
     stats: ReferenceRetentionStats;
 } | undefined;
-//# sourceMappingURL=projection.d.ts.map

@@ -12,9 +12,12 @@ import { previewDshImport, type SessionImportCatalog } from '../src/runtime/impo
 const coreRequire = createRequire(
   new URL('../packages/session/session-format-catalog/package.json', import.meta.url),
 )
-const { sessionFormatCatalog } = coreRequire('@deepseek-ai/dsh-session-format-catalog') as {
-  sessionFormatCatalog: SessionImportCatalog
+const { createSessionFormatCatalogWithChildren } = coreRequire(
+  '@deepseek-ai/dsh-session-format-catalog',
+) as {
+  createSessionFormatCatalogWithChildren: (children: readonly unknown[]) => SessionImportCatalog
 }
+const sessionFormatCatalog = createSessionFormatCatalogWithChildren([])
 
 const directories: string[] = []
 

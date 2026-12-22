@@ -1639,8 +1639,17 @@ export class WorkspaceStore {
       startingNewSession || selectedSession?.sessionId !== this.snapshot.selectedSessionId
     const shouldLeaveCurrentSession =
       selectedSession === undefined && this.snapshot.selectedSessionId !== null
+    const baseOpenedSessionIds = openedSessionIds ?? this.snapshot.openedSessionIds
+    let nextOpenedSessionIds = openedSessionIds
+    if (
+      selectedSession !== undefined &&
+      !baseOpenedSessionIds.includes(selectedSession.sessionId)
+    ) {
+      // 目标会话若此前作为后台标签被关闭但仍为当前选中项，切回对话空间时须重新放回标签栏。
+      nextOpenedSessionIds = [...baseOpenedSessionIds, selectedSession.sessionId]
+    }
     this.set({
-      ...(openedSessionIds === undefined ? {} : { openedSessionIds }),
+      ...(nextOpenedSessionIds === undefined ? {} : { openedSessionIds: nextOpenedSessionIds }),
       selectedProjectId,
       selectedSessionId: selectedSession?.sessionId ?? null,
       newSessionProjectId:
@@ -2085,8 +2094,13 @@ export class WorkspaceStore {
       this.lastChatView = resolvedMode
       this.rememberSpaceChatMode(selectedProjectId, resolvedMode, true)
     }
+    // 若目标会话此前在非对话视图被关掉标签但仍保留为 selectedSessionId，复用或重选时须重新加入标签栏。
+    const baseOpenedSessionIds = openedSessionIds ?? this.snapshot.openedSessionIds
+    const nextOpenedSessionIds = baseOpenedSessionIds.includes(session.sessionId)
+      ? baseOpenedSessionIds
+      : [...baseOpenedSessionIds, session.sessionId]
     this.set({
-      ...(openedSessionIds === undefined ? {} : { openedSessionIds }),
+      openedSessionIds: nextOpenedSessionIds,
       ...(alignedProjects === undefined ? {} : { projects: alignedProjects }),
       ...(alignedActivePaths === undefined ? {} : { activePathsByProject: alignedActivePaths }),
       selectedProjectId,

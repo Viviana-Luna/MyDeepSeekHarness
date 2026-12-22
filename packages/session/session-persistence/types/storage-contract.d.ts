@@ -59,4 +59,3 @@ export declare function materializeAppendBatch(events: readonly SessionEvent[]):
  * @param cursor - the stored next-seq.
  */
 export declare function assertContiguous(id: SessionId, events: readonly SessionEvent[], cursor: number): void;
-//# sourceMappingURL=storage-contract.d.ts.map

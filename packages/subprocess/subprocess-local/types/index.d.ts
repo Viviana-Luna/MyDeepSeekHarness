@@ -30,18 +30,27 @@ export declare class LocalSubprocessRuntime extends SubprocessRuntime {
     internals: SpawnInternals;
     /** Provider-lifetime latch suppressing repeated weaker-containment warnings. */
     private fallbackWarningIssued;
-    /** Positive-only cache for the expensive Linux bootstrap and scope probe. */
-    private linuxDeepProbePassed;
+    /**
+     * Linux native containment decisions. Each probe is a spawnSync that blocks the event loop and forks the
+     * host, so the selector reruns it only after an event invalidates the previous verdict.
+     */
+    private readonly linuxScope;
+    /** Scope decision of the launch in progress; selectContainmentMode sets it immediately before the launch reads it. */
+    private linuxScopeDecision;
     /** Test hook for platform process inspection; production resolves lazily on terminal spawn. */
     terminalInspector: ProcessInspector | undefined;
     constructor(ctx: Context);
+    /** Spill failures reach the plugin logger; the log line is the only trace of why a result has no spill path. */
+    private readonly reportSpillFailure;
     private terminateForHostExit;
     private disposeManagedProcesses;
     resolveExecutable(command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string>;
     private executableCandidates;
-    /** 宿主在派生进程启动前附加限制，PTY 已保留原 Shell 的状态集成。 */
+    /** MyDSH 在启动前附加宿主凭据保护；PTY 先完成 Shell 状态集成，避免包装器丢失原始 Shell 身份。 */
     protected prepareLaunch<T extends SubprocessSpawnSpec | SubprocessTerminalSpawnSpec>(spec: T): T;
     spawn(spec: SubprocessSpawnSpec): SubprocessHandle;
+    /** Probe again before the next launch when a scope launched under generation never started its target. */
+    private watchLinuxScopeStart;
     private selectContainmentMode;
     private warnFallback;
     /** @inheritdoc */
@@ -49,4 +58,3 @@ export declare class LocalSubprocessRuntime extends SubprocessRuntime {
     spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle>;
 }
 export default LocalSubprocessRuntime;
-//# sourceMappingURL=index.d.ts.map

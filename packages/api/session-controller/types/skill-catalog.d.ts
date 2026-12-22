@@ -25,4 +25,3 @@ export declare class SessionSkillCatalog extends TypertRemoteService {
     private scopeFor;
 }
 export default SessionSkillCatalog;
-//# sourceMappingURL=skill-catalog.d.ts.map

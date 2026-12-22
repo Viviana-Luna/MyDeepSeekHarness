@@ -47,6 +47,14 @@ selected.set('@mydsh/acp', {
   name: '@mydsh/acp',
   path: 'packages/acp/client',
 })
+selected.set('@mydsh/presets', {
+  name: '@mydsh/presets',
+  path: 'packages/preset/mydsh-presets',
+})
+selected.set('@mydsh/compaction-chatgpt', {
+  name: '@mydsh/compaction-chatgpt',
+  path: 'packages/compaction/compaction-chatgpt',
+})
 if (!/^[a-f0-9]{40}$/u.test(upstream.revision)) failures.push('移植来源必须固定到完整提交 SHA')
 if (!existsSync(join(root, 'docs/upstream/dsh/LICENSE'))) failures.push('缺少移植源码的上游许可证')
 for (const record of selected.values()) {

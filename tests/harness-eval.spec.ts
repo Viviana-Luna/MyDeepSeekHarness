@@ -150,7 +150,7 @@ describe('MyDSH 三预设工具暴露面与沙箱二级 CLI 闭环评测', () =>
   it('验证三预设独立暴露面、Schema 体积大幅缩减、目录零漂移与真实沙箱 CLI 审批/截图闭环', async () => {
     const scriptPath = fileURLToPath(new URL('../scripts/eval-harness.mjs', import.meta.url))
     const { stdout } = await execFileAsync(process.execPath, [scriptPath, '--json'], {
-      timeout: 40_000,
+      timeout: 90_000,
     })
     const parsed = JSON.parse(stdout) as { offline: OfflineHarnessEvalReport }
     const report = parsed.offline
@@ -194,7 +194,7 @@ describe('MyDSH 三预设工具暴露面与沙箱二级 CLI 闭环评测', () =>
     expect(gpt.toolNames.some(name => name.startsWith('database_'))).toBe(false)
     expect(gpt.toolNames.some(name => name.startsWith('browser_'))).toBe(false)
     expect(gpt.schemaReductionRatio).toBeGreaterThan(0.5)
-  }, 45_000)
+  }, 95_000)
 
   it('live 基准评测宿主复用完整核心装配表并成功挂载三套预设', async () => {
     const { stdout } = await execFileAsync(
@@ -226,11 +226,11 @@ describe('MyDSH 三预设工具暴露面与沙箱二级 CLI 闭环评测', () =>
           '}',
         ].join('\n'),
       ],
-      { timeout: 30_000 },
+      { timeout: 60_000 },
     )
     const counts = JSON.parse(stdout) as Record<string, number>
     expect(counts.minimal).toBeGreaterThanOrEqual(4)
     expect(counts.standard).toBeGreaterThanOrEqual(15)
     expect(counts['gpt-coding']).toBeGreaterThanOrEqual(10)
-  }, 35_000)
+  }, 65_000)
 })

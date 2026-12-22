@@ -7,7 +7,8 @@ export type { TypertGatewayFaultDetails } from '../remote-error-codes.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type { TypertClientRemote, RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import { RemoteStream, type RemoteStreamOptions } from './remote-stream.ts';
-export { RemoteStreamCarrierError } from './stream-client.ts';
+export { isRemoteStreamCarrierFailure, RemoteStreamCarrierError } from './stream-client.ts';
+export type { RemoteStreamCarrierFailure } from './stream-client.ts';
 export { RemoteJournalStream } from './journal-stream.ts';
 export type { RemoteJournalChange, RemoteJournalFrame, RemoteJournalStreamOptions, RemoteStreamFactory, } from './journal-stream.ts';
 export { RemoteStream } from './remote-stream.ts';
@@ -17,7 +18,8 @@ export type { RemoteSnapshotStreamOptions } from './snapshot-stream.ts';
 /** Typed Remote service augmented by generated direct namespaces and Gateway stream supervision. */
 export interface ClientRemote extends TypertClientRemote {
     /**
-     * Create one independently cancellable, reconnecting logical stream.
+     * Create an independently cancellable, reconnecting logical stream.
+     * Requires interactions=answer; passive Clients use generated stream methods.
      * @param options - domain-owned opener and generation-end classification.
      * @returns a single-consumer stream annotated with physical generation ids.
      */
@@ -76,4 +78,3 @@ export declare function cancelledFailure(endpoint: string, cause: unknown): Extr
  * @returns true when the value narrows to RemoteFailure.
  */
 export declare function isRemoteFailure(error: unknown): error is RemoteFailure;
-//# sourceMappingURL=index.d.ts.map

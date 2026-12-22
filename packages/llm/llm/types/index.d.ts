@@ -7,24 +7,25 @@
  */
 import { Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import type { GenerateOptions, LlmConfigurableProvider, LlmDiscoveredModel, LlmFailure, LlmImageRequestPricing, LlmModelContext, LlmModelDiscoveryRequest, LlmModelInfo, LlmResolvedModelInfo, LlmProviderInfo, ModelModality, StreamChunk, SystemPromptUpdate } from './types.ts';
+import type { GenerateOptions, LlmConfigurableProvider, LlmDiscoveredModel, LlmFailure, LlmImageRequestPricing, LlmModelContext, LlmModelDiscoveryRequest, LlmModelInfo, LlmResolvedModelInfo, LlmProviderInfo, ModelModality, StreamChunk, SystemPromptUpdate, ToolUpdate } from './types.ts';
 import type { ResolvedRetryPolicy } from './retry-policy.ts';
 import type { ProviderRequestId } from './brand.ts';
-import type { LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts';
+import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts';
 import { HarnessError } from './error.ts';
-import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment';
+import type { BuiltinLlmFailureCode } from './error.ts';
+import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment';
 export * from './attribution.ts';
 export * from './brand.ts';
 export * from './error.ts';
-export * from './api-key.ts';
-export * from './types.ts';
+export type * from './types.ts';
 export * from './content.ts';
 export * from './assistant-stream.ts';
-export * from './message.ts';
+export type * from './message.ts';
+export { CONTEXT_SUMMARY_MAX_CHARS, boundContextSummary, createAssistantMessage, createDeveloperMessage, createMessage, createSystemMessage, createToolResultMessage, createUserMessage, freezeMessage, } from './message.ts';
 export * from './retry-policy.ts';
 export { BlockAssembler } from './assembler.ts';
 export { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts';
-export type { LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts';
+export type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults, LlmCallControls } from './call-config.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
         llm: LlmRuntime;
@@ -38,8 +39,8 @@ declare module '@deepseek-ai/cordis' {
          *   process-local {@link markAgentLoopRequest} identity and arrives deep-frozen
          *   (mutation throws): its content is a pure function of the session log (the
          *   reconstructability Agent Note), so listeners read it, never rewrite it.
-         *   Hand-built calls do not carry that marker; their messages already obey
-         *   the immutable creation contract.
+         *   Hand-built calls do not carry that marker; callers own their request
+         *   inputs and must keep them unchanged until the stream settles.
          * @mode waterfall
          */
         'llm/stream'(this: LlmRuntime, options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk>;
@@ -59,36 +60,27 @@ export interface LlmErrorOptions extends ErrorOptions {
 /**
  * Typed error for LLM-related failures. Extends {@link HarnessError}, so the
  * `code` string (e.g. `AUTH`, `RATE_LIMIT`, `NO_ADAPTER`) is shared taxonomy.
+ * The constructor takes only a {@link BuiltinLlmFailureCode}; a failure from
+ * another provider, whose code may be any string, is re-raised through
+ * {@link LlmError.fromFailure}.
  */
 export declare class LlmError extends HarnessError {
     /** Serializable facts retained beside this live Error. */
     readonly failure: LlmFailure;
     /**
      * @param message - non-empty human-readable failure summary.
-     * @param code - non-empty stable provider-neutral machine code.
+     * @param code - built-in stable provider-neutral machine code.
      * @param options - optional cause and validated serializable provider facts.
      */
-    constructor(message: string, code: string, options?: LlmErrorOptions);
+    constructor(message: string, code: BuiltinLlmFailureCode, options?: LlmErrorOptions);
+    /**
+     * Raise an observed failure again with its own code, which any provider may have chosen.
+     * @param failure - the serializable failure, typically from a stream's terminal chunk.
+     * @param options - optional cause.
+     * @returns an error carrying the failure's message, code, and provider facts.
+     */
+    static fromFailure(failure: LlmFailure, options?: ErrorOptions): LlmError;
 }
-/**
- * Accept one supplied credential, or refuse it as unusable.
- *
- * A stored key arrives from the credentials seam, a `.env` line, or a shell
- * export, all of which pick up surrounding whitespace, so trimming is silent.
- * Anything else fails here rather than inside `fetch`, whose ByteString
- * refusal names a UTF-16 code point instead of the setting to change. The key
- * never enters the message: `ref` names where to fix it, and echoing any part
- * of a secret into a log or a UI is the failure this diagnosis avoids.
- *
- * Lives beside {@link LlmError} rather than in `./api-key.ts` so the predicate
- * module stays dependency-free; both adapters share this one diagnosis instead
- * of keeping near-identical local copies.
- * @param raw - the credential exactly as supplied.
- * @param pkg - the refusing package name, prefixed to the diagnostic.
- * @param ref - the credential reference the value resolved through.
- * @returns the trimmed, usable key.
- */
-export declare function assertUsableApiKey(raw: string, pkg: string, ref: string): string;
 /** One model call whose config and adapter registration were resolved together. */
 export interface PreparedLlmCall {
     /** Detached, deep-frozen config with any adapter-owned default materialized. */
@@ -101,6 +93,8 @@ export interface PreparedLlmCall {
     readonly inputModalities?: readonly ModelModality[];
     /** Exact model system prompt update mode captured with the adapter dispatch generation. */
     readonly systemPromptUpdate?: SystemPromptUpdate;
+    /** Exact model tool update mode captured with the adapter dispatch generation. */
+    readonly toolUpdate?: ToolUpdate;
     /** Config fields materialized by the captured adapter rather than proposed by the caller. */
     readonly adapterDefaults: LlmCallConfigAdapterDefaults;
     /**
@@ -149,9 +143,19 @@ export declare abstract class LlmAdapter {
      */
     imageRequestPricing(_provider: string, _model: string): LlmImageRequestPricing | undefined;
     /**
+     * Resolve the maximum image dimensions and byte budgets this adapter uses for the model.
+     * The default preserves normalized images; adapters that resize must override it.
+     * @param _provider - registered provider route.
+     * @param _model - exact model id.
+     * @param image - normalized image whose request projection is being resolved.
+     * @returns the target used by request serialization; encoded images can be smaller to satisfy the hard byte limit.
+     */
+    imageRequestTarget(_provider: string, _model: string, image: ImageAttachmentRef): ImageRequestTarget;
+    /**
      * List models this adapter can currently advertise for one owned provider.
-     * The result is advisory: an adapter may accept unlisted model ids, and
-     * consumers must not turn absence into request rejection.
+     * Core routing accepts unlisted model ids; catalog-driven entry points such
+     * as the GUI may require membership. Adapters used there must advertise
+     * their available models; the base empty catalog offers no GUI selection.
      * @param _provider - one provider route owned by this adapter.
      * @returns discoverable models in adapter-preferred order.
      */
@@ -329,6 +333,14 @@ export declare class LlmRuntime extends TypertRemoteService {
      */
     imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;
     /**
+     * Resolve the image projection for an exact registered model route.
+     * @param provider - registered provider route.
+     * @param model - exact model id.
+     * @param image - normalized image reference.
+     * @returns maximum dimensions and byte budgets used by the request serializer; readImageRequest returns the actual encoded dimensions.
+     */
+    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;
+    /**
      * Resolve the exact text one durable file occurrence contributes to every
      * provider request in the current execution environment.
      * @param ref - durable verbatim file reference from model history.
@@ -339,11 +351,21 @@ export declare class LlmRuntime extends TypertRemoteService {
     private detachedModalities;
     /**
      * Discover models advertised by one registered provider. Catalog membership
-     * is advisory and never changes routing or request validation.
+     * does not constrain core routing. Catalog-driven entry points may restrict
+     * selection and submission to the advertised models.
      * @param provider - registered provider route to inspect.
      * @returns detached model metadata in adapter-preferred order.
      */
     listModels(provider: string): Promise<LlmModelInfo[]>;
+    /**
+     * Report whether a registered provider advertises a model in its current
+     * catalog. Catalog-driven entry points use it to accept only listed models.
+     * @param provider - provider route to inspect.
+     * @param model - provider-owned model id.
+     * @returns false when the provider is unregistered or its catalog omits the model.
+     * @throws the provider's catalog failure, unchanged.
+     */
+    isModelInCatalog(provider: string, model: string): Promise<boolean>;
     /**
      * Resolve and validate all metadata from the adapter that owns one exact
      * route. The result is detached from adapter-owned objects; catalog
@@ -375,11 +397,15 @@ export declare class LlmRuntime extends TypertRemoteService {
      * Resolve one call under its current adapter registration. The returned
      * one-shot handle keeps that registration across header logging and dispatch,
      * so HMR cannot combine one adapter's capability result with another adapter.
-     * @param config - provider/model route and optional request controls.
+     * An optional synchronous callback selects concrete controls using captured
+     * model metadata. Defaults and validation apply to its result. Callback
+     * failures and cancellation reject preparation before dispatch.
+     * @param config - provider/model route and optional concrete request controls.
      * @param signal - optional cancellation for adapter-owned capability lookup.
+     * @param configure - pure control selection, called once before defaults and validation.
      * @returns a prepared config and its registration-bound stream entry point.
      */
-    prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall>;
+    prepareCall(config: LlmCallConfig, signal?: AbortSignal, configure?: ConfigureCall): Promise<PreparedLlmCall>;
     private registration;
     /** Remove replay state whose historical route is owned by another adapter. */
     private forAdapter;
@@ -409,4 +435,3 @@ export declare class LlmRuntime extends TypertRemoteService {
     private streamWithRegistration;
 }
 export default LlmRuntime;
-//# sourceMappingURL=index.d.ts.map

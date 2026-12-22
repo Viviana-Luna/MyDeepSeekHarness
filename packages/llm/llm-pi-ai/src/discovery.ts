@@ -10,32 +10,37 @@
  *
  * Neither path is a catalog refresh. Nothing here is stored: the request
  * carries a draft the user is still editing, and the reply is candidate
- * metadata the surface offers for adoption. `settings.yaml` remains the only
+ * metadata the surface offers for adoption. `cordis.patch.yml` remains the only
  * thing that decides what a route serves.
  *
- * OpenAI-compatible and Anthropic Messages protocols are interrogated through
- * their native model-listing endpoints. The parser accepts the standard
- * `data` array and the enriched `models` map some compatible gateways expose.
+ * OpenAI-compatible, Anthropic Messages, and Gemini protocols are interrogated
+ * through their native model-listing endpoints. The OpenAI and Anthropic parser
+ * accepts the standard `data` array and the enriched `models` map some
+ * compatible gateways expose; Gemini replies with its own `models` array.
  * Every other protocol reports that it cannot be interrogated so the surface
  * falls back to hand-entry rather than guessing its response fields.
  *
  * @module dsh-llm-pi-ai/discovery
  */
 
-import { INVALID_CREDENTIAL_CODE, LlmError, normalizeApiKey } from '@deepseek-ai/dsh-llm'
+import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
+import { INVALID_CREDENTIAL_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
-import type { Api, Model } from '@earendil-works/pi-ai'
 import { catalogModels, catalogProvider } from './catalog.ts'
+import type { Api, Model } from '@earendil-works/pi-ai'
 
 /**
  * Protocols whose model listing this module can read. OpenAI protocols use
  * bearer auth at `GET {baseURL}/models`; Anthropic Messages uses `x-api-key`
- * and `anthropic-version` at its native `GET /v1/models`; Google Generative AI
- * uses `x-goog-api-key` at `GET {baseURL}/models`. Azure is absent despite its
- * OpenAI lineage — it authenticates with an `api-key` header and requires an
- * `api-version` query — and Codex authenticates through OAuth; guessing at
- * either would report an authentication failure as a provider with no models.
+ * and `anthropic-version` at its native `GET /v1/models`; Gemini uses
+ * `x-goog-api-key` at `GET {baseURL}/models`. Azure is absent
+ * despite its OpenAI lineage — it authenticates with an `api-key` header and
+ * requires an `api-version` query — and Codex authenticates through OAuth;
+ * guessing at either would report an authentication failure as a provider
+ * with no models. pi-ai's remaining protocols are absent for the same reason.
+ * The route protocol table in `provider.ts` may name a protocol absent here;
+ * discovery reports it as unsupported.
  */
 const LISTABLE_PROTOCOLS: ReadonlySet<string> = new Set([
   'anthropic-messages',
@@ -50,9 +55,9 @@ const ANTHROPIC_VERSION = '2023-06-01'
 /** Largest model-list page accepted by Anthropic's public endpoint; discovery reads one page and does not follow `has_more`. */
 const ANTHROPIC_MODEL_LIMIT = 1000
 
-/** Largest model-list page requested from Google Generative AI and page ceiling to bound pagination. */
-const GOOGLE_MODEL_PAGE_SIZE = 1000
-const GOOGLE_MAX_PAGES = 10
+/** Largest model-list page accepted by the Gemini API; MyDSH follows `nextPageToken` up to a safe page bound. */
+const GEMINI_MODEL_LIMIT = 1000
+const GEMINI_MAX_PAGES = 10
 
 /**
  * Endpoint replies larger than this are refused. The endpoint is whatever URL
@@ -114,14 +119,16 @@ function label(...candidates: readonly unknown[]): string | undefined {
  * treated as a prefix rather than a URL to resolve against, so a deployment
  * path such as `https://gateway.example/openai/v1` keeps its segments instead
  * of losing them to `URL` resolution. OpenAI protocols list at
- * `{baseURL}/models`. Anthropic lists at `{root}/v1/models`, where the root is
- * the base without trailing slashes and without one trailing `/v1` segment:
- * gateway documentation publishes both spellings of the same root. Only this
- * listing URL normalizes that segment; model requests receive the configured
- * `baseURL` unchanged.
+ * `{baseURL}/models`, and Gemini at `{baseURL}/models` with a page size,
+ * because its `baseURL` already carries the API version. Anthropic lists at
+ * `{root}/v1/models`, where the root is the base without trailing slashes and
+ * without one trailing `/v1` segment: gateway documentation publishes both
+ * spellings of the same root. Only this listing URL normalizes that segment;
+ * model requests receive the configured `baseURL` unchanged.
  */
 function listingUrl(baseURL: string, api: string): string {
   const base = baseURL.replace(/\/+$/, '')
+  if (api === 'google-generative-ai') return `${base}/models?pageSize=${String(GEMINI_MODEL_LIMIT)}`
   if (api !== 'anthropic-messages') return `${base}/models`
   const root = base.endsWith('/v1') ? base.slice(0, -3) : base
   return `${root}/v1/models?limit=${String(ANTHROPIC_MODEL_LIMIT)}`
@@ -235,6 +242,61 @@ function readListing(body: unknown): LlmDiscoveredModel[] {
   return models
 }
 
+/** One entry of a Gemini `GET /models` reply. */
+interface GeminiListingEntry {
+  name?: unknown
+  displayName?: unknown
+  inputTokenLimit?: unknown
+  outputTokenLimit?: unknown
+  supportedGenerationMethods?: unknown
+}
+
+/**
+ * Read a Gemini model-listing reply. Each entry's `name` is a resource name
+ * such as `models/gemini-2.5-pro`; the request id is that name without the
+ * `models/` prefix, because pi-ai's Gemini protocol sends the bare id. Entries
+ * that declare generation methods without `generateContent`, such as embedding
+ * models, cannot serve a conversation and are skipped.
+ */
+function readGeminiListing(
+  body: unknown,
+  installed: ReadonlyMap<string, Model<Api>> = new Map(),
+): LlmDiscoveredModel[] {
+  const listed = (body as { models?: unknown } | null)?.models
+  if (!Array.isArray(listed)) {
+    throw new LlmError(
+      'the endpoint\'s model listing has no "models" array; enter this provider\'s models by hand',
+      'DISCOVERY_FAILED',
+    )
+  }
+  const seen = new Set<string>()
+  const models: LlmDiscoveredModel[] = []
+  for (const raw of listed as readonly unknown[]) {
+    const entry = raw as GeminiListingEntry | null
+    const methods = entry?.supportedGenerationMethods
+    if (Array.isArray(methods) && !methods.includes('generateContent')) continue
+    const id = label(entry?.name)?.replace(/^models\//, '')
+    if (id === undefined || id.length === 0 || seen.has(id)) continue
+    seen.add(id)
+    const known = installed.get(id)
+    const contextWindow = capacity(entry?.inputTokenLimit, known?.contextWindow)
+    const maxTokens = capacity(entry?.outputTokenLimit, known?.maxTokens)
+    const inputModalities: LlmDiscoveredModel['inputModalities'] = known !== undefined
+      ? [...known.input]
+      : /^(?:gemini|gemma)-/iu.test(id)
+        ? ['text', 'image']
+        : undefined
+    models.push({
+      id,
+      name: label(entry?.displayName, known?.name) ?? id,
+      ...contextWindow === undefined ? {} : { contextWindow },
+      ...maxTokens === undefined ? {} : { maxTokens },
+      ...inputModalities === undefined ? {} : { inputModalities },
+    })
+  }
+  return models
+}
+
 /**
  * Accept one probe key, or refuse it before the header is built. Without this
  * the `fetch` below would throw a ByteString `TypeError` that this function's
@@ -262,126 +324,6 @@ export interface StoredModelDiscoveryProfile {
   readonly resolveApiKey: () => Promise<string | undefined>
 }
 
-/** Google Generative AI 模型列表单条响应字段。 */
-interface GoogleListingEntry {
-  name?: unknown
-  displayName?: unknown
-  inputTokenLimit?: unknown
-  outputTokenLimit?: unknown
-  supportedGenerationMethods?: unknown
-}
-
-/** 构造 Google Generative AI 模型列表请求地址，密钥通过请求头发送，不进入 URL。 */
-function googleListingUrl(baseURL: string, pageToken?: string): string {
-  const base = baseURL.replace(/\/+$/, '')
-  const query = new URLSearchParams({ pageSize: String(GOOGLE_MODEL_PAGE_SIZE) })
-  if (pageToken !== undefined && pageToken.length > 0) query.set('pageToken', pageToken)
-  return `${base}/models?${query.toString()}`
-}
-
-/** 将内置目录模型转换为统一发现结果。 */
-function toDiscoveredCatalogModels(installed: ReadonlyMap<string, Model<Api>>): LlmDiscoveredModel[] {
-  return [...installed.values()].map(model => ({
-    id: model.id,
-    name: model.name,
-    contextWindow: model.contextWindow,
-    maxTokens: model.maxTokens,
-    inputModalities: [...model.input],
-  }))
-}
-
-/** 从 Google Generative AI 端点实时拉取支持 `generateContent` 的模型目录，并补全已知元数据。 */
-async function discoverGoogleModels(
-  baseURL: string,
-  apiKey: string | undefined,
-  stored: StoredModelDiscoveryProfile | undefined,
-  installed: ReadonlyMap<string, Model<Api>>,
-  signal?: AbortSignal,
-): Promise<LlmDiscoveredModel[]> {
-  const seen = new Set<string>()
-  const models: LlmDiscoveredModel[] = []
-  let pageToken: string | undefined
-  for (let page = 0; page < GOOGLE_MAX_PAGES; page += 1) {
-    const url = googleListingUrl(baseURL, pageToken)
-    let response: Response
-    try {
-      const headers = new Headers(stored?.headers === undefined ? undefined : Object.entries(stored.headers))
-      headers.set('accept', 'application/json')
-      if (apiKey !== undefined) headers.set('x-goog-api-key', apiKey)
-      for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
-      response = await fetch(url, {
-        method: 'GET',
-        headers,
-        ...signal === undefined ? {} : { signal },
-      })
-    } catch (error: unknown) {
-      if (signal?.aborted) {
-        throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
-      }
-      throw new LlmError(`could not reach ${url}`, 'DISCOVERY_FAILED', { cause: error })
-    }
-    if (!response.ok) {
-      throw new LlmError(
-        `${url} answered ${response.status}${response.status === 401 || response.status === 403 ? '; check the API key' : ''}`,
-        'DISCOVERY_FAILED',
-      )
-    }
-    let text: string
-    try {
-      text = await readBounded(response, url)
-    } catch (error: unknown) {
-      if (signal?.aborted) {
-        throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
-      }
-      throw error
-    }
-    let body: unknown
-    try {
-      body = JSON.parse(text)
-    } catch (error: unknown) {
-      throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
-    }
-    const listing = body as { models?: unknown; nextPageToken?: unknown } | null
-    if (!Array.isArray(listing?.models)) {
-      throw new LlmError(
-        'the Google endpoint\'s model listing has no "models" array; enter this provider\'s models by hand',
-        'DISCOVERY_FAILED',
-      )
-    }
-    for (const raw of listing.models) {
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
-      const entry = raw as GoogleListingEntry
-      const methods = Array.isArray(entry.supportedGenerationMethods) ? entry.supportedGenerationMethods : undefined
-      if (methods !== undefined && !methods.includes('generateContent')) continue
-      const rawName = label(entry.name)
-      if (rawName === undefined) continue
-      const id = rawName.startsWith('models/') ? rawName.slice('models/'.length) : rawName
-      if (id.length === 0 || seen.has(id)) continue
-      seen.add(id)
-      const known = installed.get(id)
-      const name = label(entry.displayName, known?.name) ?? id
-      const contextWindow = capacity(entry.inputTokenLimit, known?.contextWindow)
-      const maxTokens = capacity(entry.outputTokenLimit, known?.maxTokens)
-      const inputModalities: LlmDiscoveredModel['inputModalities'] = known !== undefined
-        ? [...known.input]
-        : /^(?:gemini|gemma)-/iu.test(id)
-          ? ['text', 'image']
-          : undefined
-      models.push({
-        id,
-        name,
-        ...contextWindow === undefined ? {} : { contextWindow },
-        ...maxTokens === undefined ? {} : { maxTokens },
-        ...inputModalities === undefined ? {} : { inputModalities },
-      })
-    }
-    const nextToken = label(listing.nextPageToken)
-    if (nextToken === undefined || nextToken === pageToken) break
-    pageToken = nextToken
-  }
-  return models
-}
-
 /**
  * Interrogate one draft provider endpoint for the models it advertises.
  * @param request - the endpoint, protocol, and one-shot credential to use.
@@ -399,106 +341,137 @@ export async function discoverModels(
   const installed = request.provider === undefined ? new Map<string, Model<Api>>() : catalogModels(request.provider)
   const isGoogleCatalog = request.provider === 'google'
     && (request.api === undefined || request.api === 'google-generative-ai')
+  let resolvedBaseURL = request.baseURL
+  let resolvedApi = request.api
+  let preResolvedStored: StoredModelDiscoveryProfile | undefined
+  let preResolvedKey: string | undefined
+  let keyAlreadyResolved = false
   // 内置 Google 提供方在已有密钥时优先实时查询 Google AI Studio，及时发现新发布模型；
   // 尚未配置密钥时回退到随包内置目录，避免未填密钥前点击就报错。
   if (isGoogleCatalog) {
-    const stored = storedProfile?.()
+    preResolvedStored = storedProfile?.()
     let supplied = request.apiKey
-    if (supplied === undefined && stored !== undefined) {
+    if (supplied === undefined && preResolvedStored !== undefined) {
       try {
-        supplied = await stored.resolveApiKey()
+        supplied = await preResolvedStored.resolveApiKey()
       } catch (error: unknown) {
         if (!(error instanceof LlmError) || error.code !== 'MISSING_CREDENTIAL') throw error
       }
     }
     const baseURL = request.baseURL ?? catalogProvider('google')?.baseUrl
     if (supplied !== undefined && baseURL !== undefined && baseURL.length > 0) {
-      return discoverGoogleModels(baseURL, usableProbeKey(supplied), stored, installed, request.signal)
+      resolvedBaseURL = baseURL
+      resolvedApi = 'google-generative-ai'
+      preResolvedKey = supplied
+      keyAlreadyResolved = true
+    } else if (installed.size > 0) {
+      return [...installed.values()].map(model => ({
+        id: model.id,
+        name: model.name,
+        contextWindow: model.contextWindow,
+        maxTokens: model.maxTokens,
+        inputModalities: [...model.input],
+      }))
     }
-    if (installed.size > 0) return toDiscoveredCatalogModels(installed)
+  } else if (installed.size > 0 && !(request.api !== undefined && request.baseURL !== undefined)) {
+    // A catalog route already has its answer, and a better one: the installed
+    // entries carry context windows and output caps no listing endpoint reports.
+    return [...installed.values()].map(model => ({
+      id: model.id,
+      name: model.name,
+      contextWindow: model.contextWindow,
+      maxTokens: model.maxTokens,
+      inputModalities: [...model.input],
+    }))
   }
-  // A catalog route already has its answer, and a better one: the installed
-  // entries carry context windows and output caps no listing endpoint reports.
-  if (installed.size > 0 && !(request.api !== undefined && request.baseURL !== undefined)) {
-    return toDiscoveredCatalogModels(installed)
-  }
-  if (request.baseURL === undefined || request.baseURL.length === 0) {
+  if (resolvedBaseURL === undefined || resolvedBaseURL.length === 0) {
     throw new LlmError(
       `pi-ai ships no catalog for provider "${request.provider ?? ''}", so its models can only come from its`
       + " endpoint; set a baseURL, or enter this provider's models by hand",
       'DISCOVERY_FAILED',
     )
   }
-  // A draft that has not chosen a protocol yet is asked as OpenAI Chat
-  // Completions: it is the shape a gateway is overwhelmingly likely to speak,
-  // and the alternative — refusing until the field is filled — would withhold
-  // the action from the case it exists for. The cost is a misdirected message
-  // when the endpoint speaks something else (an Anthropic gateway answers 401,
-  // which reads as a credential problem), and hand-entry remains the way out.
-  const api = request.api ?? 'openai-completions'
+  const api = resolvedApi ?? 'openai-completions'
   if (!LISTABLE_PROTOCOLS.has(api)) {
     throw new LlmError(
       `pi-ai protocol "${api}" has no model listing this build can read; enter this provider's models by hand`,
       'DISCOVERY_UNSUPPORTED',
     )
   }
-  // A key typed into the form wins: it may replace the stored key that is
-  // failing. The stored profile is asked past the catalog and protocol checks,
-  // and its credential resolver remains lazy so a typed key cannot fail over a
-  // stored credential it supersedes. A route may still authenticate through a
-  // deployment-owned Authorization header when neither key exists.
-  const stored = storedProfile?.()
-  const supplied = request.apiKey ?? await stored?.resolveApiKey()
+  const baseListingUrl = listingUrl(resolvedBaseURL, api)
+  const stored = keyAlreadyResolved ? preResolvedStored : storedProfile?.()
+  const supplied = keyAlreadyResolved ? preResolvedKey : (request.apiKey ?? await stored?.resolveApiKey())
   const apiKey = supplied === undefined ? undefined : usableProbeKey(supplied)
-  if (api === 'google-generative-ai') {
-    return discoverGoogleModels(request.baseURL, apiKey, stored, installed, request.signal)
-  }
-  const url = listingUrl(request.baseURL, api)
-  let response: Response
-  try {
-    const headers = new Headers(stored?.headers === undefined ? undefined : Object.entries(stored.headers))
-    headers.set('accept', 'application/json')
-    if (api === 'anthropic-messages') {
-      headers.set('anthropic-version', ANTHROPIC_VERSION)
-      if (apiKey !== undefined) headers.set('x-api-key', apiKey)
-    } else if (apiKey !== undefined) {
-      headers.set('authorization', `Bearer ${apiKey}`)
+  const fetchListingPage = async (url: string): Promise<unknown> => {
+    let response: Response
+    try {
+      const headers = new Headers(stored?.headers === undefined ? undefined : Object.entries(stored.headers))
+      headers.set('accept', 'application/json')
+      if (api === 'anthropic-messages') {
+        headers.set('anthropic-version', ANTHROPIC_VERSION)
+        if (apiKey !== undefined) headers.set('x-api-key', apiKey)
+      } else if (api === 'google-generative-ai') {
+        if (apiKey !== undefined) headers.set('x-goog-api-key', apiKey)
+      } else if (apiKey !== undefined) {
+        headers.set('authorization', `Bearer ${apiKey}`)
+      }
+      for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
+      response = await fetch(url, {
+        method: 'GET',
+        headers,
+        ...request.signal === undefined ? {} : { signal: request.signal },
+      })
+    } catch (error: unknown) {
+      if (request.signal?.aborted) {
+        throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
+      }
+      throw new LlmError(`could not reach ${url}`, 'DISCOVERY_FAILED', { cause: error })
     }
-    for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
-    response = await fetch(url, {
-      method: 'GET',
-      headers,
-      ...request.signal === undefined ? {} : { signal: request.signal },
-    })
-  } catch (error: unknown) {
-    if (request.signal?.aborted) {
-      throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
+    if (!response.ok) {
+      throw new LlmError(
+        `${url} answered ${response.status}${response.status === 401 || response.status === 403 ? '; check the API key' : ''}`,
+        'DISCOVERY_FAILED',
+      )
     }
-    throw new LlmError(`could not reach ${url}`, 'DISCOVERY_FAILED', { cause: error })
-  }
-  if (!response.ok) {
-    throw new LlmError(
-      `${url} answered ${response.status}${response.status === 401 || response.status === 403 ? '; check the API key' : ''}`,
-      'DISCOVERY_FAILED',
-    )
-  }
-  let text: string
-  try {
-    text = await readBounded(response, url)
-  } catch (error: unknown) {
-    // Cancellation during the body read rejects with the abort reason, which
-    // may be any value; the caller gets the same coded failure it would have
-    // for a cancellation before the request went out.
-    if (request.signal?.aborted) {
-      throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
+    let text: string
+    try {
+      text = await readBounded(response, url)
+    } catch (error: unknown) {
+      // Cancellation during the body read rejects with the abort reason, which
+      // may be any value; the caller gets the same coded failure it would have
+      // for a cancellation before the request went out.
+      if (request.signal?.aborted) {
+        throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
+      }
+      throw error
     }
-    throw error
+    try {
+      return JSON.parse(text) as unknown
+    } catch (error: unknown) {
+      throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
+    }
   }
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch (error: unknown) {
-    throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
+  if (api !== 'google-generative-ai') {
+    return readListing(await fetchListingPage(baseListingUrl))
   }
-  return readListing(body)
+  const combined: LlmDiscoveredModel[] = []
+  const seenIds = new Set<string>()
+  const seenTokens = new Set<string>()
+  let pageToken: string | undefined
+  for (let page = 0; page < GEMINI_MAX_PAGES; page += 1) {
+    const pageUrl = pageToken === undefined
+      ? baseListingUrl
+      : `${baseListingUrl}&pageToken=${encodeURIComponent(pageToken)}`
+    const body = await fetchListingPage(pageUrl)
+    for (const model of readGeminiListing(body, installed)) {
+      if (seenIds.has(model.id)) continue
+      seenIds.add(model.id)
+      combined.push(model)
+    }
+    const nextToken = (body as { nextPageToken?: unknown } | null)?.nextPageToken
+    if (typeof nextToken !== 'string' || nextToken.length === 0 || seenTokens.has(nextToken)) break
+    seenTokens.add(nextToken)
+    pageToken = nextToken
+  }
+  return combined
 }

@@ -414,7 +414,7 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
       workDirectory: workDir,
     })
     const symlinkPath = join(rootDir, 'frontend-link')
-    await symlink(repoFrontend, symlinkPath)
+    await symlink(repoFrontend, symlinkPath, process.platform === 'win32' ? 'junction' : 'dir')
     expect(registry.resolveSiblingPaths(symlinkPath)).toEqual([repoBackend])
 
     await registry.attachSessionForWorkspacePath({
@@ -444,7 +444,7 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     const plainFile = join(rootDir, 'readme.txt')
     await writeFile(plainFile, 'hello', 'utf8')
     const linkDir = join(rootDir, 'web-link')
-    await symlink(repoFrontend, linkDir)
+    await symlink(repoFrontend, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
 
     const result = await resolveDroppedDirectoriesRequest({
       absolutePaths: [

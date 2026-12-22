@@ -21,4 +21,3 @@
 export declare const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string>;
 /** Event types whose model-visible effects require an explicit pure interpreter. */
 export declare const MESSAGE_PROJECTION_EVENT_TYPES: ReadonlySet<string>;
-//# sourceMappingURL=known-event-types.d.ts.map

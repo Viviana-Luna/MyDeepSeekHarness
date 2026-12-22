@@ -12,4 +12,3 @@ export declare const SUBPROCESS_CONTROL_ENV: "DSH_SUBPROCESS_CONTROL";
  * @throws when the marker is missing/invalid or the inherited descriptor cannot be opened.
  */
 export declare function openInheritedControlChannel(): Duplex;
-//# sourceMappingURL=control.d.ts.map

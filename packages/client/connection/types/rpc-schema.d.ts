@@ -27,4 +27,3 @@ export declare const clientRequestSchema: z.ZodType<ClientRequest>;
 export declare const serverResponseSchema: z.ZodType<ServerResponse>;
 /** Either Connection RPC envelope direction. */
 export declare const rpcMessageSchema: z.ZodType<RpcMessage>;
-//# sourceMappingURL=rpc-schema.d.ts.map

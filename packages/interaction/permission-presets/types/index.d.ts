@@ -1,33 +1,15 @@
-/**
- * User-facing permission presets over the independent sandbox-mode and
- * approval-policy knobs. A switch records the selected preset, then writes
- * changed knobs through their canonical setters. Execution, prompt narration,
- * and replay keep reading their knob folds. The preset event preserves user
- * intent when two presets share a bundle. The Auto review integration may
- * publish one fixed, current-session-only preset with a synchronous admission
- * check; settings defaults remain limited to the configured table. The read
- * side exposes a process catalog plus the current-value-only `permissions`
- * Session projection; the write side ships as the `/permission` command.
- *
- * @module dsh-permission-presets
- */
-import { Context } from '@deepseek-ai/cordis';
+import type { Volatile } from '@deepseek-ai/cordis';
+import { Context, Service } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { Session } from '@deepseek-ai/dsh-session';
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox';
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval';
-import type { PermissionCatalog, PresetOption } from './types.ts';
+import type { PermissionCatalog, PermissionPresetSetRequest, PermissionSelection, PresetOption } from './types.ts';
 export type * from './types.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
         permissionPresets: PermissionPresetService;
-    }
-}
-declare module '@deepseek-ai/dsh-session-projection/types' {
-    interface SessionProjectionStateMap {
-        /** Latest logged permission overrides and constructor-seed status. */
-        permissions: PermissionProjectionState;
     }
 }
 declare module '@deepseek-ai/dsh-session/types' {
@@ -61,8 +43,6 @@ export interface PresetSpec {
 export declare const CUSTOM_PRESET = "custom";
 /** Canonical identity of the experimental per-call review preset. */
 export declare const AUTO_PRESET = "auto";
-/** Settings namespace carrying the default for future sessions. */
-export declare const PERMISSION_SETTINGS_NAMESPACE = "permission";
 /**
  * The projection unit's knob state: the last seen value of each knob event,
  * null before an override (composition defaults apply at view time).
@@ -74,11 +54,6 @@ export interface KnobState {
     sandbox: SandboxMode | null;
     /** Last `approval/policy` payload, or null. */
     approval: ApprovalPolicy | null;
-}
-/** Projection state for permission overrides and constructor-seed status. */
-interface PermissionProjectionState extends KnobState {
-    /** Whether the log contains a constructor-seed boundary. */
-    seeded: boolean;
 }
 /** User setting resolved when a new session receives its initial permission. */
 export interface PermissionSettings {
@@ -93,12 +68,12 @@ export interface Config {
      * never). The names `custom` and `auto` are reserved for derived state and
      * the Auto review integration respectively.
      */
-    presets?: Record<string, PresetSpec>;
+    presets: Record<string, PresetSpec>;
     /**
      * Default for new sessions. When omitted, the preset matching the composed
      * sandbox and approval defaults is used.
      */
-    defaultPreset?: string;
+    defaultPreset: Volatile<string | undefined>;
 }
 /**
  * Owns the deployment's configured permission presets, the fixed Auto
@@ -107,12 +82,40 @@ export interface Config {
  * {@link CUSTOM_PRESET}, not an error.
  */
 export declare class PermissionPresetService extends TypertRemoteService {
-    static Config: z<Config>;
+    static Config: z<Schemastery.ObjectS<NoInfer<{
+        presets: z<import("@deepseek-ai/cosmokit").Dict<{
+            sandbox?: "read-only" | "workspace-write" | "danger-full-access" | null;
+            approval?: "never" | "ask" | null;
+            name?: string | null;
+            description?: string | null;
+        } & import("@deepseek-ai/cosmokit").Dict, string>, import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
+            sandbox: z<"read-only" | "workspace-write" | "danger-full-access", "read-only" | "workspace-write" | "danger-full-access", "defined">;
+            approval: z<"never" | "ask", "never" | "ask", "defined">;
+            name: z<string, string, "plain">;
+            description: z<string, string, "plain">;
+        }>>, string>, "defined">;
+        defaultPreset: z<string, string, "volatile">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        presets: z<import("@deepseek-ai/cosmokit").Dict<{
+            sandbox?: "read-only" | "workspace-write" | "danger-full-access" | null;
+            approval?: "never" | "ask" | null;
+            name?: string | null;
+            description?: string | null;
+        } & import("@deepseek-ai/cosmokit").Dict, string>, import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
+            sandbox: z<"read-only" | "workspace-write" | "danger-full-access", "read-only" | "workspace-write" | "danger-full-access", "defined">;
+            approval: z<"never" | "ask", "never" | "ask", "defined">;
+            name: z<string, string, "plain">;
+            description: z<string, string, "plain">;
+        }>>, string>, "defined">;
+        defaultPreset: z<string, string, "volatile">;
+    }>>, "plain">;
     static inject: string[];
     private readonly presets;
     private autoAdmit;
     private defaultSettings;
+    private permissionProjectionHandle;
     constructor(ctx: Context, config: Config);
+    protected [Service.init](): Promise<void>;
     /**
      * The advertised preset names: configured entries in declaration order,
      * followed by Auto while its integration is live.
@@ -124,6 +127,45 @@ export declare class PermissionPresetService extends TypertRemoteService {
      * @returns every currently selectable preset in contribution order.
      */
     catalog(): PermissionCatalog;
+    /**
+     * Switch one live Session to another preset, opened as a Remote call so a
+     * caller's Session access is decided before any preset is resolved or any
+     * knob is written. The call's `session` resource is the Session named by
+     * `request.sessionId`, per {@link PermissionPresetSetRequest}; the session
+     * controller's resolver names it.
+     *
+     * The switch appends `permission/preset` and the changed knob events to the
+     * Session log, so persisted-only Sessions are refused: they have no live log
+     * to append to.
+     * @param request - live target Session and the preset name to switch to.
+     * @returns the Session's current selection after the switch, read the way
+     * the client reads it: the recorded preset while its bundle still matches,
+     * otherwise the first preset whose bundle matches, otherwise `custom`.
+     * @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
+     * Session this process does not hold live; neither call writes.
+     */
+    setPreset(request: PermissionPresetSetRequest): PermissionSelection;
+    /**
+     * Apply one preset switch, letting the caller own the approval write.
+     *
+     * A Remote parameter cannot carry an Agent, so a caller that holds the
+     * target's Agent supplies a setter routing the approval knob through the
+     * approval service; that caller then keeps the model-visible policy notice
+     * its own switch produces. {@link setPreset} writes the knob directly.
+     * @param request - live target Session and the preset name to switch to.
+     * @param setApproval - writes the approval policy on the resolved Session.
+     * @returns the Session's current selection after the switch.
+     * @throws {RemoteError} `gateway/bad-request` for an unknown preset name or a
+     * Session this process does not hold live; neither call writes.
+     */
+    private switchPreset;
+    /**
+     * Read the live Session one Remote call names.
+     * @param sessionId - id carried by the request.
+     * @returns the live Session.
+     * @throws {RemoteError} `gateway/bad-request` when no live Session carries the id.
+     */
+    private callSession;
     /**
      * Publish the fixed current-session Auto preset for the calling
      * integration's effect lifetime.
@@ -140,7 +182,8 @@ export declare class PermissionPresetService extends TypertRemoteService {
     private permissionState;
     /**
      * Resolve the preset matching the effective knob values. A still-matching
-     * last selection wins shared-bundle ties; otherwise the first configured
+     * last selection wins shared-bundle ties, and a still-selected Auto also
+     * matches the `never` approval policy; otherwise the first configured
      * match wins. Returns
      * {@link CUSTOM_PRESET} when no available preset matches.
      * @param session - the session whose knob state is read.
@@ -174,12 +217,13 @@ export declare class PermissionPresetService extends TypertRemoteService {
     /** Apply one preset through its durable identity and canonical knob setters. */
     private apply;
     /**
-     * Fill every missing permission fact before a session is published. A
+     * Fill every missing permission fact during Agent creation. A
      * genuinely fresh session uses the current user default; seeded or partially
      * initialized sessions preserve their effective knob values and only gain
      * the missing durable facts. A stored Auto identity requires its live
      * integration and passes its admission check before
-     * publication.
+     * creation completes. Creation while the permission reader is still registering
+     * fails so the publishing caller can roll back.
      */
     private pinInitialPermission;
     /** Publish a non-vetoing payload-free catalog invalidation. */
@@ -188,4 +232,3 @@ export declare class PermissionPresetService extends TypertRemoteService {
     private specOf;
 }
 export default PermissionPresetService;
-//# sourceMappingURL=index.d.ts.map

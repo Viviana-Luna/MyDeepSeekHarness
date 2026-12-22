@@ -1,7 +1,7 @@
 /** 从同一份 Session 日志保留授权与约束，不用最近几条消息替代完整权限依据。 */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-projection'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 import { MAX_CONTEXT_BYTES } from './policy.ts'
 
@@ -26,11 +26,6 @@ export const reviewContextSchema = z.object({
 })
 export type ReviewContext = z.infer<typeof reviewContextSchema>
 export type ContextEntry = z.infer<typeof entrySchema>
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    autoReviewContext: ReviewContext
-  }
-}
 
 /** 这些变化撤回自动与正在等待人工的授权；普通工具输出不改授权代次。 */
 export function changesAuthority(event: { type: string; data: unknown }): boolean {
@@ -125,8 +120,8 @@ export function foldReviewContext(state: ReviewContext, event: SessionEvent): Re
   return next
 }
 
-export function registerReviewContext(ctx: Context): void {
-  ctx.sessionProjections.register({
+export function registerReviewContext(ctx: Context): Promise<ProjectionHandle<ReviewContext>> {
+  return ctx.sessionProjections.register({
     key: 'autoReviewContext',
     stateVersion: 2,
     stateSchema: reviewContextSchema,

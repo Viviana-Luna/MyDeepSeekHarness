@@ -34,4 +34,3 @@ export declare class ShellActivity {
  * @returns private integration, or undefined for unsupported launches.
  */
 export declare function prepareShellActivity(spec: SubprocessTerminalSpawnSpec, env: Record<string, string>, platform: NodeJS.Platform): ShellActivity | undefined;
-//# sourceMappingURL=shell-activity.d.ts.map

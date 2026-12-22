@@ -23,4 +23,3 @@ export declare function admitEncodedImages(attachments: AttachmentStore, images:
  * @throws AttachmentError on a non-canonical payload or a storage failure.
  */
 export declare function admitEncodedFile(attachments: AttachmentStore, file: EncodedFileAttachment): Promise<FileAttachmentRef>;
-//# sourceMappingURL=admission.d.ts.map

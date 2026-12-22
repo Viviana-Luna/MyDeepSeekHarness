@@ -8,4 +8,3 @@ import type { Message } from '@deepseek-ai/dsh-llm';
  * @throws when a selected occurrence is missing or already offloaded.
  */
 export declare function offloadMessageImages(message: Message, indexes: readonly number[]): Message;
-//# sourceMappingURL=project-message.d.ts.map

@@ -20,10 +20,22 @@ export function installPluginResolution(runtimeDirectory, home) {
     ['@deepseek-ai/cordis', pathToFileURL(resolveFromRuntime.resolve('@deepseek-ai/cordis')).href],
     ['@mydsh/sdk', pathToFileURL(resolveFromRuntime.resolve('@mydsh/sdk')).href],
   ])
+  // 兼容 0.1.x 用户复制出的自定义预设（仍引用旧包名 @deepseek-ai/dsh-agent-presets/coding-tools）。
+  const globalAliases = new Map()
+  try {
+    globalAliases.set(
+      '@deepseek-ai/dsh-agent-presets/coding-tools',
+      pathToFileURL(resolveFromRuntime.resolve('@mydsh/presets/coding-tools')).href,
+    )
+  } catch {
+    /* 独立测试夹具未装载 @mydsh/presets 时忽略预设别名。 */
+  }
   const pluginRoot = join(canonical(home), 'plugins') + sep
   const conversionRoot = join(canonical(home), 'conversions') + sep
   return registerHooks({
     resolve(specifier, context, nextResolve) {
+      const globalTarget = globalAliases.get(specifier)
+      if (globalTarget) return { url: globalTarget, shortCircuit: true }
       const replacement = shared.get(specifier)
       if (!replacement || !context.parentURL?.startsWith('file:'))
         return nextResolve(specifier, context)

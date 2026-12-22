@@ -40,4 +40,3 @@ export declare function assertReleasedSurfaceMetadata(record: Record<string, Ses
  * @param version - payload generation controlling versioned members.
  */
 export declare function assertReleasedEventPayload(event: SessionFormatEvent, version: 0 | 1): void;
-//# sourceMappingURL=validation.d.ts.map

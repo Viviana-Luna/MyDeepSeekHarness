@@ -13,4 +13,3 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist';
  * @returns initialized database handle owned by the search service.
  */
 export declare function openSearchDatabase(path: string, journalMode: JournalMode): Promise<DatabaseSync>;
-//# sourceMappingURL=schema.d.ts.map

@@ -24,7 +24,7 @@ export declare class LocalTerminalHandle implements SubprocessTerminalHandle {
     private readonly shellActivity?;
     private readonly onQuiescence?;
     private readonly observeShellExit;
-    readonly pid: number;
+    get pid(): number;
     readonly output: PassThrough;
     readonly done: Promise<SubprocessOutcome>;
     private readonly outcome;
@@ -40,7 +40,7 @@ export declare class LocalTerminalHandle implements SubprocessTerminalHandle {
     private quiescent;
     private managedRangeEmpty;
     /** The spawned shell's start identity; scans stop adopting members once the root pid no longer carries it. */
-    private readonly rootIdentity;
+    private rootIdentity;
     /**
      * @param terminal - allocated node-pty process.
      * @param inspector - platform process/session operations.
@@ -48,6 +48,8 @@ export declare class LocalTerminalHandle implements SubprocessTerminalHandle {
      * @param platform - host platform; defaults to the running platform, injectable for deterministic tests.
      */
     constructor(terminal: IPty, inspector: ProcessInspector, graceMs: number, platform?: NodeJS.Platform, managedOwner?: BoundProcessOwner | undefined, resolveManagedOutcome?: ((outcome: SubprocessOutcome) => SubprocessOutcome) | undefined, shellActivity?: Pick<ShellActivity, "inspect" | "invalidate" | "dispose"> | undefined, onQuiescence?: (() => void) | undefined, observeShellExit?: boolean);
+    /** MyDSH：ConPTY 在连接工作线程后才公布 PID，先订阅输出，再等待身份可用。 */
+    ready(signal?: AbortSignal): Promise<void>;
     /** Whether node-pty has not yet published the top-level exit event. */
     get running(): boolean;
     write(data: string): Promise<void>;
@@ -77,4 +79,3 @@ export declare class LocalTerminalHandle implements SubprocessTerminalHandle {
     private closeManagedRange;
     private settleExitIfGone;
 }
-//# sourceMappingURL=terminal.d.ts.map

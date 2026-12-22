@@ -6,17 +6,15 @@
  * The seam itself lives in `@deepseek-ai/dsh-compaction`, which re-exports these
  * contracts; this module is a pure type/value/predicate outlet (no cordis
  * imports, no module augmentation) so client and wire programs can name the
- * checkpoint source without loading the host plugin's Context merges — the
- * `dsh-commands/brand` shape.
+ * checkpoint source without loading the host plugin's Context merges.
  *
  * @module @deepseek-ai/dsh-compaction/checkpoint
  */
 import type { MessageSource } from '@deepseek-ai/dsh-llm/message';
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand';
+import type { CommandId } from '@deepseek-ai/dsh-commands/types';
 import type { CompactionId } from './brand.ts';
 declare const COMPACT_CHECKPOINT_MARKER: Readonly<{
-    readonly kind: "plugin";
-    readonly plugin: "compact";
+    readonly kind: "compact-checkpoint";
 }>;
 /** Message source carried by a concrete compaction checkpoint. */
 export type CompactionCheckpointSource = typeof COMPACT_CHECKPOINT_MARKER & {
@@ -35,6 +33,5 @@ export declare function compactCheckpointSource(compactionId: CompactionId, sour
  * @param source - source restored from a surface user message.
  * @returns whether the source carries the backend-independent checkpoint marker.
  */
-export declare function isCompactCheckpointSource(source: MessageSource): boolean;
+export declare function isCompactCheckpointSource(source: MessageSource): source is CompactionCheckpointSource;
 export {};
-//# sourceMappingURL=checkpoint.d.ts.map

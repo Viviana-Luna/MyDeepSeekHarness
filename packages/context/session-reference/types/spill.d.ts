@@ -34,4 +34,3 @@ declare function omission(source: {
     fullSnapshot: FullSnapshot;
 };
 export {};
-//# sourceMappingURL=spill.d.ts.map

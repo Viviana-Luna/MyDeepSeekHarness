@@ -48,4 +48,3 @@ export declare function assertV3Event(event: SessionFormatEvent, knownEventTypes
  * @returns a V3 event sharing all unchanged payloads and reference values.
  */
 export declare function canonicalizeTransformedEvent(event: SessionFormatEvent): SessionFormatEvent;
-//# sourceMappingURL=payload.d.ts.map

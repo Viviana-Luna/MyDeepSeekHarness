@@ -230,7 +230,10 @@ export async function callDshHost(
     payload: candidate.payload(payload),
   })
   if (operation === 'getSessionAttachment') {
-    return parseSessionAttachmentDataUrl(result, payload.attachmentId)
+    const expectedAttachmentId =
+      payload.attachmentId ??
+      (isRecord(payload.attachment) ? payload.attachment.attachmentId : undefined)
+    return parseSessionAttachmentDataUrl(result, expectedAttachmentId)
   }
   const parseResult = OPERATION_RESULT_PARSERS[operation]
   return parseResult === undefined ? result : parseResult(result)

@@ -3129,6 +3129,51 @@ it('文件或终端在前台时关闭后台聊天标签不会抢走内容，返�
   store.dispose()
 })
 
+it('文件视图关闭空会话标签后新建聊天复用该空会话时重新打开会话标签', async () => {
+  const blankSession = {
+    sessionId: '甲-空会话',
+    cwd: '/Users/tester/alpha',
+    blank: true,
+    running: false,
+    title: '新会话',
+  }
+  const harness = createHarness(async (operation, payload) => {
+    if (operation === 'listWorkspaces') {
+      return {
+        items: [
+          {
+            workspaceId: 'ws-alpha',
+            title: 'alpha',
+            path: '/Users/tester/alpha',
+            createdAt: '2026-11-27T00:00:00.000Z',
+            updatedAt: '2026-11-27T00:00:00.000Z',
+            sessionIds: [blankSession.sessionId],
+          },
+        ],
+        archivedSessionIds: [],
+      }
+    }
+    if (operation === 'listSessions') {
+      return { items: [blankSession], archivedSessionIds: [] }
+    }
+    if (operation === 'loadSessionPage') return history(payload.sessionId)
+    throw new Error(`测试未处理 Host 操作：${operation}`)
+  })
+  const store = new WorkspaceStore(harness.bridge, harness.storage)
+  await store.initialize()
+  expect(store.getSnapshot().selectedSessionId).toBe(blankSession.sessionId)
+  store.setView('files')
+  store.closeSessionTab(blankSession.sessionId)
+  expect(store.getSnapshot().selectedSessionId).toBe(blankSession.sessionId)
+  expect(store.getSnapshot().openedSessionIds).toEqual([])
+
+  await expect(store.createSession()).resolves.toBe(true)
+  expect(store.getSnapshot().activeView).toBe('conversation')
+  expect(store.getSnapshot().selectedSessionId).toBe(blankSession.sessionId)
+  expect(store.getSnapshot().openedSessionIds).toEqual([blankSession.sessionId])
+  store.dispose()
+})
+
 const LeftStub = () => null
 
 it('切换顶部工作标签保持左侧 navigationView 不变，仅侧栏切换更新且整页模式离开后自动恢复', async () => {

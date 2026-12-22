@@ -15,4 +15,3 @@ export declare function sessionFormatLogFilename(version: number): string;
  * @returns its Session format version, or `undefined` when the name is not canonical.
  */
 export declare function parseSessionFormatLogFilename(filename: string): number | undefined;
-//# sourceMappingURL=filename.d.ts.map

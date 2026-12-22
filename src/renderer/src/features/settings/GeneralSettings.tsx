@@ -372,9 +372,10 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
           ]),
         ]
   const presetNamespace = namespaceOf(document, 'agent-presets')
+  const configuredPreset = presetNamespace?.value.selectedDefault ?? presetNamespace?.value.default
   const presetCurrent =
-    typeof presetNamespace?.value.default === 'string'
-      ? presetNamespace.value.default
+    typeof configuredPreset === 'string'
+      ? configuredPreset
       : presetRoster?.presets.find(item => item.isDefault)?.id
   const healthyPresets = presetRoster?.presets.filter(item => item.broken === undefined) ?? []
   const localeNamespace = namespaceOf(document, 'locale')
@@ -432,7 +433,7 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
             if (presetNamespace === undefined) return
             void mutate(
               presetNamespace.ns,
-              [{ op: 'set', path: ['default'], value }],
+              [{ op: 'set', path: ['selectedDefault'], value }],
               'agent-preset',
             )
           }}

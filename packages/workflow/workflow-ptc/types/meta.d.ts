@@ -16,4 +16,3 @@ import type { WorkflowMeta } from '@deepseek-ai/dsh-workflow';
  * @returns the validated, normalized meta block.
  */
 export declare function validateMeta(value: unknown): WorkflowMeta;
-//# sourceMappingURL=meta.d.ts.map

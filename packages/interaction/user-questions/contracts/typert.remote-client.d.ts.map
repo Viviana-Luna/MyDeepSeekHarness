@@ -1,0 +1,1 @@
+{"version":3,"file":"typert.remote-client.d.ts","names":["answer","attachWait","holdTimeout","watchTimeout"],"sources":["../src/index.ts"],"sourcesContent":[null],"mappings":";;;;;;;;;;;;;IA+MEA,M;IAsDOC,U;IA2BPC,W;IAbOC,Y;;;IApEPH,sB;IAsDOC,0B;IA2BPC,2B;IAbOC,4B;;;;;;IApEPH,4B;IAsDOC,gC;IA2BPC,iC;IAbOC,kC","ignoreList":[]}

@@ -4,19 +4,21 @@
  * @module @deepseek-ai/dsh-compaction-basic
  */
 
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { currentModelSelection } from '@deepseek-ai/dsh-agent'
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import { answeredRouteProjectionDefinition } from './answered-route.ts'
+import type { AnsweredRoute } from './answered-route.ts'
 import {
   resolveCompactSpec,
   resolveConfig,
@@ -29,13 +31,14 @@ import {
   selectCompactableRange,
 } from './region.ts'
 import { summarizeWithLlm } from './summarizer.ts'
-import type { SummarizationInput, SummaryResult } from './summarizer.ts'
+import type { SummarizationInput, SummaryResult, SummaryRoute } from './summarizer.ts'
 import type {
   BasicCompactionConfig,
   ModelCompactPolicyConfig,
   ResolvedConfig,
 } from './types.ts'
 
+export type { EpochHeader } from '@deepseek-ai/dsh-session'
 export type {
   BasicCompactionConfig,
   CompactionPolicyConfig,
@@ -46,42 +49,74 @@ export type {
   ResolvedTargetPolicy,
 } from './types.ts'
 
-/** Resolve the exact provider/model durably routed for the latest request. */
-function routedTarget(
-  session: Session,
-): Pick<LlmCallConfig, 'provider' | 'model'> | undefined {
-  const config = session.requestHeader()?.config
-  if (config === undefined || config.provider.length === 0 || config.model.length === 0) {
-    return undefined
-  }
-  return { provider: config.provider, model: config.model }
+/** Detach a route that names both provider and model; any other value is no route. */
+function completeRoute(route: { provider?: string; model?: string } | undefined): SummaryRoute | undefined {
+  if (route?.provider === undefined || route.provider.length === 0
+    || route.model === undefined || route.model.length === 0) return undefined
+  return { provider: route.provider, model: route.model }
 }
 
-/** Resolve the conversation target used to select an optional policy override. */
-function conversationTarget(
-  agent: Agent,
-): Pick<LlmCallConfig, 'provider' | 'model'> | undefined {
-  const selected = currentModelSelection(agent.ctx, agent.status === 'running')
-  if (selected !== undefined) return selected
-  const routed = routedTarget(agent.session)
-  if (routed !== undefined) return routed
-  if (agent.options.provider === undefined || agent.options.provider.length === 0
-    || agent.options.model === undefined || agent.options.model.length === 0) return undefined
-  return { provider: agent.options.provider, model: agent.options.model }
+/**
+ * The header a step on a newly selected route will request under, or undefined
+ * when the selection keeps the latest durable route. The previous reasoning
+ * effort never carries over; a previous output cap carries over only when the
+ * caller set it, so the destination adapter materializes its own defaults.
+ */
+function switchedHeader(previous: EpochHeader | undefined, selection: Readonly<ModelSelection>): EpochHeader | undefined {
+  if (previous === undefined || completeRoute(previous.config) === undefined) return undefined
+  if (previous.config.provider === selection.provider && previous.config.model === selection.model) return undefined
+  const config: LlmCallConfig = { ...previous.config, ...selection }
+  if (selection.reasoningEffort === undefined) delete config.reasoningEffort
+  if (previous.adapterDefaults?.maxTokens === true) delete config.maxTokens
+  const header: EpochHeader = { ...previous, config }
+  delete header.adapterDefaults
+  return header
 }
 
-/** 切换模型后的压缩发生在新请求落盘之前，不能继续使用旧提供方的用量锚点。 */
-function measurementHeader(agent: Agent): EpochHeader | undefined {
+/** 首步请求尚未写入 requestHeader 时，从当前选定或默认路由构造预算测量锚点。 */
+function initialHeader(agent: Agent): EpochHeader | undefined {
   const previous = agent.session.requestHeader()
-  const target = conversationTarget(agent)
-  if (target === undefined || previous?.config.provider === target.provider && previous.config.model === target.model) return previous
+  if (previous !== undefined && completeRoute(previous.config) !== undefined) return previous
+  const target = completeRoute(agent.model.current()) ?? completeRoute(agent.options)
+  if (target === undefined) return undefined
   return {
     config: { ...previous?.config, ...target },
     ...(previous?.tools === undefined ? {} : { tools: previous.tools }),
   }
 }
 
+/** Resolve the exact provider/model durably routed for the latest request. */
+function routedTarget(session: Session): SummaryRoute | undefined {
+  return completeRoute(session.requestHeader()?.config)
+}
+
+/**
+ * Output tokens the routed request reserves, which the provider charges to the
+ * same window as the prompt. The effective envelope's own cap wins; otherwise
+ * the adapter's per-request default, which the adapter materializes when that
+ * envelope omits one. No declared cap means no reservation.
+ */
+function reservedCompletionTokens(header: EpochHeader, defaultMaxTokens: number | undefined): number {
+  return header.config.maxTokens ?? defaultMaxTokens ?? 0
+}
+
+/**
+ * Resolve the route that summarizes the conversation and selects its policy
+ * override. The route that last answered already accepted this history; the
+ * latest header may name a route whose only request overflowed.
+ * @param agent - supplies the latest header and the live fallback options.
+ * @param answered - route recorded on the latest assistant message; `null` before the first one.
+ * @returns the first complete route among `answered`, the latest header, and the agent options.
+ */
+function conversationTarget(
+  agent: Agent,
+  answered: AnsweredRoute,
+): SummaryRoute | undefined {
+  return completeRoute(answered ?? undefined) ?? routedTarget(agent.session) ?? completeRoute(agent.options)
+}
+
 const thresholdRatioSchema = z.number()
+const headroomTokensSchema = z.number().step(1).min(0)
 const retainRatioSchema = z.number()
 const retainTokensSchema = z.number().step(1).min(0)
 const summarizationProviderSchema = z.string()
@@ -95,6 +130,7 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
   provider: z.string().required(),
   model: z.string().required(),
   thresholdRatio: thresholdRatioSchema,
+  headroomTokens: headroomTokensSchema,
   retainRatio: retainRatioSchema,
   retainTokens: retainTokensSchema,
   summarizationProvider: summarizationProviderSchema,
@@ -113,10 +149,11 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
  * token meter.
  */
 export class BasicCompactionEngine extends CompactionEngine {
-  static inject = ['llm', 'tokenMeter', 'sessions']
+  static inject = ['llm', 'tokenMeter', 'sessions', 'sessionProjections']
 
   static Config: z<BasicCompactionConfig> = z.object({
     thresholdRatio: thresholdRatioSchema,
+    headroomTokens: headroomTokensSchema,
     retainRatio: retainRatioSchema,
     retainTokens: retainTokensSchema,
     summarizationProvider: summarizationProviderSchema,
@@ -134,17 +171,26 @@ export class BasicCompactionEngine extends CompactionEngine {
   private readonly warnedPressureConfigTargets = new Set<string>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
+  /** Registered at construction; `summarize()` awaits it, so no read precedes readiness. */
+  private readonly answeredRoute: Promise<ProjectionHandle<AnsweredRoute>>
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
     this.config = resolveConfig(config)
+    this.answeredRoute = this.ctx.sessionProjections.register(answeredRouteProjectionDefinition)
     if (this.config.auto) this._registerAutomaticCompaction()
   }
 
+  /** Fail plugin activation when the answered-route projection cannot register. */
+  protected async [Service.init](): Promise<void> {
+    await this.answeredRoute
+  }
+
   /**
-   * Register automatic between-step pressure and model-request overflow
-   * recovery. `compactIfNeeded` stays dynamically dispatched so subclass
-   * overrides are honored at event time.
+   * Register between-step pressure, model-switch pressure, and request-overflow
+   * recovery. Pressure and overflow dispatch through `compactIfNeeded`; a model
+   * switch prices the step's selected route at pre-step, before the claimed
+   * input is committed to the step. All summaries use `summarize`.
    */
   private _registerAutomaticCompaction(): void {
     const { ctx } = this
@@ -157,38 +203,58 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
 
     ctx.on('agent/pre-step', async (
-      { agent, signal },
+      { agent, signal, modelSelection },
       next,
     ): Promise<PreStepDecision> => {
-      if (!signal.aborted) {
+      if (signal.aborted) return next()
+      const switched = switchedHeader(agent.session.requestHeader(), modelSelection)
+      if (switched !== undefined) {
+        // The step's route is fixed here, and the claimed input is still
+        // recoverable: a failure returns it to the queue instead of losing it
+        // behind `step/start`. The previous route summarizes the history.
         try {
-          const result = await this.compactIfNeeded(agent, 'pressure', signal)
-          if (result !== null) logResult(result, 'step pressure')
+          const result = await this.compactPressure(agent, switched, signal, true)
+          if (result !== null) logResult(result, 'model switch')
         } catch (error: unknown) {
           signal.throwIfAborted()
-          // 未声明容量时尚不能判定超预算，保留已有提供方行为；真正的摘要失败必须停止。
-          if (error instanceof TargetPressureConfigError) {
-            if (!this.warnedPressureConfigTargets.has(error.targetKey)) {
-              this.warnedPressureConfigTargets.add(error.targetKey)
-              ctx.logger.warn(`无法判断自动压缩预算：${error.message}`)
-            }
-            return next()
-          }
           const message = error instanceof Error ? error.message : String(error)
-          // 由驱动保存已领取输入并写入 turn/end；不再携带无法压缩的上下文继续请求。
-          return { kind: 'reject', failure: {
+          throw new LlmError(
+            `Cannot switch to ${modelSelection.provider}/${modelSelection.model}: context compaction failed: ${message}. `
+            + 'The previous request model is preserved; retry or select a model with a larger context window.',
+            'MODEL_SWITCH_COMPACTION_FAILED',
+            { cause: error },
+          )
+        }
+        return next()
+      }
+      try {
+        const result = await this.compactIfNeeded(agent, 'pressure', signal)
+        if (result !== null) logResult(result, 'step pressure')
+      } catch (error: unknown) {
+        signal.throwIfAborted()
+        // 未声明容量时尚不能判定超预算，保留已有提供方行为；真正的摘要失败必须停止。
+        if (error instanceof TargetPressureConfigError) {
+          if (!this.warnedPressureConfigTargets.has(error.targetKey)) {
+            this.warnedPressureConfigTargets.add(error.targetKey)
+            ctx.logger.warn(`无法判断自动压缩预算：${error.message}`)
+          }
+          return next()
+        }
+        const message = error instanceof Error ? error.message : String(error)
+        // 由驱动保存已领取输入并写入 turn/end；不再携带无法压缩的上下文继续请求。
+        return {
+          kind: 'reject',
+          failure: {
             code: error instanceof LlmError ? error.code : 'COMPACTION_FAILED',
             message: `上下文压缩未完成，已停止本轮请求。会话和工具结果已保留。${message}。请排除原因后继续；临时连接错误可稍后重试。`,
-          } }
+          },
         }
       }
       return next()
     })
-
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') this.overflowRetries.delete(agent)
     })
-
     // A successful response starts a fresh overflow-recovery sequence even
     // when tool calls continue the same turn into another request.
     ctx.on('session/event', (session, event) => {
@@ -248,22 +314,30 @@ export class BasicCompactionEngine extends CompactionEngine {
    * Summarize the replayed conversation region through a direct one-shot
    * `ctx.llm.stream()` call whose prefix reuses the conversation's own system
    * prompt, tools, and messages so the provider's KV cache is not invalidated.
+   * Without a configured summary target the call goes to the route recorded
+   * on the latest assistant message, then the latest request header, then the
+   * agent options. A model selected for a later request is not used.
    * Override this sole hook for a template or remote summarizer.
    * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
-   * @param agent - supplies routed-model history, fallback model, and session id.
+   * @param agent - supplies the session history, fallback model, and session id.
    * @param signal - optional cancellation forwarded to the adapter.
    * @returns safe text summary blocks and the exact auxiliary call envelope and output.
    */
+  /** 决定摘要请求与阻断键使用的目标路由；子类可在切出原生压缩提供方时覆写。 */
+  protected resolveSummaryTarget(agent: Agent, answered: AnsweredRoute): SummaryRoute | undefined {
+    return conversationTarget(agent, answered)
+  }
+
   protected async summarize(
     input: SummarizationInput,
     agent: Agent,
     signal?: AbortSignal,
   ): Promise<SummaryResult> {
-    const target = conversationTarget(agent)
+    const target = this.resolveSummaryTarget(agent, (await this.answeredRoute).stateOf(agent.session))
     const config = target === undefined
       ? this.config
       : resolveTargetPolicy(this.config, target)
-    return summarizeWithLlm(this.ctx, config, input, agent, signal)
+    return summarizeWithLlm(this.ctx, config, input, agent, target, signal)
   }
 
   /**
@@ -281,55 +355,58 @@ export class BasicCompactionEngine extends CompactionEngine {
     trigger: CompactionTrigger,
     signal: AbortSignal,
   ): Promise<CompactionResult | null> {
-    const target = conversationTarget(agent)
-    if (target === undefined) return null
-    const policy = resolveTargetPolicy(this.config, target)
-    const meter = this.ctx.tokenMeter
-    const requestHeader = measurementHeader(agent)
-    let measurement = meter.measure(agent.session, requestHeader)
+    const header = initialHeader(agent)
+    if (header === undefined) return null
     switch (trigger) {
-      case 'context-overflow':
-        break
       case 'pressure':
-        break
+        return this.compactPressure(agent, header, signal, false)
+      case 'context-overflow': {
+        this.ctx.get('toolResultPruner')?.pruneSession(agent.session)
+        const measurement = this.ctx.tokenMeter.measure(agent.session, header)
+        const range = selectCompactableRange(agent.session, measurement, 0)
+        if (range === null) return null
+        return this.compactRegion(range.start, range.end, agent, signal)
+      }
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
         assertNever(trigger, 'compaction trigger')
     }
+  }
 
-    // Pruning is optional so compaction-basic remains independently composable.
-    // Overflow always qualifies; pressure first resolves the routed model's
-    // capacity and checks its target-specific threshold.
+  /** Price the proposed header; switch checks require history below its threshold. */
+  protected async compactPressure(
+    agent: Agent,
+    header: EpochHeader,
+    signal: AbortSignal,
+    requireBelowThreshold: boolean,
+  ): Promise<CompactionResult | null> {
+    const target = header.config
+    const policy = resolveTargetPolicy(this.config, target)
+    const meter = this.ctx.tokenMeter
+    let measurement = meter.measure(agent.session, header)
     const prune = this.ctx.get('toolResultPruner')
-
-    if (trigger === 'context-overflow') {
-      if (prune !== undefined) {
-        prune.pruneSession(agent.session)
-        measurement = meter.measure(agent.session, requestHeader)
-      }
-      const range = selectCompactableRange(agent.session, measurement, 0)
-      if (range === null) return null
-      return this.compactRegion(range.start, range.end, agent, signal)
-    }
-
-    const context = (await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)).context
+    const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
     const targetKey = `${target.provider}/${target.model}`
-    if (context === undefined) {
+    if (info.context === undefined) {
       throw new TargetPressureConfigError(
         targetKey,
         `compaction-basic: no context capacity for ${targetKey}; `
         + 'configure contextWindow on that adapter model',
       )
     }
-    const spec = resolveCompactSpec(policy, context.contextWindow)
+    const spec = resolveCompactSpec(
+      policy,
+      info.context.contextWindow,
+      reservedCompletionTokens(header, info.defaultMaxTokens),
+    )
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
     // Once pressure qualifies, land the model-free pass before choosing a
     // summary range, then remeasure through the singleton replay fold.
     if (prune !== undefined) {
       prune.pruneSession(agent.session)
-      measurement = meter.measure(agent.session, requestHeader)
+      measurement = meter.measure(agent.session, header)
     }
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
@@ -337,13 +414,16 @@ export class BasicCompactionEngine extends CompactionEngine {
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
       const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
       if (range === null) {
-        /* v8 ignore else -- concrete replacement preserves a compactable checkpoint; subclass hooks cannot mutate it. */
-        if (result === null) throw new LlmError('上下文已达到压缩预算，但没有可安全压缩的历史范围；请在新会话中明确提供必要上下文', 'COMPACTION_UNAVAILABLE')
-        /* v8 ignore next -- paired with the defensive post-success branch above. */
-        break
+        if (result === null && !requireBelowThreshold) {
+          throw new LlmError('上下文已达到压缩预算，但没有可安全压缩的历史范围；请在新会话中明确提供必要上下文', 'COMPACTION_UNAVAILABLE')
+        }
+        throw new Error(
+          'no safe compaction range can reduce context below threshold '
+          + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
+        )
       }
       result = await this.compactRegion(range.start, range.end, agent, signal)
-      measurement = meter.measure(agent.session, requestHeader)
+      measurement = meter.measure(agent.session, header)
       if (measurement.totalTokens < spec.thresholdTokens) return result
     }
 
@@ -368,9 +448,9 @@ export class BasicCompactionEngine extends CompactionEngine {
     agent: Agent,
     signal?: AbortSignal,
   ): Promise<CompactionResult> {
-    this.assertSummaryRetryAllowed(agent)
+    await this.assertSummaryRetryAllowed(agent)
     return compactSurfaceRegion(
-      this.regionDependencies(agent),
+      await this.regionDependencies(agent),
       agent.session,
       start,
       end,
@@ -401,13 +481,13 @@ export class BasicCompactionEngine extends CompactionEngine {
           operationSignal.throwIfAborted()
           const range = selectCompactableRange(
             agent.session,
-            this.ctx.tokenMeter.measure(agent.session, measurementHeader(agent)),
+            this.ctx.tokenMeter.measure(agent.session),
             0,
           )
           if (range === null) return null
-          this.assertSummaryRetryAllowed(agent)
+          await this.assertSummaryRetryAllowed(agent)
           return await compactSurfaceRegion(
-            this.regionDependencies(agent),
+            await this.regionDependencies(agent),
             agent.session,
             range.start,
             range.end,
@@ -444,14 +524,15 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /** 只按实际目标与生效配置识别同一摘要策略。 */
-  private summaryPolicyKey(agent: Agent): string {
-    const target = conversationTarget(agent)
+  private async summaryPolicyKey(agent: Agent): Promise<string> {
+    const target = this.resolveSummaryTarget(agent, (await this.answeredRoute).stateOf(agent.session))
     return JSON.stringify(target === undefined ? this.config : resolveTargetPolicy(this.config, target))
   }
 
   /** 从持久日志恢复失败策略；新输入不会让相同的不支持参数再次发送。 */
-  private assertSummaryRetryAllowed(agent: Agent): void {
-    const key = this.summaryPolicyKey(agent)
+  private async assertSummaryRetryAllowed(agent: Agent): Promise<void> {
+    const key = await this.summaryPolicyKey(agent)
+    // oxlint-disable-next-line typescript/no-deprecated -- Existing compaction recovery scan across durable events.
     const latest = agent.session.snapshotEvents().findLast(event => event.type === 'compaction/end' && event.data.policyKey === key)
     if (latest?.type !== 'compaction/end' || latest.data.failure === undefined) return
     const failure = latest.data.failure
@@ -463,12 +544,11 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
   }
 
-  private regionDependencies(agent: Agent): Parameters<typeof compactSurfaceRegion>[0] {
-    const requestHeader = measurementHeader(agent)
+  /** Bind the effective token meter and dynamically dispatched summarizer hook. */
+  private async regionDependencies(agent: Agent): Promise<Parameters<typeof compactSurfaceRegion>[0]> {
     return {
       meter: this.ctx.tokenMeter,
-      ...(requestHeader === undefined ? {} : { requestHeader }),
-      policyKey: this.summaryPolicyKey(agent),
+      policyKey: await this.summaryPolicyKey(agent),
       summarize: (input, owner, abort) => this.summarize(input, owner, abort),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,

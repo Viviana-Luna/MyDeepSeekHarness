@@ -8,6 +8,7 @@
 import { Context, Service } from '@deepseek-ai/cordis';
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session';
 import type { SessionHandle, SessionAccess } from './handle.ts';
+import type { SessionLocation } from './errors.ts';
 import type { SessionPersistenceRevision } from './revision.ts';
 export type { SessionHeader } from '@deepseek-ai/dsh-session';
 export { SessionPersistenceRevision } from './revision.ts';
@@ -22,12 +23,20 @@ export { assertContiguous, assertStoredId, assertVersion, materializeAppendBatch
 export interface SessionPersistenceSnapshot {
     /** Detached metadata for one stored session. */
     readonly header: SessionHeader;
+    /** Header-only format classification; absent without versioned artifact metadata. */
+    readonly formatStatus?: 'current' | 'migration-required';
     /** Opaque change token; see {@link SessionPersistence.stat}. */
     readonly revision: SessionPersistenceRevision;
     /** Logical event count, when the backend can provide it cheaply from metadata; otherwise absent. */
     readonly eventCount?: number;
     /** Physical artifact byte size, when the backend can provide it cheaply (JSONL); otherwise absent. */
     readonly sizeBytes?: number;
+    /**
+     * Backend-resolved location of the selected materialized per-Session
+     * artifact, for diagnostics and export. Absent when the backend has no
+     * materialized per-Session file, including an unmaterialized pending Session.
+     */
+    readonly location?: SessionLocation;
 }
 /** Options for {@link SessionPersistence.create}. */
 export interface SessionPersistenceCreateOptions {
@@ -39,6 +48,22 @@ export interface SessionPersistenceCreateOptions {
      * mismatch at create.
      */
     readonly inheritedEventCount?: SessionLogOffset;
+    /**
+     * Fork history durably stored before creation resolves; omission creates an
+     * empty stored session. A backend that shares the parent's stored prefix
+     * requires the parent to exist with at least `endSeq` persisted events and
+     * writes only the events from `endSeq`; a copying backend writes all of
+     * them. When `header.isSeeded` is true, the events include an inherited
+     * `session/end-seed` marker at `inheritedEventCount`.
+     */
+    readonly parentSource?: {
+        /** Parent Session identity. */
+        readonly sessionId: SessionId;
+        /** Exclusive end of the parent prefix within `events`. */
+        readonly endSeq: SessionLogOffset;
+        /** Complete child history from seq 0: the parent's stored prefix through `endSeq`, then the child's events. */
+        readonly events: readonly SessionEvent[];
+    };
 }
 /**
  * Logical Session header paired with its exact inherited cut for body-bearing
@@ -97,24 +122,33 @@ declare module '@deepseek-ai/cordis' {
  * on this backend instance observe at least that prefix.
  */
 export declare abstract class SessionPersistence extends Service {
-    /** 永久删除已经释放写入所有权的会话。 */
-    delete(id: SessionId): Promise<void>;
-    /** 将已释放写入所有权的会话迁移至新工作目录并原子重写头字段 cwd。 */
-    relocateCwd(id: SessionId, nextCwd: string): Promise<SessionHeader>;
+    /** Process-local instance identity, stable through Context proxies and distinct after service replacement. */
+    readonly identity: symbol;
     constructor(ctx: Context);
+    /** 永久删除已经释放写入所有权的会话；后端未实现时明确拒绝。 */
+    delete(_id: SessionId): Promise<void>;
+    /** 将已释放写入所有权的会话迁移至新工作目录并原子重写头字段 `cwd`；后端未实现时明确拒绝。 */
+    relocateCwd(_id: SessionId, _nextCwd: string): Promise<SessionHeader>;
     /**
      * Create a new stored session and take its write ownership.
+     * With `parentSource`, store the complete fork history before resolving; a
+     * backend may share the parent's stored prefix or copy it. A failed creation
+     * releases acquired write ownership; already committed history remains stored.
      * @param header - the immutable header (id, version, cwd, lineage) to store.
-     * @param options - optional cancellation.
+     * @param options - cancellation, inherited-prefix count, and optional fork source.
      * @returns a `write` handle owned by the caller; close it to release ownership.
      * @throws {SessionAlreadyExistsError} when the id already exists.
+     * @throws {SessionPersistenceNotFoundError} when a sharing backend cannot find the fork parent.
+     * @throws {HarnessError} with `SESSION_FORK_PREFIX_NOT_PERSISTED` when a sharing backend finds the parent prefix not durable.
      */
     abstract create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle>;
     /**
      * Open an existing stored session.
      *
-     * `read` never takes ownership and works while another handle (or process)
-     * holds write ownership. `write` atomically claims single-writer ownership;
+     * Returned `read` handles retain no write ownership and work while another
+     * handle (or process) holds write ownership. A first legacy read open may
+     * acquire ownership temporarily to import history into the selected backend.
+     * `write` atomically claims single-writer ownership;
      * an existing active owner rejects.
      * @param id - the stored session to open.
      * @param access - `read` or `write`.
@@ -159,4 +193,3 @@ export declare abstract class SessionPersistence extends Service {
     abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>;
 }
 export default SessionPersistence;
-//# sourceMappingURL=index.d.ts.map

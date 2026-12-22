@@ -1,19 +1,18 @@
 /**
  * Shared in-process child composition: the delegation-depth budget, the
  * durable session metadata, the resolved child `AgentOptions`, the delegated
- * policy seed, and the scoped setup a child agent needs. Both the one-shot
- * provider driver and the continuation manager compose children this way, so
- * depth accounting, lineage stamping, and delegation policy have one home.
+ * policy seed, and the scoped setup used by local activations.
  *
  * @module @deepseek-ai/dsh-subagent/child-agent
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent, AgentOptions, CreateAgentOptions } from '@deepseek-ai/dsh-agent';
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox';
-import type { Session, SessionId } from '@deepseek-ai/dsh-session';
+import type { Session } from '@deepseek-ai/dsh-session';
 import type { ToolRestriction } from '@deepseek-ai/dsh-tools';
-/** Thrown when starting a child would exceed the requested depth cap. */
-export declare class SubagentDepthError extends Error {
+import { SubagentError } from './error.ts';
+/** Thrown when starting a child would exceed the requested depth cap; `code` is `DEPTH_EXCEEDED`. */
+export declare class SubagentDepthError extends SubagentError {
     readonly attemptedDepth: number;
     readonly maxDepth: number;
     constructor(attemptedDepth: number, maxDepth: number);
@@ -26,14 +25,13 @@ export declare class SubagentDepthError extends Error {
  * @param maxDepth - optional absolute cap the resolved depth must not exceed.
  * @returns the child's non-negative safe-integer depth.
  * @throws {SubagentDepthError} when the resolved depth exceeds `maxDepth`.
- * @throws {RangeError} when the resolved depth leaves the safe-integer range.
+ * @throws {SubagentError} `INVALID_DEPTH` when the resolved depth leaves the safe-integer range.
  */
 export declare function resolveChildDepth(parent: Agent, maxDepth: number | undefined): number;
 /**
- * Resolve the parent values inherited by a child. The latest request header
- * owns provider, model, and reasoning effort after request-time selection;
- * creation options remain the fallback before the first request and retain
- * the configured output-token limit.
+ * Capture the parent's current model choice and configured output controls.
+ * A recorded choice applies even before the parent uses it in a request;
+ * adapter-defaulted effort remains unselected.
  * @param parent - delegating parent Agent.
  * @returns detached Agent options for child-option merging.
  */
@@ -53,60 +51,52 @@ export declare function resolveChildAgentOptions(parent: Agent, requested: Agent
 /**
  * Build the child session's durable creation metadata: the parent's workspace,
  * its direct lineage, coarse product origin, the recursion budget that must
- * survive persistence, the seed boundary that separates inherited parent
- * history from child work, and the composition the child runs under.
+ * survive persistence, the composition the child runs under, and the seeded
+ * marker the manager adds when it creates the child from inherited history.
  *
- * The preset is read from the parent's LIVE scope chain rather than from its
- * header, because a parent that switched preset while blank runs on the newer
- * composition and its header still names the older one. Recording it is what
- * makes a child's history reconstructable: without it a cold read of the child
- * resolves the deployment default and rebuilds turns under a tool set the
- * child never had.
+ * Omitted selection uses the parent's live composition, including any switch
+ * made while the parent was blank.
  * @param parent - the delegating parent agent.
  * @param childDepth - the resolved delegation depth to persist.
- * @param isSeeded - whether this child inherits a parent-log prefix, including an explicitly empty one.
+ * @param selectedPreset - independent selection, or omission to inherit the parent.
  * @returns the `meta` for `ctx.agents.create()`.
  */
-export declare function childSessionMeta(parent: Agent, childDepth: number, isSeeded: boolean): NonNullable<CreateAgentOptions['meta']>;
+export declare function childSessionMeta(parent: Agent, childDepth: number, selectedPreset?: string): NonNullable<CreateAgentOptions['meta']>;
 /** The scoped composition a child agent's creation window applies. */
 export interface ChildComposition {
-    /** Per-child persona shadowing the deployment persona. */
+    /** Preset to mount; omission shares a supplied creator or uses host composition. */
+    readonly agentPreset?: string | undefined;
+    /** Historical descriptor persona reapplied only during cold resume. */
     readonly persona?: string | undefined;
-    /** Per-child tool scoping. */
+    /** Historical descriptor tool restriction reapplied only during cold resume. */
     readonly toolFilter?: ToolRestriction | undefined;
 }
 /**
- * Model-facing delegation-scope statement for every in-process child. A
+ * Model-facing delegation-scope and message-authorship statement for every in-process child. A
  * runtime-context contribution rather than a system-prompt section, so the
  * deployment's system prompt stays uniform across parents and children.
  */
 export declare const SUBAGENT_DELEGATION_CONTEXT: string;
 /**
- * Compose one child inside its creation window: join its parent's preset,
- * register the fixed delegation-scope statement, then apply the child's own
- * shadowing persona section and tool restriction, all owned by the child's
- * scope and therefore invisible to its parent and siblings. Creation and cold
- * resume both pass through here.
- *
- * The join comes first and the child's own registrations second, which is the
- * order the layering already implies — the nearest scope wins a name, and a
- * per-child restriction intersects with everything its chain admits — but
- * stating it here keeps the two steps from being read as independent.
- *
- * The join and the per-child registrations live in ONE call because a child
- * composed without the join is exactly the defect this function exists to
- * prevent: with every model-facing row on the agent plane, a child that joins
- * no preset sees an empty tool registry and none of its parent's prompt
- * sections. Taking the parent as a parameter is what makes that omission
- * unrepresentable at the call sites.
+ * Compose a child before publication and restore historical descriptor overrides.
+ * Explicit selection mounts the named preset. Omission joins a supplied creator's
+ * current generation; a restored child without a saved preset uses host composition.
+ * Registrations belong to the child's scope.
  * @param childCtx - the child agent's scoped creation context.
- * @param parent - the delegating parent whose composition the child joins.
- * @param composition - the per-child persona and tool filter to install.
+ * @param parent - creator for fresh delegation; absent during target-only restoration.
+ * @param composition - independent preset and any overrides read from a historical descriptor.
+ * @returns A promise when mounting an independent preset; otherwise completes synchronously.
+ * @throws {SubagentError} `PRESET_UNAVAILABLE` when a preset is selected but the preset
+ *   service is absent. An unknown or unloadable selected preset rejects with the registry's
+ *   `RemoteError` code.
  */
-export declare function applyChildComposition(childCtx: Context, parent: Agent, composition: ChildComposition): void;
+export declare function applyChildComposition(childCtx: Context, parent: Agent | undefined, composition: ChildComposition): void | Promise<void>;
 /** Policy seeded onto a child session's log at the delegation boundary. */
 export interface DelegatedPolicyOverrides {
-    /** The shared-bundle preset identity when the parent currently runs in Auto or Full access. */
+    /**
+     * The parent's current preset identity when it runs in Auto or Full access;
+     * the child keeps it under the pinned `never` approval policy.
+     */
     readonly permissionPreset: 'auto' | 'danger-full-access' | undefined;
     /** The parent session's explicit sandbox-mode override, or `undefined` without one. */
     readonly sandboxMode: SandboxMode | undefined;
@@ -131,23 +121,11 @@ export interface DelegatedPolicyOverrides {
 export declare function captureDelegatedPolicyOverrides(parent: Agent): DelegatedPolicyOverrides;
 /**
  * Append the captured delegation policy onto the child's own log as
- * `source: 'delegation'` events inside the unpublished creation window, so the
+ * `source: 'delegation'` events after Session announcement and before Agent registration, so the
  * child's effective policy is reconstructable from its log alone. Appends land
  * after any fork seed, so fresh policy wins stale seed state; later child
  * switches still win over these events.
- * @param childSession - the unpublished child's session.
+ * @param childSession - the child's announced, writable Session.
  * @param overrides - the policy captured at delegation.
  */
 export declare function appendDelegatedPolicyOverrides(childSession: Session, overrides: DelegatedPolicyOverrides): void;
-/** Identity and lineage inputs shared by every in-process child creation. */
-export interface ChildCreateInputs {
-    /** The child's reserved session id. */
-    readonly sessionId: SessionId;
-    /** The delegating parent agent. */
-    readonly parent: Agent;
-    /** The resolved delegation depth. */
-    readonly childDepth: number;
-    /** How many leading seed events came from the parent's log. */
-    readonly lineageSeedLength: number;
-}
-//# sourceMappingURL=child-agent.d.ts.map

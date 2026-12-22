@@ -354,13 +354,61 @@ export function parseRemoteCopyAgentPresetArgument(
   }
 }
 
-/** 校验会话图片附件读取请求。 */
+/** 校验会话图片附件读取请求（优先使用 0.3.0 完整图片引用，同时兼容旧版仅传 attachmentId 的单测载荷）。 */
 export function parseSessionAttachmentArgument(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
-  rejectUnexpectedFields(value, ['sessionId', 'attachmentId'], '会话图片请求')
+  rejectUnexpectedFields(value, ['sessionId', 'attachmentId', 'attachment'], '会话图片请求')
+  const sessionId = boundedString(value.sessionId, 'sessionId', 512)
+  if (value.attachment !== undefined) {
+    if (!isRecord(value.attachment)) throw new Error('MyDSH 运行核心 会话图片引用无效')
+    rejectUnexpectedFields(
+      value.attachment,
+      ['attachmentId', 'mediaType', 'width', 'height', 'bytes', 'name'],
+      '会话图片引用',
+    )
+    const attachmentId = boundedString(value.attachment.attachmentId, 'attachmentId', 512)
+    if (
+      typeof value.attachment.mediaType !== 'string' ||
+      !IMAGE_MEDIA_TYPES.has(value.attachment.mediaType)
+    ) {
+      throw new Error('MyDSH 运行核心 会话图片类型不受支持')
+    }
+    const width = value.attachment.width
+    const height = value.attachment.height
+    const bytes = value.attachment.bytes
+    if (
+      typeof width !== 'number' ||
+      !Number.isSafeInteger(width) ||
+      width < 1 ||
+      typeof height !== 'number' ||
+      !Number.isSafeInteger(height) ||
+      height < 1 ||
+      typeof bytes !== 'number' ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 1 ||
+      bytes > MAX_PROMPT_IMAGE_BYTES * 2
+    ) {
+      throw new Error('MyDSH 运行核心 会话图片尺寸或大小元数据无效')
+    }
+    const name =
+      value.attachment.name === undefined
+        ? undefined
+        : boundedString(value.attachment.name, '图片名称', 255)
+    return wrapRequestArgument({
+      sessionId,
+      attachment: {
+        attachmentId,
+        mediaType: value.attachment.mediaType,
+        width,
+        height,
+        bytes,
+        ...(name === undefined ? {} : { name }),
+      },
+    })
+  }
   return wrapRequestArgument({
-    sessionId: boundedString(value.sessionId, 'sessionId', 512),
+    sessionId,
     attachmentId: boundedString(value.attachmentId, 'attachmentId', 512),
   })
 }

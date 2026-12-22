@@ -48,4 +48,3 @@ export declare abstract class SpillStore extends Service {
     abstract saveText(input: SaveTextSpill): Promise<SpillRef>;
 }
 export default SpillStore;
-//# sourceMappingURL=index.d.ts.map

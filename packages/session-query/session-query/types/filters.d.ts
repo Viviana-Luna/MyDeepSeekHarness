@@ -32,4 +32,3 @@ export declare function materializeSessionEventResultFilters(filters: readonly S
  * @returns Unicode-aware regular expression safe from regex injection.
  */
 export declare function compileSessionTextFilter(text: string): RegExp;
-//# sourceMappingURL=filters.d.ts.map

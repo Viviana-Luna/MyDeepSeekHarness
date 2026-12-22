@@ -57,7 +57,7 @@ async function generatePlan(
 ): Promise<string> {
   const messages = [
     createUserMessage({
-      source: { kind: 'plugin', plugin: 'mydsh-git-ai' },
+      source: { kind: 'user' },
       content: [{ type: 'text', text: JSON.stringify({ changes: items }) }],
     }),
   ]

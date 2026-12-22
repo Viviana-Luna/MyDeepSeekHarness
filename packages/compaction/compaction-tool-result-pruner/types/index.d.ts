@@ -51,4 +51,3 @@ export declare class ToolResultPruner extends Service {
     pruneSession(session: Session): PruneResult;
 }
 export default ToolResultPruner;
-//# sourceMappingURL=index.d.ts.map

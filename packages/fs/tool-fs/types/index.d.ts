@@ -1,7 +1,9 @@
 /**
- * Model-facing read, read_image, write, and edit tools over `ctx.fs`. This package owns schemas, validation,
+ * Model-facing read, read_image, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
  * event policy supplies mutation guards; without one the tools use unconditional provider calls.
+ * A call bound to a non-local execution host uses that host's files through the optional
+ * `ctx.execHosts` service instead of `ctx.fs` (`ExecHostFiles` from `@deepseek-ai/dsh-fs-exec-host`).
  * @module @deepseek-ai/dsh-tool-fs
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -13,6 +15,16 @@ export declare const name = "tool-fs";
 export declare const inject: string[];
 /** Plugin config (all optional — `Config` supplies the defaults). */
 export interface Config {
+    /** Register `read` and its guidance. Defaults to true. */
+    read?: boolean;
+    /** Register `read_image` while an attachment store is mounted. Defaults to true. */
+    readImage?: boolean;
+    /** Register `write` and its guidance. Defaults to true. */
+    write?: boolean;
+    /** Register `edit` and its guidance. Defaults to true. */
+    edit?: boolean;
+    /** Register `apply_patch` and its guidance. Defaults to the resolved `edit` value. */
+    applyPatch?: boolean;
     /** Default and maximum number of lines returned by one `read` call. */
     readLimit?: number;
     /** Maximum characters returned for a single line before truncation. */
@@ -23,8 +35,7 @@ export interface Config {
     readStreamMinSize?: number;
 }
 export declare const Config: z<Config>;
-/** Register the full `read`/`write`/`edit` filesystem tool suite, plus `read_image` while `attachments` is mounted. */
+/** Register the selected filesystem tools; `read_image` additionally requires a mounted attachment store. */
 export declare function apply(ctx: Context, config: Config): void;
-/** MyDSH 预设复用文件执行与权限管线，只变换模型接口。 */
+/** MyDSH 的预设适配只变换模型接口，文件操作仍使用同一权限、观察与原子写入实现。 */
 export declare function createFileToolDefinitions(ctx: Context, config?: Config): ReadonlyMap<string, ToolDefinition>;
-//# sourceMappingURL=index.d.ts.map

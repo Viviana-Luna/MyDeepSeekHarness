@@ -30,4 +30,3 @@ export interface TurnTokenUsage {
  * @returns exact aggregate usage, or undefined when it cannot be proven.
  */
 export declare function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnTokenUsage | undefined;
-//# sourceMappingURL=turn-usage.d.ts.map

@@ -39,4 +39,3 @@ export declare function classifyRunnerFailure(exitCode: number | null, stderr: s
  */
 export declare function matchesSignature(exitCode: number | null, stderr: string, signatures: readonly string[]): boolean;
 export {};
-//# sourceMappingURL=diagnostics.d.ts.map

@@ -23,4 +23,3 @@ export declare function toolPairingBalancedBefore(session: Session, seq: Session
  * matching log event, or a tool result has no preceding open call.
  */
 export declare function toolPairingBalancedAfter(session: Session, seq: SessionSeq): boolean;
-//# sourceMappingURL=tool-pairing.d.ts.map

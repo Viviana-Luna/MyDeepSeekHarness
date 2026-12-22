@@ -30,14 +30,13 @@ export interface ExhaustedEncoding<T extends EncodedCandidate> {
 /**
  * Execute encoding candidates in preference order and stop after the first fitting output.
  * @param attempts - lazy encoders ordered from preferred to fallback representation.
- * @param maxBytes - positive encoded-byte target.
+ * @param imageTargetBytes - positive encoded-byte target.
  * @returns the first fitting candidate, otherwise the smallest completed fallback.
  */
-export declare function encodeFirstWithinLimit<T extends EncodedCandidate>(attempts: readonly (() => Promise<T>)[], maxBytes: number): Promise<T | ExhaustedEncoding<T>>;
+export declare function encodeFirstWithinLimit<T extends EncodedCandidate>(attempts: readonly (() => Promise<T>)[], imageTargetBytes: number): Promise<T | ExhaustedEncoding<T>>;
 /**
  * Whether a lazy encoding result exhausted every candidate at one size.
  * @param result - first fitting candidate or exhausted result.
  * @returns whether every candidate exceeded the byte target.
  */
 export declare function isExhaustedEncoding<T extends EncodedCandidate>(result: T | ExhaustedEncoding<T>): result is ExhaustedEncoding<T>;
-//# sourceMappingURL=encoding.d.ts.map

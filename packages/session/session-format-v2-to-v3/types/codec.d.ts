@@ -10,7 +10,7 @@ export declare const releasedV3SessionFormatCodec: Readonly<{
         cwd?: string;
         parentSession?: string;
         isSeeded: boolean;
-        origin?: "subagent";
+        origin?: "subagent" | "side" | "rewind";
         delegationDepth: number;
         agentPreset?: string;
     };
@@ -22,7 +22,7 @@ export declare const releasedV3SessionFormatCodec: Readonly<{
             cwd?: string;
             parentSession?: string;
             isSeeded: boolean;
-            origin?: "subagent";
+            origin?: "subagent" | "side" | "rewind";
             delegationDepth: number;
             agentPreset?: string;
         };
@@ -40,4 +40,3 @@ export declare const releasedV3SessionFormatCodec: Readonly<{
  * @param row - parsed physical row, before envelope or compressed-range decoding.
  */
 export declare function assertV3RowAdmission(row: unknown): void;
-//# sourceMappingURL=codec.d.ts.map

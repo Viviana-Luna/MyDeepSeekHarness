@@ -5,4 +5,3 @@ import type { SessionFormatCatalog, SessionFormatCatalogOptions } from './types.
  * @returns immutable physical dispatch and migration operations.
  */
 export declare function createSessionFormatCatalog(options: SessionFormatCatalogOptions): SessionFormatCatalog;
-//# sourceMappingURL=catalog.d.ts.map

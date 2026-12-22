@@ -36,4 +36,3 @@ export declare const releasedV1SessionFormatCodec: Readonly<{
         finish(_context: SessionFormatMigrationContext): number;
     };
 }>;
-//# sourceMappingURL=codec.d.ts.map

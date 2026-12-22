@@ -31,4 +31,3 @@ export declare function defaultWorkspaceTitle(path: string, platform?: NodeJS.Pl
  * @returns the canonical absolute path.
  */
 export declare function realpathNormalize(path: string): Promise<string>;
-//# sourceMappingURL=paths.d.ts.map

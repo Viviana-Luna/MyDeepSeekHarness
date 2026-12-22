@@ -27,6 +27,8 @@ import './general-presets.css'
 export const PLUGIN_CONFIGURATIONS = [
   {
     ns: 'shell',
+    // 0.3.0 起设置命名空间改用组合条目 ID，需按平台回退匹配当前激活的沙箱执行器。
+    aliases: ['pwsh-sandbox', 'bash-sandbox'],
     title: '终端',
     description: '限制 Agent 运行的每一条命令。',
     fields: [
@@ -75,11 +77,13 @@ function parseAllowedModels(namespace: HostSettingsNamespace | undefined): strin
 }
 
 function ConfigField({
+  cardId,
   namespace,
   field,
   disabled,
   mutate,
 }: {
+  readonly cardId: string
   readonly namespace: HostSettingsNamespace
   readonly field: readonly [string, string, string, number | 'text']
   readonly disabled: boolean
@@ -97,7 +101,7 @@ function ConfigField({
     previous.current = savedText
   }, [savedText])
 
-  const inputId = `plugin-${namespace.ns}-${key}`
+  const inputId = `plugin-${cardId}-${key}`
   const overridden = Object.hasOwn(namespace.user ?? {}, key)
   const hasChanges = draft !== savedText
   const isText = minimum === 'text'
@@ -445,7 +449,11 @@ function SearchCredential({ state, setCredential, unsetCredential }: SettingsPag
 export function PluginConfigurationFields({ id, ...props }: SettingsPageProps & { id: string }) {
   const card = PLUGIN_CONFIGURATIONS.find(item => item.ns === id)
   if (!card) return null
-  const namespace = namespaceOf(props.state.document, card.ns)
+  const namespace = namespaceOf(
+    props.state.document,
+    card.ns,
+    ...('aliases' in card ? card.aliases : []),
+  )
   const disabled = !props.state.document?.writable || props.state.saving !== null
 
   return (
@@ -464,6 +472,7 @@ export function PluginConfigurationFields({ id, ...props }: SettingsPageProps & 
             {card.fields.map(field => (
               <ConfigField
                 key={field[0]}
+                cardId={card.ns}
                 namespace={namespace}
                 field={field}
                 disabled={disabled}

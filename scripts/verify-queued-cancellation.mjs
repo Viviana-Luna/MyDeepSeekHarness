@@ -8,10 +8,13 @@ export async function verifyQueuedCancellation(load) {
   const [
     { Context },
     { default: LlmRuntime, LlmAdapter, createUserMessage },
-    { default: SessionStore, SessionId },
+    { SessionId },
+    { default: SessionStore },
+    { default: SessionData },
     { default: Projections },
     { default: SystemPrompt },
     { default: Tools },
+    ToolRegistryNative,
     { default: Agents },
     { default: AgentLoop },
     { SessionCommandController },
@@ -19,9 +22,12 @@ export async function verifyQueuedCancellation(load) {
     load('cordis'),
     load('dsh-llm'),
     load('dsh-session'),
+    load('dsh-session-store'),
+    load('dsh-session-data-persisted'),
     load('dsh-session-projection'),
     load('dsh-system-prompt'),
     load('dsh-tools'),
+    load('dsh-tool-registry-native'),
     load('dsh-agent'),
     load('dsh-agent-loop'),
     load('dsh-api-session-controller', 'commands.js'),
@@ -65,7 +71,16 @@ export async function verifyQueuedCancellation(load) {
       }
     }
     try {
-      for (const plugin of [LlmRuntime, SessionStore, Projections, SystemPrompt, Tools, Agents])
+      for (const plugin of [
+        LlmRuntime,
+        SessionData,
+        SessionStore,
+        Projections,
+        SystemPrompt,
+        Tools,
+        ToolRegistryNative,
+        Agents,
+      ])
         await ctx.plugin(plugin)
       await ctx.plugin(AgentLoop, { agents: [] })
       ctx.on('agent/turn-settled', async ({ turn }) => {

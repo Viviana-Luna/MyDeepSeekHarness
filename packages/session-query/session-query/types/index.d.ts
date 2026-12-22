@@ -4,9 +4,9 @@
  * @module @deepseek-ai/dsh-session-query
  */
 import { Context, Service } from '@deepseek-ai/cordis';
-import { type SessionId } from '@deepseek-ai/dsh-session';
+import { type Session, type SessionId } from '@deepseek-ai/dsh-session';
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title';
-import type { SessionEventResultFilter, SessionEventSearchPage, SessionEventReadRequest, SessionEventRecord, SessionEventSearchDocument, SessionEventSearchRequest, SessionEventTraceObservation, SessionEventTraceRequest, SessionEventWindow, SessionLineageTrace, SessionLogSnapshot, SessionRecord, SessionResultFilter, SessionSearchExecContext, SessionSearchHit, SessionSearchPage, SessionSearchRequest, SessionSurfaceSnapshot, SessionTitleObservation, SessionTitleObservationResult } from './types.ts';
+import type { SessionEventResultFilter, SessionEventSearchPage, SessionEventReadRequest, SessionEventRecord, SessionEventSearchDocument, SessionEventSearchRequest, SessionEventTraceObservation, SessionEventTraceRequest, SessionEventWindow, SessionLineageTrace, SessionLogSnapshot, SessionRecord, SessionResultFilter, SessionSearchExecContext, SessionSearchHit, SessionSearchPage, SessionListMetadata, SessionSearchRequest, SessionSurfaceSnapshot, SessionTitleObservation, SessionTitleObservationResult } from './types.ts';
 import { type Config } from './config.ts';
 import { type SessionObservation, type SessionObservationOptions } from './observation.ts';
 export type * from './types.ts';
@@ -33,13 +33,22 @@ declare module '@deepseek-ai/cordis' {
  * generations, and query execution on the same `ctx.sessionQuery` service.
  */
 export declare abstract class SessionQueryEngine extends Service {
-    /** 清理已删除会话的查询缓存和索引。 */
-    forgetSession(sessionId: SessionId): Promise<void>;
     static inject: string[];
     private readonly _readWindowMax;
+    private _listMetadata;
     private readonly _corpus;
     private readonly _observations;
+    /** 日志永久删除后的缓存清理入口；查询后端同时清理自己的持久索引。 */
+    forgetSession(sessionId: SessionId): Promise<void>;
     constructor(ctx: Context, config?: Config);
+    /** Register the Session-list metadata projection for this service's lifetime. */
+    protected [Service.init](): Promise<void>;
+    /**
+     * Read the metadata that summarizes one live or prepared Session in a Session list.
+     * @param session - live or prepared Session to summarize.
+     * @returns whether the Session has no turn, and its latest human-authored prompt time.
+     */
+    getListMetadata(session: Session): SessionListMetadata;
     /**
      * Observe one exact live or prepared Session without a persistence listing preflight.
      * @param sessionId - logical Session identity.
@@ -154,4 +163,3 @@ export declare abstract class SessionQueryEngine extends Service {
     private _readWindow;
 }
 export default SessionQueryEngine;
-//# sourceMappingURL=index.d.ts.map

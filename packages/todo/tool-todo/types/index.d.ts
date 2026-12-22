@@ -6,10 +6,27 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { ContextFormed } from '@deepseek-ai/dsh-llm';
+declare module '@deepseek-ai/dsh-llm' {
+    interface MessageSourceMap {
+        'todo-reminder': {
+            kind: 'todo-reminder';
+        } & ContextFormed;
+    }
+}
+import { type ToolDefinition } from '@deepseek-ai/dsh-tools';
 export type * from './types.ts';
 export declare const name = "tool-todo";
 export declare const inject: string[];
+/** Advisory stale-list reminder configuration. */
+export interface ReminderConfig {
+    /** Whether to inject stale-list update reminders on accepted steps; defaults to false. */
+    enabled?: boolean;
+    /** Completed model steps (`assistant/message` events) between reminders; defaults to 64. */
+    intervalSteps?: number;
+    /** Maximum characters in one complete model-visible reminder; defaults to 16384. */
+    maxReminderChars?: number;
+}
 /** Model-facing todo tool configuration. */
 export interface Config {
     /**
@@ -20,6 +37,8 @@ export interface Config {
      * rejected.
      */
     allowParallelInProgress: boolean;
+    /** Optional stale-list update reminder policy; disabled by default until opted in. */
+    reminder?: ReminderConfig;
 }
 /** Schemastery configuration for the todo tool consumer. */
 export declare const Config: z<Config>;
@@ -28,6 +47,6 @@ export declare const Config: z<Config>;
  * `ctx.sessionProjections`.
  * @param ctx - registrant context carrying the tool and session-projection registries.
  * @param config - deployment's explicit todo policy.
+ * @returns when the plugin is ready.
  */
-export declare function apply(ctx: Context, config: Config, register?: (definition: ToolDefinition) => void): void;
-//# sourceMappingURL=index.d.ts.map
+export declare function apply(ctx: Context, config: Config, register?: (definition: ToolDefinition) => void): Promise<void>;

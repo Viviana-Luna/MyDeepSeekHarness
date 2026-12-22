@@ -8,4 +8,3 @@ import type { WorkflowGuestHost } from './guest-types.ts';
  * @returns The script result after progress delivery; initialization failures reject.
  */
 export declare function runWorkflowGuest(host: WorkflowGuestHost): Promise<WorkflowResult>;
-//# sourceMappingURL=guest.d.ts.map

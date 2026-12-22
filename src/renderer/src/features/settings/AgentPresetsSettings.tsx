@@ -41,21 +41,35 @@ interface PresetActionState {
   readonly presetId: string
 }
 
-function parsePresetDocument(value: unknown): PresetDocument | null {
+function resolvePresetTrust(
+  value: Record<string, unknown>,
+  fallbackTrust: 'system' | 'user',
+): 'system' | 'user' {
+  if (value.trust === 'system' || value.trust === 'user') return value.trust
+  if (value.source === 'user') return 'user'
+  if (value.source === 'shipped') return 'system'
+  return fallbackTrust
+}
+
+function parsePresetDocument(
+  value: unknown,
+  fallbackTrust: 'system' | 'user',
+): PresetDocument | null {
   if (
     !isRecord(value) ||
     typeof value.agentPreset !== 'string' ||
-    (value.trust !== 'system' && value.trust !== 'user') ||
     typeof value.content !== 'string' ||
     value.content.length > 2_000_000
   ) {
     return null
   }
+  // 0.3.0 的 `agentPresets.read` 不再附带 `trust`，回落到条目自身已解析的来源标记。
+  const trust = resolvePresetTrust(value, fallbackTrust)
   const name = typeof value.name === 'string' ? value.name : undefined
   const description = typeof value.description === 'string' ? value.description : undefined
   return {
     agentPreset: value.agentPreset,
-    trust: value.trust,
+    trust,
     content: value.content,
     ...(name === undefined ? {} : { name }),
     ...(description === undefined ? {} : { description }),
@@ -66,7 +80,7 @@ function resolveDefaultPresetId(
   presetNamespace: ReturnType<typeof namespaceOf>,
   roster: AgentPresetRoster | null,
 ): string | undefined {
-  const configured = presetNamespace?.value.default
+  const configured = presetNamespace?.value.selectedDefault ?? presetNamespace?.value.default
   if (typeof configured === 'string' && configured !== 'wish' && configured !== 'mydsh') {
     return configured
   }
@@ -89,6 +103,7 @@ function useAgentPresetActions(reload: () => Promise<void>) {
     try {
       const result = parsePresetDocument(
         await store.callHost('readAgentPreset', { agentPreset: preset.id }),
+        preset.trust,
       )
       if (result === null) throw new Error('运行核心返回了无法识别的预设文档')
       setViewer(result)
@@ -388,7 +403,7 @@ export function AgentPresetsSettings({
           if (presetNamespace === undefined) return
           void mutate(
             presetNamespace.ns,
-            [{ op: 'set', path: ['default'], value: preset.id }],
+            [{ op: 'set', path: ['selectedDefault'], value: preset.id }],
             'agent-preset',
           )
         }}

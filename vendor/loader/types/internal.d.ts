@@ -105,4 +105,3 @@ export declare namespace ModuleLoader {
     function fromInternal(): ModuleLoader | undefined;
 }
 export {};
-//# sourceMappingURL=internal.d.ts.map

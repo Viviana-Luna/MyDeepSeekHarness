@@ -70,7 +70,7 @@ function hash(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const lifetime = new AbortController()
   const active = new AsyncLocalStorage<{ exec: ToolDispatchExecution; live: boolean }>()
   const versions = new WeakMap<object, number>()
@@ -80,10 +80,9 @@ export function apply(ctx: Context, config: Config): void {
     lifetime.abort()
     active.disable()
   })
-  registerReviewContext(ctx)
-  registerReviewAudit(ctx)
-  const contextOf = (session: Session) =>
-    ctx.sessionProjections.stateOf(session, 'autoReviewContext')
+  const reviewContext = await registerReviewContext(ctx)
+  await registerReviewAudit(ctx)
+  const contextOf = (session: Session) => reviewContext.stateOf(session)
   const policyOf = (agent: Agent): ReviewPolicy | undefined => {
     if (
       ctx.sandboxPolicy.resolve({ session: agent.session }).mode !== 'workspace-write' ||

@@ -28,7 +28,7 @@ export declare function estimateContent(blocks: readonly ContentBlock[]): number
  * Price the rendered system prompt: the `system/message` surface node's text.
  * Adapters serialize the prompt as a plain string — a system-role message or
  * the request's system field — not as a typed content block, so the price is
- * text density plus role framing with no per-block overhead.
+ * text density plus blank-line separators and role framing with no per-block overhead.
  * @param message - system-role message to price without mutation.
  * @returns heuristic system-prompt tokens; 0 for empty content ("no system prompt").
  */
@@ -47,4 +47,3 @@ export declare function estimateMessage(message: Message): number;
  * @returns heuristic tool-schema tokens; 0 when absent or empty.
  */
 export declare function estimateToolsTokens(header: EpochHeader | undefined): number;
-//# sourceMappingURL=estimate.d.ts.map

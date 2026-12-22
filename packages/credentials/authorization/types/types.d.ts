@@ -80,4 +80,3 @@ export interface AuthorizationEntry {
     /** Whether an attempt for this key is running right now. */
     inFlight: boolean;
 }
-//# sourceMappingURL=types.d.ts.map

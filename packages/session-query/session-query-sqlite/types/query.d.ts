@@ -103,4 +103,3 @@ export declare function requestFingerprint(request: NormalizedSessionRequest | N
  * @returns bounded plain-text snippet.
  */
 export declare function makeSnippet(markedText: string, maxChars: number): string;
-//# sourceMappingURL=query.d.ts.map

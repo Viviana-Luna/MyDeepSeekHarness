@@ -52,7 +52,7 @@ export interface ZstdFrameDecoder {
     close(): void;
 }
 /**
- * Select the shared private decoder when the running Node 22/24/26 shape is
+ * Select the shared private decoder when the running Node 24/26 shape is
  * compatible, otherwise preserve correctness with the public one-shot API.
  * @returns a synchronous decoder with an implementation-independent lifecycle.
  */
@@ -65,4 +65,3 @@ export declare function createZstdFrameDecoder(): ZstdFrameDecoder;
  * @returns plaintext produced from the available input.
  */
 export declare function decompressZstdPrefix(input: Buffer): Promise<Buffer>;
-//# sourceMappingURL=zstd.d.ts.map

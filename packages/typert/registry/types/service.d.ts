@@ -6,7 +6,7 @@
  */
 import { Context, Service } from '@deepseek-ai/cordis';
 import { z } from 'zod';
-import type { InvocationDescriptor, TypertContextRegistry, TypertDisposer, TypertLocalRegistry, TypertLookupRegistry, TypertRemoteRegistry, TypertRegistryContract } from '@deepseek-ai/dsh-typert-protocol';
+import type { InvocationDescriptor, TypertContextRegistry, TypertDisposer, TypertResourceRegistry, TypertLocalRegistry, TypertLookupRegistry, TypertRemoteRegistry, TypertRegistryContract } from '@deepseek-ai/dsh-typert-protocol';
 import type { TypertContribution, TypertFace, TypertPackageFilter, TypertPackageRecord, TypertSchemaFilter, TypertSchemaRecord } from './types.ts';
 /**
  * Compose the global key of one generated schema.
@@ -40,6 +40,7 @@ export declare class TypertRegistry extends Service implements TypertRegistryCon
     private readonly remoteStore;
     private readonly lookupStore;
     private readonly contextStore;
+    private readonly resourceStore;
     constructor(ctx: Context);
     /** Current-environment invocation definitions. */
     get local(): TypertLocalRegistry;
@@ -49,6 +50,8 @@ export declare class TypertRegistry extends Service implements TypertRegistryCon
     get lookups(): TypertLookupRegistry;
     /** Host and Client Context adapters. */
     get contexts(): TypertContextRegistry;
+    /** Default wire fields of resource kinds. */
+    get resources(): TypertResourceRegistry;
     /**
      * Register one generated contribution atomically for the calling fiber.
      * Duplicate package-face identities, schemas, invocation ids, or endpoints
@@ -100,4 +103,3 @@ export declare class TypertRegistry extends Service implements TypertRegistryCon
     private validateSchemas;
 }
 export default TypertRegistry;
-//# sourceMappingURL=service.d.ts.map

@@ -6,4 +6,3 @@ export * from './error.ts';
 export * from './filename.ts';
 export * from './json.ts';
 export * from './types.ts';
-//# sourceMappingURL=index.d.ts.map

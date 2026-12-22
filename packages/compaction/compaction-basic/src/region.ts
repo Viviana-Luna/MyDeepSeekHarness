@@ -7,26 +7,25 @@
 
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { CompactionId } from '@deepseek-ai/dsh-compaction/types'
 import {
-  CompactionId,
   ManualCompactionError,
   compactCheckpointSource,
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
-import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import { createUserMessage, errorChain, LlmError } from '@deepseek-ai/dsh-llm'
 import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
-import { SessionSeq, type EpochHeader, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
-
 interface RegionDependencies {
   readonly meter: TokenMeter
-  readonly requestHeader?: EpochHeader
   readonly policyKey?: string
   summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
   recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
@@ -204,7 +203,7 @@ export async function compactSurfaceRegion(
     owner = entryState.openTurn
   }
 
-  const compactionId = CompactionId(randomUUID())
+  const compactionId = brandString<CompactionId>(randomUUID())
   const lifecycle = {
     compactionId,
     ...options.sourceCommandId === undefined ? {} : { sourceCommandId: options.sourceCommandId },
@@ -237,7 +236,10 @@ export async function compactSurfaceRegion(
     stage = 'commit'
     const pending = commitCompactionBody(session, startEvent, summarized)
     closing = true
-    const endEvent = session.append('compaction/end', { ...lifecycle, ...dependencies.policyKey === undefined ? {} : { policyKey: dependencies.policyKey } })
+    const endEvent = session.append('compaction/end', {
+      ...lifecycle,
+      ...dependencies.policyKey === undefined ? {} : { policyKey: dependencies.policyKey },
+    })
     closed = true
     result = completeCompaction(pending, endEvent)
   } catch (error: unknown) {
@@ -353,6 +355,11 @@ function validateSurfaceRegion(session: Session, start: SessionSeq, end: Session
       `compactRegion: start seq ${start} (position ${startIdx}) is after end seq ${end} (position ${endIdx}) on the surface`,
     )
   }
+  // The validated start and end guarantee a nonempty surface.
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  if (startIdx === 0 && systemHead(session, nodes[0]!) !== undefined) {
+    throw new Error('compactRegion: the selected range includes the protected initial system message')
+  }
   // oxlint-disable-next-line typescript/no-non-null-assertion
   if (!toolPairingBalancedBefore(session, nodes[startIdx]!)) {
     throw new Error(`compactRegion: start seq ${start} is not a balanced boundary (would split a step's tool-call/result pair)`)
@@ -371,7 +378,7 @@ function prepareCompaction(
   session: Session,
   selection: SurfaceSelection,
 ): PreparedCompaction {
-  const measurement = dependencies.meter.measure(session, dependencies.requestHeader)
+  const measurement = dependencies.meter.measure(session)
   const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1)
   if (selectedNodes.length !== selection.shadowedSeqs.length
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
@@ -441,7 +448,7 @@ function assertWholeSurfaceUnchanged(
   session: Session,
   prepared: PreparedCompaction,
 ): void {
-  const current = dependencies.meter.measure(session, dependencies.requestHeader)
+  const current = dependencies.meter.measure(session)
   if (!isDeepStrictEqual(current.nodes, prepared.measurement.nodes)) {
     throw new SurfaceChangedError('compaction: session surface changed during summarization')
   }
@@ -469,7 +476,7 @@ function assertSelectedSpanStable(
   if (!isDeepStrictEqual([...current.shadowedSeqs], [...prepared.shadowedSeqs])) {
     throw new SurfaceChangedError('compaction: the selected span changed during summarization')
   }
-  const measured = dependencies.meter.measure(session, dependencies.requestHeader).nodes.slice(current.startIdx, current.endIdx + 1)
+  const measured = dependencies.meter.measure(session).nodes.slice(current.startIdx, current.endIdx + 1)
   if (!isDeepStrictEqual(measured, prepared.selectedNodes)) {
     throw new SurfaceChangedError('compaction: the selected span was rewritten during summarization')
   }

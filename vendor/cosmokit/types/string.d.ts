@@ -86,4 +86,3 @@ export declare function trimSlash(source: string): string;
 /** Ensure a path starts with `/` and has no trailing slash. */
 export declare function sanitize(source: string): string;
 export {};
-//# sourceMappingURL=string.d.ts.map

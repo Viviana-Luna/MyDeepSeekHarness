@@ -30,4 +30,3 @@ export declare class NodePrivateZstdFrameDecoder implements ZstdFrameDecoder {
     /** @inheritdoc */
     close(): void;
 }
-//# sourceMappingURL=zstd-private-decoder.d.ts.map

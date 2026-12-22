@@ -15,4 +15,3 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         toJSONSchema(key: string, params?: z.core.ToJSONSchemaParams): z.core.JSONSchema.BaseSchema;
     }
 }
-//# sourceMappingURL=index.d.ts.map

@@ -14,7 +14,9 @@ export interface WindowsJobInternals {
     probeCurrentTokenJobSupport?: typeof probeCurrentTokenJobSupport;
 }
 /**
- * Re-check the runner entry, bindings, and current Job capability for every spawn.
+ * Check the runner entry, bindings, and current Job capability.
+ * Default probes are cached per process to avoid repeated Koffi FFI probing on every spawn;
+ * passing explicit test seams bypasses the cache.
  * @param internals - optional runner and Win32 capability seams used by tests.
  * @returns whether the Windows native containment path is currently available.
  */
@@ -27,4 +29,3 @@ export declare function probeWindowsJob(internals?: WindowsJobInternals): boolea
  * @returns direct streams, result, and runner-owned managed range.
  */
 export declare function launchWindowsJob(spec: SubprocessSpawnSpec, targetEnv: Record<string, string>, internals?: WindowsJobInternals): ManagedProcessLaunch;
-//# sourceMappingURL=windows-job.d.ts.map

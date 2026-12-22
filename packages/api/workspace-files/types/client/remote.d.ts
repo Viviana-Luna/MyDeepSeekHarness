@@ -41,4 +41,3 @@ export interface WorkspaceFilesRemote {
     /** The `workspaceFiles` namespace. */
     readonly workspaceFiles: WorkspaceFilesNamespace;
 }
-//# sourceMappingURL=remote.d.ts.map

@@ -16,4 +16,3 @@ type RequestResource = (server: string, request: McpResourceRequest, exec: ToolE
  */
 export declare function registerResourceTools(ctx: Context, request: RequestResource): () => void;
 export {};
-//# sourceMappingURL=tools.d.ts.map

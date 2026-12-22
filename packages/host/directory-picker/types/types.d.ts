@@ -35,4 +35,3 @@ export interface DirectoryListing {
      */
     truncated: boolean;
 }
-//# sourceMappingURL=types.d.ts.map

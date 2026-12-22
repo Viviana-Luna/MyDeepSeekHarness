@@ -44,4 +44,3 @@ export declare class TerminalSanitizer {
  * @returns Line-normalized text with BEL removed.
  */
 export declare function normalizeTerminalText(text: string): string;
-//# sourceMappingURL=sanitize.d.ts.map

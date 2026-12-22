@@ -60,4 +60,3 @@ export declare class WorkflowExecution {
     /** The `log(message)` hook: narration to observers. */
     private log;
 }
-//# sourceMappingURL=runtime.d.ts.map

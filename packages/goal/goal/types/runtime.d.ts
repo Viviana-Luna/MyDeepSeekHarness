@@ -18,4 +18,3 @@ export declare class GoalError extends HarnessError {
      */
     constructor(message: string, code: GoalErrorCode);
 }
-//# sourceMappingURL=runtime.d.ts.map

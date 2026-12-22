@@ -7,4 +7,3 @@
  * @returns a zero-argument loader that resolves the dependency on first use.
  */
 export declare function createLazyRequire<T>(specifier: string, parentURL: string | URL): () => T;
-//# sourceMappingURL=index.d.ts.map

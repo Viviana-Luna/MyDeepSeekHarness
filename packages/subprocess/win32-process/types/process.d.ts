@@ -140,4 +140,3 @@ export declare function terminateJob(api: Win32ProcessBindings, job: NativePtr, 
  */
 export declare function closeHandleChecked(api: Win32ProcessBindings, handle: NativePtr, detail: string): void;
 export {};
-//# sourceMappingURL=process.d.ts.map

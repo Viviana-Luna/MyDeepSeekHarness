@@ -17,7 +17,7 @@ import {
   storedGrant,
   withoutTokens,
 } from './auth.ts'
-import { PROVIDER, record } from './protocol.ts'
+import { chatgptError, PROVIDER, record } from './protocol.ts'
 import type { ChatGPTCredential, ChatGPTModel } from './protocol.ts'
 import type { ChatGPTStatus } from '../types.d.ts'
 
@@ -64,7 +64,7 @@ export class ChatGPTAccount extends TypertRemoteService {
         return ratio === undefined ? undefined : Math.floor(model.contextWindow * ratio)
       },
       onAuthFailure: () =>
-        this.fail(new LlmError('ChatGPT 授权已失效，请重新连接', 'AUTH_REQUIRED')),
+        this.fail(chatgptError('ChatGPT 授权已失效，请重新连接', 'AUTH_REQUIRED')),
       onReplayDegrade: () => {
         ctx.logger.warn('ChatGPT 账号或模型已变化，本次只回放兼容的可见历史与工具结果。')
       },
@@ -94,7 +94,7 @@ export class ChatGPTAccount extends TypertRemoteService {
           !record(host.payload) ||
           typeof host.payload.hostId !== 'string'
         )
-          throw new LlmError('无法保存本机授权标识', 'AUTH_REQUIRED')
+          throw chatgptError('无法保存本机授权标识', 'AUTH_REQUIRED')
         const saved = await ctx.credentials.readRecord(ACCOUNT_KEY)
         const previous = storedGrant(saved)
         const grant = await authorize(
@@ -169,7 +169,7 @@ export class ChatGPTAccount extends TypertRemoteService {
         const grant = storedGrant(current)
         if (!grant?.tokens || !planEnabled(grant)) return undefined
         if (rejected && rejected.accountId !== grant.accountId)
-          throw new LlmError('ChatGPT 账号已变化，请重新发送', 'ACCOUNT_CHANGED')
+          throw chatgptError('ChatGPT 账号已变化，请重新发送', 'ACCOUNT_CHANGED')
         if (
           grant.tokens.expiresAt > Date.now() + 60_000 &&
           (!rejected || rejected.accessToken !== grant.tokens.accessToken)
@@ -229,7 +229,7 @@ export class ChatGPTAccount extends TypertRemoteService {
   }
   @Remote
   async connect(signal: AbortSignal): Promise<ChatGPTStatus> {
-    if (this.connecting) throw new LlmError('ChatGPT 授权已在进行中', 'ALREADY_IN_FLIGHT')
+    if (this.connecting) throw chatgptError('ChatGPT 授权已在进行中', 'ALREADY_IN_FLIGHT')
     const scoped = AbortSignal.any([signal, this.lifetime.signal])
     scoped.throwIfAborted()
     this.connecting = true
@@ -325,12 +325,12 @@ export class ChatGPTAccount extends TypertRemoteService {
       if (response.status === 401) {
         await response.body?.cancel()
         credential = await this.credential(scoped, credential)
-        if (!credential) throw new LlmError('请重新连接 ChatGPT 订阅', 'AUTH_REQUIRED')
+        if (!credential) throw chatgptError('请重新连接 ChatGPT 订阅', 'AUTH_REQUIRED')
         response = await load(credential)
       }
       if (!response.ok) {
         await response.body?.cancel()
-        throw new LlmError(
+        throw chatgptError(
           `ChatGPT 模型目录读取失败（HTTP ${response.status}）`,
           response.status === 401 ? 'AUTH_REQUIRED' : 'NETWORK',
         )

@@ -47,4 +47,3 @@ export declare const SANDBOX_MODES: readonly SandboxMode[];
  *   under (until the next switch).
  */
 export declare function setSandboxMode(session: Session, mode: SandboxMode): void;
-//# sourceMappingURL=session-mode.d.ts.map

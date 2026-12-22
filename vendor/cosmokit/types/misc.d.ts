@@ -38,4 +38,3 @@ export declare function omit<T, K extends keyof T>(source: T, keys?: Iterable<K>
 export declare function defineProperty<T, K extends keyof T>(object: T, key: K, value: T[K]): T;
 /** Define a non-enumerable writable property with an arbitrary key. */
 export declare function defineProperty<T, K extends keyof any>(object: T, key: K, value: any): T;
-//# sourceMappingURL=misc.d.ts.map

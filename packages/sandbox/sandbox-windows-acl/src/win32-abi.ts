@@ -95,7 +95,7 @@ export const MAX_PATH = 260
 export const ERROR_SUCCESS = 0
 /** Win32 error reported when an immediate byte-range lock cannot be obtained. */
 export const ERROR_LOCK_VIOLATION = 33
-/** Generic all access bit (maps to each kernel object type's full access mask). */
+/** Generic all access bit (used when merging TokenUser into a restricted token default DACL). */
 export const GENERIC_ALL = 0x10000000
 /** Generic read access bit. */
 export const GENERIC_READ = 0x80000000

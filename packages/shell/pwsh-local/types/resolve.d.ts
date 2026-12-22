@@ -25,4 +25,3 @@ export declare function candidatePwshPaths(env?: NodeJS.ProcessEnv): string[];
  *   PowerShell 5.1), else `pwsh` for PATH resolution.
  */
 export declare function resolvePwshPath(configured?: string, env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform): string;
-//# sourceMappingURL=resolve.d.ts.map

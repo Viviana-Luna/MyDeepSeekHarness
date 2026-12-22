@@ -1,14 +1,7 @@
 /** Cold-safe Session list and search projection. */
 import type { Context } from '@deepseek-ai/cordis';
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
-import type { SessionListMetadata, SessionSearchValue, SessionSummary } from './types.ts';
-/**
- * Advance the Session-list metadata projection by one committed event.
- * @param state - metadata before the event.
- * @param event - next committed Session event.
- * @returns the original or advanced metadata value.
- */
-export declare function applySessionListMetadata(state: SessionListMetadata, event: SessionEvent): SessionListMetadata;
+import type { Session } from '@deepseek-ai/dsh-session';
+import type { SessionSearchValue, SessionSummary } from './types.ts';
 /**
  * Return the longest prefix containing at most `maximum` Unicode code points.
  * @param value - source text.
@@ -19,17 +12,32 @@ export declare function truncateUnicodeCodePoints(value: string, maximum: number
 /** Owns list projection registration, bounded cold summaries, and authorized search. */
 export declare class ApiSessionList {
     private readonly ctx;
-    /** @param ctx - Host context carrying Session, query, persistence, and projection services. */
-    constructor(ctx: Context);
+    private readonly workSliceMs;
+    /**
+     * @param ctx - Host context carrying Session, query, persistence, and projection services.
+     * @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
+     */
+    constructor(ctx: Context, workSliceMs: number);
+    /**
+     * Acquire projection readers before exposing dependent operations.
+     * @returns when all required registrations are ready.
+     */
+    initialize(): Promise<void>;
     /**
      * Build one current attached-Session summary.
+     * Blankness and recency come from `sessionQuery.getListMetadata`; projection
+     * hints carry every summary key computed through `snapshot`. The first call
+     * for a Session computes these projections over its whole in-memory log, and
+     * later calls advance them incrementally. The metadata read and the hint with
+     * the same key come from one cell; the metadata read does not depend on any
+     * other unit's view.
      * @param session - attached Session to summarize.
      * @returns current list metadata and available projections.
      */
     summaryFor(session: Session): SessionSummary;
     /**
      * Read every visible attached and persisted Session without activating an Agent.
-     * @param signal - optional cancellation for persistence reads.
+     * @param signal - optional cancellation for persistence reads and summary generation.
      * @returns visible Session summaries ordered by activity.
      */
     list(signal?: AbortSignal): Promise<SessionSummary[]>;
@@ -43,4 +51,3 @@ export declare class ApiSessionList {
     search(query: string, signal: AbortSignal): Promise<SessionSearchValue>;
     private projectionsFor;
 }
-//# sourceMappingURL=list.d.ts.map

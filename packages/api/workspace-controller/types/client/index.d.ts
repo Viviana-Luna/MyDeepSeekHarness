@@ -1,13 +1,13 @@
 /** Workspace-specific adapter for the Gateway-owned snapshot stream lifecycle. */
 import type { Context } from '@deepseek-ai/cordis';
-import { RemoteSnapshotStream, RemoteStreamCarrierError, type ClientRemote } from '@deepseek-ai/dsh-api-gateway/client';
+import { RemoteSnapshotStream, type ClientRemote, type RemoteStreamCarrierFailure } from '@deepseek-ai/dsh-api-gateway/client';
 import type { WorkspaceFollowFrame, WorkspaceFollowIncrement } from '../types.ts';
 import type { WorkspaceFollowSink } from './model.ts';
 export { ClientWorkspaceModel } from './model.ts';
 export type { WorkspaceFollowSink, WorkspaceListPhase, WorkspaceRemote, WorkspaceSnapshot, } from './model.ts';
-export { WorkspaceController, WorkspaceCreateError } from './service.ts';
+export { WorkspaceArchiveError, WorkspaceController, WorkspaceCreateError } from './service.ts';
 export type { IWorkspaces, WorkspaceSource } from './service.ts';
-export type { WorkspaceId, WorkspaceView } from '../types.ts';
+export type { SessionActivity, SessionActivityItem, SessionActivityKind, SessionActivityKindMap, WorkspaceId, WorkspaceView, } from '../types.ts';
 type WorkspaceBaselineFrame = Extract<WorkspaceFollowFrame, {
     type: 'baseline';
 }>;
@@ -31,7 +31,7 @@ export interface WorkspaceStateStreamOptions {
     /** Destinations for decoded Workspace state operations. */
     readonly accept: WorkspaceFollowSink;
     /** Observe a retryable carrier loss before reconnection. */
-    readonly carrierFailed?: (error: RemoteStreamCarrierError) => void;
+    readonly carrierFailed?: (error: RemoteStreamCarrierFailure) => void;
     /** Publish a terminal business or protocol failure. */
     readonly failed: (error: unknown) => void;
 }
@@ -42,4 +42,3 @@ export interface WorkspaceStateStreamOptions {
  * @returns an unstarted stream owned by the Client Workspace runtime.
  */
 export declare function createWorkspaceStateStream(remote: ClientRemote, options: WorkspaceStateStreamOptions): WorkspaceStateStream;
-//# sourceMappingURL=index.d.ts.map

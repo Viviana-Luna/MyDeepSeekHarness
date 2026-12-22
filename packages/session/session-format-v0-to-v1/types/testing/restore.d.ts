@@ -15,4 +15,3 @@ export declare function restoreV0ToV1(header: unknown, rows: readonly unknown[],
  * @returns the restored released v1 artifact.
  */
 export declare function restoreV1(header: unknown, rows: readonly unknown[], recovery?: SessionFormatRecovery): SessionFormatArtifact;
-//# sourceMappingURL=restore.d.ts.map

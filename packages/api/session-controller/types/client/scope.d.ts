@@ -43,4 +43,3 @@ export declare function scopeOf(ctx: Context): SessionId | undefined;
  */
 export declare function scopeIdentityOf(ctx: Context): ScopeIdentity | undefined;
 export {};
-//# sourceMappingURL=scope.d.ts.map

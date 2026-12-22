@@ -62,7 +62,8 @@ const additions = [
   'api-remotes',
   'client-connection',
   'client-file-upload',
-  'agent-presets',
+  'agent-preset-registry',
+  'host-plugin-inventory',
 ]
 for (const name of additions) roster.push({ id: name, name: `@deepseek-ai/dsh-${name}` })
 // 原生系统模块直接固定已发布二进制，不把原生仓库的构建工具带入产品。
@@ -104,11 +105,15 @@ while (queue.length) {
   for (const dep of Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.peerDependencies }))
     if (all.has(dep)) queue.push(dep)
 }
-const rewrite = value =>
+const rewrite = (value, isTypesField = false) =>
   typeof value === 'string'
-    ? value.replace(/^(\.\/)?lib\/types\//, '$1types/')
+    ? isTypesField || value.endsWith('.d.ts')
+      ? value.replace(/^(\.\/)?lib\/types\//, '$1types/')
+      : value.replace(/^(\.\/)?lib\/types\//, '$1lib/')
     : value && typeof value === 'object'
-      ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item)]))
+      ? Object.fromEntries(
+          Object.entries(value).map(([key, item]) => [key, rewrite(item, key === 'types')]),
+        )
       : value
 const records = []
 for (const [name, { path, manifest }] of selected) {
@@ -143,7 +148,7 @@ for (const [name, { path, manifest }] of selected) {
   const adapted = {
     ...manifest,
     private: true,
-    types: rewrite(manifest.types),
+    types: rewrite(manifest.types, true),
     exports: rewrite(manifest.exports),
   }
   for (const key of ['scripts', 'devDependencies', 'publishConfig', 'dsh']) delete adapted[key]

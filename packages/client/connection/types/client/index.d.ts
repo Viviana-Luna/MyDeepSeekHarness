@@ -3,6 +3,12 @@ import type { Context } from '@deepseek-ai/cordis';
 import { type ConnectionRecoveryConfig, type ConnectionGeneration, type ConnectionGenerationSource, type ConnectionSinks, type ConnectionState } from './connection.ts';
 import { type RpcFetch, type RpcStreamOpen } from './rpc.ts';
 import type { ClientConnectionRpc } from '../rpc.ts';
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types';
+import type { ConnectionConfig } from '../types.ts';
+import type { ConnectionInteractions } from '../connect-protocol.ts';
+import { type ConnectionWebSocket, type ConnectionWebSocketFactory } from './socket.ts';
+export type { ConnectionInteractions } from '../connect-protocol.ts';
+export type { ConnectionWebSocket, ConnectionWebSocketFactory } from './socket.ts';
 declare module '@deepseek-ai/cordis' {
     interface Events {
         /**
@@ -58,15 +64,23 @@ export interface ClientTransportHooks {
      */
     loadBundle?(url: string): Promise<void>;
     /**
+     * Package-asset resolver for the module system, present when the page cannot
+     * request `plugins/<package>/assets/<path>` itself (the worker tunnel): it
+     * maps each reference to a URL the page can load. Absent in the served web app.
+     */
+    resolveAsset?(reference: string): string;
+    /**
      * The transport owner declares the page owns the Host outright: the Host
      * runs inside a worker this page spawned, so no other party can reach it and
-     * the loopback stand-in for "the operator's own machine" is vacuous.
+     * the loopback stand-in for "the owner's own machine" is vacuous.
      * `ctx.connection.isLoopback` then reports the privileged surface reachable
      * regardless of the page authority. Only a shell that assembles its own
      * transport can set this; served pages never carry the global at all.
      */
     ownsHost?: boolean;
-    /** HTTP origin of a shell-owned Host when its WebSocket uses a different page origin. */
+    /** Authenticated WebSocket factory; omission uses the browser API and its cookie jar. */
+    createWebSocket?: ConnectionWebSocketFactory;
+    /** Host base URL for desktop or Node sockets; omission uses the document base. */
     streamBaseUrl?: string;
 }
 /** Browser location fields used to classify loopback authority. */
@@ -75,6 +89,8 @@ export interface ConnectionLocation {
 }
 /** Instance-local inputs for installing a Connection service. */
 export interface ConnectionInstallOptions {
+    /** Forwarded-event participation; omission selects answer for a page and none otherwise. */
+    readonly interactions?: ConnectionInteractions;
     /** Explicit physical carrier; omit for the browser HTTP + WebSocket carrier. */
     readonly transport?: ClientTransportHooks;
     /** Reconnect timing overrides; omitted fields use controller defaults. */
@@ -87,6 +103,8 @@ export interface ConnectionInstallOptions {
  * and reset callbacks; Connection stays independent of downstream domain state.
  */
 export interface ConnectionHandle {
+    /** Forwarded-event participation selected at installation. */
+    readonly interactions: ConnectionInteractions;
     /**
      * Whether the privileged surface is reachable: the page authority is
      * loopback, the transport declares the page owns the Host
@@ -99,6 +117,12 @@ export interface ConnectionHandle {
     readonly state: ConnectionStateSource;
     /** Generic logical RPC channels over the same Connection transport. */
     readonly rpc: ClientConnectionRpc;
+    /**
+     * Create a socket on the selected carrier; the channel owns framing and closing.
+     * @param path - absolute logical channel path, resolved beneath the Host mount.
+     * @returns a newly connecting socket using the installed authentication factory.
+     */
+    openWebSocket(path: string): ConnectionWebSocket;
     /** Reset retry progression and replace the current attempt immediately. */
     reconnect(): void;
     /**
@@ -125,12 +149,12 @@ export interface ConnectionLoop {
 /**
  * Install one Context-owned Connection service from explicit composition inputs.
  * @param ctx - client Cordis context.
- * @param options - physical carrier, reconnect timing, and page location.
+ * @param options - interaction participation, physical carrier, reconnect timing, and page location.
  */
 export declare function installConnection(ctx: Context, options?: ConnectionInstallOptions): void;
 /**
  * Client plugin body: read the page composition and install its Connection service.
  * @param ctx - client Cordis context.
+ * @param config - Host-synced recovery timing, read once here; an absent value uses the recovery defaults.
  */
-export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map
+export declare function apply(ctx: Context, config: SyncedConfig<ConnectionConfig>): void;

@@ -45,4 +45,3 @@ export declare function releaseLockHandleWin32(handle: number): Promise<void>;
  * @param target - the absolute directory path to create durably when absent.
  */
 export declare function ensureDurableDirectoryWin32(target: string): Promise<void>;
-//# sourceMappingURL=win32.d.ts.map

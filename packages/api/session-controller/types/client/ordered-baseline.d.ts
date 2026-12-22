@@ -9,4 +9,3 @@
  * @returns baseline-valued rows with the established relative order retained.
  */
 export declare function mergeOrderedBaseline<T>(current: readonly T[], baseline: readonly T[], keyOf: (value: T) => unknown): T[];
-//# sourceMappingURL=ordered-baseline.d.ts.map

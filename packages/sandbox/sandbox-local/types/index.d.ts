@@ -15,14 +15,15 @@
  * session); the private-temp ACEs are revoked on dispose. The runner
  * receives both SIDs (their presence marks the seam-managed contract) and
  * stops managing DACLs itself. The rung reports partial enforcement because
- * WRITE_RESTRICTED must retain Everyone in its
- * restricting list and NTFS hard links alias one file object across paths.
+ * NTFS hard links alias one file object across paths, reads stay unconfined,
+ * and a tree another AppContainer tool has ACL'd with a package SID is not
+ * readable by the Low-integrity child.
  * @module @deepseek-ai/dsh-sandbox-local
  */
 import { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox';
-import type { ConfinedArgv, SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox';
+import type { ConfinedArgv, SandboxBackendDescription, SandboxEnforcement, SandboxPolicy, SandboxRunner } from '@deepseek-ai/dsh-sandbox';
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
     /**
@@ -73,7 +74,7 @@ export interface SandboxInternals {
 }
 /** The chain's verdict: which runner confines, and how completely it enforces. */
 type SelectedRunner = {
-    runner: 'bwrap' | 'landlock' | 'seatbelt' | 'windows-acl';
+    runner: SandboxRunner;
     enforcement: SandboxEnforcement;
 };
 /**
@@ -100,7 +101,10 @@ export declare class LocalSandboxProvider extends SandboxProvider {
      * private-temp grant per live session/workspace pair (revoked on provider
      * dispose).
      */
+    /** Standing workspace-write SID grants keyed by canonical workspace root, freed on dispose. */
     private readonly workspaceGrants;
+    /** 可撤销的同项目附加目录 NTFS 授权（key 为 `workspaceRoot\0extraRoot`），路径移除或提供方退出时立即释放。 */
+    private readonly workspaceExtraGrants;
     private readonly tempCapabilities;
     constructor(ctx: Context, config: Config);
     /**
@@ -116,6 +120,15 @@ export declare class LocalSandboxProvider extends SandboxProvider {
      *   `SANDBOX_UNAVAILABLE` error when the platform has no usable runner.
      */
     confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv>;
+    /**
+     * Report the platform chain's selected runner without wrapping any argv or
+     * materializing a Windows grant. Multi-rung chains stay undescribed until a
+     * confinement request selects a rung; an operator-supplied runner has no
+     * built-in runner identity, so it reports no description.
+     * @param signal - cancellation before reporting the current selection.
+     * @returns the selected runner and enforcement, or `undefined` while unknown, unavailable, or operator-configured.
+     */
+    describe(signal?: AbortSignal): Promise<SandboxBackendDescription | undefined>;
     /** The selected rung's runner invocation (program + profile arguments) for one policy. */
     private runnerArgv;
     /**
@@ -127,6 +140,8 @@ export declare class LocalSandboxProvider extends SandboxProvider {
      * `--temp-write-sid` and grants nothing itself. Agentless workspace-write
      * calls pass the ambient temp ROOT and no SID flags: the runner creates and
      * removes a random private child directory for that one invocation.
+     * Additional directory grants apply only to harness filesystem operations
+     * on Windows; process confinement keeps the workspace and private temp grants.
      * @param policy - the resolved per-call policy.
      * @returns the runner invocation.
      */
@@ -139,7 +154,10 @@ export declare class LocalSandboxProvider extends SandboxProvider {
      * SID to enter it. A fresh provider always chooses a new path; crash
      * residue therefore cannot collide with or authorize a resumed session.
      * Fail-closed: a half-materialized temp grant is revoked and its directory
-     * removed before the error propagates.
+     * removed before the error propagates. A temp root inside the workspace
+     * throws `SandboxPreparationError` `SANDBOX_INVALID_TEMP_ROOT` before any ACL
+     * change; any other failure throws `SANDBOX_PREPARATION_FAILED` with the
+     * platform error as `cause`.
      * @param sessionId - the policy's calling-session identity.
      * @param workspaceRoot - the resolved policy root.
      * @returns the pair's private temp directory and write capability.
@@ -184,4 +202,3 @@ export declare class LocalSandboxProvider extends SandboxProvider {
     private windowsAclRunnerInvocation;
 }
 export default LocalSandboxProvider;
-//# sourceMappingURL=index.d.ts.map

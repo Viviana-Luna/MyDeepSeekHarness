@@ -5,10 +5,11 @@
  * @module @deepseek-ai/dsh-workspace
  */
 import { Context, Service } from '@deepseek-ai/cordis';
+import z from '@deepseek-ai/schemastery';
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
 export { WorkspaceMoveInvalidError } from './entity.ts';
-import type { Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts';
-export type { Workspace } from './types.ts';
+import type { SessionActivity, Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts';
+export type { SessionActivity, SessionActivityItem, SessionActivityKind, SessionActivityKindMap, Workspace, } from './types.ts';
 export { workspaceDomainState, workspaceRecord, workspaceDomainSpec } from './spec.ts';
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts';
 export { realpathNormalize } from './paths.ts';
@@ -21,15 +22,59 @@ export type WorkspaceId = WorkspaceIdBrand;
  */
 export declare function WorkspaceId(id: string): WorkspaceId;
 /**
- * An archiveSession request named a session neither live nor in session
- * persistence — a definite miss only; storage faults propagate as themselves.
+ * An archiveSession or pinSession request named a session neither live nor in
+ * session persistence — a definite miss only; storage faults propagate as
+ * themselves.
  */
 export declare class WorkspaceUnknownSessionError extends Error {
     readonly sessionId: SessionId;
     /**
      * @param sessionId - The unknown session id.
+     * @param verb - The registry operation that named the session.
+     */
+    constructor(sessionId: SessionId, verb: 'archive' | 'pin');
+}
+/**
+ * An archiveSession request named a session that at least one
+ * `workspace/session-activity` listener reported active. Nothing was written;
+ * `activity` names what must stop before the session can be archived.
+ */
+export declare class WorkspaceActiveSessionError extends Error {
+    readonly sessionId: SessionId;
+    readonly activity: readonly SessionActivity[];
+    /**
+     * @param sessionId - The active session id.
+     * @param activity - The reported activity, in listener order.
+     */
+    constructor(sessionId: SessionId, activity: readonly SessionActivity[]);
+}
+/** A pinSession request named a session currently in the archive set; pinning and archival are mutually exclusive. */
+export declare class WorkspaceArchivedSessionPinError extends Error {
+    readonly sessionId: SessionId;
+    /**
+     * @param sessionId - The archived session id.
      */
     constructor(sessionId: SessionId);
+}
+/** One active member that refused {@link WorkspaceRegistry.archiveAllSessions}. */
+export interface ActiveWorkspaceSession {
+    readonly sessionId: SessionId;
+    /** Activity the `workspace/session-activity` providers reported, in listener order. */
+    readonly activity: readonly SessionActivity[];
+}
+/**
+ * An archiveAllSessions request found at least one member that a
+ * `workspace/session-activity` listener reported active. Nothing was written;
+ * `sessions` lists every active member with what must stop first.
+ */
+export declare class WorkspaceActiveSessionsError extends Error {
+    readonly workspaceId: WorkspaceId;
+    readonly sessions: readonly ActiveWorkspaceSession[];
+    /**
+     * @param workspaceId - The Workspace whose Sessions were requested.
+     * @param sessions - Every active member, in Workspace order.
+     */
+    constructor(workspaceId: WorkspaceId, sessions: readonly ActiveWorkspaceSession[]);
 }
 /** A workspace reorder named a source or anchor absent from the durable registry order. */
 export declare class WorkspaceOrderInvalidError extends Error {
@@ -39,10 +84,76 @@ export declare class WorkspaceOrderInvalidError extends Error {
      */
     constructor(workspaceId: WorkspaceId);
 }
+/** The session an archive request is about to write into the archive set. */
+export interface SessionActivityRequest {
+    readonly sessionId: SessionId;
+}
+/** Caller choices for {@link WorkspaceRegistry.archiveSession}. */
+export interface ArchiveSessionOptions {
+    /**
+     * Ask the composed providers to stop the session's running work instead of
+     * refusing the archive because of it. The archive is written first, then
+     * the stops are requested; running work is never awaited to settlement, and
+     * a provider failure is logged without undoing the archive.
+     */
+    readonly stopActivity?: boolean;
+}
 declare module '@deepseek-ai/cordis' {
     interface Context {
         workspaceRegistry: WorkspaceRegistry;
     }
+    interface Events {
+        /**
+         * Ask the composed providers what still runs for a session before it is
+         * archived. A listener prepends its own {@link SessionActivity} entries to
+         * the result of `next()`; the registry's innermost callback returns an
+         * empty list, so a composition without providers archives freely. Any
+         * non-empty result refuses the archive without a write.
+         * @param request - the session about to be archived.
+         * @param next - delegate to the remaining providers.
+         * @mode waterfall
+         */
+        'workspace/session-activity'(request: SessionActivityRequest, next: () => Promise<readonly SessionActivity[]>): Promise<readonly SessionActivity[]>;
+        /**
+         * Stop a session's running work because the caller archived it with
+         * `stopActivity`; the archive set is durable when this dispatches. Each
+         * provider stops its own families — cancelling a turn, its subagent
+         * descendants, owned jobs, or active schedules — through the same cancel
+         * paths the user's own stop actions use, so the session log ends every
+         * open turn regularly and a later unarchive can continue the
+         * conversation. Listeners issue their stop requests without waiting for
+         * running work to settle; a listener may await its own durability
+         * barrier. A rejection is logged by the registry and does not undo the
+         * archive.
+         * @param request - the session being archived.
+         * @mode parallel
+         */
+        'workspace/session-stop'(request: SessionActivityRequest): Promise<void> | void;
+        /**
+         * Admit optional follow-up work after durable archival and any stop requests.
+         * Dispatched inside the registry's write queue: a listener registers its work
+         * and returns, and runs the work and any unbounded I/O afterwards. Listener
+         * failures are logged without undoing archival. Listeners own and drain their background work.
+         * @param request - newly archived Session; repeated archive requests do not dispatch.
+         * @mode parallel
+         */
+        'workspace/session-archived'(request: SessionActivityRequest): Promise<void> | void;
+        /**
+         * Cancel or settle archive follow-up work before making a Session available again.
+         * A rejection retains the archived state.
+         * @param request - Session about to leave the archive set.
+         * @mode parallel
+         */
+        'workspace/session-unarchiving'(request: SessionActivityRequest): Promise<void> | void;
+    }
+}
+/** Workspace registry deployment policy. */
+export interface Config {
+    /**
+     * Maximum Session cwd resolutions (`realpath` and `stat`) in flight while the
+     * registry indexes Session headers. Defaults to 4.
+     */
+    readonly indexConcurrency?: number;
 }
 /**
  * Durable workspace registry. Startup waits for `sessionPersistence`, builds
@@ -52,19 +163,25 @@ declare module '@deepseek-ai/cordis' {
  * history and commit the initialized marker.
  */
 export declare class WorkspaceRegistry extends Service {
-    /** 串行删除已归档会话，并清理项目记账。 */
-    deleteArchivedSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void>;
     static inject: string[];
+    static Config: z<Config, Required<Config>>;
     private table?;
     private global?;
     private state?;
+    /** Bounds Session cwd resolutions across concurrent header indexing. */
+    private readonly indexLimit;
     private readonly entities;
     private readonly headers;
     private readonly sessionPaths;
+    private readonly missingSessionPaths;
     private readonly invalidSessionPaths;
     private operationTail;
     private readonly host;
-    constructor(ctx: Context);
+    /**
+     * @param ctx - the owning plugin context.
+     * @param config - header indexing deployment policy.
+     */
+    constructor(ctx: Context, config?: Config);
     /** Open the domain, finish bootstrap when required, and rebuild the ordered cache. */
     protected [Service.init](): Promise<void>;
     /**
@@ -79,6 +196,19 @@ export declare class WorkspaceRegistry extends Service {
      * @returns the existing or newly durable workspace.
      */
     create(path: string, title?: string): Promise<Workspace>;
+    /**
+     * Initialize the default Workspace only while both the registry and Session
+     * history are empty. Repeated requests reuse its durable identity; deleting
+     * that registration permanently disables automatic creation.
+     * @param resolveDirectory - resolve the absolute directory; called only for
+     * eligible creation, inside the registry mutation queue. Missing directories
+     * are created recursively before registration, and the initial title is the
+     * requested directory's own final segment — not the canonical one, so a
+     * symlink at that path does not retitle the Workspace after its target.
+     * After resolution, caller cancellation does not roll back creation or registration.
+     * @returns the initialized Workspace, or undefined when automatic creation is ineligible.
+     */
+    initializeDefault(resolveDirectory: () => Promise<string>): Promise<Workspace | undefined>;
     /**
      * Look up a workspace by id.
      * @param id - Workspace id.
@@ -119,11 +249,35 @@ export declare class WorkspaceRegistry extends Service {
     /**
      * Archive one session durably. The session must exist (live or in session
      * persistence); its workspace accounting — or lack of one — is irrelevant.
-     * An already archived id resolves without writing.
+     * Without `stopActivity` the session must also be inactive: the
+     * `workspace/session-activity` waterfall is asked once, and any reported
+     * activity rejects with {@link WorkspaceActiveSessionError} before anything
+     * is written. With `stopActivity` the archive is written without an
+     * activity check, and the `workspace/session-stop` providers are then asked
+     * to stop the session's work: the durable archive set is what a provider's
+     * `agent/pre-step` gate reads, so every wake the stops induce is already
+     * blocked. Archiving drops the session's pin in the same durable write
+     * (pinning and archival are mutually exclusive). An already archived id
+     * resolves without writing, asking, or stopping.
      * @param sessionId - The session to archive.
-     * @returns resolution after durability.
+     * @param options - Whether running work is stopped instead of refusing.
+     * @returns resolution after durability, any stop requests, and follow-up admission.
      */
-    archiveSession(sessionId: SessionId): Promise<void>;
+    archiveSession(sessionId: SessionId, options?: ArchiveSessionOptions): Promise<void>;
+    /**
+     * Archive every unarchived Session the Workspace accounts, in one durable
+     * write that also drops those Sessions' pins. Archived members, the Workspace
+     * itself, and every accounting slot stay as they are, so each Session can be
+     * unarchived individually back to its position. The
+     * `workspace/session-activity` waterfall is asked once per candidate; when
+     * any candidate is active the call rejects with
+     * {@link WorkspaceActiveSessionsError} and writes nothing. A later Workspace
+     * deletion leaves the archive set unchanged.
+     * @param workspaceId - The Workspace whose Sessions are archived.
+     * @returns the newly archived Session ids in Workspace order (empty when none
+     *   remained), or `undefined` when no Workspace has that id.
+     */
+    archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[] | undefined>;
     /**
      * Unarchive one session durably by dropping it from the registry-global
      * archive set; the accounting slot was never touched, so the session
@@ -139,8 +293,31 @@ export declare class WorkspaceRegistry extends Service {
     deleteArchivedSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void>;
     /** 串行永久删除任意会话（含活跃与已归档状态）；清理持久化后再更新工作区记账与归档集合。 */
     deleteSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void>;
-    /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。 */
+    /** 串行迁移会话至目标工作区；同步更新头索引与归属记账，同时保留原归档状态不变。未落盘空会话返回 `null` 时仅从旧工作区解绑。 */
     relocateSession(sessionId: SessionId, targetWorkspaceId: WorkspaceId, relocate: () => Promise<SessionHeader | null>): Promise<void>;
+    /**
+     * The registry-global pin set: sessions surfaced ahead of every unpinned
+     * session on grouping surfaces. Pinning never touches workspace accounting.
+     * @returns Session ids in pin order (most recently pinned first).
+     */
+    get pinnedSessionIds(): readonly SessionId[];
+    /**
+     * Pin one session durably, prepending it to the registry-global pin set.
+     * The session must exist (live or in session persistence) and must not be
+     * archived. An already pinned id resolves without writing or reordering.
+     * @param sessionId - The session to pin.
+     * @returns resolution after durability.
+     */
+    pinSession(sessionId: SessionId): Promise<void>;
+    /**
+     * Unpin one session durably by dropping it from the registry-global pin
+     * set. Unpinning runs no session-existence check because removing an id
+     * cannot introduce an unknown one, so an entry whose session is gone still
+     * resolves. An id that is not pinned resolves without writing.
+     * @param sessionId - The session to unpin.
+     * @returns resolution after durability.
+     */
+    unpinSession(sessionId: SessionId): Promise<void>;
     /**
      * Whether a session is live, header-indexed, or present in a fresh
      * persistence listing. Only a definite miss returns false — a failing
@@ -148,6 +325,10 @@ export declare class WorkspaceRegistry extends Service {
      * masquerade as an unknown session.
      */
     private sessionKnown;
+    /** Dispatch `workspace/session-archived` for a newly archived Session; a listener failure is logged without undoing archival. */
+    private admitArchiveFollowUp;
+    /** Request every provider's stop; a failing provider is logged, never a reason to keep the session visible. */
+    private stopSessionActivity;
     /**
      * Resolve by canonical directory path without creating or mutating a
      * workspace. A missing path rejects during `realpath`; an existing unowned
@@ -168,6 +349,11 @@ export declare class WorkspaceRegistry extends Service {
     private validateStoredState;
     private rebuildEntities;
     private replaceHeaderIndex;
+    /**
+     * Index headers in order. Each distinct cwd resolves once per call, so the
+     * index observes one filesystem state per directory; nothing is retained
+     * after the call.
+     */
     private indexHeaders;
     private indexHeader;
     /** Every stored session's header, projected from the persistence snapshot listing. */
@@ -181,4 +367,3 @@ export declare class WorkspaceRegistry extends Service {
     private enqueueOperation;
 }
 export default WorkspaceRegistry;
-//# sourceMappingURL=index.d.ts.map

@@ -19,6 +19,13 @@ export interface WorkspaceTypertGeneratorOptions {
      * merges) run regardless.
      */
     readonly checkDiagnostics?: boolean;
+    /**
+     * Fail when an analyzed face program loads a file from a workspace
+     * package's `lib/` directory or cannot resolve an import of a workspace
+     * package (default false); see
+     * `WorkspaceAnalyzerOptions.rejectBuildOutputs`.
+     */
+    readonly rejectBuildOutputs?: boolean;
 }
 /** Discover, analyze, and emit package reflection from independent faces. */
 export declare class WorkspaceTypertGenerator {
@@ -36,16 +43,40 @@ export declare class WorkspaceTypertGenerator {
      * Find public package faces that contribute Cordis services/events or
      * explicitly tagged Typert roots.
      * @param faces - optional independent program faces to inspect.
+     * @param includeManifest - optional `package.json` predicate; a rejected package's sources and project config are not read.
      * @returns discovered packages in stable package-name order.
      */
-    discover(faces?: readonly TypertFace[]): DiscoveredTypertPackage[];
+    discover(faces?: readonly TypertFace[], includeManifest?: (manifest: Readonly<Record<string, unknown>>) => boolean): DiscoveredTypertPackage[];
     /**
      * Generate all discovered contributors, or an explicit package subset.
-     * @param packages - optional exact package names for a focused pass.
+     * @param packages - optional exact package names to emit; every pass includes the same face-wide declaration merges.
      * @param faces - optional independent program faces to analyze.
      * @returns one artifact per package face.
      */
     generate(packages?: readonly string[], faces?: readonly TypertFace[]): WorkspaceEmitResult[];
+    /**
+     * Generate every explicit contributor: a package whose manifest declares a
+     * Typert artifact export and whose public graph has a Typert surface.
+     * @param faces - optional independent program faces to analyze.
+     * @returns one artifact per contributor face.
+     */
+    generateContributors(faces?: readonly TypertFace[]): WorkspaceEmitResult[];
     private validateExport;
 }
-//# sourceMappingURL=workspace.d.ts.map
+/**
+ * Find the workspace root that Typert generation runs against: the nearest
+ * directory at or above `start` that holds both `tsconfig.host.json` and
+ * `packages/`. The analyzer registers projects under `<root>/packages`, so a
+ * package's own `tsconfig.host.json` face leaf does not qualify.
+ * @param start - directory to search from, such as a bundle output or a working directory.
+ * @returns the absolute workspace root.
+ * @throws If no ancestor of `start` qualifies.
+ */
+export declare function findWorkspaceRoot(start: string): string;
+/**
+ * Whether a `package.json#exports` field declares a Typert artifact subpath
+ * (`./typert`, `./client/typert`, or `./remote`).
+ * @param exportsField - the manifest's `exports` value.
+ * @returns true when the package opts in to Typert publication.
+ */
+export declare function hasTypertExport(exportsField: unknown): boolean;

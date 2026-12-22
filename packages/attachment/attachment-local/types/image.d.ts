@@ -51,4 +51,3 @@ export interface DecodedImageLimits {
  * @returns verified format and dimensions.
  */
 export declare function detectImage(data: Uint8Array, limits?: DecodedImageLimits): Promise<DetectedImage>;
-//# sourceMappingURL=image.d.ts.map

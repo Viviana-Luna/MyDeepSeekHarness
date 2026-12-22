@@ -23,4 +23,3 @@ export declare function jsonValueBytesUpTo(value: PtcJsonValue, maxBytes: number
  * @returns the fitting prefix, or an empty string when even useful content cannot fit.
  */
 export declare function truncateJsonStringBytes(text: string, maxBytes: number): string;
-//# sourceMappingURL=output-json.d.ts.map

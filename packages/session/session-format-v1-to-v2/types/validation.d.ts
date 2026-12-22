@@ -33,4 +33,3 @@ export declare function restoreReleasedV2Artifact(artifact: SessionFormatArtifac
  * @param artifact - released-v2 physical artifact.
  */
 export declare function assertReleasedV2PhysicalArtifact(artifact: SessionFormatArtifact): void;
-//# sourceMappingURL=validation.d.ts.map

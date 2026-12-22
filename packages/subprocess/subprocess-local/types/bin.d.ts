@@ -4,4 +4,3 @@
  * @param selection - private runner selector or Linux launch-request locator.
  */
 export declare function runSelectedSubprocessRunner(selection: string): Promise<void>;
-//# sourceMappingURL=bin.d.ts.map

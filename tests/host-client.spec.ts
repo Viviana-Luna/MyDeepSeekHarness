@@ -59,7 +59,7 @@ describe('目标和子智能体固定操作', () => {
         parentAvailable: true,
       },
       'subagents/prompt': { messageId: '消息-1' },
-      'subagents/interruptByParent': { accepted: true },
+      'subagents/interruptByUser': { accepted: true },
     })
     await callDshHost(target, 'getSessionGoal', { sessionId: '父会话' }, fetchImpl)
     await callDshHost(
@@ -112,13 +112,19 @@ describe('目标和子智能体固定操作', () => {
       payload: {
         args: {
           request: {
-            parentSessionId: '父会话',
             childSessionId: '子会话',
-            mode: 'continuable',
             requestId: 'stable-request',
             delivery: 'queue',
             content: [{ type: 'text', text: '继续调查' }],
           },
+        },
+      },
+    })
+    expect(requests[9]).toMatchObject({
+      method: 'subagents/interruptByUser',
+      payload: {
+        args: {
+          childSessionId: '子会话',
         },
       },
     })
@@ -1132,9 +1138,9 @@ describe('DSH Host 会话控制白名单', () => {
       modelsFetch,
     )
     expect(requestOf(modelsFetch)).toMatchObject({
-      url: new URL('http://127.0.0.1:3080/api/session/modelCatalog'),
+      url: new URL('http://127.0.0.1:3080/api/models/catalog'),
       body: {
-        method: 'session/modelCatalog',
+        method: 'models/catalog',
         payload: { args: {} },
       },
     })
@@ -1266,7 +1272,7 @@ describe('DSH Host 设置与目录操作白名单', () => {
   it.each([
     ['describeSettings', 'settings/describe'],
     ['openSettingsDocument', 'settings/openSettingsDocument'],
-    ['listHostModels', 'session/modelCatalog'],
+    ['listHostModels', 'models/catalog'],
   ] as const)('%s 只转换为 %s 空请求', async (operation, endpoint) => {
     const request = await callAndReadRequest(operation, {})
     expect(request).toMatchObject({

@@ -15,4 +15,3 @@ export declare function encodeSeqRanges(values: readonly SessionSeqType[]): Enco
  * @returns the in-memory source sequences.
  */
 export declare function decodeSeqRanges(value: unknown, maxEntries?: number): SessionSeqType[];
-//# sourceMappingURL=seq-ranges.d.ts.map

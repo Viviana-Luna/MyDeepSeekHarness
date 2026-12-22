@@ -28,4 +28,3 @@ export interface PricedSurface {
  */
 export declare function priceSurface(nodes: readonly MeterSurfaceNode[], pricing: LlmImageRequestPricing | undefined, fileText?: (ref: FileAttachmentRef) => string): PricedSurface;
 export {};
-//# sourceMappingURL=route-pricing.d.ts.map

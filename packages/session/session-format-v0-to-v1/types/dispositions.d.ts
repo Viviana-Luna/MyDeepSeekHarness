@@ -23,4 +23,3 @@ export declare function defineReleasedPayloadDisposition(required: readonly stri
 export declare const RELEASED_V0_EVENT_DISPOSITIONS: Readonly<Record<string, ReleasedV0PayloadDisposition>>;
 /** Stable sorted released-v0 event inventory. */
 export declare const RELEASED_V0_EVENT_TYPES: readonly string[];
-//# sourceMappingURL=dispositions.d.ts.map

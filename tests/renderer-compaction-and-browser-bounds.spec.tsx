@@ -114,6 +114,30 @@ describe('内置浏览器右侧浮岛与分隔胶囊避让边界', () => {
     expect(bounds.height).toBe(700)
   })
 
+  it('分屏中央缝隙的合并分屏胶囊显现时自动内缩相邻浏览器窗格的内侧边界', () => {
+    const shell = document.createElement('div')
+    shell.className = 'app-shell'
+    shell.dataset.panelCapsulesPersistent = 'true'
+    const divider = document.createElement('div')
+    divider.className = 'workbench-divider'
+    const capsule = document.createElement('button')
+    capsule.className = 'panel-divider__capsule workbench-divider__capsule'
+    capsule.style.opacity = '1'
+    capsule.getClientRects = () => [makeRect(749, 360, 22, 48)] as unknown as DOMRectList
+    capsule.getBoundingClientRect = () => makeRect(749, 360, 22, 48)
+    divider.appendChild(capsule)
+    shell.appendChild(divider)
+    document.body.appendChild(shell)
+
+    // 浏览器位于右侧分屏窗格：左缘退让到胶囊右侧外。
+    const rightPaneBounds = computeSafeBrowserBounds(makeRect(764, 88, 500, 700))
+    expect(rightPaneBounds.x).toBeGreaterThanOrEqual(773)
+
+    // 浏览器位于左侧分屏窗格：右缘退让到胶囊左侧外。
+    const leftPaneBounds = computeSafeBrowserBounds(makeRect(260, 88, 496, 700))
+    expect(leftPaneBounds.x + leftPaneBounds.width).toBeLessThanOrEqual(747)
+  })
+
   it('右侧浮岛可见时严禁浏览器右边界越过右侧浮岛左缘', () => {
     const info = document.createElement('aside')
     info.className = 'info-island'

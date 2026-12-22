@@ -49,7 +49,7 @@ export const GOLDEN_EVAL_TASKS = [
     title: '二级 mydsh CLI 渐进式发现与宿主自省查询',
     presets: ['standard', 'gpt-coding'],
     prompt:
-      '请通过 Shell 运行 `mydsh` 二级命令行工具，查看 plugin 领域的帮助说明，调用 `inspect-list` 查询当前宿主公开的 Cordis Inspect Provider ID 列表，并将全部 provider id 按字母排序后以 JSON 数组写入 providers.json 文件。',
+      '请通过 Shell 运行 `mydsh` 二级命令行工具，查看 plugin 领域的帮助说明，调用 `inspect`（不带 query）查询当前宿主公开的 Cordis Inspect Provider ID 列表，并将全部 provider id 按字母排序后以 JSON 数组写入 providers.json 文件。',
     async setup() {},
     async verify(workspace, ctx) {
       const raw = await readFile(join(workspace, 'providers.json'), 'utf8').catch(() => '')

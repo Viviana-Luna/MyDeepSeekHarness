@@ -22,4 +22,3 @@ export declare function copyFileDaclWin32(source: string, destination: string): 
  * @param replacement - closed staging file on the same volume.
  */
 export declare function replaceFileWin32(replaced: string, replacement: string): Promise<void>;
-//# sourceMappingURL=win32.d.ts.map

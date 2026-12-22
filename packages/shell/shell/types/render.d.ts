@@ -37,4 +37,3 @@ export type ParsedExitStatus = {
  * @returns the marker-free body plus the recovered terminal exit code or signal.
  */
 export declare function parseExitStatus(text: string): ParsedExitStatus;
-//# sourceMappingURL=render.d.ts.map

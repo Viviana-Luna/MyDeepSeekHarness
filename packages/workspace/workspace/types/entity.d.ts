@@ -21,7 +21,8 @@ export declare class WorkspaceMoveInvalidError extends Error {
 /**
  * The registry-owned machinery an entity mutates through. Entities never see
  * the registry itself — only the open table, the canonical session-path
- * index backing the `sessionIds` projection, and attach-time header reads.
+ * index backing the `sessionIds` projection, its header index, and
+ * attach-time header reads.
  */
 export interface WorkspaceEntityHost {
     /**
@@ -30,12 +31,13 @@ export interface WorkspaceEntityHost {
      */
     table(): KvTable<WorkspaceId, WorkspaceRecord>;
     /**
-     * Read a session's canonical directory from the registry's header index.
-     * @param id - Session whose indexed path is requested.
-     * @returns the canonical directory, or `undefined` when the header is
-     * missing or its cwd cannot identify an existing directory.
+     * Validate an already-accounted session, preserving ownership when its fully
+     * qualified cwd cannot resolve because a path component is missing.
+     * @param id - Session already present in this workspace's candidate account.
+     * @param path - Workspace's stored canonical directory.
+     * @returns whether the candidate remains a member.
      */
-    sessionPath(id: SessionId): string | undefined;
+    candidateMatches(id: SessionId, path: string): boolean;
     /**
      * Read one stored session header for attach validation.
      * @param id - The session whose header to read.
@@ -43,6 +45,12 @@ export interface WorkspaceEntityHost {
      * no session with this id.
      */
     readSessionHeader(id: SessionId): Promise<SessionHeader>;
+    /**
+     * Read the indexed header of a session that {@link candidateMatches} accepted.
+     * @param id - Session currently returned by `sessionIds`.
+     * @returns the immutable indexed header.
+     */
+    sessionHeader(id: SessionId): SessionHeader;
     /**
      * Publish a successfully validated canonical cwd to the projection index.
      * @param id - Validated session id.
@@ -66,6 +74,8 @@ export declare class WorkspaceEntity implements Workspace {
     get createdAt(): string;
     get updatedAt(): string;
     get sessionIds(): readonly SessionId[];
+    /** Reads the registry's startup and attach-time header index without persistence I/O. */
+    getSessionHeaders(): readonly SessionHeader[];
     setTitle(title: string): Promise<void>;
     attachSession(sessionId: SessionId): Promise<void>;
     insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;
@@ -74,7 +84,7 @@ export declare class WorkspaceEntity implements Workspace {
     /**
      * The single write path: run `fn` on the domain write chain via
      * `table.update`, stamping `updatedAt` and pruning candidates that no
-     * longer pass the id-plus-canonical-cwd membership check, then swap the
+     * longer pass the candidate membership check, then swap the
      * snapshot.
      *
      * `fn` sees the value current at its chain slot, so membership decisions
@@ -85,4 +95,3 @@ export declare class WorkspaceEntity implements Workspace {
      */
     private mutate;
 }
-//# sourceMappingURL=entity.d.ts.map

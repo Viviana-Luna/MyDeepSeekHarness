@@ -9,7 +9,7 @@
  * @module @deepseek-ai/dsh-bash-sandbox
  */
 import { Context } from '@deepseek-ai/cordis';
-import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell';
+import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess } from '@deepseek-ai/dsh-shell';
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox';
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local';
 import type { Config as LocalConfig } from '@deepseek-ai/dsh-bash-local';
@@ -47,8 +47,13 @@ export declare class SandboxBashExecutor extends LocalBashExecutor {
      * the deployment policy.
      */
     resolve(request: ShellExecRequest): ShellExecSpec;
-    run(spec: ShellExecSpec): Promise<ShellRunResult>;
-    start(spec: ShellExecSpec): Promise<ShellProcess>;
+    execute(spec: ShellExecSpec): Promise<ShellExecution>;
+    /**
+     * Decorate the handle's foreground projection in place, memoized once. The
+     * handle keeps its identity (never wrapped in a second object) because the
+     * per-process facts and `onProcessDone` key on the exact instance.
+     */
+    private static decorateResult;
     /**
      * Stamp per-process sandbox facts before `done` settles. Full-access processes
      * have no facts; signal deaths are not denials.
@@ -66,4 +71,3 @@ export declare class SandboxBashExecutor extends LocalBashExecutor {
     private confine;
 }
 export default SandboxBashExecutor;
-//# sourceMappingURL=index.d.ts.map

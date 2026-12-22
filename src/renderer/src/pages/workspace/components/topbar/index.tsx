@@ -974,19 +974,6 @@ export function Topbar({
             <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
-        {visible && displayedSplit && (
-          <button
-            type="button"
-            className="new-session-tab"
-            aria-label="合并分屏"
-            title="合并分屏"
-            onClick={() => {
-              mergeSplit()
-            }}
-          >
-            <Columns2 size={16} aria-hidden="true" />
-          </button>
-        )}
       </header>
       {dragPreview &&
         createPortal(

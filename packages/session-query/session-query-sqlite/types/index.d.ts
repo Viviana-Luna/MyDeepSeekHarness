@@ -5,6 +5,7 @@
  */
 import { Context, Service } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
+import type { SessionId } from '@deepseek-ai/dsh-session';
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query';
 import type { Config as SessionQueryConfig, SessionEventSearchPage, SessionEventSearchRequest, SessionSearchExecContext, SessionSearchHit, SessionSearchPage, SessionSearchRequest } from '@deepseek-ai/dsh-session-query';
 import { type JournalMode } from './schema.ts';
@@ -86,6 +87,8 @@ export declare class SqliteSessionQueryEngine extends SessionQueryEngine {
     constructor(ctx: Context, config: Config);
     /** Open eagerly only when activation owns the configured readiness boundary. */
     protected [Service.init](): Promise<void>;
+    /** 等待在途查询结束，依据已删除的日志清理 FTS 内容和会话索引。 */
+    forgetSession(sessionId: SessionId): Promise<void>;
     searchSessions(request: SessionSearchRequest, exec?: SessionSearchExecContext): Promise<SessionSearchPage<SessionSearchHit>>;
     searchEvents(request: SessionEventSearchRequest, exec?: SessionSearchExecContext): Promise<SessionEventSearchPage>;
     /** Close the database after every accepted operation reaches quiescence. */
@@ -115,4 +118,3 @@ export declare class SqliteSessionQueryEngine extends SessionQueryEngine {
     private _isClosed;
 }
 export default SqliteSessionQueryEngine;
-//# sourceMappingURL=index.d.ts.map

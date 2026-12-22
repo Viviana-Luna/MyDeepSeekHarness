@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import { Loader, Group } from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
+import { MydshConfigEditor, applyPersistedConfigOverrides } from './config-editor.js'
 import { MydshSubprocessRuntime } from './subprocess.js'
 import { privateFileSystem } from './private-files.mjs'
 import { protectPrivateDirectory } from './windows-private-directory.js'
@@ -36,6 +37,38 @@ const ctx = new Context(),
   activeTasks = new Set()
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024
 const STREAM_WINDOW = 32
+const EMPTY_UPLINK = {
+  [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ value: undefined, done: true }) }),
+}
+
+/** 解码共享 Fetch 响应，同时支持普通 JSON 与带二进制附件的 multipart/form-data 载荷。 */
+async function decodeFetchEnvelope(response) {
+  const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (mediaType !== 'multipart/form-data') return response.json()
+  const form = await response.formData()
+  const metadataRaw = form.get('metadata')
+  if (typeof metadataRaw !== 'string') throw new Error('运行核心返回的二进制响应缺少元数据')
+  const envelope = JSON.parse(metadataRaw)
+  if (envelope?.result?.ok && Array.isArray(envelope.attachments)) {
+    for (const item of envelope.attachments) {
+      const part = form.get(item.part)
+      if (!(part instanceof Blob)) continue
+      const bytes = new Uint8Array(await part.arrayBuffer())
+      if (!Array.isArray(item.path) || item.path.length === 0) {
+        envelope.result.value = bytes
+        continue
+      }
+      let target = envelope.result.value
+      for (let i = 0; i < item.path.length - 1; i += 1) {
+        target = target?.[item.path[i]]
+      }
+      if (target && typeof target === 'object') {
+        target[item.path[item.path.length - 1]] = bytes
+      }
+    }
+  }
+  return envelope
+}
 let serial = 0,
   services,
   hooks,
@@ -220,6 +253,8 @@ async function dispatch(message) {
       const stream = await ctx.typertGateway.wireStream.open(
         message.endpoint,
         message.payload,
+        EMPTY_UPLINK,
+        ctx.connection.browserPeer,
         abort.signal,
       )
       // 滑动信用窗口允许最多 32 条流事件在途，消除逐条停等往返延迟，同时保留消费背压。
@@ -283,9 +318,11 @@ async function dispatch(message) {
         }),
         signal: abort.signal,
       })
-      const response = await ctx.connection.createSharedFetchHandler('/api').fetch(request)
+      const response = await ctx.connection
+        .createSharedFetchHandler('/api')
+        .fetch(request, ctx.connection.browserPeer)
       if (!response.ok) throw new Error(`运行核心未提供接口：${message.endpoint}`)
-      const envelope = await response.json()
+      const envelope = await decodeFetchEnvelope(response)
       send({ type: 'result', id: message.id, result: envelope.result })
       return
     }
@@ -393,6 +430,19 @@ async function initialize() {
   ctx.provide('dshHomePath', (...parts) => join(home, 'data', ...parts))
   // 供受信任后台服务存放含可执行命令等敏感配置，落入受保护的 config 目录边界。
   ctx.provide('mydshConfigPath', (...parts) => join(home, 'config', ...parts))
+  const patchPath = join(home, 'config/cordis.patch.yml')
+  // 仅向内置设置服务提供 MyDSH 私有配置目录，不加载外部 DSH Profile。
+  ctx.provide('profileContext', {
+    name: 'mydsh',
+    dir: join(home, 'config'),
+    home: join(home, 'config'),
+    patchPath,
+    installAnchor: directory,
+    cwd: process.cwd(),
+    startedBundles: [],
+    overlayPaths: [],
+    telemetryDisabledEnv: '1',
+  })
   ctx.logger.exporter({
     levels: { default: 2 },
     export: entry =>
@@ -435,13 +485,11 @@ async function initialize() {
   const roster = JSON.parse(await readFile(join(directory, 'roster.json'), 'utf8'))
   roster.find(row => row.id === 'subprocess').name = 'cordis:mydsh-subprocess'
   roster.find(row => row.name === '@deepseek-ai/dsh-fs-sandbox').name = 'cordis:mydsh-filesystem'
-  const settings = roster.find(row => row.id === 'settings')
-  settings.config = { path: join(home, 'config/settings.yaml') }
   // 与 DSH 使用同一个凭据提供方，配置仍只保存引用，密钥位于 MyDSH 私有目录。
   const credentials = roster.find(row => row.id === 'credentials')
   credentials.config = { path: join(home, 'config/credentials.yaml') }
   const presets = roster.find(row => row.id === 'agent-presets')
-  presets.config = { default: 'standard', includeShippedRoot: true, includeUserRoot: true }
+  presets.config = { default: 'standard' }
   const cliBridge = roster.find(row => row.id === 'mydsh-cli-bridge')
   if (cliBridge) {
     cliBridge.config = {
@@ -461,12 +509,23 @@ async function initialize() {
   // 保留给用户自定义 PTC 预设；内置三预设已收敛至直接工具与二级 CLI。
   const ptc = roster.find(row => row.id === 'ptc-runtime')
   ptc.config = {
-    nodeExecutable: process.env.MYDSH_NODE_EXECUTABLE ?? process.execPath,
-    bootstrapPath: join(
-      directory,
-      'node_modules/@deepseek-ai/dsh-ptc-runtime-node/lib/process-entry.js',
-    ),
+    launch: {
+      kind: 'node-script',
+      executable: process.env.MYDSH_NODE_EXECUTABLE ?? process.execPath,
+      bootstrapPath: join(
+        directory,
+        'node_modules/@deepseek-ai/dsh-ptc-runtime-node/lib/process-entry.js',
+      ),
+    },
   }
+  const { baselineConfigs, overrides } = await applyPersistedConfigOverrides(roster, patchPath)
+  await ctx
+    .plugin(MydshConfigEditor, {
+      documentPath: patchPath,
+      baselineConfigs,
+      overrides,
+    })
+    .await()
   await ctx.loader.root.update(roster)
   await ctx.loader.await()
   if (stopping) throw new Error('核心启动已取消')
@@ -478,6 +537,8 @@ async function initialize() {
     'shell',
     'sandbox',
     'ptcRuntime',
+    'configEditor',
+    'settings',
     'agents',
     'agentLoop',
     'sessions',

@@ -56,4 +56,3 @@ export type SessionFeedbackRecordResult = {
     readonly ok: false;
     readonly error: SessionFeedbackSessionNotFound;
 };
-//# sourceMappingURL=types.d.ts.map

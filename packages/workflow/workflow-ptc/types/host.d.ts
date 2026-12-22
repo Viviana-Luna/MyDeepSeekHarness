@@ -4,7 +4,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime';
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox';
 import type SubagentRuntime from '@deepseek-ai/dsh-subagent';
-import type { WorkflowMeta, WorkflowResult, WorkflowRun, WorkflowRunId } from '@deepseek-ai/dsh-workflow';
+import type { WorkflowRunId } from '@deepseek-ai/dsh-workflow/types';
+import type { WorkflowMeta, WorkflowResult, WorkflowRun } from '@deepseek-ai/dsh-workflow';
 import type { ExecutionObserver } from './runtime.ts';
 import type { WorkerInit } from './types.ts';
 /**
@@ -34,6 +35,7 @@ export declare class PtcWorkflowRun implements WorkflowRun {
     private cancelReason;
     private disposed;
     private readonly externalAbort;
+    private readonly cwd;
     constructor(ctx: Context, subagents: SubagentRuntime, runtime: PtcRuntime, id: WorkflowRunId, meta: WorkflowMeta, parent: Agent, init: WorkerInit, provider: string, policy: SandboxExecutionPolicy, observer: ExecutionObserver, signal?: AbortSignal | undefined);
     /**
      * Stop the script and abort pending and published children.
@@ -57,4 +59,3 @@ export declare class PtcWorkflowRun implements WorkflowRun {
     private cancelled;
     private drive;
 }
-//# sourceMappingURL=host.d.ts.map

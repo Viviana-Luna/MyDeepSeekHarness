@@ -4,6 +4,8 @@
  * @module @deepseek-ai/dsh-token-meter/projection
  */
 
+import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
+
 /**
  * Durable cumulative provider usage for a complete session log.
  *
@@ -18,9 +20,14 @@ export interface TokenUsageProjection {
 }
 
 /**
- * 用于状态展示的近似请求占用，不参与计费或请求准入。
- * 成功请求的输入用量与此后的表层增量共同估算下一次请求；原生压缩提交或
- * 路由变化后，旧读数不再有效，等待后续成功请求重新报告用量。
+ * Approximate context occupancy for a status display.
+ *
+ * The fields, when present, are deliberately NOT one atomic request
+ * observation: each is a last-wins record of a different moment. Switching
+ * models can therefore pair a fresh capacity with the previous route's
+ * pressure until the next request reports usage. This is an intentional trade
+ * — the value is a user-facing reference, not a billing or gating input. See
+ * the token-meter README for the full rationale.
  */
 export interface ContextPressureProjection {
   /**
@@ -47,16 +54,20 @@ export interface ContextPressureProjection {
 }
 
 /**
- * 本地保留表层及请求配置的构成估算，采用固定字符密度，不作为请求占用总量。
- * 原生压缩不删除本地表层，因此其中的历史可能已经由服务端检查点替代，
- * 不会全部随下一次请求发送；界面必须与提供方用量锚定的占用分开展示。
+ * Heuristic composition of the next request's context: what the prompt is
+ * made of, not what it costs. All three figures use the meter's fixed
+ * density estimate, so they will not sum to the provider-anchored
+ * `projectedTokens`: the estimator systematically underprices CJK text and
+ * JSON schemas, which is exactly the error the anchoring in
+ * {@link ContextPressureProjection.projectedTokens} keeps out of the occupancy
+ * figure. Present these as approximations of composition, never as a total.
  */
 export interface ContextBreakdownProjection {
-  /** Heuristic tokens of the last nonempty surviving system prompt in surface order; 0 when none exists. */
+  /** Heuristic tokens of all nonempty surviving system messages; 0 when none exists. */
   systemTokens: number
   /** Heuristic tokens of the newest request envelope's tool schemas; 0 before any request. */
   toolsTokens: number
-  /** Heuristic tokens of every other visible surface node, including superseded system prompts. */
+  /** Heuristic tokens of every other visible surface node. */
   messageTokens: number
 }
 
@@ -65,8 +76,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     /** Provider-reported usage accumulated across the complete durable log. */
     tokenUsage: TokenUsageProjection
     /** Newest request pressure paired with the newest known route capacity. */
-    contextPressure: ContextPressureProjection
+    contextPressure: SessionProjectionSummaryExcluded<ContextPressureProjection>
     /** Heuristic system/tools/message composition of the next request. */
-    contextBreakdown: ContextBreakdownProjection
+    contextBreakdown: SessionProjectionSummaryExcluded<ContextBreakdownProjection>
   }
 }

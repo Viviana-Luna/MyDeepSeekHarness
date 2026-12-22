@@ -16,4 +16,3 @@ export type ImageVariantId = Branded<'ImageVariantId'>;
  * @returns the branded identifier.
  */
 export declare function ImageVariantId(value: string): ImageVariantId;
-//# sourceMappingURL=brand.d.ts.map

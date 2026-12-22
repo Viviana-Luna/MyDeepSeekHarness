@@ -103,4 +103,3 @@ export declare function assertObjectJsonSchema(schema: unknown): asserts schema 
  * @returns All violations in walk order; empty means valid.
  */
 export declare function validateJsonSchemaValue(schema: JsonSchemaNode, value: unknown, path?: string): string[];
-//# sourceMappingURL=json-schema.d.ts.map

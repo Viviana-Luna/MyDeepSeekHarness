@@ -5,4 +5,3 @@ import type { SessionFormatArtifact } from '@deepseek-ai/dsh-session-format';
  */
 export declare function assertReleasedV2Artifact(artifact: SessionFormatArtifact): void;
 export { assertReleasedV2PhysicalArtifact } from '../validation.ts';
-//# sourceMappingURL=validation.d.ts.map

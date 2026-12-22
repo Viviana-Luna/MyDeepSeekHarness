@@ -7,4 +7,3 @@ export type RetryId = Branded<'RetryId'>;
  * @returns the same string, branded; no validation is performed.
  */
 export declare function RetryId(id: string): RetryId;
-//# sourceMappingURL=brand.d.ts.map

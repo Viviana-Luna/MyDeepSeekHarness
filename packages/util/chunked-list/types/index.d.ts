@@ -31,4 +31,3 @@ export declare function iterateChunkedList<T>(head: ChunkedList<T> | undefined):
  * @returns recursive Zod schema rejecting empty or oversized chunks and unknown fields.
  */
 export declare function chunkedListSchema<T>(valueSchema: z.ZodType<T>): z.ZodType<ChunkedList<T>>;
-//# sourceMappingURL=index.d.ts.map

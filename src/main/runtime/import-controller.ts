@@ -124,11 +124,13 @@ async function performImport(
         'node_modules/@deepseek-ai/dsh-session-format-catalog/lib/index.js',
       ),
     ).href
-  )) as { sessionFormatCatalog: SessionImportCatalog }
+  )) as {
+    createSessionFormatCatalogWithChildren: (children: readonly unknown[]) => SessionImportCatalog
+  }
   const options = {
     sourceHome,
     mydshHome: installation.mydshHome,
-    sessionFormat: formatModule.sessionFormatCatalog,
+    sessionFormat: formatModule.createSessionFormatCatalogWithChildren([]),
     signal,
   }
   if (operation === 'mydshImport.preview') return previewDshImport(options)

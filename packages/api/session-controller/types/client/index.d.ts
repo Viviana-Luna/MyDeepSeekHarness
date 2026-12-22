@@ -6,7 +6,7 @@ export { createScope, scopeOf } from './scope.ts';
 export type { AgentContext, AgentScopeHandle } from './scope.ts';
 export { SessionCreateError, SessionForkError } from './sessions/service.ts';
 export type { SessionBinding, SessionListState, SessionSummary } from './sessions/service.ts';
-export type { SessionListPhase, SessionListSnapshot, SessionSearchResultItem, SubagentCatalogSnapshot, } from './sessions/manager.ts';
+export type { SessionListPhase, SessionListSnapshot, SessionSearchResultItem, SessionProjectionSnapshot, } from './sessions/manager.ts';
 export type { Session } from './sessions/session.ts';
 export type { ProjectionsBaseline, ProjectionValueStore, SessionProjectionMap, UseProjection, } from './sessions/projection-store.ts';
 export type { BeginSubmissionInput, ISession, PendingSubmissionRetirement, ProjectionsFace, SessionFace, SubmissionHandle, } from './contract/session.ts';
@@ -23,6 +23,14 @@ export interface SessionReferenceSourceMap {
 }
 /** Declaration-merge-extensible labels carried by independent Client references. */
 export type SessionReferenceSource = Extract<keyof SessionReferenceSourceMap, string>;
+/**
+ * Owner-declared parts of a retained Session beyond its history stream, each counted independently.
+ * Owners extend it by augmenting this package's canonical `/client` module specifier; the Controller assigns no meaning to a key.
+ */
+export interface SessionRetainFacetMap {
+}
+/** Declaration-merge-extensible facet names a reference may retain. */
+export type SessionRetainFacet = Extract<keyof SessionRetainFacetMap, string>;
 declare module '@deepseek-ai/cordis' {
     interface Context {
         /** Client Session object layer and Agent scope owner. */
@@ -36,4 +44,3 @@ export declare const inject: string[];
  * @param ctx - Client Cordis context.
  */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

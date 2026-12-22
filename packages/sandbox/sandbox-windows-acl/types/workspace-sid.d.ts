@@ -38,4 +38,3 @@ export declare function workspaceWriteSid(workspaceRoot: string): string;
  * @returns the SDDL string form.
  */
 export declare function tempWriteSid(tempDir: string): string;
-//# sourceMappingURL=workspace-sid.d.ts.map

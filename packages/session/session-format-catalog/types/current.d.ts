@@ -12,4 +12,3 @@ export declare function validateInstalledCurrentSessionHeader(header: SessionFor
  * @returns nothing after successful validation.
  */
 export declare function validateInstalledCurrentSessionArtifact(artifact: SessionFormatArtifact): void;
-//# sourceMappingURL=current.d.ts.map

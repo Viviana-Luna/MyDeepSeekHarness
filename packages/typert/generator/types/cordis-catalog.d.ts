@@ -4,7 +4,7 @@
  * callers supply repository-specific type classifications and inherited data.
  * @module @deepseek-ai/dsh-typert-generator
  */
-import type { FaceModel, SourceDeclarationModel, TypertFace } from './model.ts';
+import type { FaceModel, SourceDeclarationModel, TypertFace, TypeNodeId } from './model.ts';
 type Mode = 'emit' | 'bail' | 'waterfall' | 'parallel' | 'serial';
 /** One harness event, extracted from an `interface Events` block. */
 export interface EventEntry {
@@ -22,11 +22,23 @@ export interface EventEntry {
     doc: string;
     /** Source pointer `packages/…/file.ts:line` of the declaration. */
     source: string;
+    /**
+     * Typert graph node of the listener type. Entries built without a Typert face
+     * omit it, and the runtime catalog then omits each type name that several
+     * indexed declarations share and that the signature mentions.
+     */
+    signatureType?: TypeNodeId;
 }
 /** One public service method and the source contract attached to it. */
 export interface ServiceMethodEntry {
     /** Compiler member category; policy-supplied methods may omit it. */
     kind?: 'method' | 'property';
+    /**
+     * Typert graph member id of the method or property. Policy-supplied methods
+     * omit it, and the runtime catalog then omits each type name that several
+     * indexed declarations share and that the signature mentions.
+     */
+    member?: string;
     /** Public method signature (body stripped). */
     signature: string;
     /** Original method JSDoc, dedented from its containing class. */
@@ -53,7 +65,7 @@ export interface InheritedEntry {
     name: string;
     /** One-line description rendered into the catalog. */
     summary: string;
-    /** Source pointer such as `vendor/…:line`. */
+    /** Repository-relative source path such as `vendor/…`. */
     source: string;
 }
 /** Repository policy consumed by the Cordis catalog parsing and rendering logic. */
@@ -98,7 +110,7 @@ export declare class CordisCatalogProjector {
      */
     project(): CordisCatalogModel;
     /**
-     * Render the model-facing static API consumed by `tool-cordis`.
+     * Render the model-facing static API consumed by `cordis-host-runner`.
      * @param model - validated Cordis catalog projection from this projector.
      * @returns the model-facing TypeScript catalog source.
      */
@@ -124,7 +136,41 @@ export declare class CordisCatalogProjector {
      */
     private renderableServices;
     private collectServices;
+    /**
+     * Resolve the word-bounded transitive closure of the indexed declarations
+     * that the runtime signatures mention. A name that several indexed
+     * declarations share shows the one `sharedTypeSource` selects from the
+     * graph references, and is omitted when it selects none.
+     */
     private runtimeTypes;
+    /**
+     * Map each type name written at a Typert graph reference that the runtime
+     * signatures reach, directly or through reached declarations, to what its
+     * references resolve to. A reference to a graph declaration counts as that
+     * declaration. A reference that may denote an indexed declaration without
+     * the graph resolving it counts as `undefined`: a type query, an external
+     * reference into a package that owns a same-named indexed declaration, and a
+     * mention of a shared name in a signature without a graph root. References
+     * to declarations the catalog never indexes (other external packages, the
+     * standard library, the other face) do not count.
+     * @param methods - runtime service methods; policy-supplied methods have no graph member.
+     * @param events - runtime events; events built without a Typert face have no graph signature type.
+     * @param candidates - indexed declarations the catalog can show, by name.
+     * @returns per written name, the counted resolutions of its references.
+     */
+    private referenceTargets;
+    /**
+     * Select the indexed declaration that a type name shared by several indexed
+     * declarations stands for: the single declaration that every counted
+     * reference written with that name resolves to. Nothing is selected when no
+     * reference counts, when the counted references resolve to two or more
+     * declarations or include one the graph does not resolve, or when no single
+     * indexed declaration sits at the resolved declaration or its merged parts.
+     * @param sources - the indexed declarations with that name.
+     * @param targets - the counted resolutions of the references written with that name.
+     * @returns the selected indexed declaration, or `undefined` when nothing is selected.
+     */
+    private sharedTypeSource;
 }
 /**
  * Analyze the host project once and return both the model and its projection.
@@ -173,4 +219,3 @@ export declare function renderPageRegion(page: string, services: ServiceEntry[],
  */
 export declare function renderInheritedPage(policy: CordisCatalogPolicy): string;
 export {};
-//# sourceMappingURL=cordis-catalog.d.ts.map

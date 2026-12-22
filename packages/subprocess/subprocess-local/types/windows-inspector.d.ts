@@ -76,4 +76,3 @@ export type NativePtr = bigint & {
  */
 export declare function isInvalidHandle(value: NativePtr | null | undefined): boolean;
 export {};
-//# sourceMappingURL=windows-inspector.d.ts.map

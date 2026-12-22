@@ -8,4 +8,3 @@ import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format';
  * @returns the event in target coordinates.
  */
 export declare function remapEvent(event: SessionFormatEvent, seq: number, mapping: readonly number[]): SessionFormatEvent;
-//# sourceMappingURL=references.d.ts.map

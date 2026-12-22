@@ -22,13 +22,15 @@ export declare class AssistantOutputFold {
     private partial;
     /**
      * Fold one session event: a non-empty assistant message becomes the
-     * candidate final answer, while its embedded stream and any log-only attempt
-     * extend the streamed fallback; every other event contributes nothing.
+     * candidate final answer and discards the streamed fallback. Before one
+     * exists, the stream of an empty message or of a log-only attempt extends
+     * that fallback. Every other event contributes nothing.
      * @param event - the next observed session event.
      */
     push(event: SessionEvent): void;
     /**
      * Extend the streamed fallback with text observed outside session events.
+     * The fallback is discarded once a non-empty message exists.
      * @param text - the next streamed text piece (an empty piece is a no-op).
      */
     pushText(text: string): void;
@@ -37,12 +39,11 @@ export declare class AssistantOutputFold {
      * @returns the last non-empty assistant message, else the accumulated
      *   streamed text, or `undefined` when the child produced neither.
      */
-    collect(): ContentBlock[] | undefined;
+    collect(): readonly ContentBlock[] | undefined;
 }
 /**
  * Apply the selection rule to one complete child-owned event suffix.
  * @param events - the child-owned events (after any seed or epoch boundary).
  * @returns the selected output, or `undefined` when the child produced none.
  */
-export declare function finalAssistantOutput(events: readonly SessionEvent[]): ContentBlock[] | undefined;
-//# sourceMappingURL=assistant-output.d.ts.map
+export declare function finalAssistantOutput(events: readonly SessionEvent[]): readonly ContentBlock[] | undefined;

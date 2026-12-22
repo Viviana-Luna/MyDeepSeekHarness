@@ -16,4 +16,3 @@ export declare function codePointLength(text: string): number;
  * @returns a detached deeply immutable configuration.
  */
 export declare function resolveConfig(config?: ToolResultPruneConfig): ResolvedConfig;
-//# sourceMappingURL=config.d.ts.map

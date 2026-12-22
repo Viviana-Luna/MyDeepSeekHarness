@@ -1,20 +1,19 @@
 /**
  * Model-facing delegation through one configured `ctx.subagents` provider.
  * Provider lifecycle controls tool registration and context-sensitive schema
- * wording. Foreground calls always dispose the run after collection.
- * Background policy is selected by this plugin's configuration: one-shot
- * calls own a plain Task, while continuable calls use
- * `ctx.subagents.startContinuable()`.
+ * wording. Every delegation starts a managed activation and returns its child
+ * id; the subagent runtime owns result delivery and resource cleanup.
  * @module @deepseek-ai/dsh-tool-subagent
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { AgentOptions } from '@deepseek-ai/dsh-agent';
-import type { Session } from '@deepseek-ai/dsh-session';
+import { type PresetSelectionConfig } from './preset-selection.ts';
+import './model-selection-state.ts';
 export declare const name = "tool-subagent";
 export declare const inject: string[];
 /** Config: which registered provider this tool delegates to, plus child defaults. */
-export interface Config {
+export interface Config extends PresetSelectionConfig {
     /** The `ctx.subagents` provider name to start runs on (e.g. `spawn`, `acp`). */
     provider: string;
     /**
@@ -23,42 +22,21 @@ export interface Config {
      */
     toolName?: string;
     /**
-     * Sample the Host `subagent-model-selection` setting for each new top-level
-     * Session and inherit that decision in its child Sessions.
+     * Expose optional child `provider`, `model`, and `reasoning_effort` fields.
+     * Requires provider `agentOptions` support. Each call enforces the current
+     * Host setting, or restricts explicit selection to the current parent route.
      */
-    modelSelectionSettings?: boolean;
+    modelSelection?: boolean;
     /**
-     * Expose `run_in_background` (default true). Disabled instances omit the
-     * parameter and reject forced background calls.
+     * Register the shared `list_subagent_models` tool for this scope.
+     * Enable on only one instance per scope; defaults to false and does not
+     * enable model selection. Discovery is removed when this instance unloads.
      */
-    enableRunInBackground?: boolean;
-    /**
-     * Background execution policy (default `one-shot`). `one-shot` defaults calls
-     * to foreground; `continuable` defaults them to background, requires a provider
-     * with the `prepareContinuable` capability, and returns the durable child id.
-     * Follow-up adapters remain independently optional.
-     */
-    backgroundMode?: 'one-shot' | 'continuable';
+    modelDiscovery?: boolean;
     /**
      * Agent options applied to every child; omitted fields use child-loop defaults.
      */
     agentOptions?: AgentOptions;
-    /**
-     * Per-child persona that shadows `deployment:persona-prefix`. Requires the
-     * provider's `persona` capability; omission preserves the deployment persona.
-     */
-    persona?: string;
-    /**
-     * Tool filter applied to every child. Filtered tools disappear from its
-     * prompt and reject execution. Requires the provider's `toolFilter`
-     * capability; unknown names fail startup.
-     */
-    toolFilter?: {
-        /** Global tool names the child keeps; everything else is removed. */
-        allow?: string[];
-        /** Global tool names removed from the child. */
-        deny?: string[];
-    };
     /**
      * Maximum child depth: a non-negative safe integer (`0` forbids delegation),
      * or `'provider-managed'` to send no cap. A numeric cap
@@ -74,9 +52,8 @@ export interface Config {
 export declare const Config: z<Config>;
 /**
  * Install one delegation-tool composition.
+ * The owning composition shares its registrations across Agents; child startup resolves the selected preset.
  * @param ctx - Context that owns the registrations.
  * @param config - delegation-tool configuration.
- * @param session - unpublished Session supplied by a direct Agent setup; omit for a standing composition.
  */
-export declare function apply(ctx: Context, config: Config, session?: Session): void;
-//# sourceMappingURL=index.d.ts.map
+export declare function apply(ctx: Context, config: Config): void;

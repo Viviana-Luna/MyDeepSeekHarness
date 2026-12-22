@@ -41,4 +41,3 @@ export declare class RemoteSnapshotStream<Snapshot, Delta> {
     dispose(): Promise<void>;
     private consume;
 }
-//# sourceMappingURL=snapshot-stream.d.ts.map

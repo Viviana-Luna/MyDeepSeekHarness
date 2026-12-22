@@ -34,4 +34,3 @@ export declare class DomainError extends Error {
      */
     constructor(code: DomainErrorCode, message: string, options?: DomainErrorOptions);
 }
-//# sourceMappingURL=error.d.ts.map

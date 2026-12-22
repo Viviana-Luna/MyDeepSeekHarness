@@ -61,6 +61,12 @@ export interface SessionTitleProviderRequest {
     readonly messages: readonly SessionTitleUserMessage[];
     /** Exact current logged main-request route, when one has been recorded. */
     readonly route?: SessionTitleModelIdentity;
+    /**
+     * Latest accepted title captured at invocation, including an accepted
+     * fallback whose event may follow the last eligible message. Absent before
+     * any title is accepted. The provider decides whether and how to use it.
+     */
+    readonly currentTitle?: SessionTitleSnapshot;
     /** Cancellation for supersession, disposal, timeout composition, or the explicit caller. */
     readonly signal: AbortSignal;
 }
@@ -81,7 +87,7 @@ export interface SessionTitleProvider {
     readonly automatic: SessionTitleAutomaticMode;
     /**
      * Produce one title revision.
-     * @param request - message snapshot, current route, session, and cancellation.
+     * @param request - message snapshot, current title, current route, session, and cancellation.
      * @returns proposed title plus exact input seqs and the optional provider/model route used to generate it.
      */
     generate(request: SessionTitleProviderRequest): Promise<SessionTitleProviderResult>;
@@ -108,6 +114,8 @@ export declare function foldSessionTitle(events: readonly SessionEvent[]): Sessi
 export declare class SessionTitleService extends Service {
     static inject: string[];
     static Config: z<Config>;
+    private titleInputProjectionHandle;
+    private titleSnapshotProjectionHandle;
     private readonly config;
     private readonly ownerFiber;
     private registration;
@@ -115,10 +123,12 @@ export declare class SessionTitleService extends Service {
     private readonly lifetime;
     private readonly inFlight;
     constructor(ctx: Context, config: Config);
+    protected [Service.init](): Promise<void>;
     /**
-     * Read the latest folded title from one live or replayed session.
+     * Read the latest folded title from one live or replayed session through
+     * the host-only snapshot projection.
      * @param session - session whose log is the title source of truth.
-     * @returns latest title snapshot, or `undefined` before eligible input.
+     * @returns latest immutable title snapshot, or `undefined` before the first accepted title.
      */
     get(session: Session): SessionTitleSnapshot | undefined;
     /**
@@ -143,12 +153,13 @@ export declare class SessionTitleService extends Service {
     refresh(session: Session, signal?: AbortSignal): Promise<SessionTitleSnapshot | undefined>;
     /**
      * Register the sole optional title provider. Disposal aborts its pending and
-     * active work before another provider may register.
+     * active work; a replacement may register once disposal has started, and the
+     * closing provider's late results never commit.
      * @param provider - provider identity, cadence, and generation function.
      * @returns exact Cordis effect disposer, which settles after active calls quiesce.
      */
     register(provider: SessionTitleProvider): () => Promise<void>;
-    /** Schedule fallback creation and any provider cadence for one eligible event. */
+    /** Schedule current-provider work; activation-time messages only request the fallback. */
     private onUserMessage;
     /** Start pending automatic work only after its exact main-request route is logged. */
     private onRequestHeader;
@@ -195,4 +206,3 @@ export declare class SessionTitleService extends Service {
     private ensureFallback;
 }
 export default SessionTitleService;
-//# sourceMappingURL=index.d.ts.map

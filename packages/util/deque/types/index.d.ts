@@ -36,4 +36,3 @@ export declare class Deque<T> {
     private compact;
     private resize;
 }
-//# sourceMappingURL=index.d.ts.map

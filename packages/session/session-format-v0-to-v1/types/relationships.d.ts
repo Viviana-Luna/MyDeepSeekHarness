@@ -14,4 +14,3 @@ export interface ReleasedRelationshipExtensions {
  * @param extensions - later-generation event roles interpreted by the calling format owner.
  */
 export declare function assertReleasedArtifactRelationships(artifact: SessionFormatArtifact, extensions?: ReleasedRelationshipExtensions): void;
-//# sourceMappingURL=relationships.d.ts.map

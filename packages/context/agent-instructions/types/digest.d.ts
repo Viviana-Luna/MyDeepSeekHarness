@@ -18,4 +18,3 @@ export declare function instructionContentSha1(content: string): string;
  * @returns SHA-1 digest of the trimmed content.
  */
 export declare function trimmedInstructionDigest(content: string): string;
-//# sourceMappingURL=digest.d.ts.map

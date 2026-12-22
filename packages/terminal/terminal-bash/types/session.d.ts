@@ -84,4 +84,3 @@ export declare class LocalPtySession implements TerminalBackendSession {
     private interruptOnce;
     private closeOnce;
 }
-//# sourceMappingURL=session.d.ts.map

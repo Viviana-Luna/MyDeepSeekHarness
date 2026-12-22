@@ -4,7 +4,8 @@
  * @module @deepseek-ai/dsh-tool-fs/src/read
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import { type ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { CallFileSelection } from './exec-host.ts';
 /** Default and maximum number of lines returned by one `read` call (the `readLimit` config). */
 export declare const READ_LIMIT = 2000;
 /**
@@ -41,10 +42,10 @@ export declare function parseReadArgs(args: {
     limit?: number;
 }, maxLimit: number): ReadInput;
 /**
- * Register the `read` tool and its scope-aware system-prompt guidance.
- * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses its `fs` service.
+ * Register the `read` tool and its system-prompt guidance with the same lifetime.
+ * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses the files of each call's execution host.
  * @param caps - the deployment's resolved read caps (plugin config after defaulting).
+ * @param selection - the plugin's selection of each call's files.
  */
-export declare function applyReadTool(ctx: Context, caps: ReadToolCaps, register?: (definition: ToolDefinition) => void): void;
+export declare function applyReadTool(ctx: Context, caps: ReadToolCaps, selection: CallFileSelection, register?: (definition: ToolDefinition) => void): void;
 export {};
-//# sourceMappingURL=read.d.ts.map

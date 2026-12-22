@@ -43,4 +43,3 @@ export declare function saveFileStreamVerbatim(root: string, input: SaveFileStre
  * @returns exact stored bytes in order; integrity failures reject after the final chunk.
  */
 export declare function readFileStreamVerbatim(root: string, ref: FileAttachmentRef, signal?: AbortSignal): AsyncIterable<Uint8Array>;
-//# sourceMappingURL=file-store.d.ts.map

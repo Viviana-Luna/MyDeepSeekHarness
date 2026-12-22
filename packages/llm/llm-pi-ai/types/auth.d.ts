@@ -57,4 +57,3 @@ export declare function credentialStoreFrom(ctx: Context): CredentialStore;
  * @returns the auth context to hand `createModels()`.
  */
 export declare function authContextFrom(ctx: Context): AuthContext;
-//# sourceMappingURL=auth.d.ts.map

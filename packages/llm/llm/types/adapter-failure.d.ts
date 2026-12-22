@@ -13,4 +13,3 @@ import type { LlmFailure } from './types.ts';
 export declare function normalizeLlmFailure(value: unknown): LlmFailure;
 /** 抛出异常和流内失败共用显示处理，不改变各自的错误分类。 */
 export declare function formatLlmFailure(failure: LlmFailure, message?: string): LlmFailure;
-//# sourceMappingURL=adapter-failure.d.ts.map

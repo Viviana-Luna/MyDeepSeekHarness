@@ -3,6 +3,7 @@
  *
  * @module @deepseek-ai/dsh-agent-instructions/render
  */
+import * as nodePath from 'node:path';
 import type { InstructionFile, LoadedInstructionFile } from './files.ts';
 /** Byte-accounting record for one truncated instruction file. */
 export interface TruncatedInstruction {
@@ -28,21 +29,99 @@ export interface ChangeRenderItem {
     change: AgentInstructionChange;
     file: LoadedInstructionFile;
 }
-/** Directory component that identifies the single user-global instruction scope. */
+/** Names of the hosts that hold instruction files, which instruction headings give while the model can switch hosts. */
+export interface InstructionHosts {
+    /** Host of this machine's user-global files. */
+    readonly userGlobal: string;
+    /** Host of the project checkout. */
+    readonly project: string;
+}
+/** Directory component that identifies the harness-home user-global instruction scope. */
 export declare const USER_GLOBAL_DIRECTORY = "user-global";
 /**
- * File name of the single user-global instruction file under `$DSH_HOME`.
- * Discovery (`$DSH_HOME/<name>`) and reconciliation (the user-global scope key's
+ * Directory component that identifies the shared agents-root user-global scope.
+ *
+ * It is a distinct scope so the harness-home file keeps the scope key that
+ * earlier sessions recorded, while {@link instructionCandidateGroup} still
+ * deduplicates the two roots as one candidate group.
+ */
+export declare const AGENTS_GLOBAL_DIRECTORY = "agents-global";
+/**
+ * Ordered user-global scope directories.
+ *
+ * Discovery, baseline reconciliation, and deduplication all iterate this order,
+ * so the harness home stays the candidate that decides content duplicates
+ * against the shared agents root.
+ */
+export declare const USER_GLOBAL_DIRECTORIES: readonly ["user-global", "agents-global"];
+/**
+ * File name of the user-global instruction file under each user-global root.
+ * Discovery (`<root>/<name>`) and reconciliation (the user-global scope key's
  * candidate component) both key on this name, so it lives in one place: were the
  * two to disagree, the user-global instruction would load but never reconcile.
  */
 export declare const USER_GLOBAL_FILE = "AGENTS.md";
 /**
+ * Path functions that split and join one display path or scope directory. Only a home file of a selected execution
+ * host has an absolute one, written in the path form of that host's platform; project-relative ones use this machine's.
+ * @param path - model-facing instruction path or decoded scope directory.
+ * @returns POSIX functions for a path that starts with `/`, Windows functions for another absolute path, and this
+ *   machine's functions otherwise.
+ */
+export declare function displayPathFunctions(path: string): nodePath.PlatformPath;
+/**
  * Derive the logical instruction scope from a model-facing path.
- * @param displayPath - project-relative or user-global instruction path.
- * @returns `user-global`, `.`, or the containing project-relative directory.
+ * @param displayPath - project-relative or user-global instruction path, or the absolute path of an execution-host home
+ *   file.
+ * @returns `user-global`, `agents-global`, `.`, or the containing project-relative or absolute directory.
  */
 export declare function scopeForDisplayPath(displayPath: string): string;
+/**
+ * Whether a decoded scope directory is one of this machine's two user-global roots.
+ * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
+ * @returns true for the harness-home and shared agents-root scopes.
+ */
+export declare function isUserGlobalDirectory(directory: string): boolean;
+/**
+ * Whether a decoded scope directory is a user-global root in the home directory of a selected execution host, such as
+ * `/home/u/.dsh`. Only such a directory is absolute: project scopes are project-relative, and
+ * {@link escapeProjectDisplayPath} keeps them from reading as absolute paths.
+ * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
+ * @returns true for an absolute directory in POSIX or Windows form.
+ */
+export declare function isExecutionHostHomeDirectory(directory: string): boolean;
+/**
+ * Whether a decoded scope directory belongs to the user-global chain, whose instructions apply to all work: this
+ * machine's two user-global roots, then the roots in the home directory of a selected execution host.
+ * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
+ * @returns false for a project scope.
+ */
+export declare function inUserGlobalChain(directory: string): boolean;
+/**
+ * Candidate group of one decoded scope directory.
+ *
+ * The harness home and the shared agents root, then the two user-global roots
+ * in the home directory of an execution host, are the ordered candidates of one
+ * user-global candidate group: identical trimmed content renders once, as the
+ * earliest candidate, and an unobservable candidate preserves the last-good
+ * state of its group. Every project directory forms its own group.
+ * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
+ * @returns the shared group key of the user-global chain, or the directory itself.
+ */
+export declare function instructionCandidateGroup(directory: string): string;
+/**
+ * Keep a project-relative path out of the user-global scope namespace.
+ *
+ * A project directory whose name equals a user-global scope directory would
+ * otherwise resolve to the global root for probing and joins the global
+ * candidate group for deduplication. A path that starts with a separator or a
+ * drive component, which only a POSIX directory name such as `C:` or `\x`
+ * produces, would read as an execution host's absolute home directory. Escaping
+ * the collision with a leading `.` keeps the file in its own project scope.
+ * @param relativePath - project-root-relative path using the platform separator.
+ * @returns the path, with a leading `.` component when its first component collides.
+ */
+export declare function escapeProjectDisplayPath(relativePath: string): string;
 /**
  * Compose the reconciliation key for one instruction candidate file.
  * Each loaded candidate is tracked independently, so the key pairs the logical
@@ -50,14 +129,15 @@ export declare function scopeForDisplayPath(displayPath: string): string;
  * directory path or file name can contain. Distinct candidates in one directory
  * (`AGENTS.md` vs `CLAUDE.md`, a base file vs its `.local` overlay) therefore
  * never collide in the scope-keyed state maps.
- * @param directory - `user-global`, `.`, or a project-relative directory.
+ * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
  * @param candidateName - instruction file name within that directory.
  * @returns the per-candidate logical scope key.
  */
 export declare function candidateScopeKey(directory: string, candidateName: string): string;
 /**
  * Derive the per-candidate scope key for a loaded instruction file.
- * @param displayPath - project-relative or user-global instruction path.
+ * @param displayPath - project-relative or user-global instruction path, or the absolute path of an execution-host home
+ *   file.
  * @returns the scope key pairing the file's directory with its name.
  */
 export declare function instructionScopeKey(displayPath: string): string;
@@ -72,36 +152,42 @@ export declare function decodeScopeKey(scope: string): {
 };
 /**
  * Render one reconciliation batch and retain only transitions that fit.
- * @param items - ordered state transitions and current file contents.
- * @param maxBytes - maximum UTF-8 bytes allowed in the rendered batch.
+ * User-global and project transitions are budgeted as separate chains, so a
+ * batch holding both can exceed `maxBytes` and is at most twice that size.
+ * @param items - ordered state transitions and current file contents, each with its own display path.
+ * @param maxBytes - maximum UTF-8 bytes for each instruction chain in the rendered batch.
+ * @param hosts - host names that instruction headings give; undefined gives none.
  * @returns bounded prompt text and the transitions actually represented by it.
  */
-export declare function renderInstructionChanges(items: ChangeRenderItem[], maxBytes: number): {
+export declare function renderInstructionChanges(items: ChangeRenderItem[], maxBytes: number, hosts?: InstructionHosts): {
     text: string;
     changes: AgentInstructionChange[];
 };
 /**
  * Render a baseline together with the exact source files semantically represented in it.
  * @param files - loaded files ordered from broadest to most specific.
- * @param options - rendering byte budget and whether this baseline supersedes a visible predecessor.
+ * @param options - per-chain rendering byte budget, whether this baseline supersedes a visible predecessor, and the
+ *   host names that instruction headings give.
  * @returns bounded public rendering plus files with surviving content, including genuinely empty files.
  * @internal
  */
 export declare function renderAgentInstructionSet(files: LoadedInstructionFile[], options: {
     maxBytes: number;
     replacePreviousBaseline?: boolean;
+    hosts?: InstructionHosts | undefined;
 }): {
     rendered: RenderedAgentInstructions;
     included: LoadedInstructionFile[];
 };
 /**
- * Render the baseline instruction chain with deterministic precedence budgeting.
+ * Render the baseline instruction chains with deterministic precedence budgeting.
+ * The user-global and project chains are each bounded by `maxBytes`, so a
+ * baseline holding both can exceed `maxBytes` and is at most twice that size.
  * @param files - loaded files ordered from broadest to most specific.
- * @param options - rendering byte budget and whether this baseline supersedes a visible predecessor.
+ * @param options - per-chain rendering byte budget and whether this baseline supersedes a visible predecessor.
  * @returns bounded baseline prompt text and budget diagnostics.
  */
 export declare function renderAgentInstructions(files: LoadedInstructionFile[], options: {
     maxBytes: number;
     replacePreviousBaseline?: boolean;
 }): RenderedAgentInstructions;
-//# sourceMappingURL=render.d.ts.map

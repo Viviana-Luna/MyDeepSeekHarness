@@ -1,8 +1,9 @@
 /**
  * The model-facing `read_image` tool commits a PNG/JPEG/WebP/GIF file. A path
  * without a file extension is identified from its file signature, while the
- * attachment service's full decode stays authoritative. The mounted `ctx.fs`
- * backend owns path resolution and read access; names only declare media type.
+ * attachment service's full decode stays authoritative. The files of the call's
+ * execution host (`ctx.fs` locally) own path resolution and read access; names only
+ * declare media type.
  *
  * The route gate is deliberately stricter than the host upload preflight. An
  * image-reading tool is useful only when the exact calling route can inspect
@@ -11,9 +12,10 @@
  * @module @deepseek-ai/dsh-tool-fs/src/read-image
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment';
+import { type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
+import type { CallFileSelection } from './exec-host.ts';
 /**
  * Identify the media type declared by a supported image file signature.
  * @param data - file bytes read through the current filesystem backend.
@@ -22,6 +24,7 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 export declare function sniffImageMediaType(data: Uint8Array): ImageMediaType | undefined;
 /** The structured outcome declared by the `read_image` output schema. */
 export interface ImageReadValue {
+    /** Canonical absolute path in the filesystem provider's execution world. */
     path: string;
     image: {
         attachmentId: string;
@@ -50,6 +53,8 @@ export declare function imageMediaTypeForPath(filePath: string): ImageMediaType 
  * @param ctx - the plugin context used to resolve the optional `llm` service.
  * @param exec - the tool-execution context supplying the calling agent.
  * @param requestedPath - the raw, not-yet-resolved path rendered in refusal messages.
+ * @throws ToolContextUnavailableError when no Agent route or `llm` service is available.
+ * @throws ImageInputError `MODEL_DOES_NOT_SUPPORT_IMAGES` when the route does not declare image input.
  */
 export declare function assertImageCapableRoute(ctx: Context, exec: ToolExecution, requestedPath: string): Promise<void>;
 /**
@@ -74,8 +79,8 @@ export declare function formatImageReadOutput(displayPath: string, image: ImageR
  * `ctx.inject(['attachments'], …)` so the tool exists only while a durable
  * store is mounted. Execution still re-checks `ctx.get('attachments')` for
  * direct callers and gates on the calling route's declared image input.
- * @param ctx - the registration scope; execution uses its `fs` service plus
- *   the optional `attachments`/`llm` services.
+ * @param ctx - the registration scope; execution uses the optional
+ *   `attachments`/`llm` services.
+ * @param selection - the plugin's selection of each call's files.
  */
-export declare function applyReadImageTool(ctx: Context, register?: (definition: ToolDefinition) => void): void;
-//# sourceMappingURL=read-image.d.ts.map
+export declare function applyReadImageTool(ctx: Context, selection: CallFileSelection, register?: (definition: ToolDefinition) => void): void;

@@ -343,6 +343,8 @@ export async function runRuntimeVerification({
       'MYDSH_HOME',
       'MYDSH_VERIFY_HOME',
       'MYDSH_VERIFY_PROJECT',
+      'DEEPSEEK_API_KEY',
+      'DEEPSEEK_BASE_URL',
     ])
     for (const key of Object.keys(environment)) {
       if (process.platform === 'win32' ? stripKeys.has(key.toUpperCase()) : stripKeys.has(key)) {
@@ -370,6 +372,10 @@ export async function runRuntimeVerification({
           MYDSH_HOME: mydshHome,
           MYDSH_VERIFY_HOME: verifyHome,
           MYDSH_VERIFY_PROJECT: verifyProject,
+          // 0.3.0 起 llm-deepseek-api-key 按凭据门控模型目录；注入离线占位凭据与非官方端点，
+          // 既可验收可路由模型菜单与可聚焦输入区，又避免向官方 API 发起在线 /models 拉取。
+          DEEPSEEK_API_KEY: 'sk-mydsh-verify-offline-only',
+          DEEPSEEK_BASE_URL: 'https://api.deepseek.invalid/anthropic',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       })

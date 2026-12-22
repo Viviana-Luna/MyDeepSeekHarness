@@ -11,4 +11,3 @@ export type SessionPersistenceRevision = Branded<'SessionPersistenceRevision'>;
  * @returns the same runtime string with persistence-revision identity.
  */
 export declare function SessionPersistenceRevision(value: string): SessionPersistenceRevision;
-//# sourceMappingURL=revision.d.ts.map

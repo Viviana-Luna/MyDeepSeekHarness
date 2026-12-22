@@ -61,4 +61,3 @@ export declare class Storage extends Service {
     } ? D : never;
 }
 export default Storage;
-//# sourceMappingURL=index.d.ts.map

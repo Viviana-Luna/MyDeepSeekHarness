@@ -19,4 +19,3 @@ export declare function typertOwnedValue<Value>(value: Value, release: () => voi
  * @returns whether the result carries invocation cleanup.
  */
 export declare function isTypertOwnedValue(value: unknown): value is TypertOwnedValue<unknown>;
-//# sourceMappingURL=owned-value.d.ts.map

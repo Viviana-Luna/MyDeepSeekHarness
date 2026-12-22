@@ -78,6 +78,15 @@ export declare class TypeGraphRenderer {
      * @returns declarations in graph order.
      */
     declarationClosureForTypes(typeIds: readonly TypeNodeId[]): TypeDeclarationModel[];
+    /**
+     * Find the transitive declaration closure referenced by members and type
+     * roots, and pass each type node the traversal enters to `visit`.
+     * @param memberIds - business-API member ids.
+     * @param typeIds - graph type roots.
+     * @param visit - receives the type nodes of the roots and of every reached declaration.
+     * @returns declarations in graph order.
+     */
+    visitDeclarationClosure(memberIds: readonly string[], typeIds: readonly TypeNodeId[], visit: (node: TypeNodeModel) => void): TypeDeclarationModel[];
     private declarationClosure;
     private renderSignatureHead;
     private renderReturn;
@@ -87,4 +96,3 @@ export declare class TypeGraphRenderer {
     private renderObject;
     private indexParameters;
 }
-//# sourceMappingURL=renderer.d.ts.map

@@ -6,4 +6,3 @@ import type { SessionHeader } from '@deepseek-ai/dsh-session';
  * @param b - second header observation expected to identify the same source.
  */
 export declare function assertSessionHeadersCompatible(a: SessionHeader, b: SessionHeader): void;
-//# sourceMappingURL=sources.d.ts.map

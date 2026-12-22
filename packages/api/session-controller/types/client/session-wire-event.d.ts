@@ -8,4 +8,3 @@ import type { SessionWireEvent } from '../types.ts';
  * @throws when the envelope or current event-local metadata is invalid.
  */
 export declare function assertSessionWireEvent(value: unknown): asserts value is SessionWireEvent;
-//# sourceMappingURL=session-wire-event.d.ts.map

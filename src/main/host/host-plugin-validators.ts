@@ -175,8 +175,7 @@ export function parseSubagentArgument(
   if (action === 'list') return { args: { parentSessionId } }
   const childSessionId = parsePluginSessionId(value.childSessionId)
   if (childSessionId === parentSessionId) throw new Error('子智能体不能与父会话相同')
-  const address = { parentSessionId, childSessionId, mode: 'continuable' }
-  if (action === 'interrupt') return { args: address }
+  if (action === 'interrupt') return { args: { childSessionId } }
   if (value.delivery !== 'queue' && value.delivery !== 'steer') {
     throw new Error('子智能体消息发送方式无效')
   }
@@ -191,7 +190,7 @@ export function parseSubagentArgument(
   return {
     args: {
       request: {
-        ...address,
+        childSessionId,
         requestId,
         delivery: value.delivery,
         content: [{ type: 'text', text }],

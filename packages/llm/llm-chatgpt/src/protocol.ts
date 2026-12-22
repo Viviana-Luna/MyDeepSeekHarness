@@ -10,8 +10,10 @@ import type {
   ContentBlock,
   GenerateOptions,
   ImageAttachmentAccessResolver,
+  LlmErrorOptions,
   Message,
   ReplayEnvelope,
+  RequestMessage,
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 
@@ -37,6 +39,22 @@ export function record(value: unknown): value is RecordValue {
 }
 export function invalid(message: string): never {
   throw new LlmError(message, 'INVALID_RESPONSE')
+}
+/** 构造携带 ChatGPT 自定义错误码的 LlmError，统一通过官方 `LlmError.fromFailure` 入口。 */
+export function chatgptError(message: string, code: string, options?: LlmErrorOptions): LlmError {
+  return LlmError.fromFailure(
+    {
+      message,
+      code,
+      ...(options?.status === undefined ? {} : { status: options.status }),
+      ...(options?.providerRetryAfterMs === undefined
+        ? {}
+        : { providerRetryAfterMs: options.providerRetryAfterMs }),
+      ...(options?.requestId === undefined ? {} : { requestId: options.requestId }),
+      ...(options?.offloadImages === undefined ? {} : { offloadImages: options.offloadImages }),
+    },
+    options?.cause === undefined ? undefined : { cause: options.cause },
+  )
 }
 export function text(value: unknown): string {
   return typeof value === 'string' ? value : invalid('ChatGPT 返回了无效的文本字段')
@@ -260,7 +278,7 @@ function inputParts(blocks: readonly ContentBlock[], images?: RequestImages): Re
     if (block.offloaded === true)
       return [{ type: 'input_text', text: offloadedImageText(ref, access) }]
     const url = images?.urls.get(ref.attachmentId)
-    if (!url) throw new LlmError('ChatGPT 图片附件未准备完成，请重新添加图片', 'INVALID_ATTACHMENT')
+    if (!url) throw chatgptError('ChatGPT 图片附件未准备完成，请重新添加图片', 'INVALID_ATTACHMENT')
     return [
       { type: 'input_text', text: requestImageHandleText(ref, ref, access) },
       { type: 'input_image', image_url: url, detail: 'auto' },
@@ -341,16 +359,14 @@ function assistantItems(
 
 /** 旧日志完整保留；同账号同模型请求只准备最后一次原生压缩之后仍需发送的附件。 */
 export function compactedMessages(
-  messages: readonly Message[],
+  messages: readonly RequestMessage[],
   model: string,
   accountId: string,
-): Message[] {
+): RequestMessage[] {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]!,
-      source = message.source
-    if (message.role !== 'assistant' || source.kind !== 'model' || source.provider !== PROVIDER)
-      continue
-    const state = source.replayState
+    const message = messages[index]!
+    if (message.role !== 'assistant' || message.source.provider !== PROVIDER) continue
+    const state = message.source.replayState
     if (
       !record(state) ||
       !record(state.response) ||
@@ -406,27 +422,24 @@ export function requestBody(
       else input.push({ role: 'developer', content: [{ type: 'input_text', text: value }] })
       continue
     }
-    // 同一消息里的文字与图片保持相邻；工具返回保留原 call_id 与内容顺序。
-    let parts: RecordValue[] = []
-    const flush = () => {
-      if (parts.length) {
-        input.push({ role: 'user', content: parts })
-        parts = []
-      }
+    if (message.role === 'tool') {
+      input.push({
+        type: 'function_call_output',
+        call_id: message.toolCallId,
+        output: contentHasImage(message.content)
+          ? inputParts(message.content, images)
+          : plainText(message.content),
+      })
+      continue
     }
-    for (const block of message.content) {
-      if (block.type === 'tool-result') {
-        flush()
-        input.push({
-          type: 'function_call_output',
-          call_id: block.toolCallId,
-          output: contentHasImage(block.content)
-            ? inputParts(block.content, images)
-            : plainText(block.content),
-        })
-      } else parts.push(...inputParts([block], images))
+    if (message.role === 'developer') {
+      const parts = inputParts(message.content, images)
+      if (parts.length) input.push({ role: 'developer', content: parts })
+      continue
     }
-    flush()
+    // 同一消息里的文字与图片保持相邻。
+    const parts = inputParts(message.content, images)
+    if (parts.length) input.push({ role: 'user', content: parts })
   }
   // 服务端压缩条目携带此前状态，后续输入保留该条目及其后所有输出和新消息。
   const compactIndex = input.findLastIndex(item => item.type === 'compaction')
@@ -533,7 +546,7 @@ export function responseFailure(
     retryAfterMs === undefined ? '' : `；服务端要求至少等待 ${Math.ceil(retryAfterMs / 1000)} 秒`
   const message =
     typeof detail.message === 'string' ? detail.message : typeof value === 'string' ? value : ''
-  return new LlmError(
+  return chatgptError(
     `${messages[code] ?? 'ChatGPT 请求未完成'}（${code}${status === undefined ? '' : `，HTTP ${status}`}${param}）${wait}${message.trim() ? `\n${message}` : ''}`,
     code === 'context_length_exceeded' ? 'CONTEXT_WINDOW_EXCEEDED' : code,
     {

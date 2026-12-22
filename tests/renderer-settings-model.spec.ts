@@ -302,6 +302,28 @@ describe('renderer 设置中心 Host 投影', () => {
       }),
     ).toBeNull()
     expect(
+      parseAgentPresetRoster({
+        authorable: true,
+        presets: [{ id: 'custom', source: 'remote', isDefault: false }],
+      }),
+    ).toBeNull()
+    expect(
+      parseAgentPresetRoster({
+        authorable: true,
+        presets: [
+          { id: 'standard', source: 'shipped', isDefault: true },
+          { id: 'custom', source: 'user', isDefault: false },
+        ],
+      }),
+    ).toEqual({
+      authorable: true,
+      hasDocument: true,
+      presets: [
+        { id: 'standard', trust: 'system', isDefault: true },
+        { id: 'custom', trust: 'user', isDefault: false },
+      ],
+    })
+    expect(
       parseCredentialStates({
         credentials: { 'bad-reference': { configured: true, writable: true } },
       }),

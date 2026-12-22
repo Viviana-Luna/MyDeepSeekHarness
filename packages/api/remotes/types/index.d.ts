@@ -7,4 +7,3 @@ export type { ApiRemoteForwardedEvent } from './types.ts';
 export declare const inject: string[];
 /** Host plugin body registering this application's selected Cordis event source. */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

@@ -1,45 +1,56 @@
 /**
  * Dynamic Cordis Plugin service: immutable package definitions, one active run
- * per Plugin, human-approved Client activation, and Host/Client invocation.
+ * per Plugin, human-approved Client activation, Host/Client invocation, and the
+ * runtime inspection registry with its first-party Host providers.
  * @module @deepseek-ai/dsh-cordis-host-runner
  */
 import { Context } from '@deepseek-ai/cordis';
 import type { Fiber } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { SessionId } from '@deepseek-ai/dsh-session';
+declare module '@deepseek-ai/dsh-llm' {
+    interface MessageSourceMap {
+        'cordis-host-runner': {
+            kind: 'cordis-host-runner';
+        };
+    }
+}
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { JsonValue } from '@deepseek-ai/dsh-util-values';
 import type { DynamicCordisDefineReceipt, DynamicCordisDefineRequest, DynamicCordisPackageInspection, DynamicCordisPluginInspection, DynamicCordisReference } from './registry.ts';
 import type { ApprovalRequestId, CordisDynamicPackageId, CordisDynamicPluginId, CordisDynamicPluginRunId, CordisErrorDetails, CordisDynamicRunMode, CordisInspectProviderManifest, CordisInspectQueryResolution, CordisInspectRequestId, CordisInspectResolveAck, DynamicCordisClientSource, DynamicCordisHostHalfResult, DynamicCordisInventoryRow, DynamicCordisInvokeResult, DynamicCordisRenderFailure, DynamicCordisResolveAck, DynamicCordisRunAttempt, DynamicCordisRunResolution, DynamicCordisRunResponse, DynamicCordisStopResponse, DynamicCordisUndefineReceipt } from './types.ts';
 export type * from './types.ts';
 export type { DynamicCordisDefineReceipt, DynamicCordisDefineRequest, DynamicCordisDefinition, DynamicCordisHandler, DynamicCordisPackageInspection, DynamicCordisPlugin, DynamicCordisPluginInspection, DynamicCordisReference, DynamicCordisRun, } from './registry.ts';
-export { CordisInspectRegistryService } from './inspect-registry.ts';
-export type { HostCordisInspectProviderRegistration } from './inspect-registry.ts';
-export { HOST_BUILTIN_INSPECTION } from './sandbox.ts';
+export { CordisInspectRegistryService, InspectError } from './inspect-registry.ts';
+export type { HostCordisInspectProviderRegistration, InspectErrorCode } from './inspect-registry.ts';
+export { PluginToolError } from './guard.ts';
+export type { PluginToolErrorCode } from './guard.ts';
 /**
  * Brand a Host-minted Plugin ID.
  * @param id - opaque identifier minted by the Host registry.
  * @returns the branded Plugin identifier.
  */
-export declare function CordisDynamicPluginId(id: string): CordisDynamicPluginId;
+declare function brandCordisDynamicPluginId(id: string): CordisDynamicPluginId;
 /**
  * Brand a Host-minted Package ID.
  * @param id - opaque identifier minted by the Host registry.
  * @returns the branded Package identifier.
  */
-export declare function CordisDynamicPackageId(id: string): CordisDynamicPackageId;
+declare function brandCordisDynamicPackageId(id: string): CordisDynamicPackageId;
 /**
  * Brand a Host-minted Plugin Run ID.
  * @param id - opaque identifier minted by the Host registry.
  * @returns the branded Plugin Run identifier.
  */
-export declare function CordisDynamicPluginRunId(id: string): CordisDynamicPluginRunId;
+declare function brandCordisDynamicPluginRunId(id: string): CordisDynamicPluginRunId;
 /**
  * Brand a Host-minted approval request ID.
  * @param id - opaque identifier minted by the Host registry.
  * @returns the branded approval request identifier.
  */
-export declare function ApprovalRequestId(id: string): ApprovalRequestId;
+declare function brandApprovalRequestId(id: string): ApprovalRequestId;
+export { brandApprovalRequestId as ApprovalRequestId, brandCordisDynamicPackageId as CordisDynamicPackageId, brandCordisDynamicPluginId as CordisDynamicPluginId, brandCordisDynamicPluginRunId as CordisDynamicPluginRunId, };
 declare module '@deepseek-ai/cordis' {
     interface Context {
         /** Process-local dynamic Plugin registry and lifecycle service. */
@@ -50,6 +61,8 @@ declare module '@deepseek-ai/cordis' {
 export interface Config {
     /** Maximum synchronous VM evaluation time in milliseconds. */
     vmTimeoutMs?: number;
+    /** Maximum wait for a valid Client inspect response in milliseconds. */
+    clientInspectTimeoutMs?: number;
 }
 /** Host-only snapshot consumed by inspect and tool result rendering. */
 export interface DynamicCordisSnapshotRow {
@@ -82,7 +95,7 @@ export declare class DynamicCordisRunnerService extends TypertRemoteService {
     private readonly starting;
     private readonly resolved;
     private group;
-    /** Create the service under the Host composition. */
+    /** Create the service under the Host composition and register the first-party Host inspect providers. */
     constructor(ctx: Context, config: Config);
     /**
      * Define a new Plugin's first Package or append a Package to an existing Plugin.
@@ -170,13 +183,14 @@ export declare class DynamicCordisRunnerService extends TypertRemoteService {
      */
     syncInspectManifest(providers: readonly CordisInspectProviderManifest[]): null;
     /**
-     * Claim one pending Client inspect query with its live result.
-     * @param agent - Session that owns the query.
+     * Submit a Client inspect result or failure for a pending query.
+     * @param agentId - Session identity that owns the pending query; answering does not resolve or resume an Agent.
      * @param requestId - exact pending query identity.
      * @param resolution - provider result or structured refusal.
-     * @returns whether this answer won the query.
+     * @returns acknowledgement with accepted true only for a valid success that settles the query;
+     * pending-query failures return { accepted: false } and retain only the first diagnostic.
      */
-    resolveInspectQuery(agent: Agent, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution): CordisInspectResolveAck;
+    resolveInspectQuery(agentId: SessionId, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution): CordisInspectResolveAck;
     /**
      * Frame-wide inventory, grouped as one row per stable Plugin.
      * @returns Source-free metadata for every process-local Plugin.
@@ -267,4 +281,3 @@ export declare class DynamicCordisRunnerService extends TypertRemoteService {
     private requireGroup;
 }
 export default DynamicCordisRunnerService;
-//# sourceMappingURL=index.d.ts.map

@@ -14,7 +14,7 @@ export interface SessionFormatHeader extends SessionFormatJsonObject {
     readonly cwd?: string;
     readonly parentSession?: string;
     readonly isSeeded: boolean;
-    readonly origin?: 'subagent';
+    readonly origin?: 'subagent' | 'side' | 'rewind';
     readonly delegationDepth: number;
     readonly agentPreset?: string;
 }
@@ -72,7 +72,7 @@ export interface SessionFormatChain {
 }
 /** Physical-row failure policy selected once for one restore. */
 export type SessionFormatRecovery = 'strict' | 'recoverable';
-/** Pure physical JSON codec frozen with one released Session format. */
+/** Pure physical JSON codec for one Session version's supported representations; established meanings remain stable. */
 export interface SessionFormatCodec {
     readonly version: number;
     /** Decode one physical header into body-independent logical metadata. */
@@ -187,4 +187,3 @@ export interface SessionFormatRestore {
     /** Finish every decoder and migration stage and return the current artifact. */
     finish(): SessionFormatArtifact;
 }
-//# sourceMappingURL=types.d.ts.map

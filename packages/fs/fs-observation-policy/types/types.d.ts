@@ -26,4 +26,3 @@ export interface FsObservationActor {
         session?: object;
     };
 }
-//# sourceMappingURL=types.d.ts.map

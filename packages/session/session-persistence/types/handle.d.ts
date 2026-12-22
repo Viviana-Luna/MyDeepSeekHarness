@@ -104,4 +104,3 @@ export interface SessionHandle extends AsyncDisposable {
      */
     close(): Promise<void>;
 }
-//# sourceMappingURL=handle.d.ts.map

@@ -118,4 +118,4 @@ declare module '@deepseek-ai/dsh-session/types' {
         };
     }
 }
-//# sourceMappingURL=types.d.ts.map
+export type { CommandDefinitionId, CommandId } from './brand.ts';

@@ -37,4 +37,3 @@ export declare function canPassThroughNormalization(detected: DetectedImage, byt
  * @returns verified provider-independent normalized bytes and metadata.
  */
 export declare function normalizeImage(data: Uint8Array, detected: DetectedImage, policy: NormalizationPolicy): Promise<NormalizedImage>;
-//# sourceMappingURL=normalization.d.ts.map

@@ -12,7 +12,7 @@ export { Config } from './config.ts';
 export type { Config as TerminalLocalConfig } from './config.ts';
 /** Cordis plugin name. */
 export declare const name = "terminal-bash";
-/** Required services: terminal registry, shared confinement policy, projection registry, and process substrate. */
+/** Required services: terminal registry, shared confinement policy, process substrate, and working directory. */
 export declare const inject: string[];
 /**
  * The pwsh prompt function that emits the shared OSC `133;D;` + BEL marker
@@ -33,4 +33,3 @@ export declare class BashTerminalBackend implements TerminalBackend {
 }
 /** Register the local PTY backend. */
 export declare function apply(ctx: Context, config: Config): void;
-//# sourceMappingURL=index.d.ts.map

@@ -12,4 +12,5 @@ export * from './registry.ts';
 export * from './service.ts';
 /** Shared internal helpers used by context, services, and plugin fibers. */
 export * from './utils.ts';
-//# sourceMappingURL=index.d.ts.map
+/** Readonly references returned by volatile config schemas. */
+export type { Volatile, VolatileSnapshot } from '@deepseek-ai/cosmokit';

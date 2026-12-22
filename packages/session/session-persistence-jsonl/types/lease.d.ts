@@ -54,4 +54,3 @@ export declare class SessionWriteLease {
      */
     release(): Promise<void>;
 }
-//# sourceMappingURL=lease.d.ts.map

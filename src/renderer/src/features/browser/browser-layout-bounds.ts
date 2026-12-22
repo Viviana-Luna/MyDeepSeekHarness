@@ -54,6 +54,12 @@ function isDividerCapsuleInteractive(divider: HTMLElement, capsule: HTMLElement)
   const style = getComputedStyle(capsule)
   if (style.display === 'none' || style.visibility === 'hidden') return false
   if (divider.classList.contains('is-resizing')) return true
+  if (
+    divider.classList.contains('workbench-divider') &&
+    document.body.hasAttribute('data-workbench-resizing')
+  ) {
+    return true
+  }
   const shell = divider.closest<HTMLElement>('.app-shell')
   if (shell?.dataset.panelCapsulesPersistent === 'true') return true
   try {
@@ -75,7 +81,7 @@ function trimByVisibleDividerCapsules(
   let nextLeft = left
   let nextRight = right
   const dividers = document.querySelectorAll<HTMLElement>(
-    '.panel-divider--navigation, .panel-divider--information',
+    '.panel-divider--navigation, .panel-divider--information, .workbench-divider',
   )
   for (const divider of dividers) {
     const capsule = divider.querySelector<HTMLElement>('.panel-divider__capsule')
@@ -90,6 +96,12 @@ function trimByVisibleDividerCapsules(
       capsuleRect.right > nextLeft
     ) {
       nextLeft = Math.max(nextLeft, Math.ceil(capsuleRect.right) + CAPSULE_CLEARANCE_PX)
+    } else if (divider.classList.contains('workbench-divider')) {
+      if (capsuleRect.left <= nextLeft && capsuleRect.right > nextLeft) {
+        nextLeft = Math.max(nextLeft, Math.ceil(capsuleRect.right) + CAPSULE_CLEARANCE_PX)
+      } else if (capsuleRect.right >= nextRight && capsuleRect.left < nextRight) {
+        nextRight = Math.min(nextRight, Math.floor(capsuleRect.left) - CAPSULE_CLEARANCE_PX)
+      }
     }
   }
   return { left: nextLeft, right: nextRight }

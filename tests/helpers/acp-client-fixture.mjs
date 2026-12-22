@@ -6,6 +6,8 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '../../packages/session/session-data-persisted/lib/index.js'
+import SessionProjectionRegistry from '../../packages/session/session-projection/lib/index.js'
 import AgentRegistry from '../../packages/core/agent/lib/index.js'
 import UserQuestionService from '../../packages/interaction/user-questions/lib/index.js'
 import { CliLeaseStore } from '../../packages/cli/cli-bridge/lib/lease-store.js'
@@ -474,6 +476,8 @@ export async function createAcpTestHarness(tempDirs) {
   ])
 
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService).await()
+  await ctx.plugin(SessionProjectionRegistry).await()
   await ctx.plugin(AgentRegistry).await()
   await ctx.plugin(UserQuestionService).await()
   const disposedAgentIds = []

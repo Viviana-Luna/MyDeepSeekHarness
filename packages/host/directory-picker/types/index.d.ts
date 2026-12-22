@@ -98,4 +98,3 @@ export declare abstract class DirectoryPicker extends Service {
     abstract capability(): DirectoryPickerCapability;
 }
 export default DirectoryPicker;
-//# sourceMappingURL=index.d.ts.map

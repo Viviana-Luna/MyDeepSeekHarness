@@ -30,6 +30,15 @@ export interface WorkspaceAnalyzerOptions {
     readonly mode?: AnalysisMode;
     /** Shared workspace memo; supply one instance to reuse parses across analyzers. */
     readonly caches?: WorkspaceCaches;
+    /**
+     * Fail analysis when a face program loads a file from a workspace
+     * package's `lib/` directory, or cannot resolve an import of a workspace
+     * package (default false). Enable it for faces that import no generated
+     * output, so that the result depends only on workspace source and never on
+     * whether package compilation ran; the failure names each importing
+     * specifier and the source a `paths` alias should map it to.
+     */
+    readonly rejectBuildOutputs?: boolean;
 }
 /** One package face whose public export graph contains Typert business declarations. */
 export interface DiscoveredTypertPackage {
@@ -44,6 +53,15 @@ export interface ParsedConfig {
     /** The TypeScript parse result. */
     readonly parsed: ts.ParsedCommandLine;
 }
+/** The settings Typert reads from one face aggregate tsconfig. */
+export interface AggregateConfig {
+    /** Absolute config path. */
+    readonly path: string;
+    /** The aggregate's effective compiler options. */
+    readonly options: ts.CompilerOptions;
+    /** The package projects the aggregate references. */
+    readonly projectReferences: readonly ts.ProjectReference[];
+}
 /** One package face registration discovered from an aggregate tsconfig. */
 export interface PackageRegistration {
     /** The face whose aggregate references this package project. */
@@ -52,7 +70,11 @@ export interface PackageRegistration {
     readonly name: string;
     /** Real package root directory. */
     readonly root: string;
-    /** The package's own parsed tsconfig. */
+    /**
+     * The package's own tsconfig, parsed on first read. Typert parses only the
+     * tsconfigs of packages it analyzes; validating every referenced tsconfig
+     * belongs to the preceding `tsc -b`.
+     */
     readonly config: ParsedConfig;
     /** The parsed package.json content. */
     readonly manifest: Record<string, unknown>;
@@ -73,6 +95,7 @@ export declare class WorkspaceCaches {
     readonly configs: Map<string, ParsedConfig>;
     /** Registration inventories keyed by root and aggregate config paths. */
     readonly registrations: Map<string, PackageRegistration[]>;
+    private readonly aggregates;
     private readonly hosts;
     /**
      * Parse one tsconfig once per workspace snapshot.
@@ -80,6 +103,14 @@ export declare class WorkspaceCaches {
      * @returns the memoized parse result.
      */
     config(path: string): ParsedConfig;
+    /**
+     * Read one face aggregate tsconfig once per workspace snapshot. An aggregate
+     * that declares `references` is parsed without expanding its `include`
+     * patterns, which affect neither its options nor its references.
+     * @param path - absolute aggregate config path.
+     * @returns the memoized compiler options and project references.
+     */
+    aggregate(path: string): AggregateConfig;
     /**
      * Return the shared compiler host for one face. Every program of one face
      * is built from the same aggregate compiler options (the first call wins),
@@ -123,9 +154,10 @@ export declare class WorkspaceAnalyzer {
     /**
      * Discover package faces from public-export-reachable Cordis augmentations
      * and explicit `@typert` roots without constructing a type-checker program.
+     * @param includeManifest - optional `package.json` predicate; a rejected package's sources and project config are not read.
      * @returns contributors grouped by package with deterministic face order.
      */
-    discoverPackages(): DiscoveredTypertPackage[];
+    discoverPackages(includeManifest?: (manifest: Readonly<Record<string, unknown>>) => boolean): DiscoveredTypertPackage[];
     /**
      * Index top-level exported type declarations without promoting them to graph
      * roots. Consumers use this lexical index for ambiguity checks while all
@@ -140,4 +172,3 @@ export declare class WorkspaceAnalyzer {
     private queueEdit;
     private applyEdit;
 }
-//# sourceMappingURL=analyzer.d.ts.map

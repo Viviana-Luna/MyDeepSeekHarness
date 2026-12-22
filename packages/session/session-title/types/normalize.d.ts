@@ -21,4 +21,3 @@ export declare function normalizeSessionTitle(input: string, maxBytes: number): 
  * @returns the normalized leading words within both limits.
  */
 export declare function fallbackSessionTitle(input: string, maxWords: number, maxBytes: number): string;
-//# sourceMappingURL=normalize.d.ts.map

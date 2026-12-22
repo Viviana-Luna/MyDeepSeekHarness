@@ -47,4 +47,3 @@ export declare function applyGoalEvent(state: GoalFoldState, event: SessionEvent
  * @returns a fresh durable projection; activation is deliberately absent.
  */
 export declare function foldGoal(events: readonly SessionEvent[]): FoldedGoal;
-//# sourceMappingURL=fold.d.ts.map

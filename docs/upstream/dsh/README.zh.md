@@ -4,7 +4,7 @@
 
 ## 来源与范围
 
-上游仓库为 `https://github.com/deepseek-ai/deepseek-harness`，当前固定基线为 `ddefc45fbc7f8e46dd73185e68295696d1297887`。机器可读的模块名称、版本和原始路径以同目录 `manifest.json` 为准；修改基线时必须同时更新此记录。
+上游仓库为 `https://github.com/deepseek-ai/deepseek-harness`，当前固定基线为 `22a53e17f6b4c38096bfa655da76c46f2f9887b3`（`dsh-v0.3.0-rc.4`）。机器可读的模块名称、版本和原始路径以同目录 `manifest.json` 为准；修改基线时必须同时更新此记录。
 
 - 仓库根目录 `packages/` 保留 Agent、模型、会话、工具、权限、项目、设置、Remote/Typert 等选定业务包，以及它们的依赖；与 MyDSH 自有模块一起纳入 pnpm 工作区。
 - 仓库根目录 `vendor/` 保留 DSH 所用的 Cordis、Loader、Include、Timer、Cosmokit 和 Schemastery。保留该基线已经包含的 Cordis 父子所有权、可等待清理和异步 effect 生命周期修复，不能仅按 npm 同名包版本替换。
@@ -26,7 +26,9 @@
 | `packages/subprocess/subprocess-local/src/runner-launch.ts` | 在 Electron UtilityProcess 内，通过 `MYDSH_NODE_EXECUTABLE` 使用应用主程序的 Node 模式启动私有 runner，并设置 `ELECTRON_RUN_AS_NODE=1`。不依赖全局 Node。 |
 | `packages/llm/llm-pi-ai/` | 将 `@earendil-works/pi-ai` 升级至 `1.6.0` 并同步 `compat` 门禁与 `ToolCall` 参数类型，纳入 Gemini 4 系列模型目录；在 `provider.ts` 中开放 `google-generative-ai` 自定义协议并为 Gemini 4 `xhigh` 思考等级补充 `onPayload` 透传；在 `discovery.ts` 中接入 Google 原生 `/v1beta/models` 在线发现。 |
 | 仓库根目录 `scripts/core/build-runtime.mjs` | 编译选定源码，补齐 subprocess runner 和 Session worker 的入口文件，解析实际依赖闭包并复制为无符号链接的离线安装包。 |
-| 仓库根目录 `packages/runtime/` | 装配后台 Cordis，通过 Electron 消息承载 Remote；采用 DSH 本地凭据提供方，将 MyDSH 插件转换与自省工具经 `@mydsh/cli-bridge` 隔离挂载并通过 `mydsh plugin` 二级 CLI 暴露，选择 MyDSH 自己的数据与配置目录。 |
+| 仓库根目录 `packages/runtime/` | 装配后台 Cordis，通过 Electron 消息承载 Remote（同时兼容 JSON 与 multipart 二进制载荷）；提供私有 `MydshConfigEditor` 读写 `~/.mydsh/config/cordis.patch.yml` 并自动迁移旧版 `settings.yaml`（含 `agent-presets.default` 到 `selectedDefault`），不加载外部 DSH Profile；采用 DSH 本地凭据提供方，将 MyDSH 插件转换与自省工具经 `@mydsh/cli-bridge` 隔离挂载并通过 `mydsh plugin` 二级 CLI 暴露，选择 MyDSH 自己的数据与配置目录。 |
+| 仓库根目录 `packages/preset/mydsh-presets` | 承接 0.3.0 将预设目录从 `agent-preset-registry` 拆分后的 MyDSH 自有预设提供方，内置 `standard`、`minimal`、`gpt-coding` 三套预设，并通过 `AgentPresetAuthoringDelegate` 向 `agent-preset-registry` 提供复制、删除与打开目录能力。 |
+| `packages/subagent/subagent/src/` | 在保留 0.3.0 `interruptByUser` 与新版 `prompt` 契约的前提下，补充薄 `@Remote('list')` 兼容接口以支持 MyDSH 子智能体面板列表展示。 |
 | 仓库根目录 `packages/plugin-sdk`、`packages/ui-sdk`、`packages/desktop-services` | MyDSH 插件公共接口、前端共享接口及桌面业务服务；不把这些产品接口反向伪装为官方 DSH 接口。 |
 | 仓库根目录 `src/renderer/src/plugins/` | 前端 Cordis 与插槽装配，界面实现由 MyDSH 自己维护。 |
 
@@ -46,7 +48,7 @@ MyDSH 是独立应用，保留来源和许可证不代表 DeepSeek 对此应用�
 
 ## 模型与预设对齐
 
-同一固定基线补齐 persona、持久终端、PTC Node 运行时、工作流、网页检索、用户问答、文件交付和 Cordis 运行时检查模块。内置预设收敛为 `standard`（标准模式）、`minimal`（极简模式）和 `gpt-coding`（ChatGPT）三套独立组合，按运行平台选择 bash 或 pwsh，Windows 下补充原生 `glob` / `grep`；共享注册表和持久化继续由宿主持有。`packages/preset/agent-presets/src/index.ts` 为已下线预设 ID 维护平滑回退映射（`efficiency` → `minimal`，`wish`、`mydsh`、`ptc`、`cordis`、`coding-focused` → `standard`），历史会话恢复与旧默认配置继续可用。
+同一固定基线补齐 persona、持久终端、PTC Node 运行时、工作流、网页检索、用户问答、文件交付和 Cordis 运行时检查模块。内置预设收敛为 `standard`（标准模式）、`minimal`（极简模式）和 `gpt-coding`（ChatGPT）三套独立组合，按运行平台选择 bash 或 pwsh，Windows 下补充原生 `glob` / `grep`；共享注册表由 `packages/preset/agent-preset-registry` 维护，内置与用户预设目录由 `packages/preset/mydsh-presets` 承载。`packages/preset/agent-preset-registry/src/index.ts` 为已下线预设 ID 维护平滑回退映射（`efficiency` → `minimal`，`wish`、`mydsh`、`ptc`、`cordis`、`coding-focused`、`work` → `standard`），历史会话恢复与旧默认配置继续可用。
 
 原创造模式的插件开发 Skill 与转换工具已收拢至 `@mydsh/cli-bridge` 的内置 `bundledSkillDir` 与 `mydsh plugin` 二级受控命令行，不加载 DSH profile 插件管理器或官方 WebUI。`ptc-runtime` 与 `cordis:mydsh-plugin-tools` 仅面向用户自定义或历史复制预设保留兼容。
 
@@ -66,7 +68,7 @@ MyDSH 是独立应用，保留来源和许可证不代表 DeepSeek 对此应用�
 
 ## 会话停止与队列接续
 
-`agent` 的 `CancelOptions` 增加仅在保留队列时生效的 `resumeInbox`，由普通 `session-controller` 的取消请求启用。`agent-loop` 等旧活动完成清理后再唤醒新驱动，使用新的取消信号按顺序处理排队消息；队列已清空时不唤醒。生命周期释放撤销接续并拒绝迟到唤醒，目标暂停和其他只保留队列的调用不自动接续。由真实 Agent 驱动测试及隔离 Electron 核心验收覆盖取消、重复停止、清空队列和退出路径。
+`agent` 的 `CancelOptions` 增加仅在保留队列时生效的 `resumeInbox`，由普通 `session-controller` 的取消请求启用。`agent-loop` 等旧活动完成清理后再唤醒新驱动，使用新的取消信号按顺序处理排队消息；队列已清空时不唤醒。生命周期释放（`disposed`）设置持久退场标记以防当前 `AbortController` 已被用户取消时覆盖失败，撤销接续并拒绝迟到唤醒；目标暂停和其他只保留队列的调用不自动接续。由真实 Agent 驱动测试及隔离 Electron 核心验收覆盖取消、重复停止、清空队列和退出路径。
 
 ## 轨迹、右栏与轮次文件审阅
 
@@ -77,8 +79,8 @@ MyDSH 是独立应用，保留来源和许可证不代表 DeepSeek 对此应用�
 
 MyDSH 新增 `gpt-coding` 预设，复用现有工具执行、权限和 Session 生命周期。
 GPT 首包曾临时关闭图片工具；图片请求链路接入后恢复既有 `view_image` 注册与能力门禁，并移除临时开关。
-`compaction-basic` 的 `maxTokens` 支持显式 `null`，配置校验、精确模型覆盖和摘要调用同步处理，公开类型快照一并更新。
-不配置该字段仍为 8192；只有显式关闭时省略请求与摘要调用记录中的硬上限，其他提供商默认行为不变。
+`compaction-basic` 的 `maxTokens` 支持显式 `null`，配置校验、精确模型覆盖和摘要调用同步处理，公开类型快照一并更新；同时保留首步无 `requestHeader` 时的默认路由预算测量，并开放 `protected compactPressure` 与 `resolveSummaryTarget` 供 `@mydsh/compaction-chatgpt` 在切入或切出 ChatGPT 原生压缩时按当前选择正确分流。
+不配置该字段仍沿用上游默认值 65536；只有显式关闭时省略请求与摘要调用记录中的硬上限，其他提供商默认行为不变。
 该修改使不接受输出上限参数的 SIWC 订阅接口可以复用同一摘要后端，没有引入第二套压缩实现。
 
 ## 保留沙箱的自动审核提权
@@ -100,5 +102,5 @@ MyDSH 在装配时为既有文件后端增加私有配置路径检查，为自�
 
 上游 `workspace` 保持“单路径对应单工作区”的一对一约束；MyDSH 在 `~/.mydsh/data/projects.json` 维护独立受管项目注册表（`src/runtime/workspace/project-registry.ts`），并通过 `packages/desktop-services` 的 `mydshProjects/{list,create,update,reorder,delete}`（受主进程白名单与 `remote-controller` 隔离保护）暴露给前端：
 
-- **多根沙箱覆盖**：`sandbox` 的 `SandboxExecutionPolicy` 新增可选 `additionalWorkspaceRoots`，`writableRoots`、`sandbox-local`（macOS Seatbelt、Linux bwrap/Landlock、Windows ACL 附加目录独立授权集合）及 `SandboxedFileSystem` 自动放行同一受管项目下的全部配置路径；`sandbox-policy` 增加 `registerWorkspaceRootsProvider` 钩子并在策略解析与上下文提示中声明同项目其他可写路径，不放松既有只读或项目外边界。
+- **多根沙箱覆盖**：复用上游 0.3.0 原生 `SandboxExecutionPolicy.additionalWritableRoots`，`writableRoots`、`sandbox-local`（macOS Seatbelt、Linux bwrap/Landlock、Windows ACL 附加目录独立授权集合）及 `SandboxedFileSystem` 自动放行同一受管项目下的全部配置路径；`sandbox-policy` 增加 `registerWorkspaceRootsProvider` 钩子并在策略解析时自动过滤缺失兄弟目录，在上下文提示中声明同项目其他可写路径，不放松既有只读或项目外边界。
 - **任意状态会话删除与原子迁移**：`session-persistence` / `session-persistence-jsonl` 新增 `relocateCwd(id, nextCwd)`（在写锁与来源租约保护下重写会话头 `cwd` 并原子落盘新路径、核对头身份后清理旧代际文件），`workspace` 新增串行 `deleteSession` 与 `relocateSession`，`session-controller` 新增 `deleteSession` 与 `relocateSessionToWorkspace`，对应公开类型快照同步更新。删除受管项目时支持将项目全部路径下的活跃、归档及子智能体会话整体归入内置 Work 目录或彻底删除，同时移除旧路径工作区记录避免重启回流。

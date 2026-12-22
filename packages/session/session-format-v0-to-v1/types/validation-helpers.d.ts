@@ -14,4 +14,3 @@ export declare function releasedV0Record(value: unknown, label: string): Record<
  * @param label - diagnostic subject.
  */
 export declare function assertReleasedV0Keys(record: Readonly<Record<string, unknown>>, required: readonly string[], optional: readonly string[] | undefined, label: string): void;
-//# sourceMappingURL=validation-helpers.d.ts.map

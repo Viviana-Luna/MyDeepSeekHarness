@@ -26,6 +26,7 @@ const TYPECHECK_PROJECTS = [
   'packages/automation/computer-use/tsconfig.json',
   'packages/cli/cli-bridge/tsconfig.json',
   'packages/acp/client/tsconfig.json',
+  'packages/preset/mydsh-presets/tsconfig.json',
 ]
 
 function resolveTscBin(root) {

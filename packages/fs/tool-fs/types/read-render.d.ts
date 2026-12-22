@@ -23,7 +23,7 @@ export interface ReadWindow {
 export interface FileTextLine {
     /** 1-based line number in the file. */
     number: number;
-    /** Line text without its trailing newline. */
+    /** Line text without its trailing newline; from {@link buildWindow}, it references no string larger than one input chunk. */
     text: string;
 }
 /** The windowed result {@link buildWindow} produces from a file's decoded text. */
@@ -50,7 +50,8 @@ export interface FileReadOutcome {
  * Build one window from streamed or whole-file chunks, enforcing line and byte caps while still
  * scanning to an exact total line count, and throwing `FS_NOT_FOUND` when the requested offset is
  * past EOF.
- * @param chunks - decoded text chunks in file order; chunk boundaries carry no meaning.
+ * @param chunks - decoded text chunks in file order; chunk boundaries carry no meaning. A kept line
+ *   that is a whole chunk is returned as that chunk, so a chunk must not be a substring of a larger string.
  * @param request - the resolved window; the caller has already applied its defaults and caps.
  * @param displayPath - the caller-facing path used in the offset-out-of-range error.
  * @returns the numbered window lines, the total line count seen, and the byte-cap truncation flag.
@@ -64,13 +65,16 @@ export declare function buildWindow(chunks: AsyncIterable<string> | Iterable<str
  */
 export declare function formatReadOutput(displayPath: string, outcome: FileReadOutcome): string;
 /**
- * Derive a syntax-highlighting language hint from a read path's file extension.
- * Pure and case-insensitive on the extension; a dotfile with no extension
- * (`.gitignore`) and an unknown extension both yield `undefined`.
+ * Derive the persisted `lang` hint from a read path's file extension. The shared
+ * table in `@deepseek-ai/dsh-util-code-language` owns the recognized suffixes and
+ * the path rules (both separators, a leading dot as the extension separator, and
+ * prototype-key safety); `readLangHintForPath` projects the read card's short ids
+ * over it, so a suffix whose value a recorded session already holds keeps it
+ * byte-identical while every other suffix uses its language's short name.
  * @param path - the model-facing path the read reported.
- * @returns the language hint for {@link LANG_BY_EXTENSION}, or `undefined` when the extension maps to none.
+ * @returns the persisted language hint, or `undefined` when the extension maps to none.
  */
-export declare function langFromPath(path: string): string | undefined;
+export { readLangHintForPath as langFromPath } from '@deepseek-ai/dsh-util-code-language';
 /**
  * The `read` tool's private `tool/result` `meta` payload: the structured
  * line-numbered window a capable UI renders as a code view. Attached opaquely (as
@@ -105,4 +109,3 @@ export interface FsReadMeta {
  * @returns the validated read window, or `undefined` for absent, malformed, or semantically invalid data.
  */
 export declare function readMetaFromMeta(meta: unknown): FsReadMeta | undefined;
-//# sourceMappingURL=read-render.d.ts.map

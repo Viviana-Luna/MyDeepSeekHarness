@@ -26,4 +26,3 @@ export declare function startHostHalf(group: Fiber, plugin: Plugin, reportGuardF
  * @returns the missing service names, in declaration order.
  */
 export declare function missingServices(ctx: Context, fiber: Fiber): string[];
-//# sourceMappingURL=lifecycle.d.ts.map

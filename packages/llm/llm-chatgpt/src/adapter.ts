@@ -12,7 +12,6 @@ import {
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {
-  ContentBlock,
   GenerateOptions,
   ImageAttachmentAccessResolver,
   LlmResolvedModelInfo,
@@ -20,6 +19,7 @@ import type {
   StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import {
+  chatgptError,
   compactedMessages,
   MAX_RESPONSE_BYTES,
   PROVIDER,
@@ -122,7 +122,7 @@ export class ChatGPTAdapter extends LlmAdapter {
     }))
   }
   private model(provider: string, id: string): ChatGPTModel {
-    if (this.disposed) throw new LlmError('ChatGPT 提供商已停止', 'DISPOSED')
+    if (this.disposed) throw chatgptError('ChatGPT 提供商已停止', 'DISPOSED')
     if (provider !== PROVIDER) throw new LlmError('ChatGPT 提供方路由不匹配', 'NO_ADAPTER')
     const model = this.options.models().find(item => item.id === id)
     if (!model) throw new LlmError('ChatGPT 模型能力尚未加载', 'UNKNOWN_MODEL')
@@ -191,16 +191,12 @@ export class ChatGPTAdapter extends LlmAdapter {
     signal: AbortSignal,
   ): Promise<RequestImages> {
     const refs: ImageAttachmentRef[] = []
-    const visit = (blocks: readonly ContentBlock[]) => {
-      for (const block of blocks) {
-        if (block.type === 'image' && block.offloaded !== true) refs.push(block.attachment)
-        else if (block.type === 'tool-result') visit(block.content)
-      }
-    }
     for (const message of options.messages) {
       const before = refs.length
-      visit(message.content)
-      if (refs.length !== before && message.role !== 'user')
+      for (const block of message.content) {
+        if (block.type === 'image' && block.offloaded !== true) refs.push(block.attachment)
+      }
+      if (refs.length !== before && message.role !== 'user' && message.role !== 'tool')
         throw new LlmError('ChatGPT 图片只能出现在用户消息或工具返回中', 'UNSUPPORTED_CONTENT')
     }
     if (refs.length && !model.inputModalities?.includes('image'))
@@ -208,11 +204,11 @@ export class ChatGPTAdapter extends LlmAdapter {
     // 按线上每次出现计算请求字节，避免历史中反复引用同一图片绕过大小限制。
     const bytes = refs.reduce((sum, ref) => sum + 4 * Math.ceil(ref.bytes / 3), 0)
     if (!Number.isSafeInteger(bytes) || bytes > MAX_RESPONSE_BYTES)
-      throw new LlmError('图片总量超过单次请求限制，请缩小图片或压缩历史', 'REQUEST_TOO_LARGE')
+      throw chatgptError('图片总量超过单次请求限制，请缩小图片或压缩历史', 'REQUEST_TOO_LARGE')
     const verifiedRefs = new Map<string, ImageAttachmentRef>()
     const urls = new Map<string, string>(),
       store = this.options.attachments?.()
-    if (refs.length && !store) throw new LlmError('图片附件服务不可用', 'INVALID_ATTACHMENT')
+    if (refs.length && !store) throw chatgptError('图片附件服务不可用', 'INVALID_ATTACHMENT')
     for (const ref of refs) {
       signal.throwIfAborted()
       const verified = verifiedRefs.get(ref.attachmentId)
@@ -223,7 +219,7 @@ export class ChatGPTAdapter extends LlmAdapter {
           verified.height !== ref.height ||
           verified.mediaType !== ref.mediaType
         ) {
-          throw new LlmError('同一图片的附件元数据不一致，请重新添加图片', 'INVALID_ATTACHMENT')
+          throw chatgptError('同一图片的附件元数据不一致，请重新添加图片', 'INVALID_ATTACHMENT')
         }
         continue
       }
@@ -239,7 +235,7 @@ export class ChatGPTAdapter extends LlmAdapter {
         )
       } catch {
         signal.throwIfAborted()
-        throw new LlmError('图片附件缺失或校验失败，请重新添加图片', 'INVALID_ATTACHMENT')
+        throw chatgptError('图片附件缺失或校验失败，请重新添加图片', 'INVALID_ATTACHMENT')
       }
     }
     return {
@@ -251,7 +247,7 @@ export class ChatGPTAdapter extends LlmAdapter {
     options: GenerateOptions,
     model: ChatGPTModel,
   ): AsyncGenerator<StreamChunk> {
-    if (this.disposed) throw new LlmError('ChatGPT 提供商已停止', 'DISPOSED')
+    if (this.disposed) throw chatgptError('ChatGPT 提供商已停止', 'DISPOSED')
     if (options.provider !== PROVIDER || options.model !== model.id)
       throw new LlmError('ChatGPT 调用与能力快照不匹配', 'INVALID_CONFIG')
     const controller = new AbortController()
@@ -295,7 +291,7 @@ export class ChatGPTAdapter extends LlmAdapter {
       }
       requestTokens.push(credential.accessToken)
       if (model.accountId && credential.accountId !== model.accountId)
-        throw new LlmError('ChatGPT 账号已变化，请重新选择模型', 'ACCOUNT_CHANGED')
+        throw chatgptError('ChatGPT 账号已变化，请重新选择模型', 'ACCOUNT_CHANGED')
       const prepared = {
         ...options,
         messages: compactedMessages(options.messages, model.id, credential.accountId),
@@ -330,7 +326,7 @@ export class ChatGPTAdapter extends LlmAdapter {
       const jsonBody = JSON.stringify(payload)
       if (degraded) this.options.onReplayDegrade?.()
       if (Buffer.byteLength(jsonBody) > MAX_RESPONSE_BYTES)
-        throw new LlmError('ChatGPT 请求超过大小限制', 'REQUEST_TOO_LARGE')
+        throw chatgptError('ChatGPT 请求超过大小限制', 'REQUEST_TOO_LARGE')
       // 先检查原始大小，再压缩传输；401 刷新沿用同一份字节，不改变模型输入和历史。
       const body = new Uint8Array(
         await compress(jsonBody, { params: { [constants.ZSTD_c_compressionLevel]: 3 } }),
@@ -361,7 +357,7 @@ export class ChatGPTAdapter extends LlmAdapter {
         await response.body?.cancel()
         const refreshed = await this.options.credential(signal, credential)
         if (!refreshed || refreshed.accountId !== credential.accountId)
-          throw new LlmError('ChatGPT 授权已失效或账号已变化，请重新连接', 'AUTH_REQUIRED')
+          throw chatgptError('ChatGPT 授权已失效或账号已变化，请重新连接', 'AUTH_REQUIRED')
         credential = refreshed
         requestTokens.push(credential.accessToken)
         response = await send(credential)
@@ -409,13 +405,13 @@ export class ChatGPTAdapter extends LlmAdapter {
       }
       if (error instanceof LlmError) {
         if (nativeCompaction && error.code === 'CONTEXT_WINDOW_EXCEEDED') {
-          throw new LlmError(
+          throw chatgptError(
             `服务端在原生压缩完成前拒绝了超长输入，已停止请求。原会话和工具结果已保留；请新建会话并明确携带必要上下文，当前订阅不支持独立的手动压缩\n${redactErrorMessage(errorChain(error), requestTokens)}`,
             'NATIVE_COMPACTION_CONTEXT_EXCEEDED',
             error.failure,
           )
         }
-        throw new LlmError(
+        throw chatgptError(
           redactErrorMessage(errorChain(error), requestTokens),
           error.code,
           error.failure,
@@ -427,7 +423,7 @@ export class ChatGPTAdapter extends LlmAdapter {
           : phase === 'headers'
             ? '发送请求或等待响应失败'
             : '准备请求失败'
-      throw new LlmError(
+      throw chatgptError(
         `ChatGPT ${stage}：${redactErrorMessage(errorChain(error), requestTokens)}`,
         phase !== 'prepare' && transientNetworkFailure(error) ? 'NETWORK' : 'REQUEST_FAILED',
       )

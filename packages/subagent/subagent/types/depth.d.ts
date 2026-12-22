@@ -20,7 +20,7 @@ declare module '@deepseek-ai/dsh-agent' {
  * let it delegate as if it were top-level.
  * @param agent - the agent whose header and options carry the depth.
  * @returns its non-negative safe-integer depth.
- * @throws if the runtime `AgentOptions.subagentDepth` is not a non-negative safe integer.
+ * @throws {SubagentError} `INVALID_DEPTH` if the runtime `AgentOptions.subagentDepth` is not a non-negative safe integer.
  */
 export declare function delegationDepthOf(agent: Agent): number;
 /**
@@ -28,4 +28,3 @@ export declare function delegationDepthOf(agent: Agent): number;
  * @param maxDepth - the optional runtime value to validate.
  */
 export declare function assertSubagentMaxDepth(maxDepth: unknown): void;
-//# sourceMappingURL=depth.d.ts.map

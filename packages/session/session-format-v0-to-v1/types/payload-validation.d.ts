@@ -5,4 +5,5 @@ import type { SessionFormatEvent } from '@deepseek-ai/dsh-session-format';
  * @param version - source or current payload generation.
  */
 export declare function assertReleasedPayloadSemantics(event: SessionFormatEvent, version: number): void;
-//# sourceMappingURL=payload-validation.d.ts.map
+/** `subagent/descriptor` versions that format v0 logs contain. */
+export declare const SUBAGENT_DESCRIPTOR_VERSIONS: readonly number[];

@@ -32,4 +32,3 @@ export declare class GlobalRealm extends Realm {
 }
 /** Install loader hooks that apply `intercept` and `isolate` entry options. */
 export default function isolate(ctx: Context): void;
-//# sourceMappingURL=isolate.d.ts.map

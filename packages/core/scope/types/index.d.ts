@@ -107,4 +107,3 @@ export declare function isScopeCarrier(value: unknown): value is Scoped<object>;
  * @returns the carrier key, or `undefined` for an unkeyed/non-carrier value.
  */
 export declare function carrierKeyOf(value: unknown): ScopeKey | undefined;
-//# sourceMappingURL=index.d.ts.map

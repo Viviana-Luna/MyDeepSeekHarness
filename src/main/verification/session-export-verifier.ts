@@ -58,11 +58,13 @@ async function checkImportPreview(
         'node_modules/@deepseek-ai/dsh-session-format-catalog/lib/index.js',
       ),
     ).href
-  )) as { sessionFormatCatalog: SessionImportCatalog }
+  )) as {
+    createSessionFormatCatalogWithChildren: (children: readonly unknown[]) => SessionImportCatalog
+  }
   const preview = await previewDshImport({
     sourceHome,
     mydshHome: installation.mydshHome,
-    sessionFormat: format.sessionFormatCatalog,
+    sessionFormat: format.createSessionFormatCatalogWithChildren([]),
   })
   if (
     !preview.sessions.some(session => session.id === sessionId) ||

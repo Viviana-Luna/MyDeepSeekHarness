@@ -33,6 +33,15 @@ export interface Config {
      * regain the foreground before `inferred_idle` settles; at least one `pollIntervalMs`.
      */
     handoffGraceMs?: number;
+    /**
+     * Extra wait beyond `idleSilenceMs` and `handoffGraceMs`, once a prompt marker was seen but
+     * its printable tail has not arrived, before `inferred_idle` settles. The marker is written
+     * by the shell's own prompt function and the tail by the same render, so a missing tail is a
+     * delivery delay on a contended host rather than an absent prompt. Zero keeps the bound at
+     * `idleSilenceMs + handoffGraceMs`; any other value covers at least one `pollIntervalMs`, so a
+     * nonzero tolerance always contains a readiness poll.
+     */
+    promptTailGraceMs?: number;
     /** Absolute bound for one send and the complete pwsh startup sequence. */
     timeoutMs?: number;
     /** Grace before teardown escalates to `SIGKILL`. */
@@ -48,7 +57,7 @@ export type ResolvedConfig = Omit<Required<Config>, 'shellDialect' | 'shellPath'
 export declare const DEFAULT_BASH_SHELL = "/bin/bash";
 /** Bash dialect default arguments (interactive, profile-free). */
 export declare const DEFAULT_BASH_ARGS: string[];
-/** Pwsh dialect default arguments (interactive host, profile-free). */
+/** Pwsh dialect default arguments (interactive host, profile-free, bypass execution policy for local shims). */
 export declare const DEFAULT_PWSH_ARGS: string[];
 /**
  * Resolve the effective per-dialect shell specification. Defaulting is this
@@ -63,9 +72,10 @@ export declare function resolveConfig(config: Config): ResolvedConfig;
 /** Schemastery config exposed by the plugin. */
 export declare const Config: z<Config>;
 /**
- * Assert every effective numeric config field is a positive safe integer and bounds compose.
+ * Assert every effective numeric config field is a positive safe integer — except
+ * `promptTailGraceMs`, whose zero is the documented "no extension" value — and that bounds
+ * compose.
  * @param config - Schemastery-resolved plugin configuration.
  * @returns Narrows the input to the fully resolved configuration.
  */
 export declare function validateConfig(config: Config): asserts config is ResolvedConfig;
-//# sourceMappingURL=config.d.ts.map

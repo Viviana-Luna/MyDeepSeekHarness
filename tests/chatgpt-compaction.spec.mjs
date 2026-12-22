@@ -11,6 +11,7 @@ import {
   LlmRuntime,
   BlockAssembler,
   createAssistantMessage,
+  createToolResultMessage,
   createUserMessage,
   createSystemMessage,
 } from '../packages/llm/llm/lib/index.js'
@@ -21,7 +22,8 @@ import {
   PROVIDER,
 } from '../packages/llm/llm-chatgpt/lib/index.js'
 import NativeCompaction from '../packages/compaction/compaction-chatgpt/lib/index.js'
-import SessionStore from '../packages/core/session/lib/index.js'
+import SessionStore from '../packages/core/session-store/lib/index.js'
+import SessionData from '../packages/session/session-data-persisted/lib/index.js'
 import Projections from '../packages/session/session-projection/lib/index.js'
 import TokenMeter from '../packages/llm/token-meter/lib/index.js'
 import { publicSessionHistory } from '../src/shared/session-live.ts'
@@ -99,6 +101,7 @@ it('独立插件启用原生压缩，恢复后完整回放工具往返，桌面�
     // 共享服务按依赖顺序注册，不能并行装配。
     for (const plugin of [
       LlmRuntime,
+      SessionData,
       SessionStore,
       Projections,
       TokenMeter,
@@ -141,7 +144,12 @@ it('独立插件启用原生压缩，恢复后完整回放工具往返，桌面�
       sessionId: 'fixture-session',
       messages: [createSystemMessage('保持公共接口', 'fixture'), user('需要保留的历史')],
     }
-    const agent = { id: options.sessionId, options, session: { requestHeader: () => undefined } }
+    const agent = {
+      id: options.sessionId,
+      options,
+      model: { current: () => undefined },
+      session: { requestHeader: () => undefined },
+    }
     await ctx.waterfall(
       'agent/pre-step',
       { agent, signal: new AbortController().signal },
@@ -174,15 +182,9 @@ it('独立插件启用原生压缩，恢复后完整回放工具往返，桌面�
     await writeFile(join(directory, 'history.json'), JSON.stringify(event))
     const restored = JSON.parse(await readFile(join(directory, 'history.json'), 'utf8'))
     expect(JSON.stringify(publicSessionHistory({ records: [restored] }))).not.toContain('私有压缩')
-    const result = createUserMessage({
-      source: { kind: 'tool', callId: 'call_read' },
-      content: [
-        {
-          type: 'tool-result',
-          toolCallId: 'call_read',
-          content: [{ type: 'text', text: '文件已读取' }],
-        },
-      ],
+    const result = createToolResultMessage({
+      callId: 'call_read',
+      content: [{ type: 'text', text: '文件已读取' }],
     })
     await assemble(
       ctx.llm.stream({

@@ -6,4 +6,3 @@ export declare class SessionFormatError extends Error {
 export declare class SessionFormatUnsupportedMigrationError extends SessionFormatError {
     readonly name = "SessionFormatUnsupportedMigrationError";
 }
-//# sourceMappingURL=error.d.ts.map

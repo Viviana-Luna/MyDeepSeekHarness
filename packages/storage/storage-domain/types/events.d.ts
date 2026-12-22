@@ -41,4 +41,3 @@ declare module '@deepseek-ai/cordis' {
         'domain/changed'(change: DomainChanged): void;
     }
 }
-//# sourceMappingURL=events.d.ts.map

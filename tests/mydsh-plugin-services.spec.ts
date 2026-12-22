@@ -120,6 +120,7 @@ async function writeRemoteSource(directory: string, exportsReady: boolean): Prom
         'lib/typert.host.d.ts',
         'lib/typert.remote-client.js',
         'lib/typert.remote-client.d.ts',
+        'lib/typert.remote-client.d.ts.map',
       ],
     }),
   )

@@ -18,6 +18,6 @@ export declare const inject: string[];
  * Register the `turnOutline` unit; the registration is an effect on this
  * plugin's fiber, so unloading removes the key.
  * @param ctx - registrant context carrying the projection registry.
+ * @returns when the plugin is ready.
  */
-export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map
+export declare function apply(ctx: Context): Promise<void>;

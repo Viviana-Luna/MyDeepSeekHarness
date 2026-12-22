@@ -57,4 +57,3 @@ export declare function discoverDefaultRoots(warn: WarnFn, base?: string): Promi
  * @returns Trusted roots with the active identity marked non-prunable.
  */
 export declare function gatherSweepRoots(activeRoot: string, warn: WarnFn, defaultRootsBase?: string): Promise<SweepRoot[]>;
-//# sourceMappingURL=cleanup.d.ts.map

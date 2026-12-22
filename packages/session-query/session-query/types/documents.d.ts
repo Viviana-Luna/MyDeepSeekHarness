@@ -15,4 +15,3 @@ export declare function buildSessionEventRecords(sessionId: SessionId, events: r
  * @returns searchable documents in ascending seq order; structural events are omitted.
  */
 export declare function buildSessionEventSearchDocuments(sessionId: SessionId, events: readonly SessionEvent[]): SessionEventSearchDocument[];
-//# sourceMappingURL=documents.d.ts.map

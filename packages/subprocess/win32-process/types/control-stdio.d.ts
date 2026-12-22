@@ -19,4 +19,3 @@ export interface InheritedControlStdio {
  * @returns descriptor count, flag bytes, and handle values for STARTUPINFO's reserved CRT fields.
  */
 export declare function inheritedControlStdio(api: Pick<Win32ProcessBindings, 'getFileType'>, stdio: InheritedControlStdio): Buffer;
-//# sourceMappingURL=control-stdio.d.ts.map

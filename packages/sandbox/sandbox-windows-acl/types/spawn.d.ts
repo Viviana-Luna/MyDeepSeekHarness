@@ -40,4 +40,3 @@ export declare function spawnSandboxedInherited(api: Win32Bindings, token: Nativ
  * @returns direct process exit code.
  */
 export declare function waitForExit(api: Win32Bindings, process: NativePtr): number;
-//# sourceMappingURL=spawn.d.ts.map

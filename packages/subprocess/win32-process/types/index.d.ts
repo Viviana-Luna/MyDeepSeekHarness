@@ -5,4 +5,3 @@ export { allocPtrSlot, allocUint32, decodePtr, decodeUint32, extendWin32ProcessB
 export type { CurrentTokenProcessBindings, NativePtr, Win32ProcessBindings, } from './ffi.ts';
 export { closeHandleChecked, drainPipe, isJobEmpty, pollProcessExit, probeCurrentTokenJobSupport, spawnInheritedJobProcess, spawnCurrentTokenJobProcess, spawnPipedProcess, terminateJob, waitForProcessExit, } from './process.ts';
 export type { CurrentTokenStdioFileDescriptors, CurrentTokenProcessSpawnOptions, SpawnedJobProcess, SpawnedPipedProcess, } from './process.ts';
-//# sourceMappingURL=index.d.ts.map

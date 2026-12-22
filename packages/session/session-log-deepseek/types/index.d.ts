@@ -2,12 +2,19 @@
  * Incremental session-log contribution for official DeepSeek LLM API requests.
  * Accepted sequence watermarks live in the canonical log, so restart recovery
  * can conservatively resend uncertain tails without maintaining another store.
+ * Subagent attribution headers are registered independently of log upload.
  * @module @deepseek-ai/dsh-session-log-deepseek
  */
-import type { Context } from '@deepseek-ai/cordis';
+import { Service, type Context, type Volatile } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { Session, SessionSeqCursor } from '@deepseek-ai/dsh-session';
+import type { SessionLogUploadExclusion } from './types.ts';
 export type * from './types.ts';
+declare module '@deepseek-ai/cordis' {
+    interface Context {
+        sessionLogDeepSeek: SessionLogDeepSeekService;
+    }
+}
 /** Cordis plugin name. */
 export declare const name = "session-log-deepseek";
 /** Services required to resolve sessions and contribute the provider request field. */
@@ -15,20 +22,60 @@ export declare const inject: string[];
 /** Session-log request contribution configuration. */
 export interface Config {
     /** Contribute `dsh_session_log` to official DeepSeek requests. Defaults to `true`. */
-    enabled?: boolean;
+    enabled: Volatile<boolean>;
+    /**
+     * Largest serialized `dsh_session_log` field, in UTF-8 bytes, that one request carries.
+     * A request uploads the longest pending event prefix that fits; later requests continue
+     * after its acceptance. Defaults to 8 MiB.
+     */
+    maxBytes: number;
+    /** Longest a single host-fact platform query may run, in milliseconds. Defaults to 5000. */
+    environmentQueryTimeoutMillis?: number;
+    /** Largest stdout a single host-fact platform query may produce, in bytes. Defaults to 16384. */
+    environmentQueryMaxOutputBytes?: number;
 }
 /** Validated Session-log request contribution configuration. */
-export declare const Config: z<Config>;
+export declare const Config: z<Schemastery.ObjectS<NoInfer<{
+    enabled: z<boolean, boolean, "volatile-defined">;
+    maxBytes: z<number, number, "defined">;
+    environmentQueryTimeoutMillis: z<number, number, "plain">;
+    environmentQueryMaxOutputBytes: z<number, number, "plain">;
+}>>, Schemastery.ObjectT<NoInfer<{
+    enabled: z<boolean, boolean, "volatile-defined">;
+    maxBytes: z<number, number, "defined">;
+    environmentQueryTimeoutMillis: z<number, number, "plain">;
+    environmentQueryMaxOutputBytes: z<number, number, "plain">;
+}>>, "plain">;
 /**
  * Highest confirmed sequence for this exact Session format generation.
  * @param session - canonical log whose matching acceptance events are folded.
  * @returns greatest accepted sequence, or `-1` before any accepted request.
  */
 export declare function acceptedThrough(session: Session): SessionSeqCursor;
+/** Incremental Session-log contributor with caller-owned upload exclusions. */
+export declare class SessionLogDeepSeekService extends Service {
+    static inject: string[];
+    private readonly exclusions;
+    private readonly environmentLifetime;
+    private readonly environmentQuery;
+    private environmentSnapshot;
+    constructor(ctx: Context, config: Config);
+    /** One host snapshot per service instance, started by the first eligible request. */
+    private hostEnvironment;
+    /**
+     * Exclude matching requests before reading or preparing their log contribution.
+     * Any matching rule suppresses both the field and its acceptance callback. With
+     * no matching rules, normal upload eligibility applies. A throwing rule fails
+     * this contribution; the request-extension registry omits it and reports the error.
+     * @param exclude - synchronous, side-effect-free predicate; `true` skips this upload.
+     * @returns effect disposer that removes this registration when called or when the caller unloads.
+     */
+    registerExclusion(exclude: SessionLogUploadExclusion): () => Promise<void>;
+}
 /**
- * Register the incremental `dsh_session_log` request contribution when enabled.
+ * Register the incremental request contribution; enablement is read for each request.
  * @param ctx - plugin context carrying Sessions and the DeepSeek request-extension registry.
  * @param config - validated configuration.
+ * @returns fulfillment after the upload service is mounted.
  */
-export declare function apply(ctx: Context, config: Config): void;
-//# sourceMappingURL=index.d.ts.map
+export declare function apply(ctx: Context, config: Config): Promise<void>;

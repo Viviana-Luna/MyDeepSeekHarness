@@ -8,10 +8,12 @@ import {
   LlmError,
   createUserMessage,
 } from '../packages/llm/llm/lib/index.js'
-import SessionStore from '../packages/core/session/lib/index.js'
+import SessionStore from '../packages/core/session-store/lib/index.js'
+import SessionData from '../packages/session/session-data-persisted/lib/index.js'
 import Projections from '../packages/session/session-projection/lib/index.js'
 import SystemPrompt from '../packages/core/system-prompt/lib/index.js'
 import Tools, { defineTool } from '../packages/core/tools/lib/index.js'
+import * as ToolRegistryNative from '../packages/core/tool-registry-native/lib/index.js'
 import Agents, { installModelSelection } from '../packages/core/agent/lib/index.js'
 import AgentLoop from '../packages/core/agent-loop/lib/index.js'
 import TokenMeter from '../packages/llm/token-meter/lib/index.js'
@@ -29,8 +31,8 @@ const send = async (agent, text) => {
 const events = agent => agent.session.snapshotEvents()
 const ending = agent => events(agent).findLast(event => event.type === 'turn/end').data.reason
 const seedLong = agent => {
-  for (let index = 0; index < 32; index++)
-    agent.session.append('user/message', user(`历史${index}：${'history-'.repeat(60)}`), {
+  for (let index = 0; index < 64; index++)
+    agent.session.append('user/message', user(`历史${index}：${'history-'.repeat(180)}`), {
       surfaceOp: 'append',
     })
 }
@@ -39,10 +41,12 @@ async function harness(Engine, adapter, config = {}, seed, provider = 'fixture')
   const ctx = new Context()
   for (const plugin of [
     LlmRuntime,
+    SessionData,
     SessionStore,
     Projections,
     SystemPrompt,
     Tools,
+    ToolRegistryNative,
     Agents,
     TokenMeter,
   ])
@@ -70,7 +74,7 @@ class SummaryAdapter extends LlmAdapter {
   calls = []
   failure
   async resolveModel(provider, model) {
-    return { provider, id: model, name: model, context: { contextWindow: 1000 } }
+    return { provider, id: model, name: model, context: { contextWindow: 80_000 } }
   }
   async *stream(options) {
     this.calls.push(options)
@@ -95,9 +99,7 @@ it('确定性摘要错误停止普通请求，保留输入，恢复日志后不�
     await send(h.agent, '必须保留的新指令')
     expect(ending(h.agent)).toMatchObject({ kind: 'error', error: { code: 'UNSUPPORTED_OPTION' } })
     expect(adapter.calls).toHaveLength(1)
-    expect(
-      events(h.agent).findLast(event => event.type === 'user/message').data.content[0].text,
-    ).toBe('必须保留的新指令')
+    expect(h.agent.inbox.nextTurn.at(-1).content[0].text).toBe('必须保留的新指令')
     const seed = JSON.parse(JSON.stringify(events(h.agent)))
     await h.dispose()
     h = await harness(BasicCompaction, adapter, {}, seed)
@@ -109,6 +111,12 @@ it('确定性摘要错误停止普通请求，保留输入，恢复日志后不�
     adapter.failure = undefined
     await send(h.agent, '配置已修正')
     expect(ending(h.agent).kind).toBe('completed')
+    expect(
+      events(h.agent).some(
+        event =>
+          event.type === 'user/message' && event.data.content[0]?.text === '必须保留的新指令',
+      ),
+    ).toBe(true)
     expect(
       adapter.calls.some(call => call.purpose === 'compaction' && call.maxTokens === undefined),
     ).toBe(true)
@@ -133,12 +141,12 @@ it('临时摘要失败不是永久禁用，等待后可继续；其他提供方�
     expect(
       adapter.calls
         .filter(call => call.purpose === 'compaction')
-        .every(call => call.maxTokens === 8192),
+        .every(call => call.maxTokens === 65_536),
     ).toBe(true)
     seedLong(h.agent)
     const result = await h.ctx.compaction.compactNow(h.agent, new AbortController().signal)
     expect(result.shadowedSeqs.length).toBeGreaterThan(0)
-    expect(adapter.calls.at(-1).maxTokens).toBe(8192)
+    expect(adapter.calls.at(-1).maxTokens).toBe(65_536)
   } finally {
     vi.restoreAllMocks()
     await h.dispose()
@@ -165,9 +173,7 @@ it('压缩期间取消仍保存已领取输入，不提交摘要，不继续普�
     expect(ending(h.agent).kind).toBe('aborted')
     expect(adapter.calls).toHaveLength(0)
     expect(events(h.agent).some(event => event.type === 'compaction/summary')).toBe(false)
-    expect(
-      events(h.agent).findLast(event => event.type === 'user/message').data.content[0].text,
-    ).toBe('取消后不能丢失')
+    expect(h.agent.inbox.nextTurn.at(-1).content[0].text).toBe('取消后不能丢失')
   } finally {
     await h.dispose()
   }
@@ -459,33 +465,24 @@ it('服务端压缩前拒绝约 395K 输入后安全停止，重开会话也不�
 
 it('用户切换提供方后的首步按当前选择分流，切回通用提供方时摘要也使用新目标', async () => {
   const adapter = new SummaryAdapter()
-  adapter.resolveModel = async (provider, model) => ({
-    provider,
-    id: model,
-    name: model,
-    context: { contextWindow: 10000 },
-  })
   const h = await harness(NativeCompaction, adapter)
   const native = nativeAdapter(async () => nativeResponse(true))
   try {
     h.ctx.llm.registerAdapter([PROVIDER], native)
     await send(h.agent, '先使用其他提供方')
     seedLong(h.agent)
-    const selection = {
-      current: { provider: PROVIDER, model: 'fixture-model' },
-      assembled: undefined,
-    }
-    const disposeSelection = installModelSelection(h.agent.ctx, selection)
+    const disposeSelection = installModelSelection(h.agent.ctx)
     try {
+      h.agent.model.select({ provider: PROVIDER, model: 'fixture-model' })
       await send(h.agent, '切换后继续')
       expect(adapter.calls).toHaveLength(1)
       expect(ending(h.agent).kind).toBe('completed')
-      selection.current = { provider: 'fixture', model: 'fixture-model' }
+      h.agent.model.select({ provider: 'fixture', model: 'fixture-model' })
       seedLong(h.agent)
       await send(h.agent, '切回其他提供方继续')
       expect(ending(h.agent).kind).toBe('completed')
       expect(adapter.calls.filter(call => call.purpose === 'compaction')).toHaveLength(1)
-      expect(adapter.calls.find(call => call.purpose === 'compaction').maxTokens).toBe(8192)
+      expect(adapter.calls.find(call => call.purpose === 'compaction').maxTokens).toBe(65_536)
     } finally {
       disposeSelection()
     }

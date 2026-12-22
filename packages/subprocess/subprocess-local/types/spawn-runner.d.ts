@@ -1,13 +1,14 @@
 /** One-shot Linux exec bootstrap and Windows Job-owning subprocess runner. */
 import { closeHandleChecked, isJobEmpty, pollProcessExit, spawnCurrentTokenJobProcess, terminateJob } from '@deepseek-ai/dsh-win32-process';
 import type { CurrentTokenProcessBindings } from '@deepseek-ai/dsh-win32-process';
+import { loadLinuxExecve } from './linux-execve.ts';
 import { resolveWindowsExecutable } from './runner-launch.ts';
 type RunnerHost = Pick<NodeJS.Process, 'env' | 'exitCode' | 'connected' | 'cwd' | 'chdir' | 'on' | 'off' | 'once' | 'disconnect'> & {
     send?: NodeJS.Process['send'];
 };
 /** Injectable operations used by the protocol-owner tests. */
 export interface SpawnRunnerInternals {
-    execve(file: string, argv: string[], env: Record<string, string>, control?: 'pipe'): never;
+    execve: ReturnType<typeof loadLinuxExecve>;
     loadWin32ProcessBindings(): CurrentTokenProcessBindings;
     spawnCurrentTokenJobProcess: typeof spawnCurrentTokenJobProcess;
     closeFileDescriptor(fileDescriptor: number): void;
@@ -33,4 +34,3 @@ export declare function runSpawnRunner(selection: string, argv: readonly string[
  */
 export declare function reportSpawnRunnerFailure(selection: string | undefined, error: unknown, host?: RunnerHost): Promise<void>;
 export {};
-//# sourceMappingURL=spawn-runner.d.ts.map

@@ -126,7 +126,7 @@ class IsolatedCliTools {
   checkGuards(execution: Parameters<ToolGuard>[0]): string | undefined {
     for (const check of this.guards) {
       const denied = check(execution)
-      if (denied !== undefined) return denied
+      if (denied !== undefined) return typeof denied === 'string' ? denied : denied.reason
     }
     return undefined
   }

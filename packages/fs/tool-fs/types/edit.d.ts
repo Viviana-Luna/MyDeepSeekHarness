@@ -1,11 +1,12 @@
 /**
  * Model-facing literal edit, unique-match by default. It obtains an optional guard from the
- * single intent slot, calls `ctx.fs.editText` without a separate stat, then records the observed
- * version; no policy means an unconditional atomic edit.
+ * single intent slot, calls `editText` on the files of the call's execution host without a
+ * separate stat, then records the observed version; no policy means an unconditional atomic edit.
  * @module @deepseek-ai/dsh-tool-fs/src/edit
  */
 import type { Context } from '@deepseek-ai/cordis';
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import { type ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { CallFileSelection } from './exec-host.ts';
 import type { FsSandboxController } from './sandbox.ts';
 /** Validated `edit` arguments after defaulting. */
 interface EditInput {
@@ -35,10 +36,10 @@ export declare function parseEditArgs(args: {
  */
 export declare function formatEditOutput(displayPath: string, replaceAll: boolean): string;
 /**
- * Register the `edit` tool and its scope-aware system-prompt guidance.
- * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses its `fs` service.
+ * Register the `edit` tool and its system-prompt guidance with the same lifetime.
+ * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses the files of each call's execution host.
  * @param sandbox - the shared sandbox-escalation API (advertisement, mode stamping, denial mapping).
+ * @param selection - the plugin's selection of each call's files.
  */
-export declare function applyEditTool(ctx: Context, sandbox: FsSandboxController, register?: (definition: ToolDefinition) => void): void;
+export declare function applyEditTool(ctx: Context, sandbox: FsSandboxController, selection: CallFileSelection, register?: (definition: ToolDefinition) => void): void;
 export {};
-//# sourceMappingURL=edit.d.ts.map

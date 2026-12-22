@@ -1,5 +1,5 @@
 /** Process-local assistant attempt framing and durable stream accumulation. */
-import { LlmAttemptId, type ContentBlock, type FinishReason, type ReplayEnvelope, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm';
+import { type LlmAttemptId, type ContentBlock, type FinishReason, type ReplayEnvelope, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm';
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent';
 import type { SessionEventMap, SessionId, SessionSeq } from '@deepseek-ai/dsh-session';
 /** Folds one model attempt into one compact stream plus ordered transient frames. */
@@ -50,4 +50,3 @@ export declare class AssistantStreamAttempt {
     /** Replay state carried by the terminal finish record. */
     get replayState(): ReplayEnvelope | undefined;
 }
-//# sourceMappingURL=assistant-stream.d.ts.map

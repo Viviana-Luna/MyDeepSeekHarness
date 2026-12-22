@@ -134,6 +134,7 @@ export function useAcpQuotaSync(input: {
       setLoadingQuotaProfileId(targetId)
       const task = fetchAcpAccountQuota(targetId, force, controller.signal)
         .then(snapshot => {
+          if (!snapshot || typeof snapshot.profileId !== 'string') return null
           setQuotas(previous => ({ ...previous, [snapshot.profileId]: snapshot }))
           return snapshot
         })

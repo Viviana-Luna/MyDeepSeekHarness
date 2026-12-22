@@ -47,4 +47,3 @@ declare class PtcWorkflowEngine extends WorkflowEngine {
     start(request: WorkflowStartRequest): WorkflowRun;
 }
 export default PtcWorkflowEngine;
-//# sourceMappingURL=index.d.ts.map

@@ -89,7 +89,7 @@ React、React DOM、Cordis、`@mydsh/ui` 和 `@mydsh/sdk` 使用宿主共享实�
   },
   "files": [
     "lib/typert.host.js", "lib/typert.host.d.ts",
-    "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts"
+    "lib/typert.remote-client.js", "lib/typert.remote-client.d.ts", "lib/typert.remote-client.d.ts.map"
   ]
 }
 ```

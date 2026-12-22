@@ -19,6 +19,7 @@ const MYDSH_PACKAGES = [
   ['@mydsh/computer-use', 'packages/automation/computer-use'],
   ['@mydsh/cli-bridge', 'packages/cli/cli-bridge'],
   ['@mydsh/acp', 'packages/acp/client'],
+  ['@mydsh/presets', 'packages/preset/mydsh-presets'],
 ]
 
 function buildPackageMap() {
@@ -95,7 +96,17 @@ export function installWorkspacePresetResolver(ctx) {
   ctx.provide('pluginPackages', {
     packageOf(specifier) {
       const { pkgName } = splitSpecifier(specifier)
-      return PACKAGE_MAP.get(pkgName)
+      const dir = PACKAGE_MAP.get(pkgName)
+      if (!dir) return undefined
+      const manifestPath = join(dir, 'package.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      return {
+        name: typeof manifest.name === 'string' ? manifest.name : pkgName,
+        version: typeof manifest.version === 'string' ? manifest.version : undefined,
+        dir,
+        manifestPath,
+        manifest,
+      }
     },
   })
   ctx.loader.internal = {

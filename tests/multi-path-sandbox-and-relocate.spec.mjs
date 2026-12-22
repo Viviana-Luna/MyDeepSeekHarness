@@ -1,7 +1,7 @@
 /**
  * 多路径沙箱与会话原子迁移底层单元测试：
- * 覆盖 writableRoots / Seatbelt / bwrap / Landlock 的 additionalWorkspaceRoots 传播、
- * SandboxPolicy 多根目录提供方注注册与上下文渲染，以及 JsonlSessionPersistence.relocateCwd 的原子迁移与错误路径。
+ * 覆盖 writableRoots / Seatbelt / bwrap / Landlock 的 additionalWritableRoots 传播、
+ * SandboxPolicy 多根目录提供方注册与缺失目录容错，以及 JsonlSessionPersistence.relocateCwd 的原子迁移与错误路径。
  */
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,17 +9,21 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ApiSessionAgentController } from '../packages/api/session-controller/lib/agent.js'
-import { writableRoots } from '../packages/sandbox/sandbox/lib/roots.js'
+import { SandboxInvalidRootError, writableRoots } from '../packages/sandbox/sandbox/lib/roots.js'
+import { bwrapProfileArgs } from '../packages/util/bwrap/lib/index.js'
 import {
-  bwrapProfileArgs,
   landlockProfileArgs,
   seatbeltProfileArgs,
 } from '../packages/sandbox/sandbox-local/lib/profiles.js'
 import { SandboxPolicyService } from '../packages/sandbox/sandbox-policy/lib/index.js'
 import { SESSION_FORMAT_VERSION, SessionId } from '../packages/core/session/lib/index.js'
 import { SessionPersistenceNotFoundError } from '../packages/session/session-persistence/lib/index.js'
-import { sessionDir } from '../packages/session/session-persistence-jsonl/lib/format.js'
-import JsonlSessionPersistence from '../packages/session/session-persistence-jsonl/lib/index.js'
+import {
+  generationLogFilename,
+  sessionDir,
+} from '../packages/session/session-persistence-jsonl/lib/format.js'
+import * as JsonlSessionPersistence from '../packages/session/session-persistence-jsonl/lib/index.js'
+import PersistedSessionDataService from '../packages/session/session-data-persisted/lib/index.js'
 import { SessionProjectionRegistry } from '../packages/session/session-projection/lib/index.js'
 
 describe('多路径项目沙箱与会话原子迁移', () => {
@@ -51,7 +55,7 @@ describe('多路径项目沙箱与会话原子迁移', () => {
     const writePolicy = {
       mode: 'workspace-write',
       workspaceRoot: repoA,
-      additionalWorkspaceRoots: [repoB, repoA],
+      additionalWritableRoots: [repoB, repoA],
     }
     const roots = writableRoots(writePolicy)
     expect(roots).toContain(repoA)
@@ -74,22 +78,19 @@ describe('多路径项目沙箱与会话原子迁移', () => {
       writableRoots({
         mode: 'read-only',
         workspaceRoot: repoA,
-        additionalWorkspaceRoots: [repoB],
+        additionalWritableRoots: [repoB],
       }),
     ).toEqual([])
 
-    // 不存在的附加路径应被 bwrap 与 Landlock 自动过滤，避免破坏健康主目录的沙箱启动。
+    // 上游显式 additionalWritableRoots 对不存在路径保持 fail-closed 校验；缺失的多路径兄弟目录由 SandboxPolicy 提供方在解析阶段过滤。
     const missingExtra = join(root, 'missing-secondary')
     const mixedPolicy = {
       mode: 'workspace-write',
       workspaceRoot: repoA,
-      additionalWorkspaceRoots: [repoB, missingExtra],
+      additionalWritableRoots: [repoB, missingExtra],
     }
-    expect(bwrapProfileArgs(mixedPolicy)).toContain(repoB)
-    expect(bwrapProfileArgs(mixedPolicy)).not.toContain(missingExtra)
-    const landlockMixed = landlockProfileArgs(mixedPolicy).join(' ')
-    expect(landlockMixed).toContain(repoB)
-    expect(landlockMixed).not.toContain(missingExtra)
+    expect(() => bwrapProfileArgs(mixedPolicy)).toThrow(SandboxInvalidRootError)
+    expect(() => landlockProfileArgs(mixedPolicy)).toThrow(SandboxInvalidRootError)
   })
 
   it('ApiSessionAgentController.withReleasedSession 透传操作返回值，避免 relocateSession 收到 undefined', async () => {
@@ -112,25 +113,27 @@ describe('多路径项目沙箱与会话原子迁移', () => {
     expect(actual).toBe(expected)
   })
 
-  it('SandboxPolicy 通过 workspaceRootsProvider 合并同项目兄弟目录，注销后恢复单路径', async () => {
+  it('SandboxPolicy 通过 workspaceRootsProvider 合并同项目兄弟目录，自动过滤缺失路径，注销后恢复单路径', async () => {
     const ctx = new Context()
     try {
+      await ctx.plugin(PersistedSessionDataService).await()
       await ctx.plugin(SessionProjectionRegistry).await()
       await ctx
         .plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: repoA })
         .await()
 
-      expect(ctx.sandboxPolicy.resolve().additionalWorkspaceRoots).toBeUndefined()
+      expect(ctx.sandboxPolicy.resolve().additionalWritableRoots).toBeUndefined()
 
+      const missingExtra = join(root, 'missing-secondary')
       const unregister = ctx.sandboxPolicy.registerWorkspaceRootsProvider(workspaceRoot =>
-        workspaceRoot === repoA ? [repoB, repoA] : [],
+        workspaceRoot === repoA ? [repoB, repoA, missingExtra] : [],
       )
       const resolved = ctx.sandboxPolicy.resolve()
       expect(resolved.workspaceRoot).toBe(repoA)
-      expect(resolved.additionalWorkspaceRoots).toEqual([repoB])
+      expect(resolved.additionalWritableRoots).toEqual([repoB])
 
       unregister()
-      expect(ctx.sandboxPolicy.resolve().additionalWorkspaceRoots).toBeUndefined()
+      expect(ctx.sandboxPolicy.resolve().additionalWritableRoots).toBeUndefined()
     } finally {
       await ctx.fiber.dispose()
     }
@@ -221,8 +224,9 @@ describe('多路径项目沙箱与会话原子迁移', () => {
       await mkdir(oldDir, { recursive: true })
       await writeFile(join(oldDir, '.relocating'), JSON.stringify({ targetCwd: workDir }) + '\n')
       await writeFile(
-        join(oldDir, 'v3.jsonl'),
+        join(oldDir, generationLogFilename(SESSION_FORMAT_VERSION, 'none')),
         JSON.stringify({
+          type: 'session',
           version: SESSION_FORMAT_VERSION,
           id: crashedId,
           createdAt: createdAt + 10,

@@ -8,4 +8,3 @@ export declare const name = "goal-round-driver";
 export declare const inject: string[];
 /** Install automatic same-session continuation and its race fences. */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

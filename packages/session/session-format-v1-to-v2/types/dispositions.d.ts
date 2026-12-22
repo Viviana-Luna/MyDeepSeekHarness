@@ -3,4 +3,3 @@ import { type ReleasedV0PayloadDisposition } from '@deepseek-ai/dsh-session-form
 export declare const RELEASED_V2_EVENT_DISPOSITIONS: Readonly<Record<string, ReleasedV0PayloadDisposition>>;
 /** Stable sorted released-v2 event inventory. */
 export declare const RELEASED_V2_EVENT_TYPES: readonly string[];
-//# sourceMappingURL=dispositions.d.ts.map

@@ -9,4 +9,3 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm';
  * @returns a fresh one-block context for `ToolRunContext.deferContext()`.
  */
 export declare function renderWrapupContext(objective: string, blockedReason?: string): ContentBlock[];
-//# sourceMappingURL=wrapup.d.ts.map

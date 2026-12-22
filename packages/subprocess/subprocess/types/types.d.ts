@@ -276,4 +276,3 @@ export interface SubprocessTerminalHandle {
      */
     terminate(): Promise<void>;
 }
-//# sourceMappingURL=types.d.ts.map

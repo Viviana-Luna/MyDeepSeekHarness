@@ -53,75 +53,10 @@ const PROTOCOLS: Readonly<Record<string, () => ProviderStreams>> = {
 }
 
 /**
- * 判断一次 Google Gemini 流式请求是否命中了 `xhigh` 思考等级。
- * pi-ai@1.6.0 已在内置目录为 Gemini 4 声明 `xhigh`，但其 `google-shared`
- * 映射函数尚未包含 `xhigh` 分支；需要用 `high` 通过参数构建后在 `onPayload`
- * 中将 `thinkingConfig.thinkingLevel` 改写为 `XHIGH`。
- */
-function isGoogleXhighRequest(
-  model: Model<Api>,
-  reasoning: NonNullable<Parameters<Provider['streamSimple']>[2]>['reasoning'],
-): boolean {
-  if ((model.api !== 'google-generative-ai' && model.api !== 'google-vertex') || !model.reasoning || reasoning === undefined) {
-    return false
-  }
-  const mapped = model.thinkingLevelMap?.[reasoning]
-  const resolved = typeof mapped === 'string' ? mapped.toLowerCase() : reasoning
-  return resolved === 'xhigh'
-}
-
-/** 在 Google 请求发送前把被 pi-ai 降为 `HIGH` 的 `thinkingLevel` 恢复为 `XHIGH`。 */
-function patchGoogleXhighPayload(payload: unknown): unknown {
-  if (typeof payload !== 'object' || payload === null) return payload
-  const record = payload as Record<string, unknown>
-  const config = record.config
-  if (typeof config !== 'object' || config === null) return payload
-  const configRecord = config as Record<string, unknown>
-  const existingThinking = configRecord.thinkingConfig
-  const thinkingConfig = typeof existingThinking === 'object' && existingThinking !== null
-    ? { ...(existingThinking as Record<string, unknown>), includeThoughts: true, thinkingLevel: 'XHIGH' }
-    : { includeThoughts: true, thinkingLevel: 'XHIGH' }
-  return {
-    ...record,
-    config: {
-      ...configRecord,
-      thinkingConfig,
-    },
-  }
-}
-
-/** 为 Google Gemini 4 的 `xhigh` 思考等级提供向后兼容透传，其余档位原样委托。 */
-function streamSimpleWithGoogleXhigh(
-  delegate: Provider['streamSimple'],
-  model: Model<Api>,
-  context: Parameters<Provider['streamSimple']>[1],
-  options: Parameters<Provider['streamSimple']>[2],
-): ReturnType<Provider['streamSimple']> {
-  if (!isGoogleXhighRequest(model, options?.reasoning)) {
-    return delegate(model, context, options)
-  }
-  const upstreamOnPayload = options?.onPayload
-  const delegatedModel = model.thinkingLevelMap?.high === null
-    ? { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, high: 'high' } }
-    : model
-  return delegate(delegatedModel, context, {
-    ...options,
-    reasoning: 'high',
-    onPayload: async (payload, currentModel) => {
-      const patched = patchGoogleXhighPayload(payload)
-      if (upstreamOnPayload === undefined) return patched
-      const next = await upstreamOnPayload(patched, currentModel)
-      return next === undefined ? patched : next
-    },
-  })
-}
-
-/**
  * Every wire protocol a configured route may name, most-reached first. The
  * order is the table's and therefore stable; a configuration surface offering
  * a choice presents the first as its default, which is why the protocol a
- * hand-declared gateway most often speaks — and the one endpoint interrogation
- * can read — leads.
+ * hand-declared gateway most often speaks leads.
  * @returns the supported protocol identifiers.
  */
 export function supportedProtocols(): readonly string[] {
@@ -220,13 +155,7 @@ function reuseCatalogProvider(base: Provider, spec: ProviderSpec): Provider {
     // Delegated rather than copied: the catalog provider stays the receiver, so
     // an implementation holding state on itself keeps working.
     stream: (model, context, options) => base.stream(model, context, options),
-    streamSimple: (model, context, options) =>
-      streamSimpleWithGoogleXhigh(
-        (targetModel, targetContext, targetOptions) => base.streamSimple(targetModel, targetContext, targetOptions),
-        model,
-        context,
-        options,
-      ),
+    streamSimple: (model, context, options) => base.streamSimple(model, context, options),
   }
 }
 
@@ -253,17 +182,12 @@ export function buildProvider(spec: ProviderSpec): Provider {
       + ` supported protocols are ${supportedProtocols().join(', ')}`,
     )
   }
-  const api = factory()
   return createProvider({
     id: spec.provider,
     name: spec.displayName,
     ...spec.baseURL === undefined ? {} : { baseUrl: spec.baseURL },
     auth: routeAuth(spec, catalog),
     models: spec.models,
-    api: {
-      ...api,
-      streamSimple: (model, context, options) =>
-        streamSimpleWithGoogleXhigh(api.streamSimple, model, context, options),
-    },
+    api: factory(),
   })
 }

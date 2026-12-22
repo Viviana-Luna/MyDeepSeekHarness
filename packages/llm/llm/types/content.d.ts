@@ -1,7 +1,9 @@
 /** Content-block structure helpers. @module @deepseek-ai/dsh-llm/content */
-import type { ContentBlock, ImageBlock, LlmImageRequestBudget } from './types.ts';
+import type { ContentBlock, ToolSchema, ToolUpdate, ToolHistory } from './types.ts';
+import type { RequestMessage } from './types.ts';
 import type { Message } from './message.ts';
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/dsh-attachment';
+export { requiredImageOffload } from './request-images.ts';
 /** Execution-world path that model tools can use to read one normalized attachment. */
 export interface ImageAttachmentAccess {
     /** Absolute path to immutable normalized bytes; callers must treat it as read-only. */
@@ -49,20 +51,18 @@ export declare function requestImageHandleText(ref: ImageAttachmentRef, version:
  */
 export declare function offloadedImageText(ref: ImageAttachmentRef, access?: ImageAttachmentAccess): string;
 /**
- * True when typed model content contains an image block, walking nested
- * tool-result content. This is the one recursive image walk shared by every
- * image policy (capability gating, text-only serialization, compaction
- * survey), so a consumer cannot silently diverge on nesting depth.
+ * True when typed model content contains an image block. This is the one image
+ * walk shared by every image policy (capability gating, text-only
+ * serialization, compaction survey), so a consumer cannot silently diverge.
  * @param content - typed model content blocks.
- * @returns whether any nested block is an image.
+ * @returns whether any block is an image.
  */
 export declare function contentHasImage(content: readonly ContentBlock[]): boolean;
 /**
- * True when typed model content contains a file block, walking nested
- * tool-result content on the same recursion every file policy shares.
+ * True when typed model content contains a file block.
  * Reads current content on every call without retaining scan results.
  * @param content - typed model content blocks.
- * @returns whether any nested block is a file.
+ * @returns whether any block is a file.
  */
 export declare function contentHasFile(content: readonly ContentBlock[]): boolean;
 /**
@@ -75,7 +75,7 @@ export declare function contentHasFile(content: readonly ContentBlock[]): boolea
  */
 export declare function fileHandleText(ref: FileAttachmentRef, readonlyPath: string | undefined): string;
 /**
- * Project durable file history into deterministic handle text for every model
+ * Project request file content into deterministic handle text for every model
  * route. Unlike images, no provider receives file blocks natively, so this
  * projection is unconditional in request assembly.
  * @param messages - complete request history.
@@ -83,6 +83,13 @@ export declare function fileHandleText(ref: FileAttachmentRef, readonlyPath: str
  * @returns the original list without files, otherwise shallow message copies with handle text.
  */
 export declare function projectFilesToText(messages: readonly Message[], resolvePath: (ref: FileAttachmentRef) => string | undefined): readonly Message[];
+/**
+ * Project file content in mixed durable and request-only inputs.
+ * @param messages - complete request inputs.
+ * @param resolvePath - resolve a reference's execution-world read path.
+ * @returns original inputs without files, otherwise copies with handle text.
+ */
+export declare function projectFilesToText(messages: readonly RequestMessage[], resolvePath: (ref: FileAttachmentRef) => string | undefined): readonly RequestMessage[];
 /**
  * Project the surface's offloaded occurrences into deterministic text for one
  * request. The offloaded set is a durable surface fact, so every route sends
@@ -93,20 +100,43 @@ export declare function projectFilesToText(messages: readonly Message[], resolve
  */
 export declare function projectOffloadedImages(messages: readonly Message[], placeholder: (ref: ImageAttachmentRef) => string): readonly Message[];
 /**
- * Number of oldest retained occurrences a route must still offload before a
- * derived request fits its budget at the exact byte length the route sends;
- * zero when the request fits. A route fails with `IMAGE_OFFLOAD_REQUIRED`
- * carrying this count instead of offloading on its own.
- * @param messages - derived request history carrying the surface's `offloaded` marks.
- * @param budget - route representation, budgets, and removal quanta.
- * @param versionBytes - exact request-version byte length of one retained occurrence.
- * @returns how many more leading retained occurrences to offload.
+ * Project offloaded images in mixed durable and request-only inputs.
+ * @param messages - complete request inputs.
+ * @param placeholder - replacement text for an offloaded attachment.
+ * @returns original messages or shallow copies with placeholders.
  */
-export declare function requiredImageOffload(messages: readonly Message[], budget: Pick<LlmImageRequestBudget, 'representation' | 'maxBytes' | 'maxImages' | 'byteQuantum' | 'countQuantum'>, versionBytes: (block: ImageBlock) => number): number;
+export declare function projectOffloadedImages(messages: readonly RequestMessage[], placeholder: (ref: ImageAttachmentRef) => string): readonly RequestMessage[];
 /**
- * Project durable image history into deterministic text for an exact text-only model.
+ * Project request image content into deterministic text for an exact text-only model.
  * @param messages - complete request history.
  * @returns the original list without images, otherwise shallow message copies with stable placeholders.
  */
 export declare function projectImagesForTextModel(messages: readonly Message[]): readonly Message[];
-//# sourceMappingURL=content.d.ts.map
+/**
+ * Project image content in mixed durable and request-only inputs for a text-only model.
+ * @param messages - complete request inputs.
+ * @returns original inputs without images, otherwise copies with stable placeholders.
+ */
+export declare function projectImagesForTextModel(messages: readonly RequestMessage[]): readonly RequestMessage[];
+/** Request messages and tools after one route's tool update projection. */
+export interface ProjectedToolUpdates {
+    /** History with only the developer updates supported by this route and declaration series. */
+    readonly messages: readonly RequestMessage[];
+    /** Provider declarations, including deferred and retained definitions when supported. */
+    readonly tools: readonly ToolSchema[] | undefined;
+}
+/**
+ * Construct provider declarations from session-folded history without changing logged active tools.
+ * Unsupported routes and incomplete history use current declarations without developer updates.
+ * Explicitly deferred declarations require an addition to activate them.
+ * A rebuild makes previously activated declarations immediate; unactivated declarations stay deferred.
+ * Addition-only routes rebuild when a tool is removed or tools are added to an empty set;
+ * deferred declarations count as existing tools.
+ * Later additions remain deferred and superseded tool blocks are omitted without dropping other content.
+ * @param messages - complete request inputs, or the prefix selected for an auxiliary call.
+ * @param tools - currently active tool schemas.
+ * @param toolUpdate - the resolved route's update mode.
+ * @param history - immutable state folded from committed headers and developer messages.
+ * @returns provider declarations and the corresponding filtered history.
+ */
+export declare function projectToolUpdates(messages: readonly RequestMessage[], tools: readonly ToolSchema[] | undefined, toolUpdate: ToolUpdate | undefined, history?: ToolHistory): ProjectedToolUpdates;

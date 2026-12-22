@@ -39,4 +39,3 @@ export declare class ClientRemoteEvents {
     private eventKey;
     private reportError;
 }
-//# sourceMappingURL=remote-events.d.ts.map

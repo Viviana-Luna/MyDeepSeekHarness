@@ -60,4 +60,3 @@ export interface WorkflowGuestHost {
      */
     progress(events: WorkflowProgress[]): Promise<null>;
 }
-//# sourceMappingURL=guest-types.d.ts.map

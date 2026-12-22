@@ -166,7 +166,7 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
   ],
   interruptSessionSubagent: [
     {
-      endpoint: 'subagents/interruptByParent',
+      endpoint: 'subagents/interruptByUser',
       payload: value => parseSubagentArgument(value, 'interrupt'),
     },
   ],
@@ -205,9 +205,7 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
   getSessionAttachment: [
     { endpoint: 'session/attachment', payload: parseSessionAttachmentArgument },
   ],
-  getSessionModels: [
-    { endpoint: 'session/modelCatalog', payload: parseSessionModelCatalogArgument },
-  ],
+  getSessionModels: [{ endpoint: 'models/catalog', payload: parseSessionModelCatalogArgument }],
   selectSessionModel: [{ endpoint: 'session/selectModel', payload: parseSelectModelArgument }],
   selectPermissionPreset: [
     { endpoint: 'commands/execute', payload: parsePermissionCommandArgument },
@@ -254,7 +252,7 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
     },
   ],
   listModelProviders: [{ endpoint: 'llm/listConfigurableProviders', payload: parseEmptyArgument }],
-  listHostModels: [{ endpoint: 'session/modelCatalog', payload: parseEmptyArgument }],
+  listHostModels: [{ endpoint: 'models/catalog', payload: parseEmptyArgument }],
   discoverProviderModels: [
     { endpoint: 'llm/discoverModels', payload: parseRemoteDiscoverModelsArgument },
   ],

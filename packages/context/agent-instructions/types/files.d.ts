@@ -4,8 +4,8 @@
  * @module @deepseek-ai/dsh-agent-instructions/files
  */
 import type { FileSystem, FsTarget, FsVersion } from '@deepseek-ai/dsh-fs';
-import { type ResolvedConfig } from './config.ts';
-import { type RenderedAgentInstructions } from './render.ts';
+import { type ResolvedConfig, type ResolvedDiscoveryConfig } from './config.ts';
+import { type InstructionHosts, type RenderedAgentInstructions } from './render.ts';
 /** An instruction candidate identified by absolute and model-facing paths. */
 export interface InstructionFile {
     absolutePath: string;
@@ -17,6 +17,11 @@ export interface LoadedInstructionFile extends InstructionFile {
     /** Provider freshness token when the file was loaded through `ctx.fs`. */
     version?: FsVersion;
 }
+/**
+ * Provider operations that instruction discovery reads through: `ctx.fs` for the host's files, or the files of the
+ * checkout the Session's tool calls target.
+ */
+export type InstructionFileSystem = Pick<FileSystem, 'resolve' | 'stat' | 'streamText'>;
 /** Provider metadata for a probed scope candidate before its content is read. */
 export interface ProbedInstructionFile extends InstructionFile {
     target: FsTarget;
@@ -25,13 +30,48 @@ export interface ProbedInstructionFile extends InstructionFile {
 }
 interface DiscoverOptions {
     cwd: string;
+    /**
+     * Already-resolved harness home. The plugin resolves it once at mount and
+     * passes it down so reconciliation and baseline loading cannot disagree.
+     */
     dshHome?: string;
+    /**
+     * Already-resolved shared agents root. The plugin resolves it once at mount
+     * and passes it down so reconciliation and baseline loading cannot disagree.
+     */
+    agentsHome?: string;
     projectRootMarkers?: string[];
     instructionFileCandidates?: string[];
     localInstructionFileCandidates?: string[];
     projectRoot?: string;
     signal?: AbortSignal;
 }
+/** The execution host whose files the project provider reads while the Session's tool calls target its checkout. */
+export interface ExecutionHostFiles {
+    /** Handle of the execution host; a path there names another file than the same path on this machine. */
+    readonly id: string;
+    /**
+     * Absolute paths of the user-global instruction files in its home directory ({@link executionHostHomeFiles}), read
+     * through the project provider after this machine's user-global files; empty while the model can switch hosts.
+     */
+    readonly homeFiles: readonly string[];
+}
+/**
+ * Identify one instruction file across this machine and an execution host, for dropping a candidate that names a file
+ * already found under another path.
+ * @param absolutePath - absolute path on the machine that holds the file.
+ * @param host - handle of the execution host that holds the file; undefined for this machine.
+ * @returns the path for a file on this machine, otherwise the path qualified by the execution host.
+ */
+export declare function instructionFileKey(absolutePath: string, host: string | undefined): string;
+/**
+ * List the user-global instruction files in the home directory of an execution host: `.dsh/AGENTS.md`, then
+ * `.agents/AGENTS.md`, in the path form of that host's platform.
+ * @param home - canonical home directory that the execution host's daemon reports.
+ * @param platform - the daemon machine's `process.platform`.
+ * @returns absolute paths on that execution host, in model precedence order.
+ */
+export declare function executionHostHomeFiles(home: string, platform: string): string[];
 interface LoadOptions extends DiscoverOptions {
     maxBytes: number;
     maxSourceBytes?: number;
@@ -42,6 +82,12 @@ export interface RenderedInstructionSet {
     rendered: RenderedAgentInstructions;
     /** Successfully read candidates before content deduplication and byte budgeting. */
     observed: LoadedInstructionFile[];
+    /**
+     * Candidates dropped as content duplicates of an earlier candidate in their
+     * group. Duplicates of budget-retained content remain eligible for probing,
+     * because deleting or changing the retained candidate can make them visible.
+     */
+    deduped: LoadedInstructionFile[];
     /** Candidates retained by content deduplication and byte budgeting. */
     included: LoadedInstructionFile[];
 }
@@ -63,7 +109,7 @@ export type ScopeInstructionProbe = {
  * @returns the discovered project root, or `cwd` when no marker exists.
  * @throws the original marker metadata error or cancellation reason when a probe is unavailable.
  */
-export declare function findProjectRoot(cwd: string, markers: readonly string[], fileSystem?: FileSystem, signal?: AbortSignal): Promise<string>;
+export declare function findProjectRoot(cwd: string, markers: readonly string[], fileSystem?: InstructionFileSystem, signal?: AbortSignal): Promise<string>;
 /**
  * Build the inclusive root-to-cwd directory chain.
  * @param root - root directory expected to contain or equal `cwd`.
@@ -73,38 +119,42 @@ export declare function findProjectRoot(cwd: string, markers: readonly string[],
 export declare function ancestorChain(root: string, cwd: string): string[];
 /**
  * Find descendant directories crossed between a cwd and a touched file.
- * @param root - session cwd that bounds nested discovery.
+ * @param root - current working directory that bounds nested discovery.
  * @param touchedPath - absolute path or path relative to `root`.
  * @returns descendant directories from shallowest through the touched file's parent.
  */
 export declare function descendantDirsBetween(root: string, touchedPath: string): string[];
 /**
- * Convert an absolute instruction path to its project-root-relative display form.
+ * Convert an absolute instruction path to its project display path.
  * @param root - project root used as the display base.
  * @param path - absolute path to display.
- * @returns the root-relative path.
+ * @returns the collision-free root-relative path.
  */
 export declare function relativeDisplay(root: string, path: string): string;
 /**
  * Discover host-visible user-global and root-to-cwd instruction candidates.
  * All present candidates in each directory are returned; trimmed-content
  * duplicates are collapsed later, once content is read.
- * @param options - cwd, home, root marker, and candidate configuration.
+ * @param options - cwd, resolved harness home, root marker, and candidate configuration.
  * @returns path-deduplicated instruction candidates in model precedence order.
  * @throws the original root-marker metadata error or cancellation reason when
  * discovery cannot identify the project root.
  */
 export declare function discoverBaselineInstructionFiles(options: DiscoverOptions): Promise<InstructionFile[]>;
 /**
- * Drop later candidates whose trimmed content duplicates an earlier sibling in
- * the same directory. Different directories never collapse even when identical;
- * within one directory the earliest candidate in discovery order is kept and its
- * original bytes are rendered. A candidate that symlinks a sibling resolves to
- * the same content and collapses here like any byte-identical real file.
+ * Drop later candidates whose trimmed content duplicates an earlier candidate in
+ * the same candidate group. Different groups never collapse even when identical;
+ * within one group the earliest candidate in discovery order is kept and its
+ * original bytes are rendered. The user-global files form one group: this
+ * machine's harness home and shared agents root, then the two in the home
+ * directory of an execution host, so a later user-global file matching earlier
+ * content collapses behind it, and a copy on this machine is the one kept. A candidate
+ * that symlinks a sibling resolves to the same content and collapses here like
+ * any byte-identical real file.
  * @param files - loaded files in discovery order.
  * @returns the retained files in the same order.
  */
-export declare function dedupInstructionFilesByDirectory(files: LoadedInstructionFile[]): LoadedInstructionFile[];
+export declare function dedupInstructionFilesByCandidateGroup(files: LoadedInstructionFile[]): LoadedInstructionFile[];
 /**
  * Discover, read, and render the baseline instruction chain.
  * @param options - discovery, source-size, byte-budget, and cancellation configuration.
@@ -113,14 +163,30 @@ export declare function dedupInstructionFilesByDirectory(files: LoadedInstructio
  * @throws the original root-marker metadata error or cancellation reason when
  * discovery cannot identify the project root.
  */
-export declare function loadBaselineInstructions(options: LoadOptions, fileSystem?: FileSystem): Promise<RenderedAgentInstructions | undefined>;
+export declare function loadBaselineInstructions(options: LoadOptions, fileSystem?: InstructionFileSystem): Promise<RenderedAgentInstructions | undefined>;
 /**
  * Load a baseline together with the files retained after rendering.
- * @param options - discovery, source-size, byte-budget, and cancellation configuration.
+ * @param options - discovery, source-size, byte-budget, and cancellation configuration, the host names that
+ *   instruction headings give, and the execution host whose files `projectFileSystem` reads.
  * @param fileSystem - optional provider used instead of host filesystem reads.
+ * @param projectFileSystem - provider of the project chain, `cwd`, `projectRoot`, and the execution host's home files;
+ *   defaults to `fileSystem`.
  * @returns rendered context and retained files, an explicit empty replacement set, or undefined when empty or disabled.
  */
-export declare function loadBaselineInstructionSet(options: LoadOptions, fileSystem?: FileSystem): Promise<RenderedInstructionSet | undefined>;
+export declare function loadBaselineInstructionSet(options: LoadOptions & {
+    hosts?: InstructionHosts | undefined;
+    executionHost?: ExecutionHostFiles | undefined;
+}, fileSystem?: InstructionFileSystem, projectFileSystem?: InstructionFileSystem | undefined): Promise<RenderedInstructionSet | undefined>;
+/**
+ * Resolve the file and display paths for one logical instruction candidate.
+ * @param scope - candidate scope key containing its directory and file name.
+ * @param projectRoot - root used for project-relative candidates.
+ * @param resolved - normalized homes used for this machine's user-global candidates.
+ * @returns the absolute and model-facing paths for the candidate; both are the absolute path on the execution host for
+ *   a candidate in an execution host's home directory.
+ * @internal
+ */
+export declare function scopeInstructionFile(scope: string, projectRoot: string, resolved: ResolvedDiscoveryConfig): InstructionFile;
 /**
  * Probe the current provider metadata for one per-candidate instruction scope.
  * @param scope - a {@link candidateScopeKey} identifying a directory and candidate file.
@@ -130,7 +196,7 @@ export declare function loadBaselineInstructionSet(options: LoadOptions, fileSys
  * @param signal - cancellation for provider probes.
  * @returns present metadata, confirmed absence, or temporary unavailability.
  */
-export declare function probeScopeInstruction(scope: string, projectRoot: string, resolved: ResolvedConfig, fileSystem: FileSystem, signal?: AbortSignal): Promise<ScopeInstructionProbe>;
+export declare function probeScopeInstruction(scope: string, projectRoot: string, resolved: ResolvedConfig, fileSystem: InstructionFileSystem, signal?: AbortSignal): Promise<ScopeInstructionProbe>;
 /**
  * Read one already-probed scope candidate under the configured source cap.
  * @param file - winning provider candidate and its metadata snapshot.
@@ -139,6 +205,5 @@ export declare function probeScopeInstruction(scope: string, projectRoot: string
  * @param signal - cancellation for provider streaming.
  * @returns loaded content with the probed version, or undefined when unavailable.
  */
-export declare function readScopeInstruction(file: ProbedInstructionFile, maxSourceBytes: number, fileSystem: FileSystem, signal?: AbortSignal): Promise<LoadedInstructionFile | undefined>;
+export declare function readScopeInstruction(file: ProbedInstructionFile, maxSourceBytes: number, fileSystem: InstructionFileSystem, signal?: AbortSignal): Promise<LoadedInstructionFile | undefined>;
 export {};
-//# sourceMappingURL=files.d.ts.map

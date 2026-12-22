@@ -42,4 +42,3 @@ export interface WorkflowRun {
     /** Cancel if needed and await script and child cleanup. */
     dispose(): Promise<void>;
 }
-//# sourceMappingURL=runtime-types.d.ts.map

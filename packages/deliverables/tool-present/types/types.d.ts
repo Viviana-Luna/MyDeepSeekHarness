@@ -1,5 +1,5 @@
 /** Durable file deliveries produced by the present tool. */
-import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand';
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types';
 /** A declared filesystem file whose current contents remain at its source path. */
 export interface PresentedFile {
     /** Original absolute path or path relative to the Session working directory. */
@@ -17,4 +17,3 @@ declare module '@deepseek-ai/dsh-session/types' {
         };
     }
 }
-//# sourceMappingURL=types.d.ts.map

@@ -16,4 +16,3 @@ export declare const inject: string[];
  * @param ctx - Client plugin context.
  */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

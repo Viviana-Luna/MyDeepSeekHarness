@@ -11,4 +11,3 @@ export declare function defineSessionFormatMigration(migration: SessionFormatMig
  * @returns immutable planner and streaming migration compiler.
  */
 export declare function createSessionFormatChain(options: SessionFormatChainOptions): SessionFormatChain;
-//# sourceMappingURL=chain.d.ts.map

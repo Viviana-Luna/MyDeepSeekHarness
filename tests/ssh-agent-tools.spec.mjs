@@ -17,10 +17,12 @@ import { join, posix } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import { LlmRuntime } from '../packages/llm/llm/lib/index.js'
-import SessionStore from '../packages/core/session/lib/index.js'
+import SessionStore from '../packages/core/session-store/lib/index.js'
+import SessionData from '../packages/session/session-data-persisted/lib/index.js'
 import Projections from '../packages/session/session-projection/lib/index.js'
 import SystemPrompt from '../packages/core/system-prompt/lib/index.js'
 import Tools from '../packages/core/tools/lib/index.js'
+import * as ToolRegistryNative from '../packages/core/tool-registry-native/lib/index.js'
 import Agents from '../packages/core/agent/lib/index.js'
 import AgentLoop from '../packages/core/agent-loop/lib/index.js'
 import UserQuestions from '../packages/interaction/user-questions/lib/index.js'
@@ -128,10 +130,12 @@ async function createSshAgentFixture() {
   }
   for (const plugin of [
     LlmRuntime,
+    SessionData,
     SessionStore,
     Projections,
     SystemPrompt,
     Tools,
+    ToolRegistryNative,
     Agents,
     UserQuestions,
   ]) {
@@ -221,8 +225,19 @@ async function createSshAgentFixture() {
     })
 
   const handle = await createAgent()
-  const runTool = (name, args = {}, agent = handle.agent, signal = AbortSignal.timeout(5000)) =>
-    ctx.tools.execute({ name, callId: randomUUID(), agent, signal, arguments: args })
+  const runTool = async (
+    name,
+    args = {},
+    agent = handle.agent,
+    signal = AbortSignal.timeout(5000),
+  ) => {
+    const batch = await ctx.tools.execute({
+      calls: [{ type: 'tool-call', id: randomUUID(), name, arguments: JSON.stringify(args) }],
+      agent,
+      signal,
+    })
+    return batch.results[0].result
+  }
 
   cleanups.push(async () => {
     try {

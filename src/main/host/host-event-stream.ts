@@ -74,7 +74,7 @@ async function emitWorkspaceFrame(
   if (!isRecord(input) || typeof input.type !== 'string') {
     throw hostStreamProtocolError('收到无效的 workspace/follow 帧')
   }
-  if (input.type === 'baseline') {
+  if (input.type === 'baseline' || input.type === 'replace') {
     const baseline = parseDesktopWorkspaceListResult(input.value)
     /* oxlint-disable no-await-in-loop -- Workspace 基线必须按 Host 顺序串行投影。 */
     for (const workspace of baseline.items) {

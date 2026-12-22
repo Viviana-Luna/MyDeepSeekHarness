@@ -26,4 +26,3 @@ export declare class SessionQueryError extends HarnessError {
     readonly code: SessionQueryErrorCode;
     constructor(message: string, code: SessionQueryErrorCode, options?: ErrorOptions);
 }
-//# sourceMappingURL=config.d.ts.map

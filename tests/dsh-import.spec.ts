@@ -16,9 +16,12 @@ import {
 const coreRequire = createRequire(
   new URL('../packages/session/session-format-catalog/package.json', import.meta.url),
 )
-const { sessionFormatCatalog } = coreRequire('@deepseek-ai/dsh-session-format-catalog') as {
-  sessionFormatCatalog: SessionImportCatalog
+const { createSessionFormatCatalogWithChildren } = coreRequire(
+  '@deepseek-ai/dsh-session-format-catalog',
+) as {
+  createSessionFormatCatalogWithChildren: (children: readonly unknown[]) => SessionImportCatalog
 }
+const sessionFormatCatalog = createSessionFormatCatalogWithChildren([])
 const temporaryDirectories: string[] = []
 afterEach(async () => {
   await Promise.all(
@@ -147,15 +150,15 @@ describe('DSH 数据一次性导入', () => {
       commitDshImport({ ...options, expectedFingerprint: preview.fingerprint }),
     ).rejects.toThrow('预览后发生变化')
     await writeFile(
-      join(options.sourceHome, 'sessions/--tmp-project--/parent/session.v4.jsonl'),
-      '{"type":"session","version":4}\n',
+      join(options.sourceHome, 'sessions/--tmp-project--/parent/session.v5.jsonl'),
+      '{"type":"session","version":5}\n',
     )
     const unsupported = await previewDshImport(options)
     expect(unsupported.issues.some(issue => issue.code === 'session-version')).toBe(true)
     await expect(
       commitDshImport({ ...options, expectedFingerprint: unsupported.fingerprint }),
     ).rejects.toThrow('阻止导入')
-    await rm(join(options.sourceHome, 'sessions/--tmp-project--/parent/session.v4.jsonl'))
+    await rm(join(options.sourceHome, 'sessions/--tmp-project--/parent/session.v5.jsonl'))
     const latest = await previewDshImport(options)
     const controller = new AbortController()
     let restored = 0

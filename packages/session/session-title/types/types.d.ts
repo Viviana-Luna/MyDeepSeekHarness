@@ -65,12 +65,6 @@ export interface TitleInputState {
     readonly lastSeq: OptionalSessionSeq;
 }
 declare module '@deepseek-ai/dsh-session-projection/types' {
-    interface SessionProjectionStateMap {
-        /** Latest logged title text, or null. */
-        title: string | null;
-        /** Eligible human title input. */
-        titleInput: TitleInputState;
-    }
     interface SessionProjectionMap {
         /**
          * The session's current normalized title — the latest `session/title`
@@ -80,4 +74,3 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
         title: string | null;
     }
 }
-//# sourceMappingURL=types.d.ts.map

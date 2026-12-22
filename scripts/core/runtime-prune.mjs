@@ -7,7 +7,7 @@
 import { createPackageFromStreams } from '@electron/asar'
 import { createReadStream } from 'node:fs'
 import { lstat, readdir, rm } from 'node:fs/promises'
-import { basename, join, relative } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 
 const DEAD_ARTIFACT_EXTENSION =
   /\.(?:pdb|ipdb|iobj|obj|ilk|exp|lib|map|cc|cpp|cxx|c|h|hpp|gyp|gypi)$/iu
@@ -32,9 +32,13 @@ const TYPECHECK_CLOSURE_PACKAGES = new Set([
   '@types/react-dom',
   'csstype',
   'undici-types',
+  'zod',
   '@mydsh/sdk',
   '@mydsh/ui',
   '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh-brand',
+  '@deepseek-ai/dsh-error',
+  '@deepseek-ai/dsh-util-values',
   '@deepseek-ai/dsh-typert-protocol',
   '@deepseek-ai/dsh-typert-registry',
   '@deepseek-ai/dsh-typert-generator',
@@ -54,14 +58,18 @@ const UNPACKED_DIRECTORY_PREFIXES = [
   'node_modules/react-dom',
   'node_modules/csstype',
   'node_modules/undici-types',
+  'node_modules/zod',
   'node_modules/@types/',
   'node_modules/@mydsh/sdk',
   'node_modules/@mydsh/ui',
   'node_modules/@mydsh/cli-bridge/skills',
+  'node_modules/@mydsh/presets/presets',
   'node_modules/@deepseek-ai/cordis',
+  'node_modules/@deepseek-ai/dsh-brand',
+  'node_modules/@deepseek-ai/dsh-error',
+  'node_modules/@deepseek-ai/dsh-util-values',
   'node_modules/@deepseek-ai/dsh-typert-protocol',
   'node_modules/@deepseek-ai/dsh-typert-registry',
-  'node_modules/@deepseek-ai/dsh-agent-presets/presets',
 ]
 
 function toPosixPath(value) {
@@ -196,7 +204,18 @@ export async function pruneRuntimeStaging(stagingRoot) {
  * @param {string} asarDestination 目标 `.asar` 文件绝对路径。
  */
 export async function packRuntimeAsar(stagingRoot, asarDestination) {
+  const canonicalStaging = resolve(stagingRoot)
+  const canonicalDestination = resolve(asarDestination)
   const streams = []
-  await collectAsarEntries(stagingRoot, stagingRoot, streams)
-  await createPackageFromStreams(asarDestination, streams)
+  await collectAsarEntries(canonicalStaging, canonicalStaging, streams)
+  // @electron/asar@4.3.0 的 createPackageFromStreams 对小文件走同步快路径 fs.readFileSync(relativePath)，
+  // 会按当前工作目录而非 streamGenerator 读取文件；若仓库根 node_modules 存在不同版本依赖，会导致误判哈希去重并截断偏移。
+  // 封装期间临时将工作目录切到暂存根，保证同步快路径与流式读取指向同一份文件。
+  const previousCwd = process.cwd()
+  process.chdir(canonicalStaging)
+  try {
+    await createPackageFromStreams(canonicalDestination, streams)
+  } finally {
+    process.chdir(previousCwd)
+  }
 }

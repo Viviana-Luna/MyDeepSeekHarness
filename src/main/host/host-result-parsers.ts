@@ -370,7 +370,13 @@ export function parseSessionAttachmentDataUrl(
 }
 
 function resolveAttachmentErrorMessage(error: Record<string, unknown>): string | null {
-  if (error.code !== 'attachment-error' || !isRecord(error.details)) return null
+  if (
+    (error.code !== 'attachment-error' &&
+      error.code !== 'session/attachment-invalid' &&
+      error.code !== 'subagent/attachment-invalid') ||
+    !isRecord(error.details)
+  )
+    return null
   const reason = error.details.reason
   if (typeof reason !== 'string' || reason === '') return '图片发送失败，请检查附件后重试'
   return ATTACHMENT_ERROR_MESSAGES[reason] ?? `图片发送失败（${reason}），请检查附件后重试`
@@ -409,7 +415,7 @@ export function parseRpcResponse(
   }
   if (
     operation === 'forkSession' &&
-    code === 'workspace-attach-failed' &&
+    (code === 'workspace-attach-failed' || code === 'session/workspace-attach-failed') &&
     isRecord(result.error.details) &&
     typeof result.error.details.sessionId === 'string'
   ) {

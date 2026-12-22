@@ -1,16 +1,17 @@
-/** MyDSH 本地 Connection 注册与分发；浏览器授权及独立 HTTP 通道明确拒绝。 */
+/** MyDSH 本地 Connection 注册与分发；独立 HTTP 通道与网络准入明确拒绝。 */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import {
-  RpcId,
-  type ClientRequest,
-  type RpcId as RpcIdType,
-} from './rpc.ts'
+import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol'
+import type { ConnectionInteractions } from './connect-protocol.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ClientRequest, RpcId as RpcIdType } from './rpc.ts'
 import { clientRequestSchema } from './rpc-schema.ts'
+import { isRemoteAuthority } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
+import { Peer } from './peer.ts'
+import type { ConnectionAuthentication } from './authentication.ts'
 import type {
-  ConnectionIndexRequest,
-  ConnectionIndexResponse,
+  PeerAdmission,
   ConnectionFetchRoute,
   ConnectionFetchHandler,
   HostConnectionFetch,
@@ -18,13 +19,12 @@ import type {
   ConnectionRpcFailure,
   ConnectionRpcHandler,
   ConnectionRpcResult,
-  ConnectionRequestRejection,
   ConnectionTrustRequest,
   HostConnectionHandle,
   HostConnectionRpc,
 } from './rpc.ts'
 
-const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
+const INVALID_REQUEST_RPC_ID = brandString<RpcIdType>('invalid-request')
 const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 
 interface ConnectionRpcInterceptor {
@@ -53,12 +53,32 @@ declare module '@deepseek-ai/cordis' {
 
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
+  /** Connection-owned Peer for trusted in-process callers, not network authentication. */
+  readonly browserPeer: PeerScope
+  readonly authentication: ConnectionAuthentication
+  private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
   private readonly fetchRoutes = new Map<string, RegisteredFetchRoute>()
 
-  /** 注册到插件所属 Context，释放范围仍由 Cordis 管理。 */
-  constructor(ctx: Context) {
+  readonly allowsRemoteAuthorities: boolean
+
+  /**
+   * Provide the Host half for MyDSH in-process IPC transport.
+   * @param ctx - owning Connection plugin context.
+   * @param trustedHosts - kept for signature compatibility; network admission is disabled in MyDSH.
+   */
+  constructor(
+    ctx: Context,
+    trustedHosts: readonly string[] = [],
+  ) {
     super(ctx, 'connection')
+    this.authentication = ctx['connection.authentication']
+    this.browserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
+    ctx.effect(() => async () => {
+      this.disposed = true
+      await this.browserPeer.dispose()
+    }, 'client-connection: Peer scopes')
+    this.allowsRemoteAuthorities = trustedHosts.some(isRemoteAuthority)
   }
 
   /** Generic channel registry scoped to the Context reading this service. */
@@ -79,19 +99,18 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
   }
 
-  /** MyDSH 不提供 HTTP 接入；保留协议接口并默认拒绝任何浏览器请求。 */
-  requestRejection(_request: ConnectionTrustRequest): ConnectionRequestRejection {
-    return 403
+  /** MyDSH 不提供 HTTP 网络接入；保留接口并默认拒绝外部网络请求。 */
+  admit(_request: ConnectionTrustRequest): PeerAdmission {
+    return { rejection: 403 }
   }
 
-  /** 本地 IPC 没有首页授权或 Cookie 交换。 */
-  authorizeIndex(_request: ConnectionIndexRequest, _response: ConnectionIndexResponse): boolean {
-    return false
-  }
-
-  /** 防止调用方把本地核心误当成可登录的 Web Host。 */
-  authenticatedUrl(_baseUrl: string): string {
-    throw new Error('MyDSH 仅支持本地 IPC，不提供浏览器授权地址')
+  /** Create one in-process Peer owned by the Context that read this service. */
+  createPeer(options: {
+    readonly principal: Principal
+    readonly interactions?: ConnectionInteractions
+  }): PeerScope {
+    if (this.disposed) throw new Error('connection: cannot create a Peer after disposal')
+    return new Peer(this.ctx, options)
   }
 
   /**
@@ -107,16 +126,21 @@ export class HostConnectionService extends Service implements HostConnectionHand
         const route = this.fetchRoutes.get(url.pathname)
         return route?.methods.has(method) === true ? route.requestBody : 'buffered'
       },
-      fetch: (request) => {
+      fetch: (request, peer) => {
         const pathname = new URL(request.url).pathname
         const route = this.fetchRoutes.get(pathname)
-        if (route?.methods.has(request.method) === true) return route.fetch(request)
+        if (route?.methods.has(request.method) === true) {
+          // Exact routes bypass Gateway access checks, so only the owner reaches them.
+          // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
+          if (peer.principal.kind !== 'owner') return Promise.resolve(new Response('forbidden', { status: 403 }))
+          return route.fetch(request)
+        }
         const endpoint = endpointFromPath(channel, pathname)
         const interceptor = this.interceptors.get(channel)
         if (endpoint === undefined || interceptor === undefined || !interceptor.matches(endpoint)) {
           return Promise.resolve(new Response('not found', { status: 404 }))
         }
-        return interceptor.fetchHandler.fetch(request)
+        return interceptor.fetchHandler.fetch(request, peer)
       },
     }
   }
@@ -180,7 +204,7 @@ function rpcFetchHandler(
 ): ConnectionFetchHandler {
   return {
     requestBodyMode: () => 'buffered',
-    async fetch(request: Request): Promise<Response> {
+    async fetch(request: Request, peer: PeerScope): Promise<Response> {
       const endpoint = endpointFromPath(channel, new URL(request.url).pathname)
       if (request.method !== 'POST' || endpoint === undefined) {
         return new Response('not found', { status: 404 })
@@ -212,7 +236,7 @@ function rpcFetchHandler(
       }
 
       try {
-        const result = await handler(endpoint, message.payload, request.signal)
+        const result = await handler(endpoint, message.payload, request.signal, peer)
         return fullResponse(message.rpcId, result)
       } catch (error) {
         return new Response(`handler failure: ${String(error)}`, { status: 500 })
@@ -223,7 +247,7 @@ function rpcFetchHandler(
 
 function invalidEnvelopeResponse(body: unknown, issues: readonly object[]): Response {
   const rawId = (body as { rpcId?: unknown } | null)?.rpcId
-  const rpcId = typeof rawId === 'string' ? RpcId(rawId) : INVALID_REQUEST_RPC_ID
+  const rpcId = typeof rawId === 'string' ? brandString<RpcIdType>(rawId) : INVALID_REQUEST_RPC_ID
   return errorResponse(rpcId, {
     code: 'gateway/bad-request',
     message: 'invalid client-request message',
@@ -246,9 +270,23 @@ function errorResponse(rpcId: RpcIdType, error: ConnectionRpcFailure): Response 
   return fullResponse(rpcId, { ok: false, error })
 }
 
-function fullResponse(rpcId: RpcIdType, result: ConnectionRpcResult<unknown>): Response {
-  const body: ConnectionServerResponse = { type: 'server-response', rpcId, result }
-  return Response.json(body)
+function fullResponse(rpcId: RpcIdType, result: Awaited<ReturnType<ConnectionRpcHandler>>): Response {
+  if (!result.ok) {
+    const body: ConnectionServerResponse = { type: 'server-response', rpcId, result }
+    return Response.json(body)
+  }
+  const { attachments, ...success } = result
+  const body: ConnectionServerResponse = { type: 'server-response', rpcId, result: success }
+  if (attachments === undefined || attachments.length === 0) return Response.json(body)
+  const parts = new FormData()
+  const attachmentMetadata = attachments.map((attachment, index) => {
+    const part = `bytes-${index}`
+    // FileSystem bytes may have SharedArrayBuffer backing, which BlobPart excludes.
+    parts.set(part, new Blob([new Uint8Array(attachment.bytes)]))
+    return { path: [...attachment.path], codec: 'bytes' as const, part }
+  })
+  parts.set('metadata', JSON.stringify({ ...body, attachments: attachmentMetadata }))
+  return new Response(parts)
 }
 
 function assertFetchRoute(route: ConnectionFetchRoute): void {

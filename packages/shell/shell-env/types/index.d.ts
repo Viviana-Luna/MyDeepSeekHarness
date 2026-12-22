@@ -11,6 +11,7 @@ import { Service, type Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { DshEnvironment, DshEnvironmentKey } from '@deepseek-ai/dsh-shell';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
+export { ShellEnvError, type ShellEnvErrorCode } from './error.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
         shellEnv: ShellEnvRegistry;
@@ -97,4 +98,3 @@ export declare class ShellEnvRegistry extends Service {
  * @param config - home-directory configuration for the built-in variables.
  */
 export declare function apply(ctx: Context, config?: Config): void;
-//# sourceMappingURL=index.d.ts.map

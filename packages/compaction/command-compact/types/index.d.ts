@@ -10,4 +10,3 @@ export declare const inject: string[];
  * @param ctx - context carrying the command registry and the compaction seam.
  */
 export declare function apply(ctx: Context): void;
-//# sourceMappingURL=index.d.ts.map

@@ -33,4 +33,3 @@ export interface ManagedProcessLaunch {
  * @returns whether the managed-range wait completed before cancellation.
  */
 export declare function waitWithAbort(pending: Promise<void>, signal?: AbortSignal): Promise<boolean>;
-//# sourceMappingURL=managed-owner.d.ts.map

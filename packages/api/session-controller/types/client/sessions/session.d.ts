@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
-import type { AttachmentIdType, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment';
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment';
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client';
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand';
+import type { MessageId } from '@deepseek-ai/dsh-llm/types';
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types';
 import type { PromptContentPart, QueueAction, SessionRequestId } from '../../types.ts';
 import type { BeginSubmissionInput, SessionFace, SubmissionHandle } from '../contract/session.ts';
@@ -10,23 +10,18 @@ import { MutableSessionEventSource } from '../contract/events.ts';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { SessionRemotes } from './remotes.ts';
 import { ProjectionValueStore } from './projection-store.ts';
-/** Messages requested per history page. */
+/** Minimum message count for ordinary history windows. */
 export declare const PAGE_MESSAGES = 50;
-/** Messages requested per page while a turn jump loops backwards (fewer, larger round trips). */
+/** Minimum messages per page while a turn jump loops backwards. */
 export declare const JUMP_PAGE_MESSAGES = 200;
 /** Manager-owned observers of a Session object's local state edges. */
 export interface SessionOptions {
     /** Catalog-discovered address selecting non-activating subagent transport. */
     address?: SubagentAddress;
-    /** Whether the exact direct parent Agent was live at the latest catalog read; absent before that read. */
-    parentAvailable?: boolean;
     /**
-     * First ACCEPTED prompt on a blank session (fires at most once, on the
-     * prompt RPC's success response): the manager mirrors the blank→false flip
-     * into its list row so the session surfaces without waiting for a host
-     * frame. Acceptance is the flip point because it proves the user message
-     * is in the host log; a rejected first prompt keeps the session blank
-     * (hidden, still reusable by connectWorkspace).
+     * Publish each accepted prompt to the Manager, including after this Session
+     * object is replaced. Acceptance converts display state, but does not
+     * establish that a turn started or reached durable history.
      */
     onEngaged?(session: Session): void;
     /**
@@ -48,37 +43,42 @@ export declare class Session implements SessionFace {
     private readonly options;
     private baseSeq;
     private hasMore;
+    private historyWasPartial;
     private openState;
     private openError;
     private openPromise;
     /** Bumped by stream replacement to invalidate an in-flight doOpen. Stale
      *  passes drop all writes once the generation moves on. */
     private openGeneration;
-    private loadingOlder;
+    private get loadingOlder();
+    private historyLoadStatus;
+    private olderRequest;
     /** Shared low-water target of the running jump loop; null when no jump is paging. */
     private jumpTargetSeq;
     /** The running jump loop's completion, shared by retargeting callers. */
     private jumpPromise;
+    private pendingHistory;
     private readonly stopObservingInbox;
     private readonly assistantStream;
     private running;
     private address;
-    private parentAvailable;
     /**
      * Sticky send marker, private input of the composerPhase derivation: set
-     * synchronously before prompt()'s first await, never reset — the blank →
-     * engaging edge of the phase machine (see ComposerPhase).
+     * when the Host accepts a prompt, never reset — the blank → engaging edge of
+     * the phase machine (see ComposerPhase).
      */
     private promptAttempted;
     /** A first accepted prompt stays in the engaging phase until its turn is observable. */
     private firstPromptPendingTurn;
-    /** Empty-log mirror (see ConversationSnapshot.blank); unknown bare sessions begin conservatively blank. */
+    /** New Session display state; unknown bare sessions begin conservatively blank. */
     private blankBit;
     private removed;
     private promptError;
     private lastAgentError;
-    /** Local submission echoes, insertion-ordered (see SessionSnapshot.pendingSubmissions). */
+    /** Local submission echoes, insertion-ordered, including those the Host has not accepted yet. */
     private pendingSubmissions;
+    /** The accepted echoes, published as SessionSnapshot.pendingSubmissions; rebuilt when one is accepted or removed. */
+    private acceptedSubmissions;
     /** Per-echo settlement state; `retiring` latches the first observation so a
      *  Inbox projection and its durable event cannot both retire one echo. */
     private readonly submissionSettlements;
@@ -88,8 +88,9 @@ export declare class Session implements SessionFace {
      * Per-session projection value store (push model; see the session-projection
      * subsystem page, docs/subsystems/session-projection.md): finished whole
      * values computed on the Host, seeded by the tail page's
-     * projections block and updated by Session Controller control frames under the
-     * one higher-seq-wins rule. Keys are read via `projections.faceOf(key)`
+     * projections block and updated by Session Controller control frames;
+     * Host-sequenced writes merge under higher-seq-wins and cached list blocks
+     * yield to them (projection-store.ts). Keys are read via `projections.faceOf(key)`
      * (the useProjection resolution face); the conversation snapshot never
      * carries projection values, and no client-side domain folding exists.
      * Manager-owned when constructed through SessionManager (frames route and
@@ -127,15 +128,19 @@ export declare class Session implements SessionFace {
     /** Release the bound scope at prune time (a later rebind accompanies a freshly minted scope). */
     unbindScope(): void;
     /**
-     * Register one local submission echo (see the ISession declaration).
-     * Synchronous through markDirty: the echo is in the very next snapshot, so
-     * the conversation can paint it before the caller starts serializing.
+     * Register one local submission echo (see the ISession declaration). The
+     * echo reconciles against Host events from now on, but it enters the
+     * snapshot only once the prompt receipt or an Inbox row carrying its
+     * request id shows that the Host accepted it.
      * @param input - echo content and the optional settlement callback.
      * @returns the minted identity for {@link prompt} plus the pre-prompt abandon path.
      */
     beginSubmission(input: BeginSubmissionInput): SubmissionHandle;
     /**
-     * Send (queue/steer passed through 1:1); failures land in the snapshot's promptError.
+     * Send (queue/steer passed through 1:1); failures land in the snapshot's
+     * promptError. The Host can hold the prompt at its admission stage, so the
+     * call can stay open; the echo appears and the blank → engaging edge flips
+     * only once the Host accepts the prompt.
      * @param content - text, browser-owned temporary image uploads, and staged-file receipts.
      * @param mode - queue appends after the current turn; steer interrupts it.
      * @param signal - optional caller cancellation for the complete admission round-trip.
@@ -146,13 +151,22 @@ export declare class Session implements SessionFace {
         accepted: true;
     }>>;
     /**
-     * Resolve one image referenced by this session into browser-consumable bytes.
-     * @param attachmentId - opaque id found in the folded session log.
-     * @returns the authenticated reference and decoded bytes.
+     * Apply the Host's acceptance of one prompt: publish its echo, move a blank
+     * Session to engaging, and tell the submitter. The prompt receipt and an
+     * Inbox row carrying the prompt's request id both prove acceptance.
+     * Whichever arrives first publishes the echo; a later proof for an echo
+     * still pending changes nothing.
+     * @param requestId - identity from {@link beginSubmission}; absent for a prompt sent without an echo.
      */
-    readAttachment(attachmentId: AttachmentIdType): Promise<RemoteResult<{
+    private acceptPrompt;
+    /**
+     * Resolve one stored image into browser-consumable bytes using this Session's gateway permission scope.
+     * @param attachment - complete image reference from the folded session log.
+     * @returns the supplied reference after storage verification, and decoded bytes.
+     */
+    readAttachment(attachment: ImageAttachmentRef): Promise<RemoteResult<{
         attachment: ImageAttachmentRef;
-        data: Uint8Array;
+        data: Uint8Array<ArrayBuffer>;
     }>>;
     /** Apply one operation to a still-pending queue occurrence. */
     updateQueue(itemId: MessageId, action: QueueAction): Promise<RemoteResult<{
@@ -161,8 +175,8 @@ export declare class Session implements SessionFace {
     /**
      * Stop the active turn while the Host preserves pending inbox work; failures
      * land in promptError (same error-strip display slot). A subagent address
-     * routes through `subagents.interruptByParent`, whose durable parent-address
-     * authority works without a live parent Agent.
+     * routes through `subagents.interruptByUser`, authorized on the target Session
+     * without requiring a live parent Agent.
      * @returns the cancel result.
      */
     cancel(): Promise<RemoteResult<{
@@ -193,8 +207,14 @@ export declare class Session implements SessionFace {
     }>>;
     /** First open: pull the tail page (idempotent — in-flight/already-open returns the existing promise). */
     open(): Promise<void>;
-    /** Page up: pull one earlier page with the window's first seq as beforeSeq and prepend. */
-    loadOlder(): Promise<void>;
+    /** @inheritdoc */
+    loadOlder(options?: {
+        deferConsumption?: boolean;
+    }): Promise<void>;
+    private prepareOlder;
+    /** @inheritdoc */
+    consumeOlder(): boolean;
+    private clearOlderHistory;
     /** Jump loader: page backwards until the window covers seq (see ISession.loadThrough). */
     loadThrough(seq: SessionSeq): Promise<void>;
     /** Rebuild an opened history source after address replacement.
@@ -221,29 +241,38 @@ export declare class Session implements SessionFace {
      * Install or clear the catalog-discovered transport address. A changed
      * address rebuilds an already-open window through its new history route.
      * @param address - direct parent/child address, or undefined for ordinary transport.
-     * @param parentAvailable - latest exact-parent availability hint, or undefined before a catalog read.
      */
-    configureSubagent(address: SubagentAddress | undefined, parentAvailable?: boolean): void;
+    configureSubagent(address: SubagentAddress | undefined): void;
     /**
-     * Update only the parent availability hint from a catalog refresh.
-     * @param available - whether the exact direct parent is live.
-     */
-    handleSubagentParentAvailable(available: boolean): void;
-    /**
-     * Blank-bit relay from the authoritative summary source (`session.list` and
-     * `api-session/added`). Monotone: once any signal (local first send,
-     * running flip, an earlier summary) cleared it, a stale true never
-     * re-blanks.
-     * @param blank - the summary's derived empty-log bit.
+     * Apply the Manager's effective display blank, further reconciled with the
+     * current `sessionListMetadata` projection. Local send attempts and current
+     * running state prevent re-blanking; an earlier false summary alone does not.
+     * The Manager retains acceptance and earlier running observations across
+     * Session-object replacement.
+     * @param blank - New Session display state after Manager reconciliation.
      */
     handleBlank(blank: boolean): void;
-    /** `api-session/removed` relay: flag the snapshot while retaining the resident instance. */
-    handleRemoved(): void;
+    /**
+     * Set `SessionSnapshot.removed`; the resident instance is retained.
+     * @param removed - whether the Host Session list omits this Session.
+     */
+    handleRemoved(removed: boolean): void;
     /**
      * `api-session/error` relay: the outlet for live failures with no turn position.
      * @param message - the stringified error.
      */
     handleAgentError(message: string): void;
+    /**
+     * Keep only the last page visible and buffer the older entries in the event stream, so paging back returns them
+     * without a request. Applies only to an open window longer than one page with no paging in progress.
+     */
+    bufferOlder(): void;
+    /**
+     * Close the event connection and drop the window while keeping the Session object, including pending
+     * submission echoes; the next `open()` connects as the first open did.
+     * @returns when the Remote iterator has completed teardown.
+     */
+    disconnect(): Promise<void>;
     /**
      * Stop the Session's live Remote source.
      * @returns when the Remote iterator has completed teardown.
@@ -262,7 +291,11 @@ export declare class Session implements SessionFace {
     private appendLive;
     /** Observe durable acceptance even when insertion and claim share one projection notification. */
     private observeSubmissionEvent;
-    /** Retire local echoes when their accepted messages appear in the durable Inbox projection. */
+    private observeSubmissionInsertions;
+    private observeSubmissionMessage;
+    /** Retire admitted Chat identities only after stale Inbox rows can no longer reappear. */
+    private retireAdmittedSubmission;
+    /** Inbox acceptance retires queued echoes; its watermark completes admitted Chat handoffs. */
     private observeSubmissionInbox;
     /**
      * Latch one observed settlement and remove the echo an animation frame
@@ -273,6 +306,7 @@ export declare class Session implements SessionFace {
     private scheduleObservedRetirement;
     /** Remove one unsettled echo immediately (prompt rejection, abort, or disposal). */
     private retireFailedSubmission;
+    private refreshAcceptedSubmissions;
     /** Single removal point: drop the echo, publish, then notify the owner. */
     private finishSubmission;
     /** Publish a terminal background failure only while this stream still owns the Session. */
@@ -280,4 +314,3 @@ export declare class Session implements SessionFace {
     private buildSnapshot;
     private sessionAddress;
 }
-//# sourceMappingURL=session.d.ts.map

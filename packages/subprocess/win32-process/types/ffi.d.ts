@@ -157,4 +157,3 @@ export declare function throwLastError(api: Win32ProcessBindings, name: string, 
  */
 export declare function throwWin32(api: Win32ProcessBindings, name: string, win32Code: number, detail?: string): never;
 export {};
-//# sourceMappingURL=ffi.d.ts.map

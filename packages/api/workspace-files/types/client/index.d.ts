@@ -14,4 +14,3 @@ export declare const inject: string[];
  * @param ctx - client root context carrying `resources` and the Remote face.
  */
 export declare function apply(ctx: ClientContext): void;
-//# sourceMappingURL=index.d.ts.map

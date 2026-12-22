@@ -12,6 +12,18 @@ export declare class WorkspaceCreateError extends Error {
     /** @param rpcError - Host business or folded carrier failure. */
     constructor(rpcError: RemoteFailure);
 }
+/**
+ * Archive failed on the Host. `rpcError.code` distinguishes the active-session
+ * refusals (`workspace/session-active` for one Session and
+ * `workspace/sessions-active` for a Workspace's Sessions, whose details name
+ * what still runs) from a missing Session or Workspace and a carrier fault.
+ */
+export declare class WorkspaceArchiveError extends Error {
+    readonly rpcError: RemoteFailure;
+    readonly name = "WorkspaceArchiveError";
+    /** @param rpcError - Host business or folded carrier failure. */
+    constructor(rpcError: RemoteFailure);
+}
 /** Bare observable source for the Workspace Controller snapshot. */
 export interface WorkspaceSource {
     /** Read the identity-stable current snapshot. */
@@ -36,6 +48,12 @@ export interface IWorkspaces {
         path: string;
     }): Promise<WorkspaceView>;
     /**
+     * Initialize or reuse the default Workspace.
+     * @param signal - caller lifetime.
+     * @returns the prepared Workspace, or undefined when first-use initialization is ineligible; rejects on preparation failure.
+     */
+    initializeDefault(signal?: AbortSignal): Promise<WorkspaceView | undefined>;
+    /**
      * Rename a Workspace.
      * @param workspaceId - target Workspace.
      * @param title - new display title.
@@ -56,13 +74,36 @@ export interface IWorkspaces {
     /**
      * Archive a Session from Workspace grouping surfaces.
      * @param sessionId - Session to archive.
+     * @param options - `stopActivity` asks the Host to stop the Session's running work instead of refusing.
+     * @throws {WorkspaceArchiveError} when the Host refuses; without `stopActivity` a Session with
+     *   running work fails as `workspace/session-active`, its details naming what runs.
      */
-    archiveSession(sessionId: SessionId): Promise<void>;
+    archiveSession(sessionId: SessionId, options?: {
+        readonly stopActivity?: boolean;
+    }): Promise<void>;
     /**
      * Unarchive a Session from the archived Session list.
      * @param sessionId - Session to unarchive.
      */
     unarchiveSession(sessionId: SessionId): Promise<void>;
+    /**
+     * Archive every unarchived Session of one Workspace, keeping the Workspace.
+     * @param workspaceId - Workspace whose Sessions are archived.
+     * @returns the Sessions this call archived, in Workspace order.
+     * @throws {WorkspaceArchiveError} when the Host refuses; while any of those Sessions has running
+     *   work the call fails as `workspace/sessions-active` without archiving any of them.
+     */
+    archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]>;
+    /**
+     * Pin a Session ahead of unpinned Sessions on Workspace grouping surfaces.
+     * @param sessionId - Session to pin.
+     */
+    pinSession(sessionId: SessionId): Promise<void>;
+    /**
+     * Remove a Session's pin without changing its saved Session order.
+     * @param sessionId - Session to unpin.
+     */
+    unpinSession(sessionId: SessionId): Promise<void>;
     /**
      * Move a Session within one Workspace account.
      * @param workspaceId - owning Workspace.
@@ -84,11 +125,16 @@ export declare class WorkspaceController extends Service implements IWorkspaces 
     create(input: {
         path: string;
     }): Promise<WorkspaceView>;
+    initializeDefault(signal?: AbortSignal): Promise<WorkspaceView | undefined>;
     rename(workspaceId: WorkspaceId, title: string): Promise<WorkspaceView>;
     delete(workspaceId: WorkspaceId): Promise<void>;
     insertBefore(workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId): Promise<void>;
-    archiveSession(sessionId: SessionId): Promise<void>;
+    archiveSession(sessionId: SessionId, options?: {
+        readonly stopActivity?: boolean;
+    }): Promise<void>;
     unarchiveSession(sessionId: SessionId): Promise<void>;
+    archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]>;
+    pinSession(sessionId: SessionId): Promise<void>;
+    unpinSession(sessionId: SessionId): Promise<void>;
     insertSessionBefore(workspaceId: WorkspaceId, sessionId: SessionId, beforeSessionId?: SessionId): Promise<WorkspaceView>;
 }
-//# sourceMappingURL=service.d.ts.map

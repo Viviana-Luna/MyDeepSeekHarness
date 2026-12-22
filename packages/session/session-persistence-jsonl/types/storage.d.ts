@@ -10,7 +10,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session';
-import { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence';
+import { type SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionAccess, SessionHandle, SessionHandleAppendOptions, SessionHandleFlushOptions, SessionHandleReadOptions, SessionHandleReadResult } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionWriteLease } from './lease.ts';
 /** Maximum intentional wait before a routed live session batch starts writing. */
@@ -77,6 +77,8 @@ export declare class JsonlSessionHandle implements SessionHandle {
     lease?: SessionWriteLease | undefined);
     /** Exact fork-inherited prefix length stored with this session's log. */
     get inheritedEventCount(): SessionLogOffset;
+    /** Completion of an already-started close, including its final durability drain. */
+    get closeCompletion(): Promise<void> | undefined;
     /**
      * Read a slice of the valid contiguous logical log; see the seam contract.
      * @param offset - first logical seq to include (default 0).
@@ -204,6 +206,12 @@ export declare class JsonlBackendTracker {
      */
     hasPending(id: SessionId): boolean;
     /**
+     * Join an already-started writer close before reading its stored history.
+     * @param id - Session whose writer may still be draining.
+     * @returns completion of that writer's close, or undefined when no close is active.
+     */
+    closeCompletion(id: SessionId): Promise<void> | undefined;
+    /**
      * Iterate the pending sessions for listing.
      * @returns the pending entries, keyed by session id.
      */
@@ -241,9 +249,9 @@ export declare class JsonlBackendTracker {
      * sessions' events by id; the teardown effect closes every open handle —
      * close drains the routed buffer — and aggregates failures. This provider
      * owns no separate storage connection, so closing handles is the complete
-     * teardown. Registrations are effects of the current fiber.
-     * @param ctx - the backend's context.
+     * teardown. The returned effect removes listeners before closing handles.
+     * @param ctx - the backend's resource-owning context.
+     * @returns the disposer to run after persistence consumers finish unloading.
      */
-    install(ctx: Context): void;
+    install(ctx: Context): () => Promise<void>;
 }
-//# sourceMappingURL=storage.d.ts.map

@@ -100,4 +100,3 @@ export interface TypertPackageFilter {
     readonly package?: string;
     readonly face?: TypertFace;
 }
-//# sourceMappingURL=types.d.ts.map

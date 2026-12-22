@@ -23,8 +23,7 @@ import type { Api, Model, Provider } from '@earendil-works/pi-ai';
  * Every wire protocol a configured route may name, most-reached first. The
  * order is the table's and therefore stable; a configuration surface offering
  * a choice presents the first as its default, which is why the protocol a
- * hand-declared gateway most often speaks — and the one endpoint interrogation
- * can read — leads.
+ * hand-declared gateway most often speaks leads.
  * @returns the supported protocol identifiers.
  */
 export declare function supportedProtocols(): readonly string[];
@@ -56,4 +55,3 @@ export interface ProviderSpec {
  * @throws Error when the route names a wire protocol this build cannot serve.
  */
 export declare function buildProvider(spec: ProviderSpec): Provider;
-//# sourceMappingURL=provider.d.ts.map

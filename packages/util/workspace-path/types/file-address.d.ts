@@ -55,4 +55,3 @@ export declare function absoluteFileAddress(path: string): string;
  * @returns the parts, or `undefined` when the string is not a `dsh-resource://file/` URI in a known scope with a path, or a segment is not validly encoded.
  */
 export declare function parseFileAddress(address: string): FileAddress | undefined;
-//# sourceMappingURL=file-address.d.ts.map

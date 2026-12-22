@@ -99,4 +99,3 @@ export declare class MutableSessionEventSource implements SessionEventSource {
     settleAssistant(attemptId: LlmAttemptId, entry?: SessionAssistantSettlementEntry): void;
     private publish;
 }
-//# sourceMappingURL=events.d.ts.map

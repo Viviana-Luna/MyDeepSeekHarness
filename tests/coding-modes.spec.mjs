@@ -1,13 +1,14 @@
 import { describe, it, expect, vi } from 'vitest'
-import { apply, replaceTextEdits } from '../packages/preset/agent-presets/coding-tools.js'
-import { AgentPresets } from '../packages/preset/agent-presets/lib/index.js'
-import { parsePatch, applyPatchText } from '../packages/preset/agent-presets/patch-format.js'
+import { apply, replaceTextEdits } from '../packages/preset/mydsh-presets/coding-tools.js'
+import { AgentPresetRegistry } from '../packages/preset/agent-preset-registry/lib/index.js'
+import { parsePatch, applyPatchText } from '../packages/preset/mydsh-presets/patch-format.js'
 
-function fixture(flavor, extra = {}) {
+async function fixture(flavor, extra = {}) {
   const definitions = new Map(),
     content = new Map([['code.txt', 'one\r\ntwo\r\nthree\r\n']])
   const writes = []
   const ctx = {
+    inject: vi.fn(),
     tools: {
       register: definition => {
         definitions.set(definition.name, definition)
@@ -17,11 +18,19 @@ function fixture(flavor, extra = {}) {
     systemPrompt: { getSectionOrder: () => 0, section: vi.fn() },
     shell: {},
     shellEnv: {},
-    sessionProjections: { register: vi.fn() },
-    get: () => undefined,
+    jobs: {},
+    sessionProjections: {
+      register: vi.fn().mockResolvedValue({
+        stateOf: () => [],
+        readerFor: () => () => [],
+        dispose: vi.fn(),
+      }),
+    },
+    get: key => (key === 'jobs' ? ctx.jobs : undefined),
     emit: vi.fn(),
     waterfall: async (_event, _target, _exec, next) => next(),
     fs: {
+      processPath: path => path,
       resolve: async path => ({ targetKey: path, displayPath: path }),
       stat: async target => ({
         type: 'file',
@@ -38,13 +47,13 @@ function fixture(flavor, extra = {}) {
       },
     },
   }
-  apply(ctx, { flavor, ...extra })
+  await apply(ctx, { flavor, ...extra })
   return { ctx, definitions, content, writes }
 }
 
 describe('MyDSH 编码模式的工具契约', () => {
-  it('极简模式只有四种基础工具，使用 pi 的路径与批量编辑字段，不屏蔽预设自己的工具', () => {
-    const { ctx, definitions } = fixture('pi')
+  it('极简模式只有四种基础工具，使用 pi 的路径与批量编辑字段，不屏蔽预设自己的工具', async () => {
+    const { ctx, definitions } = await fixture('pi')
     expect([...definitions.keys()].toSorted()).toEqual(
       ['read', 'edit', 'write', process.platform === 'win32' ? 'powershell' : 'bash'].toSorted(),
     )
@@ -58,8 +67,8 @@ describe('MyDSH 编码模式的工具契约', () => {
     ).toContain('秒')
   })
 
-  it('标准模式编码底座在四工具之上支持后台 Shell 与 update_plan，且不暴露 apply_patch', () => {
-    const { definitions } = fixture('pi', { enableRunInBackground: true, includePlan: true })
+  it('标准模式编码底座在四工具之上支持后台 Shell 与 update_plan，且不暴露 apply_patch', async () => {
+    const { definitions } = await fixture('pi', { enableRunInBackground: true, includePlan: true })
     const shellTool = definitions.get(process.platform === 'win32' ? 'powershell' : 'bash')
     expect(shellTool.parameters.properties.run_in_background).toBeDefined()
     expect(definitions.has('update_plan')).toBe(true)
@@ -67,7 +76,7 @@ describe('MyDSH 编码模式的工具契约', () => {
   })
 
   it('ChatGPT 模式提供命令、补丁与计划工具，不暴露 write/edit，计划复用 Session 待办日志', async () => {
-    const { definitions } = fixture('codex')
+    const { definitions } = await fixture('codex')
     for (const name of ['exec_command', 'apply_patch', 'update_plan'])
       expect(definitions.has(name)).toBe(true)
     expect(definitions.has('edit')).toBe(false)
@@ -86,7 +95,7 @@ describe('MyDSH 编码模式的工具契约', () => {
   })
 
   it('补丁上下文不匹配时不写入前面的新文件，正确补丁保留 CRLF，取消拒绝写入', async () => {
-    const { definitions, content, writes } = fixture('codex')
+    const { definitions, content, writes } = await fixture('codex')
     const patch = definitions.get('apply_patch')
     const signal = new AbortController().signal
     const exec = { signal }
@@ -142,17 +151,35 @@ describe('MyDSH 编码模式的工具契约', () => {
   })
 
   it('已下线的 work 预设在恢复旧会话时平滑回退到 standard，并保留用户同名预设优先权', async () => {
-    const standard = { id: 'standard', trust: 'system', name: '标准模式' }
-    const minimal = { id: 'minimal', trust: 'system', name: '极简模式' }
-    const fallbackResolved = await AgentPresets.prototype.resolve.call(
-      { list: async () => [standard, minimal], defaultId: 'standard' },
+    const standard = { id: 'standard', source: 'shipped', name: '标准模式' }
+    const minimal = { id: 'minimal', source: 'shipped', name: '极简模式' }
+    const fallbackResolved = await AgentPresetRegistry.prototype.resolve.call(
+      {
+        definitions: new Map([
+          ['standard', { config: standard, ready: Promise.resolve() }],
+          ['minimal', { config: minimal, ready: Promise.resolve() }],
+        ]),
+        requested: AgentPresetRegistry.prototype.requested,
+        resolveRegisteredId: AgentPresetRegistry.prototype.resolveRegisteredId,
+        diagnostic: async () => undefined,
+        defaultId: 'standard',
+      },
       'work',
     )
     expect(fallbackResolved.id).toBe('standard')
 
-    const userWork = { id: 'work', trust: 'user', name: '自定义工作' }
-    const exactResolved = await AgentPresets.prototype.resolve.call(
-      { list: async () => [standard, userWork], defaultId: 'standard' },
+    const userWork = { id: 'work', source: 'user', name: '自定义工作' }
+    const exactResolved = await AgentPresetRegistry.prototype.resolve.call(
+      {
+        definitions: new Map([
+          ['standard', { config: standard, ready: Promise.resolve() }],
+          ['work', { config: userWork, ready: Promise.resolve() }],
+        ]),
+        requested: AgentPresetRegistry.prototype.requested,
+        resolveRegisteredId: AgentPresetRegistry.prototype.resolveRegisteredId,
+        diagnostic: async () => undefined,
+        defaultId: 'standard',
+      },
       'work',
     )
     expect(exactResolved.id).toBe('work')

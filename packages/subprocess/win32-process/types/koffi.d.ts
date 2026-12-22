@@ -46,4 +46,3 @@ export declare const requireKoffi: () => {
     version: typeof import("koffi").version;
     view: typeof import("koffi").view;
 };
-//# sourceMappingURL=koffi.d.ts.map

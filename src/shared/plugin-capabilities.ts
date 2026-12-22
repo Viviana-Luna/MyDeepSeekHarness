@@ -19,7 +19,7 @@ export type DesktopSubagent =
       readonly id: string
       readonly activity: 'running' | 'inactive'
       readonly hasChildren: boolean
-      readonly mode: 'one-shot' | 'continuable'
+      readonly mode: 'one-shot' | 'continuable' | 'external'
       readonly label?: string
     }
   | {
@@ -110,13 +110,13 @@ export function parseDesktopSubagentCatalog(value: unknown): DesktopSubagentCata
     if (
       item.kind !== 'child' ||
       (item.activity !== 'running' && item.activity !== 'inactive') ||
-      (item.mode !== 'one-shot' && item.mode !== 'continuable') ||
+      (item.mode !== 'one-shot' && item.mode !== 'continuable' && item.mode !== 'external') ||
       typeof item.hasChildren !== 'boolean'
     ) {
       throw new Error('DSH 子智能体条目无效')
     }
     const label =
-      item.label === undefined && item.mode === 'one-shot' ? undefined : text(item.label, 1024)
+      item.label === undefined && item.mode !== 'continuable' ? undefined : text(item.label, 1024)
     return {
       kind: 'child',
       id,

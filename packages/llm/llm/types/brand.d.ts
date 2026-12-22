@@ -7,7 +7,7 @@
  * without depending on dsh-llm; see that package's README for the
  * nominal-typing policy.
  *
- * @module @deepseek-ai/dsh-llm/brand
+ * @module @deepseek-ai/dsh-llm/src/brand.ts
  */
 import { type Branded } from '@deepseek-ai/dsh-brand';
 /** Stable identity carried by one message across inbox, log, and model-request boundaries. */
@@ -53,4 +53,3 @@ export type ReasoningEffortId = Branded<'ReasoningEffortId'>;
  * @returns the same string, branded; no validation is performed.
  */
 export declare function ReasoningEffortId(id: string): ReasoningEffortId;
-//# sourceMappingURL=brand.d.ts.map

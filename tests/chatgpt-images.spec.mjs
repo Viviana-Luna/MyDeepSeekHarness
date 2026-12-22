@@ -9,6 +9,7 @@ import { LocalAttachmentStore } from '../packages/attachment/attachment-local/li
 import {
   createUserMessage,
   createAssistantMessage,
+  createToolResultMessage,
   ToolCallId,
 } from '../packages/llm/llm/lib/index.js'
 import { ChatGPTAdapter, PROVIDER } from '../packages/llm/llm-chatgpt/lib/index.js'
@@ -91,18 +92,13 @@ it('持久图片按用户与工具内容顺序进入 Responses，省略的图片
           { type: 'tool-call', id: ToolCallId('call_image'), name: 'view_image', arguments: '{}' },
         ],
       }),
-      createUserMessage({
-        source: { kind: 'tool', callId: ToolCallId('call_image') },
+      createToolResultMessage({
+        callId: ToolCallId('call_image'),
+        isError: false,
         content: [
-          {
-            type: 'tool-result',
-            toolCallId: ToolCallId('call_image'),
-            content: [
-              { type: 'text', text: '工具结果' },
-              { type: 'image', attachment },
-              { type: 'image', attachment, offloaded: true },
-            ],
-          },
+          { type: 'text', text: '工具结果' },
+          { type: 'image', attachment },
+          { type: 'image', attachment, offloaded: true },
         ],
       }),
     ]

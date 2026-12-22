@@ -103,13 +103,10 @@ export class ConnectionAccess extends Service {
     if (this.workspaceRegistry.archivedSessionIds.includes(SessionId(sessionId)))
       throw new Error('GRANT_EXPIRED：会话已归档，请恢复会话后再试')
     if (agent === undefined) throw new Error('NOT_AUTHORIZED：连接工具需要当前会话身份')
-    const parentId = agent.session.header.parentSession
-    const parent = parentId === undefined ? undefined : this.ctx.agents.get(parentId)
     if (
       this.ctx.agents.get(agent.id) !== agent ||
       agent.id !== sessionId ||
-      agent.session.header.origin === 'subagent' ||
-      (parent !== undefined && this.ctx.agents.isOwnedBy(agent.id, parent))
+      agent.session.header.origin === 'subagent'
     )
       throw new Error('NOT_AUTHORIZED：连接工具仅供当前主会话 Agent 使用')
     return agent

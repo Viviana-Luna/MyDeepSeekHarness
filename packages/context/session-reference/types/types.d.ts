@@ -78,4 +78,3 @@ export interface ReferencedConversationItem {
     /** Visible text retained from that message. */
     text: string;
 }
-//# sourceMappingURL=types.d.ts.map

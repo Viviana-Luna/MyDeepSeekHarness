@@ -57,17 +57,14 @@ declare module '@deepseek-ai/dsh-session/types' {
   }
 }
 declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    approvalReviews: ReviewDisplay[]
-  }
   interface SessionProjectionMap {
     approvalReviews: ReviewDisplay[]
   }
 }
 
-export function registerReviewAudit(ctx: Context): void {
+export async function registerReviewAudit(ctx: Context): Promise<void> {
   const schema = z.array(itemSchema).max(32)
-  ctx.sessionProjections.register({
+  await ctx.sessionProjections.register({
     key: 'approvalReviews',
     stateVersion: 1,
     stateSchema: schema,
