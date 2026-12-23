@@ -33,13 +33,11 @@ const home = ${JSON.stringify(home)}, core = ${JSON.stringify(core)}
 const run = promisify(execFile)
 export const inject = ['tools', 'subprocess', 'connection', 'agents', 'agentPresets', 'jobs']
 export async function apply(ctx) {
-  // 本地 Connection 只保留共享分发；浏览器授权和独立 HTTP 通道必须明确拒绝。
-  if (ctx.connection.requestRejection({ headers: { host: 'localhost' } }) !== 403 || ctx.connection.authorizeIndex({}, {}) !== false) throw new Error('本地 Connection 错误地接受了浏览器授权')
-  for (const invoke of [() => ctx.connection.authenticatedUrl('http://localhost/'), () => ctx.connection.rpc.handle('/legacy', async () => ({ ok: true, value: null }))]) {
-    let rejected = false
-    try { invoke() } catch { rejected = true }
-    if (!rejected) throw new Error('本地 Connection 没有拒绝 HTTP 专属方法')
-  }
+  // 本地 Connection 只保留共享分发；外部网络准入和独立 HTTP 通道必须明确拒绝。
+  if (ctx.connection.admit({ headers: { host: 'localhost' } })?.rejection !== 403) throw new Error('本地 Connection 错误地接受了外部网络准入')
+  let rejected = false
+  try { ctx.connection.rpc.handle('/legacy', async () => ({ ok: true, value: null })) } catch { rejected = true }
+  if (!rejected) throw new Error('本地 Connection 没有拒绝 HTTP 专属方法')
   const coreRequire = createRequire(join(core, 'node_modules/@deepseek-ai/dsh-subprocess-local/package.json'))
   const desktopRequire = createRequire(join(core, 'node_modules/@mydsh/desktop-services/package.json'))
   const versions = { abi: process.versions.modules, subprocessPty: coreRequire('node-pty/package.json').version, desktopPty: desktopRequire('node-pty/package.json').version }

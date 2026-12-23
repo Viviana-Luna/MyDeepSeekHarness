@@ -40,7 +40,6 @@ const writeMockUint32 = (slot: NativePtr, value: number): void => {
   ;(slot as unknown as Buffer).writeUInt32LE(value, 0)
 }
 const WIN_LOCAL_SYSTEM_SID = 22
-const WIN_BUILTIN_ADMINISTRATORS_SID = 26
 
 const mockState = vi.hoisted(() => ({ enabled: false }))
 
@@ -273,7 +272,7 @@ describe('Windows ACL 受限令牌默认 DACL 合并逻辑', () => {
   })
 
   it.runIf(process.platform === 'win32')(
-    '在模拟提权管理员默认 DACL（仅含 SYSTEM 与 Administrators）与标准令牌下均允许受限子进程匿名管道',
+    '在缺少 TokenUser 的默认 DACL（仅含 SYSTEM 与能力 SID）与标准令牌下均允许受限子进程匿名管道',
     async () => {
       const api = await win32()
       const ws = mkdtempSync(join(tmpdir(), 'mydsh-dacl-test-ws-'))
@@ -288,7 +287,6 @@ describe('Windows ACL 受限令牌默认 DACL 合并逻辑', () => {
         const worldSid = makeWellKnownSid(api, abi.WinWorldSid)
         const lowSid = makeWellKnownSid(api, abi.WinLowLabelSid)
         const systemSid = makeWellKnownSid(api, WIN_LOCAL_SYSTEM_SID)
-        const adminSid = makeWellKnownSid(api, WIN_BUILTIN_ADMINISTRATORS_SID)
 
         const parseSid = (sid: string): NativePtr => {
           const slot = allocPtrSlot()
@@ -301,7 +299,8 @@ describe('Windows ACL 受限令牌默认 DACL 合并逻辑', () => {
         const wsSidPtr = parseSid(workspaceWriteSid(ws))
         const tdSidPtr = parseSid(tempWriteSid(td))
 
-        // 1. 复现提权管理员宿主缺陷形态：默认 DACL 仅含 SYSTEM、被 LUA_TOKEN 禁用的 Administrators 与 Pass 2 能力 SID。
+        // 1. 复现缺少 Pass 1 用户主体的缺陷形态：默认 DACL 仅含 SYSTEM 与 Pass 2 能力 SID，
+        //    确保无论当前宿主是否启用 LUA_TOKEN，未合并 TokenUser 前匿名管道均因 Pass 1 失败。
         elevatedLikeToken = createRestrictedToken(
           api,
           currentToken,
@@ -314,11 +313,10 @@ describe('Windows ACL 受限令牌默认 DACL 合并逻辑', () => {
 
         const brokenEntries = Buffer.concat([
           buildExplicitAccess(systemSid, abi.GRANT_ACCESS, abi.GENERIC_ALL),
-          buildExplicitAccess(adminSid, abi.GRANT_ACCESS, abi.GENERIC_ALL),
           buildExplicitAccess(tdSidPtr, abi.GRANT_ACCESS, abi.FILE_ALL_ACCESS),
         ])
         const brokenSlot = allocPtrSlot()
-        expect(api.setEntriesInAclW(3, brokenEntries, null, brokenSlot)).toBe(abi.ERROR_SUCCESS)
+        expect(api.setEntriesInAclW(2, brokenEntries, null, brokenSlot)).toBe(abi.ERROR_SUCCESS)
         const brokenDacl = decodePtr(brokenSlot) as NativePtr
         const brokenInfo = Buffer.alloc(8)
         brokenInfo.writeBigUInt64LE(ptrAddress(brokenDacl), 0)
