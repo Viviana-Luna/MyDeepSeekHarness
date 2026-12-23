@@ -44,7 +44,6 @@ import type {
   DesktopMessageFeedbackRating,
 } from '../../../../shared/message-feedback.js'
 import type {
-  ConversationAssistantContentBlock,
   ConversationContextItem,
   ConversationCommandItem,
   ConversationProjectionItem,
@@ -79,6 +78,12 @@ import {
   useStableConversationProjection,
 } from './useStableConversationProjection.ts'
 import { ConversationNavigator } from './ConversationNavigator.tsx'
+import {
+  buildVisibleConversationRows,
+  computeCompletedTurns,
+  estimateNativeRowHeight,
+  isCompactProcessRow,
+} from './conversation-rows.ts'
 import styles from './ConversationView.module.css'
 import { planFromTool, planSummary } from '../plan/plan-review.ts'
 import planStyles from '../plan/PlanReview.module.css'
@@ -147,83 +152,6 @@ function isoTime(time: number): string | undefined {
   } catch {
     return undefined
   }
-}
-
-interface CompletedTurnInfo {
-  readonly firstSeq: number
-  readonly answerSeq: number
-  readonly label: string | null
-}
-
-type VisibleConversationRow =
-  | {
-      readonly kind: 'process-toggle'
-      readonly key: string
-      readonly turn: number
-      readonly seq: number
-      readonly label: string
-      readonly expanded: boolean
-    }
-  | {
-      readonly kind: 'item'
-      readonly key: string
-      readonly item: ConversationProjectionItem
-      readonly completedTurn: CompletedTurnInfo | undefined
-      readonly process: CompletedTurnInfo | undefined
-      readonly expanded: boolean
-    }
-
-function estimateNativeRowHeight(row: VisibleConversationRow): number {
-  if (row.kind === 'process-toggle') return 36
-  const { item } = row
-  if (item.type === 'user') {
-    const imageHeight = (item.images?.length ?? 0) > 0 ? 140 : 0
-    return 56 + Math.min(220, Math.ceil(item.text.length / 60) * 24) + imageHeight
-  }
-  if (item.type === 'assistant') {
-    return 64 + Math.min(480, Math.ceil(item.text.length / 70) * 24)
-  }
-  return 38
-}
-
-function buildVisibleConversationRows(
-  items: readonly ConversationProjectionItem[],
-  completed: ReadonlyMap<number, CompletedTurnInfo>,
-  expandedProcesses: ReadonlySet<number>,
-): VisibleConversationRow[] {
-  const rows: VisibleConversationRow[] = []
-  for (const item of items) {
-    const completedTurn = item.turn === null ? undefined : completed.get(item.turn)
-    const process = completedTurn?.label ? completedTurn : undefined
-    const expanded = item.turn !== null && expandedProcesses.has(item.turn)
-    if (process?.firstSeq === item.seq && item.turn !== null && process.label !== null) {
-      rows.push({
-        kind: 'process-toggle',
-        key: `process-${String(item.turn)}`,
-        turn: item.turn,
-        seq: item.seq,
-        label: process.label,
-        expanded,
-      })
-    }
-    if (
-      process !== undefined &&
-      !expanded &&
-      (item.type === 'tool' || item.type === 'assistant') &&
-      item.seq !== process.answerSeq
-    ) {
-      continue
-    }
-    rows.push({
-      kind: 'item',
-      key: conversationItemKey(item),
-      item,
-      completedTurn,
-      process,
-      expanded,
-    })
-  }
-  return rows
 }
 
 function itemKey(item: ConversationProjectionItem): string {
@@ -739,71 +667,6 @@ const CommandDisclosure = memo(function CommandDisclosure({
   )
 })
 
-function assistantBlocks(
-  item: Extract<ConversationProjectionItem, { readonly type: 'assistant' }>,
-): readonly ConversationAssistantContentBlock[] {
-  return (
-    item.blocks ??
-    (item.text.length === 0
-      ? []
-      : [{ type: 'text', index: 0, text: item.text, complete: item.status !== 'streaming' }])
-  )
-}
-
-/** 正常结束后确定最终回答；中间回复没有消息操作，有过程内容时才提供折叠入口。 */
-function completedTurns(
-  normalizedEvents: ReturnType<typeof normalizeSessionEvents>,
-  items: readonly ConversationProjectionItem[],
-) {
-  const completed = new Set<number>()
-  for (const event of normalizedEvents) {
-    const data = event.data as { turn?: number; reason?: { kind?: string } } | null
-    if (
-      event.type === 'turn/end' &&
-      typeof data?.turn === 'number' &&
-      data.reason?.kind === 'completed'
-    ) {
-      completed.add(data.turn)
-    }
-  }
-  const turns = new Map<
-    number,
-    (ConversationToolItem | Extract<ConversationProjectionItem, { type: 'assistant' }>)[]
-  >()
-  for (const item of items) {
-    if (
-      item.turn === null ||
-      !completed.has(item.turn) ||
-      (item.type !== 'tool' && item.type !== 'assistant')
-    )
-      continue
-    const members = turns.get(item.turn) ?? []
-    members.push(item)
-    turns.set(item.turn, members)
-  }
-  const result = new Map<number, { firstSeq: number; answerSeq: number; label: string | null }>()
-  for (const [turn, members] of turns) {
-    const last = members.at(-1)
-    const answer =
-      last?.type === 'assistant' && last.status === 'settled' && last.text.trim() !== ''
-        ? last
-        : null
-    if (answer === null) continue
-    const tools = members.filter(item => item.type === 'tool').length
-    const messages = members.filter(item => item.type === 'assistant' && item !== answer).length
-    const label =
-      [
-        tools > 0 ? `${String(tools)} 次工具调用` : '',
-        messages > 0 ? `${String(messages)} 条消息` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ') ||
-      (answer.blocks?.some(block => block.type === 'reasoning') ? '思考过程' : null)
-    result.set(turn, { firstSeq: members[0]!.seq, answerSeq: answer.seq, label })
-  }
-  return result
-}
-
 function MessageActions({
   messageKey,
   text,
@@ -937,7 +800,7 @@ export function ConversationView({
   )
   const items = useStableConversationProjection(projectedItems)
   const completed = useMemo(
-    () => completedTurns(normalizedHistory, items),
+    () => computeCompletedTurns(normalizedHistory, items),
     [normalizedHistory, items],
   )
   const [expandedProcesses, setExpandedProcesses] = useState<ReadonlySet<number>>(() => new Set())
@@ -946,31 +809,6 @@ export function ConversationView({
     () => buildVisibleConversationRows(items, completed, expandedProcesses),
     [completed, expandedProcesses, items],
   )
-  const isCompactProcessRow = (row: VisibleConversationRow | undefined): boolean => {
-    if (row === undefined) return false
-    if (row.kind === 'process-toggle') return true
-    const { item } = row
-    if (
-      item.type !== 'user' &&
-      item.type !== 'assistant' &&
-      item.type !== 'error' &&
-      item.type !== 'warning'
-    ) {
-      return true
-    }
-    if (item.type !== 'assistant' || item.status === 'waiting' || item.status === 'interrupted') {
-      return false
-    }
-    const allBlocks = assistantBlocks(item)
-    const blocks =
-      row.process !== undefined && !row.expanded
-        ? allBlocks.filter(block => block.type !== 'reasoning')
-        : allBlocks
-    return (
-      !blocks.some(block => block.type === 'text' && block.text.length > 0) &&
-      blocks.some(block => block.type === 'reasoning' && block.text.length > 0)
-    )
-  }
   const virtualDescriptors = useMemo<readonly VirtualItemDescriptor[]>(
     () =>
       visibleRows.map((row, index) => {
@@ -1475,7 +1313,143 @@ export function ConversationView({
                 )
               }
 
-              const { item, completedTurn, process, expanded } = row
+              if (row.kind === 'assistant-reasoning') {
+                const { item, block, active, isOnlyAssistantRow } = row
+                return (
+                  <li
+                    key={row.key}
+                    className={styles.eventRow}
+                    data-virtual-key={row.key}
+                    data-conversation-seq={item.seq}
+                    data-conversation-turn={item.turn ?? undefined}
+                    data-assistant-part="reasoning"
+                    data-reasoning-row="true"
+                    data-message-status={isOnlyAssistantRow ? item.status : undefined}
+                    data-row-status={active ? 'active' : 'settled'}
+                    aria-busy={active ? 'true' : undefined}
+                  >
+                    <ThinkingDisclosure
+                      text={block.text}
+                      active={active}
+                      projectCwd={projectCwd}
+                      onOpenFile={onOpenFile}
+                      onOpenFileInMain={onOpenFileInMain}
+                    />
+                  </li>
+                )
+              }
+
+              if (row.kind === 'assistant-status') {
+                const { item, statusKind } = row
+                return (
+                  <li
+                    key={row.key}
+                    className={styles.eventRow}
+                    data-virtual-key={row.key}
+                    data-conversation-seq={item.seq}
+                    data-conversation-turn={item.turn ?? undefined}
+                    data-message-status={item.status}
+                    data-row-status={statusKind === 'interrupted' ? 'settled' : 'active'}
+                    aria-busy={
+                      (statusKind === 'waiting' || statusKind === 'streaming') && !item.retry
+                        ? 'true'
+                        : undefined
+                    }
+                  >
+                    {statusKind === 'interrupted' ? (
+                      <span className={styles.interrupted}>回复已停止</span>
+                    ) : (
+                      <ReplyActivity
+                        waiting={statusKind === 'waiting'}
+                        {...(item.retry ? { retry: item.retry } : {})}
+                      />
+                    )}
+                  </li>
+                )
+              }
+
+              if (row.kind === 'assistant-text') {
+                const {
+                  item,
+                  blocks,
+                  showCursor,
+                  showInterrupted,
+                  isFinalTextSegment,
+                  completedTurn,
+                } = row
+                const streaming = item.status === 'streaming'
+                const messageKey = row.key
+                const showActions =
+                  isFinalTextSegment &&
+                  item.status === 'settled' &&
+                  (item.turn === null ? !running : item.seq === completedTurn?.answerSeq)
+                const feedback =
+                  isFinalTextSegment &&
+                  item.status === 'settled' &&
+                  item.messageId !== undefined &&
+                  feedbackConfigured
+                    ? { messageId: item.messageId }
+                    : undefined
+                return (
+                  <li
+                    className={`${styles.message} ${styles.assistant}`}
+                    key={row.key}
+                    data-virtual-key={row.key}
+                    data-conversation-seq={item.seq}
+                    data-conversation-turn={item.turn ?? undefined}
+                    data-assistant-part="text"
+                    data-message-status={item.status}
+                    aria-busy={streaming && !item.retry ? 'true' : undefined}
+                  >
+                    <div className={styles.messageBody}>
+                      {blocks.map((block, blockPosition) => (
+                        <MessageMarkdown
+                          key={`text-${String(block.index)}-${String(blockPosition)}`}
+                          text={block.text}
+                          projectCwd={projectCwd}
+                          streaming={streaming}
+                          showCursor={showCursor && blockPosition === blocks.length - 1}
+                          files={item.files}
+                          onOpenFile={onOpenFile}
+                          onOpenFileInMain={onOpenFileInMain}
+                        />
+                      ))}
+                      {showCursor && (
+                        <span className="visually-hidden" role="status" aria-live="polite">
+                          生成中
+                        </span>
+                      )}
+                      {showInterrupted && <span className={styles.interrupted}>回复已停止</span>}
+                    </div>
+                    {showActions && item.text.length > 0 && (
+                      <MessageActions
+                        messageKey={messageKey}
+                        text={item.text}
+                        time={item.time}
+                        copied={copiedMessageKey === messageKey}
+                        notice={
+                          messageActionNotice?.messageKey === messageKey
+                            ? messageActionNotice.text
+                            : null
+                        }
+                        {...(feedback === undefined ? {} : { feedback })}
+                        feedbackStatus={feedbackBelongsToCurrentSession ? feedbackStatus : 'cold'}
+                        feedbackItem={
+                          feedbackBelongsToCurrentSession && item.messageId !== undefined
+                            ? feedbackItems.get(item.messageId)
+                            : undefined
+                        }
+                        feedbackUpdating={feedbackUpdating}
+                        onCopy={copyMessage}
+                        onEnsureFeedback={ensureFeedback}
+                        onToggleFeedback={toggleFeedback}
+                      />
+                    )}
+                  </li>
+                )
+              }
+
+              const { item } = row
               if (item.type === 'context') {
                 return (
                   <li
@@ -1491,125 +1465,42 @@ export function ConversationView({
                 )
               }
 
-              if (item.type === 'user' || item.type === 'assistant') {
-                const waiting = item.type === 'assistant' && item.status === 'waiting'
-                const streaming = item.type === 'assistant' && item.status === 'streaming'
-                const interrupted = item.type === 'assistant' && item.status === 'interrupted'
-                const allBlocks: readonly ConversationAssistantContentBlock[] =
-                  item.type === 'assistant'
-                    ? assistantBlocks(item)
-                    : [{ type: 'text', index: 0, text: item.text, complete: true }]
-                const blocks =
-                  process !== undefined && !expanded
-                    ? allBlocks.filter(block => block.type !== 'reasoning')
-                    : allBlocks
-                const lastBlock = blocks.at(-1)
-                const hasVisibleTextBlock = blocks.some(
-                  block => block.type === 'text' && block.text.length > 0,
-                )
-                const reasoningOnly =
-                  item.type === 'assistant' &&
-                  !waiting &&
-                  !interrupted &&
-                  !hasVisibleTextBlock &&
-                  blocks.some(block => block.type === 'reasoning' && block.text.length > 0)
-                const hasStreamingText =
-                  streaming && lastBlock?.type === 'text' && lastBlock.text.length > 0
-                const activeThinkingIndex =
-                  streaming && lastBlock?.type === 'reasoning' && !lastBlock.complete
-                    ? lastBlock.index
-                    : null
+              if (item.type === 'user') {
                 const messageKey = row.key
-                const showActions =
-                  item.type === 'user' ||
-                  (item.status === 'settled' &&
-                    (item.turn === null ? !running : item.seq === completedTurn?.answerSeq))
-                const feedback =
-                  item.type === 'assistant' &&
-                  item.status === 'settled' &&
-                  item.messageId !== undefined &&
-                  feedbackConfigured
-                    ? { messageId: item.messageId }
-                    : undefined
                 return (
                   <li
-                    className={`${styles.message} ${styles[item.type]}`}
+                    className={`${styles.message} ${styles.user}`}
                     key={row.key}
                     data-virtual-key={row.key}
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
                     data-message-status={item.status}
-                    data-reasoning-only={reasoningOnly ? 'true' : undefined}
-                    aria-busy={
-                      (waiting || streaming) && !(item.type === 'assistant' && item.retry)
-                        ? 'true'
-                        : undefined
-                    }
                   >
-                    {waiting ? (
-                      <ReplyActivity
-                        waiting
-                        {...(item.type === 'assistant' && item.retry ? { retry: item.retry } : {})}
-                      />
-                    ) : (
-                      <div
-                        className={styles.messageBody}
-                        data-glass-host={item.type === 'user' ? '' : undefined}
-                      >
-                        {item.type === 'user' && <GlassBubbleLayer />}
-                        {item.type === 'user' &&
-                          sessionId &&
-                          item.images?.map(image => (
-                            <SessionImage
-                              key={image.attachmentId}
-                              sessionId={sessionId}
-                              {...image}
-                            />
-                          ))}
-                        {item.type === 'user' &&
-                          item.fileAttachments?.map(file => (
-                            <div className="message-file-attachment" key={file.attachmentId}>
-                              <FileText size={16} />
-                              <span>{file.name}</span>
-                              <small>{Math.max(1, Math.ceil(file.bytes / 1024))} KB</small>
-                            </div>
-                          ))}
-                        {blocks.map((block, blockPosition) =>
-                          block.text.length === 0 ? null : block.type === 'reasoning' ? (
-                            <ThinkingDisclosure
-                              key={`reasoning-${String(block.index)}-${String(blockPosition)}`}
-                              text={block.text}
-                              active={activeThinkingIndex === block.index}
-                              projectCwd={projectCwd}
-                              onOpenFile={onOpenFile}
-                              onOpenFileInMain={onOpenFileInMain}
-                            />
-                          ) : (
-                            <MessageMarkdown
-                              key={`text-${String(block.index)}-${String(blockPosition)}`}
-                              text={block.text}
-                              projectCwd={projectCwd}
-                              streaming={streaming}
-                              showCursor={hasStreamingText && blockPosition === blocks.length - 1}
-                              files={item.type === 'assistant' ? item.files : undefined}
-                              onOpenFile={onOpenFile}
-                              onOpenFileInMain={onOpenFileInMain}
-                            />
-                          ),
-                        )}
-                        {streaming &&
-                          activeThinkingIndex === null &&
-                          (hasStreamingText ? (
-                            <span className="visually-hidden" role="status" aria-live="polite">
-                              生成中
-                            </span>
-                          ) : (
-                            <ReplyActivity waiting={false} />
-                          ))}
-                        {interrupted && <span className={styles.interrupted}>回复已停止</span>}
-                      </div>
-                    )}
-                    {showActions && item.text.length > 0 && (
+                    <div className={styles.messageBody} data-glass-host="">
+                      <GlassBubbleLayer />
+                      {sessionId &&
+                        item.images?.map(image => (
+                          <SessionImage key={image.attachmentId} sessionId={sessionId} {...image} />
+                        ))}
+                      {item.fileAttachments?.map(file => (
+                        <div className="message-file-attachment" key={file.attachmentId}>
+                          <FileText size={16} />
+                          <span>{file.name}</span>
+                          <small>{Math.max(1, Math.ceil(file.bytes / 1024))} KB</small>
+                        </div>
+                      ))}
+                      {item.text.length > 0 && (
+                        <MessageMarkdown
+                          text={item.text}
+                          projectCwd={projectCwd}
+                          streaming={false}
+                          showCursor={false}
+                          onOpenFile={onOpenFile}
+                          onOpenFileInMain={onOpenFileInMain}
+                        />
+                      )}
+                    </div>
+                    {item.text.length > 0 && (
                       <MessageActions
                         messageKey={messageKey}
                         text={item.text}
@@ -1620,15 +1511,8 @@ export function ConversationView({
                             ? messageActionNotice.text
                             : null
                         }
-                        {...(feedback === undefined ? {} : { feedback })}
                         feedbackStatus={feedbackBelongsToCurrentSession ? feedbackStatus : 'cold'}
-                        feedbackItem={
-                          feedbackBelongsToCurrentSession &&
-                          item.type === 'assistant' &&
-                          item.messageId !== undefined
-                            ? feedbackItems.get(item.messageId)
-                            : undefined
-                        }
+                        feedbackItem={undefined}
                         feedbackUpdating={feedbackUpdating}
                         onCopy={copyMessage}
                         onEnsureFeedback={ensureFeedback}

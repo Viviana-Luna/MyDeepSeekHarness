@@ -27,7 +27,8 @@ export const CONVERSATION_PRESENTATION_PROBE = `(async () => {
       const textBounds = textRange.getBoundingClientRect()
       const listLeft = list.getBoundingClientRect().left
       const thinkBlock = think.closest('[data-thinking-disclosure]')
-      const cardGap = thinkBlock ? intermediateText.getBoundingClientRect().top - thinkBlock.getBoundingClientRect().bottom : 0
+      const thinkOutsideCard = Boolean(thinkBlock && !intermediateCard.contains(thinkBlock))
+      const cardGap = thinkBlock ? intermediateCard.getBoundingClientRect().top - thinkBlock.getBoundingClientRect().bottom : 0
       return {
         width: list.getBoundingClientRect().width,
         modelNameVisible: modelLabel.checkVisibility() && labelBounds.width >= 60
@@ -36,11 +37,12 @@ export const CONVERSATION_PRESENTATION_PROBE = `(async () => {
           && Math.abs(list.getBoundingClientRect().right - composer.getBoundingClientRect().right) < 1
           && Math.abs(listLeft - answerCard.getBoundingClientRect().left) < 1
           && Math.abs(listLeft - intermediateCard.getBoundingClientRect().left) < 1
+          && Boolean(thinkBlock && Math.abs(listLeft - thinkBlock.getBoundingClientRect().left) < 1)
           && Math.abs(heading.getBoundingClientRect().left - paragraph.getBoundingClientRect().left) < 1
           && heading.getBoundingClientRect().left > listLeft + 10
           && getComputedStyle(paragraph).textAlign === 'left',
         spacing: getComputedStyle(list).rowGap === '16px' && !view.querySelector('li > header')
-          && cardGap >= 12 && cardGap <= 18
+          && thinkOutsideCard && cardGap >= 12 && cardGap <= 18
           && [...view.querySelectorAll('time')].every(time => time.closest('[aria-label="消息操作"]')),
         processMetadataHidden: !intermediate.querySelector('[aria-label="消息操作"], time'),
         height: composer.getBoundingClientRect().height,
@@ -128,6 +130,10 @@ export const EXPAND_TURN_PROCESS_SUMMARY_PROBE = `(async () => {
       if (!answerCard || Math.abs(toggle.getBoundingClientRect().left - answerCard.getBoundingClientRect().left) >= 1) throw new Error('过程摘要与最终回答卡片未对齐')
       if (view.querySelectorAll('[aria-label="消息操作"]').length !== 1) throw new Error('最终回答的消息操作数量异常')
       toggle.click()
+      await Promise.race([
+        new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise(resolve => setTimeout(resolve, 200)),
+      ])
       return true
     }
     await new Promise(resolve => setTimeout(resolve, 25))

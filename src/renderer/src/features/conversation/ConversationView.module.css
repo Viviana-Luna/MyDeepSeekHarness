@@ -236,7 +236,7 @@
 
 .eventRow[data-row-status='settled'] {
   content-visibility: auto;
-  contain-intrinsic-size: auto 38px;
+  contain-intrinsic-size: auto 34px;
 }
 
 /* 虚拟化启用时已由虚拟列表卸载离屏行；禁用 content-visibility 避免缓冲区回传占位高度引发锚点跳动。 */
@@ -335,8 +335,7 @@
   max-width: 100%;
   width: 100%;
 }
-:is(.eventRow, .assistant[data-reasoning-only='true'])
-  + :is(.eventRow, .assistant[data-reasoning-only='true']) {
+.eventRow + .eventRow {
   margin-top: -8px;
 }
 
@@ -546,19 +545,6 @@
   background: var(--assistant-card-solid);
   box-shadow: var(--assistant-card-shadow);
   outline-color: var(--assistant-card-border);
-}
-
-/* 助手回复卡片内部的思考折叠块退为更轻的嵌套底色，避免与外层卡片形成双层投影；纯思考过程行保持独立胶囊外观。 */
-.assistant:not([data-reasoning-only='true']) .thinking {
-  background: var(--assistant-inner-surface);
-  box-shadow: none;
-  outline-color: var(--assistant-inner-border);
-}
-.assistant:not([data-reasoning-only='true']) .thinking[open],
-.assistant:not([data-reasoning-only='true']) .thinking[data-active='true'] {
-  background: var(--assistant-inner-surface);
-  box-shadow: none;
-  outline-color: var(--line-strong);
 }
 
 .toolDisclosure[data-error] {
@@ -1217,20 +1203,6 @@
     0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-/* 仅含思考过程、尚无正文回答的中间步骤不套外层气泡卡片，直接呈现与工具条一致的轻量过程条。 */
-.assistant[data-reasoning-only='true'] {
-  width: 100%;
-}
-.assistant[data-reasoning-only='true'] > .messageBody {
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
 .state {
   display: grid;
   place-content: center;
@@ -1259,7 +1231,7 @@
     width: 100%;
   }
 
-  .assistant:not([data-reasoning-only='true']) > .messageBody {
+  .assistant > .messageBody {
     padding: 11px 14px;
   }
 
