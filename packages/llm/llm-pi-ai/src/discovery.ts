@@ -406,6 +406,19 @@ export async function discoverModels(
     let response: Response
     try {
       const headers = new Headers(stored?.headers === undefined ? undefined : Object.entries(stored.headers))
+      if (request.headers !== undefined) {
+        for (const [name, value] of Object.entries(request.headers)) {
+          try {
+            headers.set(name, value)
+          } catch (error: unknown) {
+            throw new LlmError(
+              `draft header "${name}" is not valid for Fetch; use a valid HTTP header name and value`,
+              'DISCOVERY_FAILED',
+              { cause: error },
+            )
+          }
+        }
+      }
       headers.set('accept', 'application/json')
       if (api === 'anthropic-messages') {
         headers.set('anthropic-version', ANTHROPIC_VERSION)
@@ -422,6 +435,7 @@ export async function discoverModels(
         ...request.signal === undefined ? {} : { signal: request.signal },
       })
     } catch (error: unknown) {
+      if (error instanceof LlmError) throw error
       if (request.signal?.aborted) {
         throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
       }

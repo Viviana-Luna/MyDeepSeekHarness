@@ -2,11 +2,12 @@
  * 提供商表单状态 Hook：统一承载内置/自定义提供商的草稿、校验、模型拉取与持久化提交。
  * 运行在 renderer；通过工作台 Store 调用 Host 接口，不直接触碰凭据明文日志或文件。
  */
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { isRecord } from '../../../../shared/validation.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { modelDraftError, modelDrafts, type ModelDraft } from './ModelCatalogEditor.tsx'
 import { asRecordObject, asString } from './model-provider-meta.ts'
+import { sanitizeDraftHeaders, validateHeadersMap } from './provider-advanced-config.ts'
 import {
   enumStringsAtField,
   parseHostSettingsNamespace,
@@ -32,6 +33,9 @@ export interface UseModelProviderFormOptions {
   setCredential(reference: string, secret: string): Promise<boolean>
   onSaved(): void
 }
+
+/** 高级配置子区块错误键名。 */
+export type ProviderAdvancedErrorSection = 'headers' | 'extraOptions' | 'json'
 
 /** 提供商编辑与新增弹窗共用的派生状态与操作集合。 */
 export interface ModelProviderFormState {
@@ -59,6 +63,8 @@ export interface ModelProviderFormState {
   setRoute(value: string): void
   setKey(value: string): void
   setField(field: string, value: unknown): void
+  replaceDraft(nextDraft: Record<string, unknown>): void
+  setAdvancedError(section: ProviderAdvancedErrorSection, error: string | null): void
   clearError(): void
   discover(): Promise<ModelDraft[]>
   submit(): Promise<boolean>
@@ -74,6 +80,8 @@ interface ValidationContext {
   readonly secret: string
   readonly ownsModels: boolean
   readonly models: readonly ModelDraft[]
+  readonly headers: unknown
+  readonly advancedError: string | null
 }
 
 interface DerivedProviderState {
@@ -170,6 +178,13 @@ function validateProviderForm(input: ValidationContext): string | null {
   if (/[^\x21-\x7e]/u.test(input.secret)) {
     return 'API 密钥不能包含空格、换行或非 ASCII 字符。'
   }
+  if (input.advancedError !== null) {
+    return input.advancedError
+  }
+  const headersError = validateHeadersMap(input.headers)
+  if (headersError !== null) {
+    return headersError
+  }
   if (input.ownsModels || input.custom) {
     return modelDraftError(input.models)
   }
@@ -213,15 +228,19 @@ async function discoverProviderCatalog(
   request: {
     readonly namespace: HostSettingsNamespace
     readonly derived: DerivedProviderState
+    readonly draft: Record<string, unknown>
+    readonly headersError: string | null
     readonly route: string
     readonly key: string
   },
 ): Promise<ModelDraft[]> {
-  const { derived, route, key, namespace } = request
+  const { derived, draft, headersError, route, key, namespace } = request
   if (derived.custom && !derived.baseURL.trim()) throw new Error('请先填写 API 地址。')
   if (/[^\x21-\x7e]/u.test(key.trim())) {
     throw new Error('API 密钥不能包含空格、换行或非 ASCII 字符。')
   }
+  if (headersError !== null) throw new Error(headersError)
+  const draftHeaders = sanitizeDraftHeaders(draft.headers)
   const result = await store.callHost('discoverProviderModels', {
     settingsNs: namespace.ns,
     ...(derived.custom ? {} : { provider: route }),
@@ -233,6 +252,7 @@ async function discoverProviderCatalog(
       ? { api: derived.api }
       : {}),
     ...(key.trim() ? { apiKey: key.trim() } : {}),
+    ...(Object.keys(draftHeaders).length > 0 ? { headers: draftHeaders } : {}),
   })
   if (!isRecord(result) || !Array.isArray(result.models)) {
     throw new Error('提供商没有返回有效模型列表。')
@@ -323,12 +343,24 @@ async function submitProviderChanges(params: {
   readonly route: string
   readonly key: string
   readonly committed: boolean
+  readonly advancedError: string | null
   setBusy(value: boolean): void
   setCommitted(value: boolean): void
   setKey(value: string): void
   setError(value: string | null): void
 }): Promise<boolean> {
-  const { store, options, derived, initial, draft, revision, route, key, committed } = params
+  const {
+    store,
+    options,
+    derived,
+    initial,
+    draft,
+    revision,
+    route,
+    key,
+    committed,
+    advancedError,
+  } = params
   params.setError(null)
   const secret = key.trim()
   const validationError = validateProviderForm({
@@ -341,6 +373,8 @@ async function submitProviderChanges(params: {
     secret,
     ownsModels: derived.ownsModels,
     models: derived.models,
+    headers: draft.headers,
+    advancedError,
   })
   if (validationError !== null) {
     params.setError(validationError)
@@ -376,13 +410,8 @@ async function submitProviderChanges(params: {
   }
 }
 
-/**
- * 管理单个提供商的草稿编辑、远程模型拉取、配置差分写入与凭据重试状态。
- * 调用方在切换目标提供商时应通过 React key 重新挂载，确保 revision 与初始快照同步。
- */
-export function useModelProviderForm(options: UseModelProviderFormOptions): ModelProviderFormState {
-  const { provider, namespace, readOnly, initialRoute, initialDraft } = options
-  const store = useWorkspaceStore()
+function useProviderDraftState(options: UseModelProviderFormOptions) {
+  const { provider, namespace, initialDraft } = options
   const [initial] = useState(() =>
     provider === null
       ? {}
@@ -393,6 +422,41 @@ export function useModelProviderForm(options: UseModelProviderFormOptions): Mode
       ? structuredClone({ ...initialDraft })
       : structuredClone(initial),
   )
+  const advancedErrorsRef = useRef<Partial<Record<ProviderAdvancedErrorSection, string>>>({})
+
+  const setField = useCallback((field: string, value: unknown) => {
+    setDraft(current => {
+      const next = { ...current }
+      if (value === undefined || value === '') delete next[field]
+      else next[field] = value
+      return next
+    })
+  }, [])
+
+  const replaceDraft = useCallback((nextDraft: Record<string, unknown>) => {
+    setDraft(structuredClone(nextDraft))
+  }, [])
+
+  const setAdvancedError = useCallback(
+    (section: ProviderAdvancedErrorSection, nextError: string | null) => {
+      if (nextError === null) delete advancedErrorsRef.current[section]
+      else advancedErrorsRef.current[section] = nextError
+    },
+    [],
+  )
+
+  return { initial, draft, advancedErrorsRef, setField, replaceDraft, setAdvancedError }
+}
+
+/**
+ * 管理单个提供商的草稿编辑、远程模型拉取、配置差分写入与凭据重试状态。
+ * 调用方在切换目标提供商时应通过 React key 重新挂载，确保 revision 与初始快照同步。
+ */
+export function useModelProviderForm(options: UseModelProviderFormOptions): ModelProviderFormState {
+  const { provider, namespace, readOnly, initialRoute } = options
+  const store = useWorkspaceStore()
+  const { initial, draft, advancedErrorsRef, setField, replaceDraft, setAdvancedError } =
+    useProviderDraftState(options)
   const [revision] = useState(namespace.revision)
   const [route, setRoute] = useState(provider?.provider ?? initialRoute ?? '')
   const [key, setKey] = useState('')
@@ -403,15 +467,11 @@ export function useModelProviderForm(options: UseModelProviderFormOptions): Mode
   const derived = deriveProviderState({ formOptions: options, draft, route })
   const blocked = readOnly || busy || committed
   const isDirty = key.trim().length > 0 || JSON.stringify(initial) !== JSON.stringify(draft)
-
-  const setField = (field: string, value: unknown) => {
-    setDraft(current => {
-      const next = { ...current }
-      if (value === undefined || value === '') delete next[field]
-      else next[field] = value
-      return next
-    })
-  }
+  const firstAdvancedError = (): string | null =>
+    advancedErrorsRef.current.json ??
+    advancedErrorsRef.current.headers ??
+    advancedErrorsRef.current.extraOptions ??
+    null
 
   return {
     ...derived,
@@ -426,8 +486,18 @@ export function useModelProviderForm(options: UseModelProviderFormOptions): Mode
     setRoute,
     setKey,
     setField,
+    replaceDraft,
+    setAdvancedError,
     clearError: () => setError(null),
-    discover: () => discoverProviderCatalog(store, { namespace, derived, route, key }),
+    discover: () =>
+      discoverProviderCatalog(store, {
+        namespace,
+        derived,
+        draft,
+        headersError: advancedErrorsRef.current.headers ?? null,
+        route,
+        key,
+      }),
     submit: () =>
       submitProviderChanges({
         store,
@@ -439,6 +509,7 @@ export function useModelProviderForm(options: UseModelProviderFormOptions): Mode
         route,
         key,
         committed,
+        advancedError: firstAdvancedError(),
         setBusy,
         setCommitted,
         setKey,

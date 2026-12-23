@@ -356,7 +356,7 @@ export function describeCredentialBadge(credential?: CredentialState): Credentia
       state: 'positive',
       label: '已配置密钥',
       storageLabel: '本机私有凭据文件',
-      helperText: '保存在本机 MyDSH 私有凭据文件中，不回显明文密钥。',
+      helperText: '默认以密文保存于本机 MyDSH 私有凭据文件，可点击右侧按钮按需显示或复制。',
     }
   }
   return {

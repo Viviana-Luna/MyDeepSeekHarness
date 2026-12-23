@@ -11,6 +11,7 @@ import { Context, FiberState } from '@deepseek-ai/cordis'
 import { Loader, Group } from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import { MydshConfigEditor, applyPersistedConfigOverrides } from './config-editor.js'
+import { readRuntimeCredentialSecret } from './credential-read.mjs'
 import { MydshSubprocessRuntime } from './subprocess.js'
 import { privateFileSystem } from './private-files.mjs'
 import { protectPrivateDirectory } from './windows-private-directory.js'
@@ -298,7 +299,9 @@ async function dispatch(message) {
         throw new Error('界面资源占用信息无效')
       uiBusyReason = message.payload.reason || undefined
       value = true
-    } else if (message.endpoint.startsWith('mydshPlugins/'))
+    } else if (message.endpoint === 'mydshCredentials/read')
+      value = await readRuntimeCredentialSecret(ctx, message.payload)
+    else if (message.endpoint.startsWith('mydshPlugins/'))
       value = await pluginCall(message.endpoint.slice('mydshPlugins/'.length), message.payload)
     else if (message.endpoint.startsWith('mydshConverter/'))
       value = await converterCall(

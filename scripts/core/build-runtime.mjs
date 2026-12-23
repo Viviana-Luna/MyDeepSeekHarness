@@ -428,6 +428,7 @@ async function copyRuntimeAssetsAndServices(appVersion, context) {
   }
   await cp(join(root, 'packages/runtime/private-files.mjs'), join(payload, 'private-files.mjs'))
   await cp(join(root, 'packages/runtime/canonical-path.mjs'), join(payload, 'canonical-path.mjs'))
+  await cp(join(root, 'packages/runtime/credential-read.mjs'), join(payload, 'credential-read.mjs'))
   await cp(join(root, 'packages/plugin-sdk'), join(payload, 'node_modules/@mydsh/sdk'), {
     recursive: true,
     filter: path =>

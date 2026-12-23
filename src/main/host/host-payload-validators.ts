@@ -27,6 +27,19 @@ export const MAX_PROMPT_IMAGE_BYTES = 16 * 1024 * 1024
 const MAX_PROMPT_IMAGE_COUNT = 16
 const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z0-9_]*$/u
+const HTTP_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u
+const MAX_DISCOVERY_HEADERS = 64
+
+function isValidHttpHeaderValue(value: string): boolean {
+  if (value.length > 8_192) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    const allowed =
+      code === 0x09 || (code >= 0x20 && code <= 0x7e) || (code >= 0x80 && code <= 0xff)
+    if (!allowed) return false
+  }
+  return true
+}
 const AGENT_PRESET_ID = /^[a-z0-9][a-z0-9-]*$/u
 const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u
 
@@ -277,6 +290,14 @@ export function parseCredentialSetArgument(
   return { ref: parseCredentialReference(value.ref), value: secret }
 }
 
+/** 校验受信任设置页按需读取本机凭据明文的请求参数。 */
+export function parseCredentialReadArgument(value: Record<string, unknown>): {
+  readonly ref: string
+} {
+  rejectUnexpectedFields(value, ['ref'], '凭据读取')
+  return { ref: parseCredentialReference(value.ref) }
+}
+
 /** 校验凭据删除请求。 */
 export function parseCredentialUnsetArgument(
   value: Record<string, unknown>,
@@ -285,13 +306,33 @@ export function parseCredentialUnsetArgument(
   return { ref: parseCredentialReference(value.ref) }
 }
 
+function parseDiscoveryHeaders(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw new Error('模型发现请求头必须是键值对象')
+  const entries = Object.entries(value)
+  if (entries.length > MAX_DISCOVERY_HEADERS) {
+    throw new Error(`模型发现请求头最多包含 ${String(MAX_DISCOVERY_HEADERS)} 项`)
+  }
+  const parsed: Record<string, string> = {}
+  for (const [name, headerValue] of entries) {
+    if (name.length === 0 || name.length > 128 || !HTTP_HEADER_NAME.test(name)) {
+      throw new Error(`模型发现请求头名称无效：${name}`)
+    }
+    if (typeof headerValue !== 'string' || !isValidHttpHeaderValue(headerValue)) {
+      throw new Error(`模型发现请求头“${name}”的值包含非法字符或过长`)
+    }
+    parsed[name] = headerValue
+  }
+  return Object.keys(parsed).length > 0 ? parsed : undefined
+}
+
 /** 校验提供商模型发现请求并转换为 `llm/discoverModels` 载荷。 */
 export function parseRemoteDiscoverModelsArgument(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
   rejectUnexpectedFields(
     value,
-    ['settingsNs', 'provider', 'baseURL', 'api', 'apiKey'],
+    ['settingsNs', 'provider', 'baseURL', 'api', 'apiKey', 'headers'],
     '模型发现请求',
   )
   const optional = (field: 'provider' | 'baseURL' | 'api' | 'apiKey', maximum: number) => {
@@ -302,11 +343,13 @@ export function parseRemoteDiscoverModelsArgument(
     return { [field]: parsed }
   }
   const settingsNs = parseSettingsNamespace(value.settingsNs)
+  const headers = parseDiscoveryHeaders(value.headers)
   const request = {
     ...optional('provider', 160),
     ...optional('baseURL', 2_048),
     ...optional('api', 160),
     ...optional('apiKey', 16 * 1024),
+    ...(headers === undefined ? {} : { headers }),
   }
   return { args: { settingsNs, request } }
 }

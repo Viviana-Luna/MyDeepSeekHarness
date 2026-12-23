@@ -17,6 +17,7 @@ import { saveSessionLog } from '../session-exports/session-log-export.ts'
 import type { ProjectIpcController } from '../workspace/project-ipc-controller.ts'
 import { callDshHost } from './host-client.ts'
 import { readDshWorkspaceBaseline } from './host-event-stream.ts'
+import { parseCredentialReadArgument } from './host-payload-validators.ts'
 import type { InteractionBroker } from './interaction-broker.ts'
 import {
   HOST_CHANNELS,
@@ -86,6 +87,28 @@ function resolveExportDirectory(): string {
   return tmpdir()
 }
 
+function parseCredentialReadValue(value: unknown): {
+  readonly configured: boolean
+  readonly value?: string
+  readonly source?: string
+} {
+  const record = asRecord(value)
+  if (record === null || typeof record.configured !== 'boolean') {
+    throw new Error('运行核心返回了无效的凭据读取结果')
+  }
+  if (!record.configured) return { configured: false }
+  if (typeof record.value !== 'string' || record.value.length === 0) {
+    throw new Error('运行核心返回了空的凭据明文')
+  }
+  return {
+    configured: true,
+    value: record.value,
+    ...(typeof record.source === 'string' && record.source.length > 0
+      ? { source: record.source }
+      : {}),
+  }
+}
+
 async function dispatchSpecialHostOperation(
   options: HostIpcControllerOptions,
   state: HostIpcMutableState,
@@ -93,6 +116,17 @@ async function dispatchSpecialHostOperation(
   request: { readonly operation: unknown; readonly payload: unknown },
 ): Promise<{ handled: true; value: unknown } | { handled: false }> {
   const { operation, payload } = request
+  if (operation === 'readCredentialSecret') {
+    const parsed = parseCredentialReadArgument(asRecord(payload) ?? {})
+    // 仅由已复核的本地设置页在用户主动显隐/复制时按需读取，不经 Typert Remote 暴露也不写入普通日志。
+    const result = (await options.supervisor.call('mydshCredentials/read', parsed)) as {
+      ok: boolean
+      value?: unknown
+      error?: { message?: string }
+    }
+    if (!result.ok) throw new Error(result.error?.message ?? '读取本机凭据失败')
+    return { handled: true, value: parseCredentialReadValue(result.value) }
+  }
   if (operation === 'mydshPlugins.chooseDirectory') {
     const parsed = asRecord(payload)
     if (!parsed || Object.keys(parsed).length !== 0) {

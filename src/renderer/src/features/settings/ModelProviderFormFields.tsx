@@ -1,18 +1,14 @@
 /**
  * 统一的供应商连接与模型表单主体：
- * 供「添加供应商」与「编辑供应商」共用，按「供应商标识 → 名称与备注 → 官网链接 → 接口格式 → API Key（含获取链接）→ Base URL → 模型配置」排布。
- * 运行在 renderer；API Key 仅由外层提交至本机私有凭据文件，不回显明文。
+ * 供「添加供应商」与「编辑供应商」共用，按「供应商标识 → 名称与备注 → 官网链接 → 接口格式 → API Key（显隐/复制）→ Base URL → 模型配置 → 高级配置（自定义请求头、额外选项、配置 JSON）」排布。
+ * 运行在 renderer；API Key 默认密文展示，仅在用户主动显隐或复制时经主进程按需读取本机凭据明文。
  */
-import { ExternalLink, Trash2 } from 'lucide-react'
 import { ModelCatalogEditor } from './ModelCatalogEditor.tsx'
-import { asString, describeCredentialBadge, formatApiProtocol } from './model-provider-meta.ts'
+import { asString, formatApiProtocol } from './model-provider-meta.ts'
+import { ProviderAdvancedConfigSection } from './ProviderAdvancedConfigSection.tsx'
+import { ProviderApiKeyField } from './ProviderApiKeyField.tsx'
 import { ProviderBrandIcon } from './ProviderBrandIcon.tsx'
-import {
-  SettingsButton,
-  SettingsInput,
-  SettingsPasswordInput,
-  SettingsSelect,
-} from './SettingsPrimitives.tsx'
+import { SettingsInput, SettingsSelect } from './SettingsPrimitives.tsx'
 import type { ModelProviderFormState } from './useModelProviderForm.ts'
 
 /** 统一供应商表单字段属性。 */
@@ -154,16 +150,7 @@ function ProviderConnectionSection({
   readonly apiKeyUrl?: string | undefined
   readonly onOpenRemoveKey?: (() => void) | undefined
 }) {
-  const credBadge = describeCredentialBadge(form.credential)
-  const canRemoveKey =
-    onOpenRemoveKey !== undefined &&
-    form.credential?.configured === true &&
-    form.credential.writable
   const resolvedKeyHref = resolveSafeHttpUrl(apiKeyUrl) ?? resolveSafeHttpUrl(websiteUrl)
-  const keyAriaLabel = form.custom ? '自定义提供商 API 密钥' : `${displayTitle} API 密钥`
-  const keyPlaceholder = form.credential?.configured
-    ? '已保存至本机私有凭据文件；留空保留现值，输入新密钥可替换'
-    : '只需要填这里，本机加密保存至私有凭据文件'
 
   return (
     <>
@@ -190,47 +177,13 @@ function ProviderConnectionSection({
         </div>
       )}
 
-      <div className="models-field">
-        <div className="models-field__label">
-          <label htmlFor="provider-field-api-key">API Key</label>
-          {resolvedKeyHref !== null ? (
-            <a
-              className="models-get-key-link"
-              href={resolvedKeyHref}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>获取 API Key</span>
-              <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          ) : (
-            <span className="models-field__optional">{credBadge.storageLabel}</span>
-          )}
-        </div>
-        <div className="models-secret-row">
-          <SettingsPasswordInput
-            id="provider-field-api-key"
-            aria-label={keyAriaLabel}
-            autoComplete="off"
-            spellCheck={false}
-            value={form.key}
-            disabled={readOnly || form.busy || form.credential?.writable === false}
-            placeholder={keyPlaceholder}
-            onValueChange={form.setKey}
-          />
-          {canRemoveKey && (
-            <SettingsButton
-              variant="danger"
-              disabled={form.busy || readOnly}
-              icon={<Trash2 size={14} aria-hidden="true" />}
-              onClick={onOpenRemoveKey}
-            >
-              移除密钥
-            </SettingsButton>
-          )}
-        </div>
-        <small className="models-field__hint">{credBadge.helperText}</small>
-      </div>
+      <ProviderApiKeyField
+        form={form}
+        readOnly={readOnly}
+        displayTitle={displayTitle}
+        resolvedKeyHref={resolvedKeyHref}
+        onOpenRemoveKey={onOpenRemoveKey}
+      />
 
       <div className="models-field">
         <label className="models-field__label" htmlFor="provider-field-base-url">
@@ -300,6 +253,8 @@ export function ModelProviderFormFields({
           form.setField('models', undefined)
         }}
       />
+
+      <ProviderAdvancedConfigSection form={form} />
     </div>
   )
 }

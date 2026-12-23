@@ -1434,6 +1434,7 @@ describe('DSH Host 设置与目录操作白名单', () => {
           baseURL: 'https://example.test/v1',
           api: 'openai-completions',
           apiKey: 'sk-temporary',
+          headers: { 'X-Gateway-Tenant': 'team-alpha' },
         },
         fetchImpl,
       ),
@@ -1450,11 +1451,38 @@ describe('DSH Host 设置与目录操作白名单', () => {
               baseURL: 'https://example.test/v1',
               api: 'openai-completions',
               apiKey: 'sk-temporary',
+              headers: { 'X-Gateway-Tenant': 'team-alpha' },
             },
           },
         },
       },
     })
+    const rejectedHeadersFetch = responseFetch(discovered)
+    await expect(
+      callDshHost(
+        new URL('http://127.0.0.1:3080/'),
+        'discoverProviderModels',
+        {
+          settingsNs: 'llm-pi-ai',
+          baseURL: 'https://example.test/v1',
+          headers: { 'X-Bad\r\nHeader': 'value' },
+        },
+        rejectedHeadersFetch,
+      ),
+    ).rejects.toThrow('模型发现请求头名称无效')
+    await expect(
+      callDshHost(
+        new URL('http://127.0.0.1:3080/'),
+        'discoverProviderModels',
+        {
+          settingsNs: 'llm-pi-ai',
+          baseURL: 'https://example.test/v1',
+          headers: { 'X-Custom': 'bad\nvalue' },
+        },
+        rejectedHeadersFetch,
+      ),
+    ).rejects.toThrow('模型发现请求头“X-Custom”的值包含非法字符或过长')
+    expect(rejectedHeadersFetch).not.toHaveBeenCalled()
     await expect(
       callDshHost(
         new URL('http://127.0.0.1:3080/'),
