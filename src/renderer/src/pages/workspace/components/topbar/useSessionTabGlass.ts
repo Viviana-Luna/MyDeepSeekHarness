@@ -390,7 +390,7 @@ export function useSessionTabGlass(
       pressureTarget = 0
       velocity = 0
       delete lens.dataset.pressed
-      if (strip.hasPointerCapture(captured)) strip.releasePointerCapture(captured)
+      if (strip.hasPointerCapture?.(captured)) strip.releasePointerCapture?.(captured)
       suppressClick = moved > 4
       const id = dragged?.dataset.sessionTab
       const targetIndex = units()[toIndex] === undefined ? -1 : toIndex
@@ -422,8 +422,8 @@ export function useSessionTabGlass(
       pressureTarget = tab.getAttribute('aria-selected') === 'true' ? 1 : 0
       if (pressureTarget) lens.dataset.pressed = 'true'
       if (tab.parentElement !== null) tab.parentElement.dataset.pressed = 'true'
-      tab.focus()
-      event.preventDefault()
+      // 不在 pointerdown 里编程调用 tab.focus()：从输入框切到鼠标点标签会继承 :focus-visible 并画出蓝框；
+      // 达到拖动阈值后由 move() 负责捕获指针与拦截默认行为。
       wake()
     }
     const applyDragLayout = () => {
@@ -580,7 +580,7 @@ export function useSessionTabGlass(
       window.removeEventListener('blur', cancel)
       window.removeEventListener('resize', cancel)
       window.removeEventListener('keydown', keydown)
-      if (pointer >= 0 && strip.hasPointerCapture(pointer)) strip.releasePointerCapture(pointer)
+      if (pointer >= 0 && strip.hasPointerCapture?.(pointer)) strip.releasePointerCapture?.(pointer)
       if (detached && dragged?.dataset.sessionTab)
         dragAction.current?.(dragged.dataset.sessionTab, lastPointerX, lastPointerY, 'cancel')
       cancelAnimationFrame(frame)

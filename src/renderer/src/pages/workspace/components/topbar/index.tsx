@@ -35,6 +35,7 @@ import { useProjectWorkspace } from '../../../../features/project-workspace/Proj
 import { useSessionTabGlass } from './useSessionTabGlass.ts'
 import { useTabBarMotion } from './useTabBarMotion.ts'
 import { useTabCloseLock } from './useTabCloseLock.ts'
+import { useTabKeyboardFocus } from './useTabKeyboardFocus.ts'
 import { useWorkspaceTabs } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
 import { useTabCreateActions } from '../../../../features/workspace-tabs/useTabCreateActions.ts'
 import './session-tabs.css'
@@ -471,6 +472,7 @@ export function Topbar({
   }
   const frameRef = useRef<HTMLDivElement>(null)
   const ghostLayerRef = useRef<HTMLDivElement>(null)
+  useTabKeyboardFocus(frameRef, visible)
   const closeLock = useTabCloseLock({
     frameRef,
     visible,
@@ -498,6 +500,7 @@ export function Topbar({
     ghostLayerRef,
   })
   const closingId = useRef<string | null>(null)
+  const closingByPointer = useRef(false)
   const prevVisible = useRef(visible)
 
   useLayoutEffect(() => {
@@ -513,7 +516,9 @@ export function Topbar({
         activeElement === null ||
         activeElement === document.body ||
         (!visible && strip.contains(activeElement))
-      if (lostFocus) {
+      // 鼠标点击关闭按钮且顶栏仍可见时不编程回焦到剩余标签，避免触发意外聚焦态；键盘关闭或顶栏收起仍保持无障碍焦点衔接。
+      const shouldRestoreFocus = becameHidden || !closingByPointer.current
+      if (lostFocus && shouldRestoreFocus) {
         const focusTarget = visible
           ? (strip.querySelector<HTMLButtonElement>('[aria-selected="true"]') ??
             document.querySelector<HTMLButtonElement>('.session-search-trigger'))
@@ -521,7 +526,10 @@ export function Topbar({
             document.querySelector<HTMLButtonElement>('[data-window-menu-trigger="true"]'))
         focusTarget?.focus()
       }
-      if (closedTarget) closingId.current = null
+      if (closedTarget) {
+        closingId.current = null
+        closingByPointer.current = false
+      }
     }
   }, [resourceKeys, visible, stripRef])
 
@@ -549,10 +557,12 @@ export function Topbar({
   const closeTab = (id: string, options?: { readonly fromPointerButton?: boolean }) => {
     const tab = resources.find(item => item.id === id)
     if (!tab || tab.closeDisabled) return
-    if (options?.fromPointerButton && visible) {
+    const fromPointer = Boolean(options?.fromPointerButton)
+    if (fromPointer && visible) {
       closeLock.lockForClose(stripRef.current, rootRef.current, overflow)
     }
     closingId.current = id
+    closingByPointer.current = fromPointer
     tab.close()
   }
 

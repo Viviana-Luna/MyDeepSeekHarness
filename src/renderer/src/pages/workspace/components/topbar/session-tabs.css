@@ -268,6 +268,14 @@
 .session-tab:focus-visible {
   outline-offset: -3px;
 }
+/* 仅在纯键盘导航期间保留标签聚焦轮廓，收掉鼠标点击、右键菜单回焦或窗口切换引发的蓝色选框。 */
+.session-tabs-frame:not([data-keyboard-focus='true'])
+  :is(.session-tab, .session-tab-close, .session-tab-pin, .session-tab-scroll):is(
+    :focus,
+    :focus-visible
+  ) {
+  outline: none;
+}
 .session-tab-close {
   position: absolute;
   top: 3px;
