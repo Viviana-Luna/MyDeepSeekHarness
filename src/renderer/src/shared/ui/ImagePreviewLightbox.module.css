@@ -1,0 +1,209 @@
+/* 通用图片灯箱预览弹层样式：居中自适应展示、顶部控制胶囊、多图切换按钮与完整无障碍降级。 */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 58px 24px 28px;
+  background: rgb(10 11 16 / 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: lightbox-fade-in 150ms ease-out;
+  -webkit-app-region: no-drag;
+}
+
+@keyframes lightbox-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.toolbar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  max-width: calc(100vw - 32px);
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 14px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 999px;
+  background: rgb(26 27 32 / 0.88);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.36);
+  color: #f3f4f6;
+  font-size: var(--text-meta);
+}
+
+.titleGroup {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.name {
+  min-width: 0;
+  max-width: min(360px, 46vw);
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  flex: none;
+  color: rgb(226 232 240 / 0.72);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.toolbarActions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.iconBtn {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #f3f4f6;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.iconBtn:hover {
+  background: rgb(255 255 255 / 0.14);
+}
+
+.iconBtn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 82%, white);
+  outline-offset: 1px;
+}
+
+/* 使用子项 margin: auto 居中，避免 overflow: auto 下 flex center 把放大后的原图左上角推入负滚动区导致无法滚达。 */
+.stage {
+  position: relative;
+  display: flex;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  border-radius: 12px;
+}
+
+.image {
+  display: block;
+  margin: auto;
+  flex: none;
+  max-width: calc(100vw - 112px);
+  max-height: calc(100vh - 116px);
+  object-fit: contain;
+  border-radius: 10px;
+  background: rgb(18 19 24 / 0.65);
+  box-shadow:
+    0 20px 60px rgb(0 0 0 / 0.48),
+    0 0 0 1px rgb(255 255 255 / 0.1);
+  cursor: zoom-in;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.imageZoomed {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.navBtn {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 999px;
+  background: rgb(26 27 32 / 0.84);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
+  color: #f3f4f6;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.navBtn:hover {
+  background: rgb(42 44 52 / 0.94);
+}
+
+.navBtn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 82%, white);
+  outline-offset: 2px;
+}
+
+.navPrev {
+  left: 16px;
+}
+
+.navNext {
+  right: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop {
+    animation: none;
+  }
+  .iconBtn,
+  .navBtn {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .backdrop {
+    background: rgb(12 13 18 / 0.94);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .toolbar,
+  .navBtn {
+    background: #1c1d22;
+  }
+}
+
+@media (forced-colors: active) {
+  .backdrop {
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .toolbar,
+  .navBtn,
+  .iconBtn,
+  .image {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}

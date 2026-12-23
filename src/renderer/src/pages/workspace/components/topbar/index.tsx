@@ -33,6 +33,7 @@ import {
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import { useProjectWorkspace } from '../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useSessionTabGlass } from './useSessionTabGlass.ts'
+import { useTabBarMotion } from './useTabBarMotion.ts'
 import { useTabCloseLock } from './useTabCloseLock.ts'
 import { useWorkspaceTabs } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
 import { useTabCreateActions } from '../../../../features/workspace-tabs/useTabCreateActions.ts'
@@ -469,6 +470,7 @@ export function Topbar({
     return accepted
   }
   const frameRef = useRef<HTMLDivElement>(null)
+  const ghostLayerRef = useRef<HTMLDivElement>(null)
   const closeLock = useTabCloseLock({
     frameRef,
     visible,
@@ -487,6 +489,14 @@ export function Topbar({
     canScrollRight,
     scrollByPage,
   } = useSessionTabGlass(visible, selectedId, tabLayout, moveTab, dragTab, closeLock)
+  useTabBarMotion({
+    visible,
+    groupKey: activeGroup?.id ?? null,
+    tabLayout,
+    closeLocked: closeLock.locked,
+    rootRef,
+    ghostLayerRef,
+  })
   const closingId = useRef<string | null>(null)
   const prevVisible = useRef(visible)
 
@@ -790,11 +800,13 @@ export function Topbar({
                 <div className="session-tab-track" />
               </div>
               <div className="session-tab-content">
+                <div className="session-tab-ghost-layer" ref={ghostLayerRef} aria-hidden="true" />
                 <div className="session-tab-items" role="presentation">
                   {tabUnits.length > 0 && (
                     <div
                       className="session-tab-group"
                       role="group"
+                      data-tab-group-id={activeGroup?.id ?? 'ssh'}
                       aria-label={activeGroup?.name ?? 'SSH'}
                     >
                       {tabUnits.map(unit => (

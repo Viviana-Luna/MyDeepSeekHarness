@@ -19,6 +19,8 @@ import type {
   AcpLogoutResult,
   AcpOpenSessionRequest,
   AcpProbeResult,
+  AcpQueuedPromptPayload,
+  AcpReadQueueItemRequest,
   AcpRespondInteractionRequest,
   AcpRespondPermissionRequest,
   AcpSessionEvent,
@@ -32,7 +34,7 @@ import type { LiveAcpSessionClient } from './client.ts'
 import { AcpEnginePool } from './engine-pool.ts'
 import { assertAcpPromptPayload } from './image-attachments.ts'
 import { AcpBuiltinInstallCoordinator } from './installer.ts'
-import { assertAcpQueueUpdateRequest } from './prompt-queue.ts'
+import { assertAcpQueueReadRequest, assertAcpQueueUpdateRequest } from './prompt-queue.ts'
 import { getOptionalRuntimeService } from './mcp-injection.ts'
 import { probeAcpProfile } from './probe.ts'
 import {
@@ -50,6 +52,8 @@ import { AcpAccountQuotaCache } from './quota.ts'
 import {
   AcpHistoryDebouncer,
   buildAcpCatalogSignature,
+  closeAcpSessionsForProfile,
+  closeOwnedAcpSession,
   deleteOwnedAcpSession,
   listOwnedAcpSessions,
   openOwnedAcpSession,
@@ -190,16 +194,8 @@ export class AcpService extends TypertRemoteService {
     )
   }
 
-  private async closeSessionsForProfile(profileId: string): Promise<void> {
-    const related = [...this.sessions.entries()].filter(
-      ([, client]) => client.getSummary().profileId === profileId,
-    )
-    await Promise.allSettled(
-      related.map(async ([sessionId, client]) => {
-        this.sessions.delete(sessionId)
-        await client.close()
-      }),
-    )
+  private closeSessionsForProfile(profileId: string): Promise<void> {
+    return closeAcpSessionsForProfile(this.sessions, profileId)
   }
 
   private async closeOwned(): Promise<void> {
@@ -540,6 +536,17 @@ export class AcpService extends TypertRemoteService {
     )
   }
 
+  /** 按需读取指定活动 ACP 会话单条排队消息的完整文本与图片附件（不修改队列）。 */
+  @Remote
+  readQueueItem(
+    windowToken: string,
+    request: AcpReadQueueItemRequest,
+  ): AcpQueuedPromptPayload | null {
+    this.authorize(windowToken)
+    const parsed = assertAcpQueueReadRequest(request)
+    return this.requireSession(parsed.sessionId).readQueueItem(parsed.itemId)
+  }
+
   /** 中止指定活动 ACP 会话当前正在运行的轮次。 */
   @Remote
   cancel(windowToken: string, sessionId: string): boolean {
@@ -619,16 +626,13 @@ export class AcpService extends TypertRemoteService {
   async closeSession(windowToken: string, sessionId: string): Promise<boolean> {
     this.authorize(windowToken)
     assertAcpSessionId(sessionId)
-    const client = this.sessions.get(sessionId)
-    if (!client) return true
-    const summary = client.getSummary()
-    this.scheduleSnapshotSave(client)
-    this.sessions.delete(sessionId)
-    await client.close()
-    const key = summary.remoteSessionId
-      ? `${summary.profileId}:${summary.remoteSessionId}`
-      : undefined
-    await Promise.allSettled([this.historyDebouncer.flush(key), this.snapshotDebouncer.flush(key)])
+    await closeOwnedAcpSession({
+      sessionId,
+      sessions: this.sessions,
+      scheduleSnapshotSave: client => this.scheduleSnapshotSave(client),
+      historyDebouncer: this.historyDebouncer,
+      snapshotDebouncer: this.snapshotDebouncer,
+    })
     return true
   }
 

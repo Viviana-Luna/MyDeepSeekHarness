@@ -6,6 +6,15 @@ import {
   scaleTabGlass,
 } from '../../../../shared/ui/tab-glass.ts'
 import { useLayoutEffect, useRef, useState } from 'react'
+import {
+  computeTabLensPaint,
+  computeTabStripScrollState,
+  handleTabStripWheel,
+  revealTabInStrip,
+  stepTabLensMotion,
+  TAB_MAP_RESIZE_DEBOUNCE_MS,
+  TAB_MAP_THROTTLE_MS,
+} from './tab-glass-physics.ts'
 import type { TabCloseLockView } from './useTabCloseLock.ts'
 
 /** 透镜与标签共用一次拖动；松手才提交顺序，点击仍由会话导航处理。 */
@@ -83,7 +92,9 @@ export function useSessionTabGlass(
     let x = 0,
       target = 0,
       velocity = 0,
-      width = initial.width,
+      currentWidth = initial.width,
+      targetWidth = initial.width,
+      widthVelocity = 0,
       contentWidth = 1
     let pressure = 0,
       pressureTarget = 0,
@@ -99,6 +110,7 @@ export function useSessionTabGlass(
       lastMapAt = 0,
       mapTimer: number | null = null
     let lastId: string | null = null,
+      lastGroupKey: string | null = null,
       pointer = -1,
       offset = 0,
       moved = 0,
@@ -113,18 +125,11 @@ export function useSessionTabGlass(
       skipMotion = false,
       detached = false
     const refreshScrollState = () => {
-      const style = getComputedStyle(strip)
-      // 按未放置滚动按钮时的完整轨道判断，避免放大窗口后按钮反过来阻止标签铺满。
-      const trackWidth = (strip.parentElement ?? strip).getBoundingClientRect().width
-      const availableWidth =
-        trackWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
-      const lockedOverflow = closeLockRef.current?.lockedOverflow ?? null
-      const overflow = lockedOverflow ?? tabs().length * 96 > availableWidth + 1
-      const next = {
-        overflow,
-        canScrollLeft: overflow && strip.scrollLeft > 1,
-        canScrollRight: overflow && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1,
-      }
+      const next = computeTabStripScrollState({
+        strip,
+        tabCount: tabs().length,
+        lockedOverflow: closeLockRef.current?.lockedOverflow ?? null,
+      })
       setScrollState(current =>
         current.overflow === next.overflow &&
         current.canScrollLeft === next.canScrollLeft &&
@@ -133,29 +138,12 @@ export function useSessionTabGlass(
           : next,
       )
     }
-    // 原生监听允许阻止浏览器默认滚动；触控板横向输入保留方向，普通滚轮映射到横轴。
     const scrollSurface = strip.parentElement ?? strip
     const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey || strip.scrollWidth <= strip.clientWidth + 1) return
-      const delta = Math.abs(event.deltaX) >= Math.abs(event.deltaY) ? event.deltaX : event.deltaY
-      if (delta === 0) return
-      const unit =
-        event.deltaMode === WheelEvent.DOM_DELTA_LINE
-          ? 16
-          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? strip.clientWidth
-            : 1
-      event.preventDefault()
-      strip.scrollBy({ left: delta * unit, behavior: 'instant' })
+      handleTabStripWheel(strip, event)
     }
     const reveal = (tab: HTMLElement) => {
-      if (strip.scrollWidth <= strip.clientWidth + 1) return
-      const bounds = strip.getBoundingClientRect(),
-        item = tab.getBoundingClientRect()
-      if (item.left < bounds.left + 12)
-        strip.scrollBy({ left: item.left - bounds.left - 12, behavior: 'instant' })
-      else if (item.right > bounds.right - 12)
-        strip.scrollBy({ left: item.right - bounds.right + 12, behavior: 'instant' })
+      revealTabInStrip(strip, tab)
     }
     const focus = (event: FocusEvent) => {
       if (event.target instanceof HTMLElement) {
@@ -176,75 +164,61 @@ export function useSessionTabGlass(
       )
     }
     const paint = () => {
-      const reducedMotion = isReduced()
       const materialBounds = filtered.getBoundingClientRect()
       const rootBounds = root.getBoundingClientRect()
       contentWidth = Math.max(1, materialBounds.width)
       // 标签中心相对 root，滤镜位置相对扩展后的材质盒；外沿由引擎换算回 root。
       const materialOffset = materialBounds.left - rootBounds.left
-      // 保留弹簧的连续位移，把两端的越界量变成挤压；绘制外沿始终留在轨道内。
-      // 中心随压缩后的半宽退让，因此圆头不会先越界再被滚动容器切平。
-      const trackWidth = rootBounds.width
-      const overrun = Math.max(0, width / 2 - x, x + width / 2 - trackWidth)
-      const squeeze = reducedMotion
-        ? 0
-        : 0.08 * (1 - Math.exp(-overrun / Math.max(1, width * 0.04)))
-      const scaleX = reducedMotion ? 1 : 1 - pressure * 0.01 - bulge * 0.03 - squeeze
-      const scaleY = reducedMotion ? 1 : 1 - pressure * 0.02 + bulge * 0.06 + squeeze * 0.7
-      const halfWidth = (width * scaleX) / 2
-      const paintedX = Math.max(halfWidth, Math.min(trackWidth - halfWidth, x))
-      engine.setPosition((paintedX - materialOffset) / contentWidth, 0.5)
-      // 按绘制区域宽度归一化强度；仅在光学参数实际变化时通知引擎，避免每帧触发二次滤镜更新。
-      const strength = (0.018 + pressure * 0.004 + bulge * 0.003) * Math.min(1, 432 / contentWidth)
-      const chromaticAberration = 0.16 + pressure * 0.04
-      const specular = 0.7 + pressure * 0.1
+      const framePaint = computeTabLensPaint({
+        x,
+        currentWidth,
+        pressure,
+        bulge,
+        trackWidth: rootBounds.width,
+        contentWidth,
+        lastMapWidth,
+        reducedMotion: isReduced(),
+      })
+      engine.setPosition((framePaint.paintedX - materialOffset) / contentWidth, 0.5)
       if (
-        Math.abs(strength - lastStrength) > 1e-4 ||
-        Math.abs(chromaticAberration - lastAberration) > 1e-4 ||
-        Math.abs(specular - lastSpecular) > 1e-4
+        Math.abs(framePaint.strength - lastStrength) > 1e-4 ||
+        Math.abs(framePaint.chromaticAberration - lastAberration) > 1e-4 ||
+        Math.abs(framePaint.specular - lastSpecular) > 1e-4
       ) {
-        lastStrength = strength
-        lastAberration = chromaticAberration
-        lastSpecular = specular
-        engine.setOptions({ strength, chromaticAberration, specular })
+        lastStrength = framePaint.strength
+        lastAberration = framePaint.chromaticAberration
+        lastSpecular = framePaint.specular
+        engine.setOptions({
+          strength: framePaint.strength,
+          chromaticAberration: framePaint.chromaticAberration,
+          specular: framePaint.specular,
+        })
       }
-      // 缩放节流窗口内按新旧贴图宽度比即时补偿透镜缩放，保证首帧几何与描边对齐。
-      const widthRatio = lastMapWidth > 0 ? width / lastMapWidth : 1
-      scaleTabGlass(lens, regions, scaleX * widthRatio, scaleY)
+      scaleTabGlass(lens, regions, framePaint.scaleX, framePaint.scaleY)
     }
     const draw = (time: number) => {
       const dt = previous === 0 ? 1 / 60 : Math.min((time - previous) / 1000, 0.025)
       previous = time
-      if (pointer < 0) {
-        // 低帧率或软件渲染下单个大步长欧拉积分会引入过阻尼并吞掉边缘回弹，按 <=1/120s 细分保持各刷新率一致。
-        const steps = Math.max(1, Math.ceil(dt * 120))
-        const subStep = dt / steps
-        for (let step = 0; step < steps; step += 1) {
-          velocity += (220 * (target - x) - 23 * velocity) * subStep
-          x += velocity * subStep
-        }
-      }
-      pressure += (pressureTarget - pressure) * (1 - Math.exp(-22 * dt))
-      const bulgeTarget = isReduced() ? 0 : Math.min(1, Math.abs(velocity) / (width * 4))
-      bulge += (bulgeTarget - bulge) * (1 - Math.exp(-20 * dt))
-      const moving = pointer < 0 && (Math.abs(target - x) > 0.08 || Math.abs(velocity) > 0.5)
-      if (moving) lens.dataset.moving = 'true'
+      const stepped = stepTabLensMotion({
+        state: { x, velocity, currentWidth, widthVelocity, pressure, bulge },
+        targetX: target,
+        targetWidth,
+        pressureTarget,
+        dt,
+        pointerActive: pointer >= 0,
+        reducedMotion: isReduced(),
+      })
+      ;({ x, velocity, currentWidth, widthVelocity, pressure, bulge } = stepped.state)
+      if (stepped.moving) lens.dataset.moving = 'true'
       else delete lens.dataset.moving
-      if (
-        moving ||
-        Math.abs(pressureTarget - pressure) > 0.002 ||
-        Math.abs(bulgeTarget - bulge) > 0.002
-      )
-        frame = requestAnimationFrame(draw)
+      if (!stepped.settled) frame = requestAnimationFrame(draw)
       else {
-        if (pointer < 0) {
-          x = target
-          velocity = 0
-        }
-        pressure = pressureTarget
-        bulge = 0
         frame = 0
         previous = 0
+        // 宽度弹簧落定后再按最终目标宽度重建一次位移图，避开动画期间主线程 PNG 编码掉帧。
+        if (Math.abs(targetWidth - lastMapWidth) >= 1) {
+          scheduleMapResize(targetWidth, resolveTabGlassQuality(targetWidth), false)
+        }
       }
       paint()
     }
@@ -255,6 +229,8 @@ export function useSessionTabGlass(
         previous = 0
         x = target
         velocity = 0
+        currentWidth = targetWidth
+        widthVelocity = 0
         bulge = 0
         pressure = pressureTarget
         delete lens.dataset.moving
@@ -264,7 +240,7 @@ export function useSessionTabGlass(
     engine.onMap = () => {
       if (!lens.hidden) paint()
     }
-    const scheduleMapResize = (nextWidth: number, nextQuality: number) => {
+    const scheduleMapResize = (nextWidth: number, nextQuality: number, trailingOnly: boolean) => {
       if (
         lastMapWidth !== 0 &&
         Math.abs(nextWidth - lastMapWidth) < 1 &&
@@ -275,27 +251,30 @@ export function useSessionTabGlass(
       const applyMap = () => {
         mapTimer = null
         lastMapAt = performance.now()
-        lastMapWidth = width
-        const latestQuality = resolveTabGlassQuality(width)
+        lastMapWidth = targetWidth
+        const latestQuality = resolveTabGlassQuality(targetWidth)
         lastMapQuality = latestQuality
-        engine.setOptions({ width, quality: latestQuality })
+        engine.setOptions({ width: targetWidth, quality: latestQuality })
       }
       const now = performance.now()
-      // 离散尺寸变化（切换/增删标签或单次改窗）立即重建；连续拖拽窗口按 120ms 前后沿节流，避免每帧编码 PNG。
-      if (lastMapWidth === 0 || now - lastMapAt >= 120) {
+      // 离散落位按 120ms 前后沿节流；连续改窗或侧栏过渡期间只做尾沿防抖，避免每帧编码 PNG。
+      if (!trailingOnly && (lastMapWidth === 0 || now - lastMapAt >= TAB_MAP_THROTTLE_MS)) {
         if (mapTimer !== null) window.clearTimeout(mapTimer)
         applyMap()
         return
       }
       if (mapTimer !== null) window.clearTimeout(mapTimer)
-      mapTimer = window.setTimeout(() => {
-        mapTimer = null
-        if (root.dataset.noActiveTab === 'true') return
-        applyMap()
-        paint()
-      }, 120)
+      mapTimer = window.setTimeout(
+        () => {
+          mapTimer = null
+          if (root.dataset.noActiveTab === 'true') return
+          applyMap()
+          paint()
+        },
+        trailingOnly ? TAB_MAP_RESIZE_DEBOUNCE_MS : TAB_MAP_THROTTLE_MS,
+      )
     }
-    const sync = () => {
+    const sync = (fromResize = false) => {
       refreshScrollState()
       const active = root.querySelector<HTMLButtonElement>('.session-tab[aria-selected="true"]')
       lens.hidden = active === null
@@ -313,6 +292,7 @@ export function useSessionTabGlass(
         frame = 0
         previous = 0
         velocity = 0
+        widthVelocity = 0
         pressure = 0
         pressureTarget = 0
         bulge = 0
@@ -321,31 +301,52 @@ export function useSessionTabGlass(
       }
       delete root.dataset.noActiveTab
       const id = active.dataset.sessionTab ?? null
+      const groupNode = root.querySelector<HTMLElement>('.session-tab-group')
+      const groupKey =
+        groupNode?.dataset.tabGroupId ?? groupNode?.getAttribute('aria-label') ?? null
+      const groupChanged = lastGroupKey !== null && groupKey !== null && groupKey !== lastGroupKey
+      lastGroupKey = groupKey
       // Windows 分数缩放下 offsetWidth/offsetLeft 会取整；静止几何使用同一套浮点坐标，
       // 否则末端半像素误差会被误认为持续挤压，透镜无法完全恢复。
       const activeBounds = (active.parentElement ?? active).getBoundingClientRect()
       const nextWidth = activeBounds.width
       const nextContentWidth = filtered.getBoundingClientRect().width
-      const shapeResized = width !== nextWidth
+      const shapeResized = Math.abs(targetWidth - nextWidth) > 0.05
       const resized = shapeResized || contentWidth !== nextContentWidth
-      width = nextWidth
+      targetWidth = nextWidth
       contentWidth = Math.max(1, nextContentWidth)
       target = activeBounds.left + activeBounds.width / 2 - root.getBoundingClientRect().left
-      scheduleMapResize(width, resolveTabGlassQuality(width))
-      const snapped =
-        lastId === null || (shapeResized && (id === lastId || tabs().length === 1)) || skipMotion
-      // 侧栏伸缩只改变容器宽度，保留透镜正在进行的滑动。
+      const singleTab = tabs().length === 1
+      const snapped = lastId === null || groupChanged || skipMotion || (shapeResized && singleTab)
       if (snapped) {
         x = target
         velocity = 0
+        currentWidth = targetWidth
+        widthVelocity = 0
         bulge = 0
+        scheduleMapResize(targetWidth, resolveTabGlassQuality(targetWidth), false)
+      } else if (fromResize) {
+        // 窗口或侧栏伸缩时宽度立即贴合轨道，若透镜未在标签间滑动则同步居中并防抖重建贴图。
+        currentWidth = targetWidth
+        widthVelocity = 0
+        if (frame === 0) {
+          x = target
+          velocity = 0
+        }
+        scheduleMapResize(targetWidth, resolveTabGlassQuality(targetWidth), true)
+      } else if (isReduced()) {
+        currentWidth = targetWidth
+        widthVelocity = 0
+        scheduleMapResize(targetWidth, resolveTabGlassQuality(targetWidth), false)
+      } else if (!shapeResized && lastMapWidth === 0) {
+        scheduleMapResize(targetWidth, resolveTabGlassQuality(targetWidth), false)
       }
       skipMotion = false
       if (id !== lastId || resized) {
         reveal(active.parentElement ?? active)
       }
       lastId = id
-      if (snapped && !isReduced()) {
+      if ((snapped || (fromResize && frame === 0)) && !isReduced()) {
         cancelAnimationFrame(frame)
         frame = 0
         previous = 0
@@ -529,17 +530,19 @@ export function useSessionTabGlass(
         cancel()
       }
     }
-    const resync = () => {
+    const resync = (fromResize = false) => {
       if (pointer >= 0) return
       syncTabWidthVar()
-      sync()
+      sync(fromResize)
     }
     const handleObservedResize = () => {
       closeLockRef.current?.onResizeUnlock()
-      resync()
+      resync(true)
     }
-    synchronize.current = resync
-    resync()
+    synchronize.current = () => {
+      resync(false)
+    }
+    resync(false)
     const observer = new ResizeObserver(handleObservedResize)
     observer.observe(filtered)
     observer.observe(strip)

@@ -46,6 +46,9 @@
   background: transparent;
   color: var(--muted);
   text-align: left;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
   -webkit-app-region: no-drag;
 }
 .project-selector:is(:hover, [aria-expanded='true']) {
@@ -654,7 +657,9 @@
   transition:
     background-color 140ms ease,
     color 140ms ease,
-    box-shadow 140ms ease;
+    box-shadow 140ms ease,
+    transform var(--motion-quick-duration, 160ms)
+      var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
 }
 .session-row--pinned {
   padding-left: 9px;
@@ -743,7 +748,8 @@
   transform: translateY(calc(-50% + 2px));
   transition:
     opacity 120ms ease,
-    transform 120ms ease;
+    transform var(--motion-quick-duration, 160ms)
+      var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
 }
 .session-row-shell:hover .session-row__actions,
 .session-row-shell:focus-within .session-row__actions {
@@ -1626,6 +1632,20 @@
   border-radius: 10px;
   background: var(--surface);
 }
+.composer-attachment-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: zoom-in;
+}
+.composer-attachment-preview:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: 1px;
+}
 .composer-attachments img {
   display: block;
   width: 100%;
@@ -1635,7 +1655,7 @@
   outline: 1px solid light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
   outline-offset: -1px;
 }
-.composer-attachments li > button {
+.composer-attachments li > button:not(.composer-attachment-preview) {
   position: absolute;
   top: 2px;
   right: 2px;
@@ -1653,25 +1673,25 @@
   pointer-events: none;
   transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
 }
-.composer-attachments li:hover > button,
-.composer-attachments li:focus-within > button {
+.composer-attachments li:hover > button:not(.composer-attachment-preview),
+.composer-attachments li:focus-within > button:not(.composer-attachment-preview) {
   opacity: 1;
   pointer-events: auto;
 }
-.composer-attachments li > button:hover {
+.composer-attachments li > button:not(.composer-attachment-preview):hover {
   background: var(--surface-hover);
 }
-.composer-attachments li > button:focus-visible {
+.composer-attachments li > button:not(.composer-attachment-preview):focus-visible {
   outline-offset: -2px;
 }
 @media (hover: none), (pointer: coarse) {
-  .composer-attachments li > button {
+  .composer-attachments li > button:not(.composer-attachment-preview) {
     opacity: 1;
     pointer-events: auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .composer-attachments li > button {
+  .composer-attachments li > button:not(.composer-attachment-preview) {
     transition: none;
   }
 }
@@ -1679,7 +1699,7 @@
   .composer-attachments img {
     outline-color: CanvasText;
   }
-  .composer-attachments li > button {
+  .composer-attachments li > button:not(.composer-attachment-preview) {
     border-color: ButtonText;
     background: ButtonFace;
     color: ButtonText;

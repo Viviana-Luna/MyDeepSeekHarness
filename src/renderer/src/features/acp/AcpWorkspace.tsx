@@ -103,6 +103,9 @@ export function AcpWorkspace({ placement, visibility }: IslandPresentationProps)
     authenticating: isAuthenticating,
   })
 
+  const isBottomPreset = snapshot.settings?.emptyConversationPosition === 'bottom'
+  const showEmptyPresetSlot = !isBottomPreset || canInstall || isInstalling || canLogin
+
   return (
     <ConversationFrame
       width={placement === 'main' ? snapshot.conversationWidth : null}
@@ -119,44 +122,46 @@ export function AcpWorkspace({ placement, visibility }: IslandPresentationProps)
         title={title}
         description={description}
         preset={
-          <div className="acp-empty-controls">
-            <SessionPresetPicker acpDraft projectId={project?.id ?? null} />
-            {(canInstall || isInstalling) && activeProfile && (
-              <Button
-                type="primary"
-                size="small"
-                disabled={isInstalling}
-                icon={
-                  isInstalling ? (
-                    <LoaderCircle className="spin" size={14} aria-hidden="true" />
-                  ) : (
-                    <Download size={14} aria-hidden="true" />
-                  )
-                }
-                onClick={() => {
-                  void acp.installBuiltinCli?.(activeProfile.id)
-                }}
-              >
-                {isInstalling ? '正在自动安装 Antigravity CLI…' : '自动安装 Antigravity CLI'}
-              </Button>
-            )}
-            {canLogin && activeProfile && (
-              <AcpAuthActions
-                profile={activeProfile}
-                probe={probe}
-                mode="login"
-                loginLabel={`登录 ${activeProfile.name}`}
-                disabled={isProbing}
-                isAuthenticating={isAuthenticating}
-                onAuthenticate={methodId => {
-                  void acp.authenticateProfile?.(activeProfile.id, { methodId })
-                }}
-                onCancelAuth={() => {
-                  acp.cancelAuthentication?.(activeProfile.id)
-                }}
-              />
-            )}
-          </div>
+          showEmptyPresetSlot ? (
+            <div className="acp-empty-controls">
+              {!isBottomPreset && <SessionPresetPicker acpDraft projectId={project?.id ?? null} />}
+              {(canInstall || isInstalling) && activeProfile && (
+                <Button
+                  type="primary"
+                  size="small"
+                  disabled={isInstalling}
+                  icon={
+                    isInstalling ? (
+                      <LoaderCircle className="spin" size={14} aria-hidden="true" />
+                    ) : (
+                      <Download size={14} aria-hidden="true" />
+                    )
+                  }
+                  onClick={() => {
+                    void acp.installBuiltinCli?.(activeProfile.id)
+                  }}
+                >
+                  {isInstalling ? '正在自动安装 Antigravity CLI…' : '自动安装 Antigravity CLI'}
+                </Button>
+              )}
+              {canLogin && activeProfile && (
+                <AcpAuthActions
+                  profile={activeProfile}
+                  probe={probe}
+                  mode="login"
+                  loginLabel={`登录 ${activeProfile.name}`}
+                  disabled={isProbing}
+                  isAuthenticating={isAuthenticating}
+                  onAuthenticate={methodId => {
+                    void acp.authenticateProfile?.(activeProfile.id, { methodId })
+                  }}
+                  onCancelAuth={() => {
+                    acp.cancelAuthentication?.(activeProfile.id)
+                  }}
+                />
+              )}
+            </div>
+          ) : undefined
         }
       />
       <AcpComposer

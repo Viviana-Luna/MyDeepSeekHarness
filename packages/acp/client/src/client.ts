@@ -8,6 +8,7 @@ import type {
   AcpEngineProfile,
   AcpImageAttachment,
   AcpInteractionAnswerItem,
+  AcpQueuedPromptPayload,
   AcpSessionDetailSnapshot,
   AcpSessionEvent,
   AcpSessionSummary,
@@ -338,6 +339,11 @@ export class LiveAcpSessionClient {
     return this.promptQueue.update(action, itemId, text)
   }
 
+  /** 按标识读取单条排队消息的完整文本与图片附件，供前端按需撤回编辑。 */
+  readQueueItem(itemId: string): AcpQueuedPromptPayload | null {
+    return this.promptQueue.readItem(itemId)
+  }
+
   /** 在所属引擎重新登录成功后清理旧的未认证错误态，并在时间轴追加恢复提示。 */
   notifyReauthenticated(): void {
     if (this.closed || this.summary.status === 'error') return
@@ -559,18 +565,21 @@ export class LiveAcpSessionClient {
       onPermissionRequest: (params, signal) => this.handlePermissionRequest(params, signal),
       onElicitationRequest: (params, signal) => this.handleElicitationRequest(params, signal),
       onConnectionLost: detail => {
-        if (this.closed) return
-        this.timeline.append({
-          kind: 'notice',
-          id: randomUUID(),
-          tone: 'error',
-          text: detail,
-          createdAt: Date.now(),
-        })
-        this.updateSummary({ status: 'error', error: detail })
-        void this.close()
+        if (!this.closed) this.failSession(detail)
       },
     }
+  }
+
+  private failSession(detail: string): void {
+    this.timeline.append({
+      kind: 'notice',
+      id: randomUUID(),
+      tone: 'error',
+      text: detail,
+      createdAt: Date.now(),
+    })
+    this.updateSummary({ status: 'error', error: detail })
+    void this.close()
   }
 
   private registerOnSharedConnection(remoteSessionId: string): void {
@@ -609,17 +618,7 @@ export class LiveAcpSessionClient {
       onUpdate: update => this.applyUpdate(update),
       onPermissionRequest: (params, signal) => this.handlePermissionRequest(params, signal),
       onElicitationRequest: (params, signal) => this.handleElicitationRequest(params, signal),
-      onUnexpectedExit: detail => {
-        this.timeline.append({
-          kind: 'notice',
-          id: randomUUID(),
-          tone: 'error',
-          text: detail,
-          createdAt: Date.now(),
-        })
-        this.updateSummary({ status: 'error', error: detail })
-        void this.close()
-      },
+      onUnexpectedExit: detail => this.failSession(detail),
     })
   }
 

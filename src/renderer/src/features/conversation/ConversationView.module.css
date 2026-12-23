@@ -991,37 +991,50 @@
 }
 
 .replyActivityRow {
-  margin-top: -8px;
+  margin-top: -6px;
 }
 
 .replyActivity {
   display: inline-flex;
-  min-height: 26px;
+  min-height: 28px;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-secondary, var(--muted, #8f919a));
-  font-size: 12.5px;
-  line-height: 1.5;
+  padding: 4px 12px;
+  border: 1px solid var(--canvas-pill-border);
+  border-radius: 999px;
+  background: var(--canvas-pill-bg);
+  box-shadow: var(--canvas-pill-shadow);
+  color: var(--text);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+:global(:root[data-custom-canvas='true']) .replyActivity {
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--canvas-pill-bg) 78%, var(--surface-raised));
 }
 .replyActivity[data-subtle='true'] {
-  min-height: 20px;
+  min-height: 26px;
   gap: 6px;
-  padding: 0 6px 0 12px;
-  font-size: var(--text-caption);
-  opacity: 0.88;
+  padding: 3px 11px;
+  font-size: var(--text-meta);
 }
 .replyText {
   display: inline-block;
+  min-width: 0;
   contain: layout paint;
   will-change: transform;
-  background: linear-gradient(90deg, var(--muted), var(--text) 48%, var(--muted));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--text) 82%, var(--muted)) 0%,
+    var(--text) 42%,
+    light-dark(color-mix(in srgb, var(--accent) 44%, var(--text)), #ffffff) 50%,
+    var(--text) 58%,
+    color-mix(in srgb, var(--text) 82%, var(--muted)) 100%
+  );
   background-size: 220% 100%;
   background-clip: text;
+  -webkit-background-clip: text;
   color: transparent;
   animation:
     reply-quip-enter 240ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -1132,9 +1145,15 @@
     --conversation-surface-shadow: none;
   }
   .user .messageBody,
-  .assistant > .messageBody {
+  .assistant > .messageBody,
+  .replyActivity {
     border-color: var(--line-strong);
     box-shadow: none;
+  }
+  .replyText {
+    background: none;
+    color: var(--text);
+    animation: none;
   }
   .thinking,
   .toolDisclosure,
@@ -1496,62 +1515,123 @@
     var(--composer-scrim) 100%
   );
 }
-/* 直出画布模式下采用纯光学渐进模糊（不叠纯白/纯黑底色），上下左右齐平窗口与浮岛边缘，消除浮岛盒形与自定义壁纸脏雾。 */
+/* 直出画布模式下采用纯光学渐进模糊（不叠纯白/纯黑底色），横向探入两侧边栏圆角下方并做羽化过渡，消除交界处竖直硬切缝。 */
 :global(.main-island[data-canvas-direct='true']) .frame {
+  /* 探入距离覆盖浮岛圆角与模糊核半径，且窄于收起态 52px 模式轨，不会越出窗口或波及外缘采样点。 */
+  --progressive-blur-side-bleed: calc(var(--island-radius, 10px) + 28px);
+  --progressive-blur-left-bleed: var(--progressive-blur-side-bleed);
+  --progressive-blur-right-bleed: var(--progressive-blur-side-bleed);
+  --progressive-blur-left-offset: calc(
+    -1 * (var(--window-gap, 8px) + var(--progressive-blur-left-bleed) + 1px)
+  );
+  --progressive-blur-right-offset: calc(
+    -1 * (var(--window-gap, 8px) + var(--progressive-blur-right-bleed) + 1px)
+  );
+  --progressive-blur-horizontal-mask: linear-gradient(
+    to right,
+    transparent 0px,
+    rgb(0 0 0 / 0.16) calc(var(--progressive-blur-left-bleed) * 0.35),
+    rgb(0 0 0 / 0.62) calc(var(--progressive-blur-left-bleed) * 0.72),
+    black calc(var(--progressive-blur-left-bleed) + var(--window-gap, 8px) * 0.5),
+    black calc(100% - var(--progressive-blur-right-bleed) - var(--window-gap, 8px) * 0.5),
+    rgb(0 0 0 / 0.62) calc(100% - var(--progressive-blur-right-bleed) * 0.72),
+    rgb(0 0 0 / 0.16) calc(100% - var(--progressive-blur-right-bleed) * 0.35),
+    transparent 100%
+  );
   overflow: visible;
   border-radius: 0;
 }
+/* 右栏收起时主区右侧直接贴近窗口外缘，右端齐平窗口边线不再留白羽化。 */
+:global(.app-shell[data-information-collapsed='true'] .main-island[data-canvas-direct='true'])
+  .frame {
+  --progressive-blur-right-bleed: 0px;
+  --progressive-blur-right-offset: calc(-1 * var(--window-edge, 8px) - 1px);
+  --progressive-blur-horizontal-mask: linear-gradient(
+    to right,
+    transparent 0px,
+    rgb(0 0 0 / 0.16) calc(var(--progressive-blur-left-bleed) * 0.35),
+    rgb(0 0 0 / 0.62) calc(var(--progressive-blur-left-bleed) * 0.72),
+    black calc(var(--progressive-blur-left-bleed) + var(--window-gap, 8px) * 0.5),
+    black 100%
+  );
+}
+@media (max-width: 1268px) {
+  :global(.main-island[data-canvas-direct='true']) .frame {
+    --progressive-blur-right-bleed: 0px;
+    --progressive-blur-right-offset: calc(-1 * var(--window-edge, 8px) - 1px);
+    --progressive-blur-horizontal-mask: linear-gradient(
+      to right,
+      transparent 0px,
+      rgb(0 0 0 / 0.16) calc(var(--progressive-blur-left-bleed) * 0.35),
+      rgb(0 0 0 / 0.62) calc(var(--progressive-blur-left-bleed) * 0.72),
+      black calc(var(--progressive-blur-left-bleed) + var(--window-gap, 8px) * 0.5),
+      black 100%
+    );
+  }
+}
 :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay]::after {
-  left: calc(-1 * var(--window-gap, 8px) - 1px);
-  right: calc(-1 * var(--window-edge, 8px) - 1px);
+  left: var(--progressive-blur-left-offset);
+  right: var(--progressive-blur-right-offset);
   bottom: calc(-1 * var(--window-edge, 8px) - 1px);
   height: calc(var(--conversation-dock-space, 180px) + var(--window-edge, 8px) + 22px);
   border-radius: 0;
   background: transparent;
   backdrop-filter: blur(14px) saturate(1.1);
   -webkit-backdrop-filter: blur(14px) saturate(1.1);
-  mask-image: linear-gradient(
-    to top,
-    black 0%,
-    black 46%,
-    rgb(0 0 0 / 0.62) 70%,
-    rgb(0 0 0 / 0.18) 88%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to top,
-    black 0%,
-    black 46%,
-    rgb(0 0 0 / 0.62) 70%,
-    rgb(0 0 0 / 0.18) 88%,
-    transparent 100%
-  );
+  mask-image:
+    linear-gradient(
+      to top,
+      black 0%,
+      black 46%,
+      rgb(0 0 0 / 0.62) 70%,
+      rgb(0 0 0 / 0.18) 88%,
+      transparent 100%
+    ),
+    var(--progressive-blur-horizontal-mask);
+  mask-composite: intersect;
+  -webkit-mask-image:
+    linear-gradient(
+      to top,
+      black 0%,
+      black 46%,
+      rgb(0 0 0 / 0.62) 70%,
+      rgb(0 0 0 / 0.18) 88%,
+      transparent 100%
+    ),
+    var(--progressive-blur-horizontal-mask);
+  -webkit-mask-composite: source-in;
 }
 :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur {
   top: calc(-1 * var(--workspace-top, 8px) - 1px);
-  left: calc(-1 * var(--window-gap, 8px) - 1px);
-  right: calc(-1 * var(--window-edge, 8px) - 1px);
+  left: var(--progressive-blur-left-offset);
+  right: var(--progressive-blur-right-offset);
   height: calc(var(--workspace-top, 8px) + 34px);
   border-radius: 0;
   background: transparent;
   backdrop-filter: blur(14px) saturate(1.1);
   -webkit-backdrop-filter: blur(14px) saturate(1.1);
-  mask-image: linear-gradient(
-    to bottom,
-    black 0%,
-    black calc(100% - 34px),
-    rgb(0 0 0 / 0.62) calc(100% - 20px),
-    rgb(0 0 0 / 0.18) calc(100% - 8px),
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    black 0%,
-    black calc(100% - 34px),
-    rgb(0 0 0 / 0.62) calc(100% - 20px),
-    rgb(0 0 0 / 0.18) calc(100% - 8px),
-    transparent 100%
-  );
+  mask-image:
+    linear-gradient(
+      to bottom,
+      black 0%,
+      black calc(100% - 34px),
+      rgb(0 0 0 / 0.62) calc(100% - 20px),
+      rgb(0 0 0 / 0.18) calc(100% - 8px),
+      transparent 100%
+    ),
+    var(--progressive-blur-horizontal-mask);
+  mask-composite: intersect;
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      black 0%,
+      black calc(100% - 34px),
+      rgb(0 0 0 / 0.62) calc(100% - 20px),
+      rgb(0 0 0 / 0.18) calc(100% - 8px),
+      transparent 100%
+    ),
+    var(--progressive-blur-horizontal-mask);
+  -webkit-mask-composite: source-in;
 }
 :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] .view {
   mask-image: linear-gradient(
@@ -1600,6 +1680,12 @@
     -webkit-backdrop-filter: none;
     mask-image: none;
     -webkit-mask-image: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .replyActivity {
+    background: var(--surface-raised);
   }
 }
 .frame[data-composer-overlay] .view {

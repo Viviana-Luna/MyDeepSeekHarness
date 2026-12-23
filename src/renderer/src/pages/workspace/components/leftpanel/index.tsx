@@ -59,8 +59,8 @@ function ProjectFocusMenu({
               aria-checked={checked}
               key={project.id}
               onClick={() => {
-                onSelectProject(project.id)
                 onDismiss()
+                onSelectProject(project.id)
               }}
             >
               <span className="project-focus-menu__mark">

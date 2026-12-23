@@ -22,12 +22,28 @@ export type DesktopQueueEditCapability =
       readonly reason: 'non-text' | 'multiple-blocks' | 'text-too-large'
     }
 
+/** 原生排队消息中可供回填输入框还原的图片附件引用。 */
+export interface DesktopQueuedImageRef {
+  readonly attachmentId: string
+  readonly name: string
+  readonly mediaType?: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+  readonly width?: number
+  readonly height?: number
+  readonly bytes?: number
+}
+
 export interface DesktopQueuedMessage {
   readonly id: string
   readonly placement: SessionQueuePlacement
   readonly preview: string
   readonly previewTruncated: boolean
   readonly edit: DesktopQueueEditCapability
+  /** 该条目是否允许撤回并连同文字与图片回填至输入框重新编辑。 */
+  readonly recallable?: boolean
+  /** 供回填输入框使用的完整纯文本（不经预览长度截断）。 */
+  readonly recallText?: string
+  /** 供回填输入框拉取还原的图片附件引用清单。 */
+  readonly recallImages?: readonly DesktopQueuedImageRef[]
 }
 
 export interface DesktopQueueSnapshot {
@@ -290,6 +306,79 @@ function editCapability(
   }
 }
 
+const QUEUED_IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+function parseQueuedImageRef(value: unknown): DesktopQueuedImageRef | null {
+  if (!isRecord(value)) return null
+  const attachmentId = boundedString(value.attachmentId, 512)
+  if (attachmentId === null) return null
+  const name = boundedString(value.name, 255) ?? '图片附件'
+  const mediaType =
+    typeof value.mediaType === 'string' && QUEUED_IMAGE_MEDIA_TYPES.has(value.mediaType)
+      ? (value.mediaType as DesktopQueuedImageRef['mediaType'])
+      : undefined
+  const width =
+    typeof value.width === 'number' && Number.isSafeInteger(value.width) && value.width > 0
+      ? value.width
+      : undefined
+  const height =
+    typeof value.height === 'number' && Number.isSafeInteger(value.height) && value.height > 0
+      ? value.height
+      : undefined
+  const bytes =
+    typeof value.bytes === 'number' && Number.isSafeInteger(value.bytes) && value.bytes > 0
+      ? value.bytes
+      : undefined
+  return {
+    attachmentId,
+    name,
+    ...(mediaType === undefined ? {} : { mediaType }),
+    ...(width === undefined ? {} : { width }),
+    ...(height === undefined ? {} : { height }),
+    ...(bytes === undefined ? {} : { bytes }),
+  }
+}
+
+function extractRecallPayload(
+  value: unknown,
+  blocks: readonly UnknownRecord[],
+): {
+  readonly recallable: boolean
+  readonly recallText: string
+  readonly recallImages: readonly DesktopQueuedImageRef[]
+  readonly imagePreviewPrefix: string
+} {
+  if (blocks.length === 0 && typeof value === 'string') {
+    const withinLimit = utf8Bytes(value) <= DESKTOP_QUEUE_EDIT_MAX_BYTES
+    return {
+      recallable: withinLimit,
+      recallText: value,
+      recallImages: [],
+      imagePreviewPrefix: '',
+    }
+  }
+  const textParts: string[] = []
+  const images: DesktopQueuedImageRef[] = []
+  let hasUnsupportedBlock = false
+  for (const block of blocks) {
+    if (block.type === 'text' && typeof block.text === 'string') {
+      textParts.push(block.text)
+    } else if (block.type === 'image') {
+      const ref = parseQueuedImageRef(block.attachment)
+      if (ref !== null) images.push(ref)
+      else hasUnsupportedBlock = true
+    } else {
+      hasUnsupportedBlock = true
+    }
+  }
+  const recallText = textParts.join('\n')
+  const withinLimit = utf8Bytes(recallText) <= DESKTOP_QUEUE_EDIT_MAX_BYTES
+  const recallable =
+    !hasUnsupportedBlock && withinLimit && (recallText.length > 0 || images.length > 0)
+  const imagePreviewPrefix = images.length > 0 ? `[${String(images.length)} 张图片] ` : ''
+  return { recallable, recallText, recallImages: images, imagePreviewPrefix }
+}
+
 function queueItem(value: unknown): DesktopQueuedMessage | null {
   if (!isRecord(value)) return null
   const id = boundedString(value.id, 512)
@@ -306,11 +395,67 @@ function queueItem(value: unknown): DesktopQueuedMessage | null {
 
   const blocks = message === null ? [] : contentBlocks(message.content)
   const capability = editCapability(value.text, blocks)
+  const recall = extractRecallPayload(value.text, blocks)
   const suppliedPreview = typeof value.preview === 'string' ? value.preview.trim() : ''
-  const projectedPreview = previewFrom(
-    suppliedPreview !== '' ? suppliedPreview : capability.previewSource || '待处理消息',
-  )
-  return { id, placement, ...projectedPreview, edit: capability.edit }
+  const fallbackPreview =
+    recall.imagePreviewPrefix !== ''
+      ? `${recall.imagePreviewPrefix}${recall.recallText.trim() || '图片消息'}`
+      : capability.previewSource || '待处理消息'
+  const projectedPreview = previewFrom(suppliedPreview !== '' ? suppliedPreview : fallbackPreview)
+  // 仅对允许撤回且无法仅靠 editable-text 还原的 queued 条目（含图片或多文本块）附加回填载荷，避免重复传输正文或污染 steering/context 帧。
+  const needsRecallPayload =
+    placement === 'queued' &&
+    recall.recallable &&
+    (recall.recallImages.length > 0 || capability.edit.kind !== 'editable-text')
+  return {
+    id,
+    placement,
+    ...projectedPreview,
+    edit: capability.edit,
+    ...(needsRecallPayload ? { recallable: true } : {}),
+    ...(needsRecallPayload && recall.recallText.length > 0
+      ? { recallText: recall.recallText }
+      : {}),
+    ...(needsRecallPayload && recall.recallImages.length > 0
+      ? { recallImages: recall.recallImages }
+      : {}),
+  }
+}
+
+function parseProjectedRecallFields(
+  value: UnknownRecord,
+): Pick<DesktopQueuedMessage, 'recallable' | 'recallText' | 'recallImages'> | null {
+  let recallable: boolean | undefined
+  if (value.recallable !== undefined) {
+    if (typeof value.recallable !== 'boolean') return null
+    recallable = value.recallable
+  }
+  let recallText: string | undefined
+  if (value.recallText !== undefined) {
+    if (
+      typeof value.recallText !== 'string' ||
+      utf8Bytes(value.recallText) > DESKTOP_QUEUE_EDIT_MAX_BYTES
+    ) {
+      return null
+    }
+    recallText = value.recallText
+  }
+  let recallImages: DesktopQueuedImageRef[] | undefined
+  if (value.recallImages !== undefined) {
+    if (!Array.isArray(value.recallImages) || value.recallImages.length > 16) return null
+    const parsed: DesktopQueuedImageRef[] = []
+    for (const entry of value.recallImages) {
+      const ref = parseQueuedImageRef(entry)
+      if (ref === null) return null
+      parsed.push(ref)
+    }
+    recallImages = parsed
+  }
+  return {
+    ...(recallable === undefined ? {} : { recallable }),
+    ...(recallText === undefined ? {} : { recallText }),
+    ...(recallImages === undefined ? {} : { recallImages }),
+  }
 }
 
 function projectedQueueItem(value: unknown): DesktopQueuedMessage | null {
@@ -323,12 +468,14 @@ function projectedQueueItem(value: unknown): DesktopQueuedMessage | null {
       : null
   const previewTruncated = value.previewTruncated
   const edit = value.edit
+  const recallFields = parseProjectedRecallFields(value)
   if (
     id === null ||
     (placement !== 'queued' && placement !== 'steering' && placement !== 'context') ||
     preview === null ||
     typeof previewTruncated !== 'boolean' ||
-    !isRecord(edit)
+    !isRecord(edit) ||
+    recallFields === null
   )
     return null
   if (
@@ -342,6 +489,7 @@ function projectedQueueItem(value: unknown): DesktopQueuedMessage | null {
       preview,
       previewTruncated,
       edit: { kind: 'editable-text', text: edit.text },
+      ...recallFields,
     }
   }
   if (
@@ -356,6 +504,7 @@ function projectedQueueItem(value: unknown): DesktopQueuedMessage | null {
       preview,
       previewTruncated,
       edit: { kind: 'read-only', reason: edit.reason },
+      ...recallFields,
     }
   }
   return null

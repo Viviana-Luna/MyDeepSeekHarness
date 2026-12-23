@@ -575,9 +575,12 @@ function WorkspaceResizeCorner() {
 export function PanelDividers() {
   const snapshot = useWorkspaceSnapshot()
   const modes = useModes()
+  const nativePendingInteraction =
+    (snapshot.activeView === 'conversation' || snapshot.activeView === 'trajectory') &&
+    snapshot.pendingInteractions.length > 0
   const composerResizable =
     modes.some(mode => mode.id === snapshot.activeView && mode.showComposer) &&
-    snapshot.pendingInteractions.length === 0
+    !nativePendingInteraction
 
   return (
     <>

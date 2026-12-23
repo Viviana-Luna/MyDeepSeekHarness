@@ -7,6 +7,8 @@ import { randomUUID } from 'node:crypto'
 import type {
   AcpImageAttachment,
   AcpQueuedPromptItem,
+  AcpQueuedPromptPayload,
+  AcpReadQueueItemRequest,
   AcpSessionEvent,
   AcpUpdateQueueRequest,
 } from '../types.d.ts'
@@ -34,6 +36,21 @@ function toPublicItem(entry: QueuedPromptEntry): AcpQueuedPromptItem {
       entry.images.length === 0 && Buffer.byteLength(entry.text, 'utf8') <= MAX_EDITABLE_TEXT_BYTES,
     createdAt: entry.createdAt,
   }
+}
+
+/** 校验来自 Remote 边界的排队消息按需读取请求参数。 */
+export function assertAcpQueueReadRequest(request: AcpReadQueueItemRequest): {
+  readonly sessionId: string
+  readonly itemId: string
+} {
+  if (!request || typeof request !== 'object') throw new Error('ACP 队列读取参数必须是对象')
+  if (typeof request.sessionId !== 'string' || !UUID_PATTERN.test(request.sessionId)) {
+    throw new Error('ACP 会话标识无效')
+  }
+  if (typeof request.itemId !== 'string' || !UUID_PATTERN.test(request.itemId)) {
+    throw new Error('ACP 排队消息标识无效')
+  }
+  return { sessionId: request.sessionId, itemId: request.itemId }
 }
 
 /** 校验来自 Remote 边界的队列修改请求参数。 */
@@ -102,6 +119,17 @@ export class AcpPromptQueue {
   /** 返回当前队列的公开只读副本。 */
   snapshot(): AcpQueuedPromptItem[] {
     return this.items.map(toPublicItem)
+  }
+
+  /** 按标识读取单条排队消息的完整文本与图片附件（不改变队列状态）。 */
+  readItem(itemId: string): AcpQueuedPromptPayload | null {
+    const target = this.items.find(entry => entry.id === itemId)
+    if (!target) return null
+    return {
+      id: target.id,
+      text: target.text,
+      images: [...target.images],
+    }
   }
 
   /** 返回待发队列是否已达到容量上限。 */

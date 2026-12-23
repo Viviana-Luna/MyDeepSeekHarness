@@ -6,6 +6,15 @@
 import { RefreshCw } from 'lucide-react'
 import { memo, useMemo } from 'react'
 import {
+  formatQuotaResetLabel,
+  localizeQuotaBucketLabel,
+  localizeQuotaGroupName,
+  orderQuotaGroupsForModel,
+  quotaGroupMatchesModel,
+  resolveQuotaBucketTone,
+  shortQuotaBucketTag,
+} from '../../../../../features/acp/acp-quota-format.ts'
+import {
   formatAcpQuotaBadge,
   formatAcpQuotaTooltip,
   type AcpAccountQuotaBucket,
@@ -15,6 +24,8 @@ import {
 } from '../../../../../features/acp/acp-types.ts'
 import { RailSection } from '../../../../../shared/ui/RailSection.tsx'
 import styles from './ChatRightPanel.module.css'
+
+export { formatQuotaResetLabel } from '../../../../../features/acp/acp-quota-format.ts'
 
 /** 右侧浮岛「额度」分区属性。 */
 export interface QuotaSectionProps {
@@ -26,89 +37,6 @@ export interface QuotaSectionProps {
   readonly onRefresh?: (() => void) | undefined
 }
 
-function localizeGroupName(name: string): string {
-  const lower = name.trim().toLowerCase()
-  if (lower === 'gemini models') return 'Gemini 模型'
-  if (lower === 'claude and gpt models') return 'Claude / GPT 模型'
-  return name
-}
-
-function localizeBucketLabel(bucket: AcpAccountQuotaBucket): string {
-  const windowKey = bucket.window?.trim().toLowerCase() ?? ''
-  const lowerName = bucket.name.trim().toLowerCase()
-  if (windowKey === '5h' || /five\s*hour|5\s*-?\s*h/u.test(lowerName)) return '5 小时额度'
-  if (windowKey === 'weekly' || /week/u.test(lowerName)) return '每周额度'
-  return bucket.name
-}
-
-function shortBucketTag(bucket: AcpAccountQuotaBucket): string {
-  const windowKey = bucket.window?.trim().toLowerCase() ?? ''
-  const lowerName = bucket.name.trim().toLowerCase()
-  if (windowKey === '5h' || /five\s*hour|5\s*-?\s*h/u.test(lowerName)) return '5h'
-  if (windowKey === 'weekly' || /week/u.test(lowerName)) return '周'
-  return bucket.name
-}
-
-function resolveQuotaTone(bucket: AcpAccountQuotaBucket): 'disabled' | 'danger' | 'warning' | 'ok' {
-  if (bucket.disabled) return 'disabled'
-  if (bucket.remainingPercent === null) return 'ok'
-  if (bucket.remainingPercent <= 15) return 'danger'
-  if (bucket.remainingPercent <= 40) return 'warning'
-  return 'ok'
-}
-
-/** 将 ISO 重置时间格式化为简洁中文倒计时与悬停本地绝对时间。 */
-export function formatQuotaResetLabel(
-  resetAt: string | null,
-  nowMs = Date.now(),
-): { readonly short: string; readonly exact: string | undefined } | null {
-  if (!resetAt) return null
-  const timestamp = Date.parse(resetAt)
-  if (!Number.isFinite(timestamp)) return { short: `重置：${resetAt}`, exact: resetAt }
-  const exact = new Date(timestamp).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-  const diffMs = timestamp - nowMs
-  if (diffMs <= 60_000) return { short: '即将重置', exact }
-  const totalMinutes = Math.round(diffMs / 60_000)
-  const days = Math.floor(totalMinutes / (60 * 24))
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60)
-  const minutes = totalMinutes % 60
-  if (days > 0) {
-    const hourText = hours > 0 ? ` ${String(hours)} 小时` : ''
-    return { short: `${String(days)} 天${hourText}后重置`, exact }
-  }
-  if (hours > 0) {
-    const minuteText = minutes > 0 ? ` ${String(minutes)} 分钟` : ''
-    return { short: `${String(hours)} 小时${minuteText}后重置`, exact }
-  }
-  return { short: `${String(minutes)} 分钟后重置`, exact }
-}
-
-function groupMatchesModel(group: AcpAccountQuotaGroup, modelName: string | null): boolean {
-  if (!modelName) return false
-  const target = modelName.trim().toLowerCase()
-  if (!target) return false
-  const haystack = `${group.name} ${group.description ?? ''}`.toLowerCase()
-  if (haystack.includes(target)) return true
-  if (target.includes('gemini') || target.includes('orchestrator')) {
-    return haystack.includes('gemini')
-  }
-  if (
-    target.includes('claude') ||
-    target.includes('gpt') ||
-    target.includes('opus') ||
-    target.includes('sonnet')
-  ) {
-    return haystack.includes('claude') || haystack.includes('gpt')
-  }
-  return false
-}
-
 function buildCollapsedQuotaSummary(
   groups: readonly AcpAccountQuotaGroup[],
   loading: boolean,
@@ -118,13 +46,13 @@ function buildCollapsedQuotaSummary(
   const parts = primary.buckets
     .filter(bucket => !bucket.disabled && bucket.remainingPercent !== null)
     .slice(0, 2)
-    .map(bucket => `${shortBucketTag(bucket)} ${String(bucket.remainingPercent)}%`)
+    .map(bucket => `${shortQuotaBucketTag(bucket)} ${String(bucket.remainingPercent)}%`)
   if (parts.length > 0) return parts.join(' · ')
   return primary.buckets.some(bucket => bucket.disabled) ? '已限额' : undefined
 }
 
 function QuotaBucketRow({ bucket }: { readonly bucket: AcpAccountQuotaBucket }) {
-  const tone = resolveQuotaTone(bucket)
+  const tone = resolveQuotaBucketTone(bucket)
   const reset = formatQuotaResetLabel(bucket.resetAt)
   const fillPercent = bucket.disabled ? 0 : Math.max(0, Math.min(100, bucket.remainingPercent ?? 0))
   let valueLabel = '—'
@@ -139,7 +67,7 @@ function QuotaBucketRow({ bucket }: { readonly bucket: AcpAccountQuotaBucket }) 
       title={bucket.description ?? undefined}
     >
       <div className={styles.quotaBucketHead}>
-        <span className={styles.quotaBucketLabel}>{localizeBucketLabel(bucket)}</span>
+        <span className={styles.quotaBucketLabel}>{localizeQuotaBucketLabel(bucket)}</span>
         <span className={styles.quotaBucketValue}>{valueLabel}</span>
       </div>
       <div className={styles.quotaTrack} aria-hidden="true">
@@ -203,7 +131,7 @@ function QuotaGroupsList({
   return (
     <div className={styles.quotaGroups}>
       {groups.map(group => {
-        const isCurrent = groupMatchesModel(group, currentModelName)
+        const isCurrent = quotaGroupMatchesModel(group, currentModelName)
         return (
           <div
             key={group.name}
@@ -211,7 +139,7 @@ function QuotaGroupsList({
             data-quota-current={isCurrent ? 'true' : undefined}
           >
             <div className={styles.quotaGroupHead} title={group.description ?? undefined}>
-              <span className={styles.quotaGroupTitle}>{localizeGroupName(group.name)}</span>
+              <span className={styles.quotaGroupTitle}>{localizeQuotaGroupName(group.name)}</span>
               {isCurrent && <span className={styles.quotaCurrentBadge}>当前</span>}
             </div>
             <ul className={styles.quotaBucketList}>
@@ -275,13 +203,10 @@ export const QuotaSection = memo(function QuotaSection({
   onRefresh,
 }: QuotaSectionProps) {
   const modelsWithQuota = useMemo(() => models.filter(item => item.quota != null), [models])
-  const orderedGroups = useMemo(() => {
-    const groups = quota?.groups ?? []
-    if (groups.length <= 1 || !currentModelName) return groups
-    const activeIndex = groups.findIndex(group => groupMatchesModel(group, currentModelName))
-    if (activeIndex <= 0) return groups
-    return [groups[activeIndex]!, ...groups.slice(0, activeIndex), ...groups.slice(activeIndex + 1)]
-  }, [currentModelName, quota?.groups])
+  const orderedGroups = useMemo(
+    () => orderQuotaGroupsForModel(quota?.groups ?? [], currentModelName),
+    [currentModelName, quota?.groups],
+  )
 
   const showAccountMode = supported || quota?.supported === true
   if (!showAccountMode && modelsWithQuota.length === 0) return null

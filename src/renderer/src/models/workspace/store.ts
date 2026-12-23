@@ -7,6 +7,7 @@ import {
   type DesktopInteractionReceipt,
   type DesktopInteractionSubmission,
   type DesktopPendingInteraction,
+  type DesktopQueuedImageRef,
   type DesktopQueueSnapshot,
   type DesktopSessionFrame,
   type DesktopSessionQueueAction,
@@ -344,6 +345,12 @@ function historyHasMore(value: unknown): boolean {
   return isRecord(value) && value.hasMore === true
 }
 
+function extractRawProjections(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null
+  if (isRecord(value.projections)) return value.projections
+  return isRecord(value.values) ? value : null
+}
+
 function projectionSeq(value: unknown): number {
   if (!isRecord(value)) return -1
   if (isRecord(value.projections)) return projectionSeq(value.projections)
@@ -451,14 +458,18 @@ export class WorkspaceStore {
     {
       model: ModelSelection | null
       modelSeq: number
+      modelFromSummary: boolean
+      modelLocalRevision: number
       permission: string | null
       permissionSeq: number
+      permissionFromSummary: boolean
     }
   >()
   private readonly scopedSnapshots = new Map<
     string,
     { root: WorkspaceSnapshot; value: WorkspaceSnapshot }
   >()
+  private readonly recallingQueueSessions = new Set<string>()
 
   /** 分屏中的非焦点会话复用公开 Remote 流，卸载或失去可见性时释放订阅。 */
   observeSession(sessionId: string): () => void {
@@ -950,18 +961,18 @@ export class WorkspaceStore {
         ]),
       ),
       sendingMessage: false,
-      sessions: this.snapshot.sessions.map(session => ({
-        ...session,
-        projections: {
-          ...session.projections,
-          values: Object.fromEntries(
-            Object.entries(session.projections?.values ?? {}).filter(([key]) =>
-              isDedicatedProjection(key),
-            ),
-          ),
-          omitted: 0,
-        },
-      })),
+      sessions: this.snapshot.sessions.map(session => {
+        const title = session.projections?.values?.title
+        return {
+          ...session,
+          projections: {
+            ...session.projections,
+            // 重连清理控制投影时仅保留标题防侧栏闪烁，不把旧模型或权限残留在 session.projections 上。
+            values: typeof title === 'string' && title !== '' ? { title } : {},
+            omitted: 0,
+          },
+        }
+      }),
       awaitingResponseSessionIds: [],
       sessionQueue: EMPTY_DESKTOP_QUEUE_SNAPSHOT,
       pendingInteractions: [],
@@ -986,19 +997,64 @@ export class WorkspaceStore {
     })
   }
 
-  private adoptModelSelectionProjection(sessionId: string, value: unknown, seq: number): boolean {
+  private adoptModelSelectionProjection(
+    sessionId: string,
+    value: unknown,
+    seq: number,
+    options?: { readonly fromSummary?: boolean; readonly minRevision?: number },
+  ): boolean {
     const current = this.sessionControls(sessionId)
+    // 较早发出的列表/尾页读取晚于本地显式切换返回时，不能把新选模型冲回旧摘要。
+    if (options?.minRevision !== undefined && current.modelLocalRevision > options.minRevision)
+      return false
     const projection = parseModelSelectionProjection(value)
-    if (projection === null || seq <= current.modelSeq) return false
+    if (projection === null) return false
+    const fromSummary = options?.fromSummary === true
+    const acceptEqual = !fromSummary && current.modelFromSummary
+    if (seq < current.modelSeq || (seq === current.modelSeq && !acceptEqual)) return false
     current.modelSeq = seq
     current.model = projection.next
+    current.modelFromSummary = fromSummary
     return true
+  }
+
+  private adoptPermissionProjection(
+    sessionId: string,
+    value: unknown,
+    seq: number,
+    options?: { readonly fromSummary?: boolean },
+  ): boolean {
+    const current = this.sessionControls(sessionId)
+    const permission = parsePermissionCurrent(value)
+    if (permission === null) return false
+    const fromSummary = options?.fromSummary === true
+    const acceptEqual = !fromSummary && current.permissionFromSummary
+    if (seq < current.permissionSeq || (seq === current.permissionSeq && !acceptEqual)) return false
+    current.permissionSeq = seq
+    current.permission = permission
+    current.permissionFromSummary = fromSummary
+    return true
+  }
+
+  private recordLocalModelSelection(sessionId: string, selected: ModelSelection): void {
+    const controls = this.sessionControls(sessionId)
+    controls.model = selected
+    controls.modelFromSummary = false
+    controls.modelLocalRevision = ++this.hostFrameRevision
   }
 
   private sessionControls(sessionId: string) {
     let current = this.sessionControlProjections.get(sessionId)
     if (current === undefined) {
-      current = { model: null, modelSeq: -2, permission: null, permissionSeq: -1 }
+      current = {
+        model: null,
+        modelSeq: -2,
+        modelFromSummary: false,
+        modelLocalRevision: 0,
+        permission: null,
+        permissionSeq: -2,
+        permissionFromSummary: false,
+      }
       this.sessionControlProjections.set(sessionId, current)
     }
     return current
@@ -1368,19 +1424,7 @@ export class WorkspaceStore {
           selectedSessionId !== null && this.promptSubmittingSessionIds.has(selectedSessionId),
         sessionCommandDirectory: this.commandDirectoryState(selectedSessionId),
         sessionCommandExecution: this.commandExecutionState(selectedSessionId),
-        ...(selectedSessionId !== this.snapshot.selectedSessionId
-          ? {
-              sessionModels: null,
-              sessionPermission: this.projectedPermission(
-                selectedSessionId,
-                sessions.find(item => item.sessionId === selectedSessionId)?.projections,
-              ),
-              loadingSessionModels: false,
-              selectingSessionModel: false,
-              switchingPermissionPreset: false,
-              sessionModelsError: null,
-            }
-          : {}),
+        ...this.sessionControlsPatchForRead(selectedSessionId, sessionChanged),
         sessionQueue:
           selectedSessionId === null
             ? EMPTY_DESKTOP_QUEUE_SNAPSHOT
@@ -1442,18 +1486,56 @@ export class WorkspaceStore {
     }
     for (const session of sessions.values()) {
       this.adoptPluginProjectionBaseline(session.sessionId, session.projections)
+      const listSeq = projectionSeq(session.projections)
+      // 在插件投影合并抬高 asOfSeq 前，按列表自身真实水位吸收模型与权限基线。
+      this.adoptModelSelectionProjection(session.sessionId, session.projections, listSeq, {
+        fromSummary: true,
+        minRevision: afterRevision,
+      })
+      this.adoptPermissionProjection(session.sessionId, session.projections, listSeq, {
+        fromSummary: true,
+      })
       const projectedTitle = session.projections?.values?.title
       if (typeof projectedTitle === 'string' && projectedTitle !== '') {
-        const seq = session.projections?.asOfSeq ?? -1
         const current = this.sessionTitleProjections.get(session.sessionId)
-        if (current === undefined || seq >= current.seq) {
-          this.sessionTitleProjections.set(session.sessionId, { seq, title: projectedTitle })
+        if (current === undefined || listSeq >= current.seq) {
+          this.sessionTitleProjections.set(session.sessionId, {
+            seq: listSeq,
+            title: projectedTitle,
+          })
         }
       }
     }
     return [...sessions.values()]
       .map(session => this.sessionWithProjectedTitle(session))
       .toSorted((left, right) => right.updatedAt - left.updatedAt)
+  }
+
+  private sessionControlsPatchForRead(
+    selectedSessionId: string | null,
+    sessionChanged: boolean,
+  ): Partial<WorkspaceSnapshot> {
+    if (sessionChanged) {
+      return {
+        sessionModels: null,
+        sessionPermission: this.currentPermission(selectedSessionId),
+        loadingSessionModels: false,
+        selectingSessionModel: false,
+        switchingPermissionPreset: false,
+        sessionModelsError: null,
+      }
+    }
+    if (selectedSessionId === null) return {}
+    const selectedModel =
+      this.pendingEffortSelections.get(selectedSessionId) ??
+      this.sessionControls(selectedSessionId).model
+    return {
+      sessionModels:
+        this.snapshot.sessionModels === null
+          ? null
+          : sessionModelsWithSelection(this.snapshot.sessionModels, selectedModel),
+      sessionPermission: this.currentPermission(selectedSessionId),
+    }
   }
 
   private sessionWithProjectedTitle(session: SessionSummary): SessionSummary {
@@ -1470,12 +1552,8 @@ export class WorkspaceStore {
           projection?.seq ?? -1,
           plugins?.asOfSeq ?? -1,
         ),
+        // 控制投影由 sessionControlProjections 单独维护水位，不再随插件投影保留旧副本。
         values: {
-          ...Object.fromEntries(
-            Object.entries(session.projections?.values ?? {}).filter(([key]) =>
-              isDedicatedProjection(key),
-            ),
-          ),
           ...plugins?.values,
           ...(projection === undefined ? {} : { title: projection.title }),
         },
@@ -1677,10 +1755,7 @@ export class WorkspaceStore {
             history: null,
             liveEvents: [],
             sessionModels: null,
-            sessionPermission: this.projectedPermission(
-              selectedSession?.sessionId ?? null,
-              selectedSession?.projections,
-            ),
+            sessionPermission: this.currentPermission(selectedSession?.sessionId ?? null),
             loadingSessionModels: false,
             selectingSessionModel: false,
             switchingPermissionPreset: false,
@@ -2132,7 +2207,7 @@ export class WorkspaceStore {
       pendingInteractions: this.pendingInteractionsFor(session.sessionId),
       liveEvents: [],
       sessionModels: null,
-      sessionPermission: this.projectedPermission(session.sessionId, session.projections),
+      sessionPermission: this.currentPermission(session.sessionId),
       loadingSessionModels: false,
       selectingSessionModel: false,
       switchingPermissionPreset: false,
@@ -2160,12 +2235,7 @@ export class WorkspaceStore {
   private async loadSession(session: SessionSummary, throughSeq?: number): Promise<void> {
     if (this.snapshot.selectedSessionId !== session.sessionId) return
     const generation = ++this.historyGeneration
-    const baselineProjectionSeq = projectionSeq(session.projections)
-    this.adoptModelSelectionProjection(
-      session.sessionId,
-      session.projections,
-      baselineProjectionSeq,
-    )
+    const baselineRevision = this.hostFrameRevision
     const cached = this.sessionHistories.get(session.sessionId)
     this.set({
       loadingHistory: cached === undefined,
@@ -2173,7 +2243,7 @@ export class WorkspaceStore {
       historyHasMore: cached?.historyHasMore ?? false,
       history: cached?.history ?? null,
       liveEvents: cached?.liveEvents ?? [],
-      sessionPermission: this.projectedPermission(session.sessionId, session.projections),
+      sessionPermission: this.currentPermission(session.sessionId),
       historyError: null,
     })
     try {
@@ -2189,25 +2259,27 @@ export class WorkspaceStore {
         return
       const history = mergeHistoryTail(this.snapshot.history, page)
       const persisted = new Set(normalizeSessionEvents(history).map(event => event.seq))
-      const nextProjectionSeq = projectionSeq(history)
-      const historyRecord =
-        isRecord(history) && isRecord(history.projections)
-          ? history.projections
-          : isRecord(history)
-            ? history
-            : null
-      this.adoptPluginProjectionBaseline(session.sessionId, historyRecord)
+      // 只吸收本次尾页实际携带的投影，避免 mergeHistoryTail 继承旧历史里的过期投影。
+      const pageProjections = extractRawProjections(page)
+      const nextProjectionSeq = pageProjections === null ? -1 : projectionSeq(pageProjections)
+      if (pageProjections !== null) {
+        this.adoptPluginProjectionBaseline(session.sessionId, pageProjections)
+        this.adoptPermissionProjection(session.sessionId, pageProjections, nextProjectionSeq, {
+          fromSummary: true,
+        })
+      }
       const historyTitle =
-        historyRecord !== null &&
-        isRecord(historyRecord.values) &&
-        typeof historyRecord.values.title === 'string'
-          ? historyRecord.values.title
+        pageProjections !== null &&
+        isRecord(pageProjections.values) &&
+        typeof pageProjections.values.title === 'string'
+          ? pageProjections.values.title
           : null
-      const applyModelSelection = this.adoptModelSelectionProjection(
-        session.sessionId,
-        history,
-        nextProjectionSeq,
-      )
+      const applyModelSelection =
+        pageProjections !== null &&
+        this.adoptModelSelectionProjection(session.sessionId, pageProjections, nextProjectionSeq, {
+          fromSummary: true,
+          minRevision: baselineRevision,
+        })
       this.set({
         history,
         sessions: this.snapshot.sessions.map(item => this.sessionWithProjectedTitle(item)),
@@ -2221,7 +2293,7 @@ export class WorkspaceStore {
                   this.sessionControls(session.sessionId).model,
               )
             : this.snapshot.sessionModels,
-        sessionPermission: this.projectedPermission(session.sessionId, history),
+        sessionPermission: this.currentPermission(session.sessionId),
         loadingHistory: false,
       })
       if (historyTitle !== null && historyTitle !== '') {
@@ -2391,20 +2463,10 @@ export class WorkspaceStore {
     }
 
     if (frame.type === 'session/permissions') {
-      const controls = this.sessionControls(frame.sessionId)
-      if (frame.seq <= controls.permissionSeq) return
-      const currentValue = parsePermissionCurrent(frame.value)
-      if (currentValue === null) return
-      controls.permissionSeq = frame.seq
-      controls.permission = currentValue
+      if (!this.adoptPermissionProjection(frame.sessionId, frame.value, frame.seq)) return
       this.set(
         frame.sessionId === this.snapshot.selectedSessionId
-          ? {
-              sessionPermission: permissionSelectionFrom(
-                currentValue,
-                this.snapshot.permissionCatalog,
-              ),
-            }
+          ? { sessionPermission: this.currentPermission(frame.sessionId) }
           : {},
       )
       return
@@ -2513,17 +2575,14 @@ export class WorkspaceStore {
     const awaitingResponseSessionIds = completedPendingTurn
       ? this.awaitingResponseIds(frame.sessionId, false)
       : this.snapshot.awaitingResponseSessionIds
-    const controls = this.sessionControls(frame.sessionId)
-    const preset =
+    const presetUpdated =
       frame.event.type === 'permission/preset' &&
       isRecord(frame.event.data) &&
-      frame.event.seq > controls.permissionSeq
-        ? parsePermissionCurrent({ currentValue: frame.event.data.preset })
-        : null
-    if (preset !== null) {
-      controls.permission = preset
-      controls.permissionSeq = frame.event.seq
-    }
+      this.adoptPermissionProjection(
+        frame.sessionId,
+        { currentValue: frame.event.data.preset },
+        frame.event.seq,
+      )
     if (frame.sessionId !== this.snapshot.selectedSessionId) {
       let cachedUpdated = false
       const cached = this.sessionHistories.get(frame.sessionId)
@@ -2583,7 +2642,7 @@ export class WorkspaceStore {
       // 分屏副窗格通过 sessionSnapshot(id) 订阅缓存事件；缓存或权限变更时必须推进快照引用，避免 2 秒节流或同时间戳事件导致副窗格冻结。
       if (
         cachedUpdated ||
-        preset !== null ||
+        presetUpdated ||
         sessions !== this.snapshot.sessions ||
         awaitingResponseSessionIds !== this.snapshot.awaitingResponseSessionIds
       ) {
@@ -2615,11 +2674,9 @@ export class WorkspaceStore {
     }
     this.acceptSessionCapabilityEvent(frame.sessionId, frame.event)
     // 权限事件只改当前值；可选列表仍来自进程级目录。
-    const sessionPermission =
-      preset === null
-        ? this.snapshot.sessionPermission
-        : (permissionSelectionFrom(preset, this.snapshot.permissionCatalog) ??
-          this.snapshot.sessionPermission)
+    const sessionPermission = presetUpdated
+      ? (this.currentPermission(frame.sessionId) ?? this.snapshot.sessionPermission)
+      : this.snapshot.sessionPermission
     let liveEvents = this.snapshot.liveEvents
     let history = this.snapshot.history
     const settlement = frame.event.data
@@ -2824,16 +2881,141 @@ export class WorkspaceStore {
     return receipt
   }
 
+  private queueSnapshotFor(sessionId: string): DesktopQueueSnapshot {
+    return (
+      this.sessionQueues.get(sessionId) ??
+      (this.snapshot.selectedSessionId === sessionId
+        ? this.snapshot.sessionQueue
+        : EMPTY_DESKTOP_QUEUE_SNAPSHOT)
+    )
+  }
+
+  private setSessionScopedError(sessionId: string, message: string): void {
+    if (this.snapshot.selectedSessionId === sessionId) {
+      this.set({ error: message })
+    }
+  }
+
+  private validateRecallImageBudget(
+    sessionId: string,
+    incoming: readonly DesktopImageAttachment[],
+  ): string | null {
+    if (incoming.length === 0) return null
+    const existing = this.snapshot.sessionAttachments[sessionId] ?? []
+    if (existing.length + incoming.length > DESKTOP_IMAGE_ATTACHMENT_MAX_COUNT) {
+      return `输入框图片数量将超过上限（最多 ${String(DESKTOP_IMAGE_ATTACHMENT_MAX_COUNT)} 张），请先发送或移除部分图片`
+    }
+    const totalBytes = [...existing, ...incoming].reduce((sum, item) => sum + item.bytes, 0)
+    if (totalBytes > DESKTOP_IMAGE_ATTACHMENT_MAX_TOTAL_BYTES) {
+      return `输入框图片总大小将超过 ${String(DESKTOP_IMAGE_ATTACHMENT_MAX_TOTAL_BYTES / (1024 * 1024))} MB 上限`
+    }
+    return null
+  }
+
+  private async loadQueuedRecallImages(
+    sessionId: string,
+    imageRefs: readonly DesktopQueuedImageRef[],
+  ): Promise<DesktopImageAttachment[]> {
+    const restored: DesktopImageAttachment[] = []
+    for (const ref of imageRefs) {
+      const request =
+        ref.mediaType !== undefined &&
+        ref.width !== undefined &&
+        ref.height !== undefined &&
+        ref.bytes !== undefined
+          ? {
+              sessionId,
+              attachmentId: ref.attachmentId,
+              attachment: {
+                attachmentId: ref.attachmentId,
+                mediaType: ref.mediaType,
+                width: ref.width,
+                height: ref.height,
+                bytes: ref.bytes,
+                ...(ref.name ? { name: ref.name } : {}),
+              },
+            }
+          : { sessionId, attachmentId: ref.attachmentId }
+      // oxlint-disable-next-line no-await-in-loop -- 顺序拉取还原附件，保证与原发送顺序一致。
+      const rawUrl = await this.bridge.host.call('getSessionAttachment', request)
+      const parsed =
+        typeof rawUrl === 'string'
+          ? /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/u.exec(rawUrl)
+          : null
+      if (parsed === null) throw new Error(`无法读取排队消息中的图片附件「${ref.name}」`)
+      const mediaType = parsed[1] as DesktopImageAttachment['mediaType']
+      const base64 = parsed[2]!
+      const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+      const decodedBytes = Math.max(1, Math.floor((base64.length * 3) / 4) - padding)
+      restored.push({
+        name: ref.name,
+        mediaType,
+        base64,
+        bytes: ref.bytes ?? decodedBytes,
+      })
+    }
+    return restored
+  }
+
+  private commitRemovedQueueItem(sessionId: string, itemId: string): void {
+    const current = this.queueSnapshotFor(sessionId)
+    const nextItems = current.items.filter(queueItem => queueItem.id !== itemId)
+    const totalCount = Math.max(0, current.totalCount - 1)
+    const omittedCount = Math.max(0, totalCount - nextItems.length)
+    const next: DesktopQueueSnapshot = {
+      items: nextItems,
+      totalCount,
+      omittedCount,
+      truncated: omittedCount > 0,
+    }
+    this.sessionQueues.set(sessionId, next)
+    if (this.snapshot.selectedSessionId === sessionId) this.set({ sessionQueue: next })
+  }
+
+  private applyRecalledQueuePayload(
+    sessionId: string,
+    recallText: string,
+    restoredImages: readonly DesktopImageAttachment[],
+  ): void {
+    const currentDraft = this.snapshot.sessionDrafts[sessionId] ?? ''
+    const nextDraft =
+      recallText === ''
+        ? currentDraft
+        : currentDraft === ''
+          ? recallText
+          : `${recallText}\n${currentDraft}`
+    const sessionDrafts = { ...this.snapshot.sessionDrafts }
+    if (nextDraft === '') delete sessionDrafts[sessionId]
+    else sessionDrafts[sessionId] = nextDraft
+
+    const budgetError = this.validateRecallImageBudget(sessionId, restoredImages)
+    const canAttachImages = restoredImages.length > 0 && budgetError === null
+    const nextAttachments = canAttachImages
+      ? [...(this.snapshot.sessionAttachments[sessionId] ?? []), ...restoredImages]
+      : (this.snapshot.sessionAttachments[sessionId] ?? [])
+    this.set({
+      sessionDrafts,
+      ...(canAttachImages
+        ? {
+            sessionAttachments: {
+              ...this.snapshot.sessionAttachments,
+              [sessionId]: nextAttachments,
+            },
+          }
+        : {}),
+      ...(this.snapshot.selectedSessionId === sessionId ? { error: budgetError } : {}),
+    })
+  }
+
   async updateSessionQueue(
     itemId: string,
     action: DesktopSessionQueueAction,
     sessionId = this.snapshot.selectedSessionId,
   ): Promise<boolean> {
-    const item = (
+    const item =
       sessionId === null
-        ? this.snapshot.sessionQueue
-        : (this.sessionQueues.get(sessionId) ?? this.snapshot.sessionQueue)
-    ).items.find(candidate => candidate.id === itemId)
+        ? undefined
+        : this.queueSnapshotFor(sessionId).items.find(candidate => candidate.id === itemId)
     const editText = action.kind === 'edit' ? action.content[0].text : null
     if (
       sessionId === null ||
@@ -2852,7 +3034,7 @@ export class WorkspaceStore {
     this.set({ queueUpdatingIds: [...this.snapshot.queueUpdatingIds, itemId], error: null })
     try {
       await this.bridge.host.call('updateSessionQueue', { sessionId, itemId, action })
-      const current = this.sessionQueues.get(sessionId) ?? this.snapshot.sessionQueue
+      const current = this.queueSnapshotFor(sessionId)
       const nextItems =
         action.kind === 'edit'
           ? current.items.map(queueItem =>
@@ -2886,9 +3068,87 @@ export class WorkspaceStore {
       if (this.snapshot.selectedSessionId === sessionId) this.set({ sessionQueue: next })
       return true
     } catch (error) {
-      this.set({ error: errorMessage(error) })
+      this.setSessionScopedError(sessionId, errorMessage(error))
       return false
     } finally {
+      this.set({
+        queueUpdatingIds: this.snapshot.queueUpdatingIds.filter(id => id !== itemId),
+      })
+    }
+  }
+
+  /**
+   * 将待发队列中的单条消息撤回并连同文字与图片附件回填至输入框重新编辑。
+   * 在单次会话串行锁内完成拉图、容量复核与远端移除，避免并发撤回超限或拉取失败丢消息。
+   */
+  async recallSessionQueueItem(
+    itemId: string,
+    sessionId = this.snapshot.selectedSessionId,
+  ): Promise<boolean> {
+    if (
+      sessionId === null ||
+      itemId === '' ||
+      this.snapshot.queueUpdatingIds.includes(itemId) ||
+      this.recallingQueueSessions.has(sessionId)
+    ) {
+      return false
+    }
+    const item = this.queueSnapshotFor(sessionId).items.find(candidate => candidate.id === itemId)
+    if (
+      item === undefined ||
+      item.placement !== 'queued' ||
+      (item.recallable !== true && item.edit.kind !== 'editable-text')
+    ) {
+      return false
+    }
+    const recallText = item.recallText ?? (item.edit.kind === 'editable-text' ? item.edit.text : '')
+    const imageRefs = item.recallImages ?? []
+    const existingImages = this.snapshot.sessionAttachments[sessionId] ?? []
+    if (existingImages.length + imageRefs.length > DESKTOP_IMAGE_ATTACHMENT_MAX_COUNT) {
+      this.setSessionScopedError(
+        sessionId,
+        `输入框图片数量将超过上限（最多 ${String(DESKTOP_IMAGE_ATTACHMENT_MAX_COUNT)} 张），请先发送或移除部分图片`,
+      )
+      return false
+    }
+
+    const hostGeneration = this.hostGeneration
+    this.recallingQueueSessions.add(sessionId)
+    this.set({
+      queueUpdatingIds: [...this.snapshot.queueUpdatingIds, itemId],
+      ...(this.snapshot.selectedSessionId === sessionId ? { error: null } : {}),
+    })
+    try {
+      const restoredImages =
+        imageRefs.length > 0 ? await this.loadQueuedRecallImages(sessionId, imageRefs) : []
+      if (
+        hostGeneration !== this.hostGeneration ||
+        !this.snapshot.sessions.some(candidate => candidate.sessionId === sessionId)
+      ) {
+        return false
+      }
+      // 远端移除前基于最新附件快照复核数量与字节上限，避免等待期间粘贴图片导致超限或丢图。
+      const budgetError = this.validateRecallImageBudget(sessionId, restoredImages)
+      if (budgetError !== null) {
+        this.setSessionScopedError(sessionId, budgetError)
+        return false
+      }
+      await this.bridge.host.call('updateSessionQueue', {
+        sessionId,
+        itemId,
+        action: { kind: 'remove' },
+      })
+      if (hostGeneration !== this.hostGeneration) return false
+      this.commitRemovedQueueItem(sessionId, itemId)
+      this.applyRecalledQueuePayload(sessionId, recallText, restoredImages)
+      return true
+    } catch (error) {
+      if (hostGeneration === this.hostGeneration) {
+        this.setSessionScopedError(sessionId, errorMessage(error))
+      }
+      return false
+    } finally {
+      this.recallingQueueSessions.delete(sessionId)
       this.set({
         queueUpdatingIds: this.snapshot.queueUpdatingIds.filter(id => id !== itemId),
       })
@@ -3796,19 +4056,12 @@ export class WorkspaceStore {
   }
 
   /** 权限投影只发布当前值；与进程级目录合成后才成为胶囊的可选列表。 */
-  private projectedPermission(
-    sessionId: string | null,
-    source: unknown,
-  ): PermissionSelection | null {
+  private currentPermission(sessionId: string | null): PermissionSelection | null {
     if (sessionId === null) return null
-    const controls = this.sessionControls(sessionId)
-    const permission = parsePermissionCurrent(source)
-    const seq = projectionSeq(source)
-    if (permission !== null && seq >= controls.permissionSeq) {
-      controls.permission = permission
-      controls.permissionSeq = seq
-    }
-    return permissionSelectionFrom(controls.permission, this.snapshot.permissionCatalog)
+    return permissionSelectionFrom(
+      this.sessionControls(sessionId).permission,
+      this.snapshot.permissionCatalog,
+    )
   }
 
   private setSessionView(
@@ -3923,7 +4176,7 @@ export class WorkspaceStore {
       const selected = parseSelectedModelResponse(value)
       if (selected === null) throw new Error('运行核心返回了无效的模型选择结果')
       if (generation !== this.hostGeneration) return false
-      this.sessionControls(sessionId).model = selected
+      this.recordLocalModelSelection(sessionId, selected)
       const latestDirectory = this.sessionSnapshot(sessionId).sessionModels ?? directory
       this.setSessionView(sessionId, {
         sessionModels: sessionModelsWithSelection(latestDirectory, selected),
@@ -3977,7 +4230,7 @@ export class WorkspaceStore {
       if (effortGeneration !== this.sessionEffortGenerations.get(sessionId)) return true
       this.pendingEffortSelections.delete(sessionId)
       this.confirmedEffortBaselines.delete(sessionId)
-      this.sessionControls(sessionId).model = selected
+      this.recordLocalModelSelection(sessionId, selected)
       const latestDirectory = this.sessionSnapshot(sessionId).sessionModels ?? directory
       this.setSessionView(sessionId, {
         sessionModels: sessionModelsWithSelection(latestDirectory, selected),

@@ -299,6 +299,43 @@ export function openOwnedAcpSession(input: {
   return task
 }
 
+/** 关闭单个活动 ACP 会话并等待其历史摘要与本地快照刷盘，保留历史记录。 */
+export async function closeOwnedAcpSession(input: {
+  readonly sessionId: string
+  readonly sessions: Map<string, LiveAcpSessionClient>
+  readonly scheduleSnapshotSave: (client: LiveAcpSessionClient) => void
+  readonly historyDebouncer: AcpHistoryDebouncer
+  readonly snapshotDebouncer: AcpSnapshotDebouncer
+}): Promise<void> {
+  const { sessionId, sessions, scheduleSnapshotSave, historyDebouncer, snapshotDebouncer } = input
+  const client = sessions.get(sessionId)
+  if (!client) return
+  const summary = client.getSummary()
+  scheduleSnapshotSave(client)
+  sessions.delete(sessionId)
+  await client.close()
+  const key = summary.remoteSessionId
+    ? `${summary.profileId}:${summary.remoteSessionId}`
+    : undefined
+  await Promise.allSettled([historyDebouncer.flush(key), snapshotDebouncer.flush(key)])
+}
+
+/** 关闭指定引擎配置名下的全部活动 ACP 会话。 */
+export async function closeAcpSessionsForProfile(
+  sessions: Map<string, LiveAcpSessionClient>,
+  profileId: string,
+): Promise<void> {
+  const related = [...sessions.entries()].filter(
+    ([, client]) => client.getSummary().profileId === profileId,
+  )
+  await Promise.allSettled(
+    related.map(async ([sessionId, client]) => {
+      sessions.delete(sessionId)
+      await client.close()
+    }),
+  )
+}
+
 /** 彻底删除一条归属 MyDSH 的活动或历史 ACP 会话，关闭活动连接并清理本地索引、快照与远端历史。 */
 export async function deleteOwnedAcpSession(input: {
   readonly request: AcpDeleteSessionRequest

@@ -12,10 +12,12 @@
   gap: 10px;
   padding-left: 10px;
   opacity: var(--session-chrome-reveal);
-  transform: translateX(calc(-18px * (1 - var(--session-chrome-reveal))));
+  /* 顶栏随首行网格纵向展开，改用纵向微移与底边裁切保持空间轴线一致，并保留上下 12px 给液态透镜外沿。 */
+  transform: translateY(calc(-8px * (1 - var(--session-chrome-reveal))));
   clip-path: inset(
-    -12px calc((1 - var(--session-chrome-reveal)) * 100% - 4px * var(--session-chrome-reveal)) -12px
-      0 round 16px
+    -12px -6px
+      calc((1 - var(--session-chrome-reveal)) * 100% - 12px * var(--session-chrome-reveal)) -6px
+      round 16px
   );
   visibility: visible;
   transition: visibility 0s;
@@ -28,7 +30,7 @@
 .session-chrome[aria-hidden='true'] {
   visibility: hidden;
   pointer-events: none;
-  transition-delay: var(--panel-motion-duration);
+  transition-delay: var(--chrome-motion-duration, var(--panel-motion-duration));
 }
 .session-tabs-frame {
   display: flex;
@@ -195,7 +197,7 @@
   color: var(--text);
 }
 .session-tab-glass[data-reordering] .session-tab-unit {
-  transition: transform 180ms ease;
+  transition: transform 200ms var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
 }
 .session-tab-shell[data-pressed]:not([data-selected]) {
   background: color-mix(in srgb, var(--text) 12%, transparent);
@@ -397,10 +399,48 @@
   inset: 0;
   pointer-events: none;
 }
+/* 关闭标签时的非交互退场残影层：脱离 Flex 文档流，不干扰真实标签计数与滚轨宽度计算。 */
+.session-tab-ghost-layer {
+  position: absolute;
+  inset: 10px 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.session-tab-exit-ghost {
+  position: absolute;
+  top: 0;
+  display: flex;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 28px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--muted);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  pointer-events: none;
+  will-change: transform, opacity, clip-path;
+}
+.session-tab-exit-ghost[data-was-selected='true'] {
+  background: light-dark(rgb(255 255 255 / 0.38), rgb(255 255 255 / 0.1));
+  color: var(--text);
+}
+.session-tab-exit-ghost span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 @media (prefers-reduced-motion: reduce) {
   .session-tab-shell,
   .session-tab-glass[data-reordering] .session-tab-unit {
     transition: none;
+  }
+  .session-tab-ghost-layer {
+    display: none;
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

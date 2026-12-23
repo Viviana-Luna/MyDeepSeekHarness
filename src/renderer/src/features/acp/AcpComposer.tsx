@@ -7,26 +7,28 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
 } from 'react'
+import { useElementWidthAtLeast } from '../../hooks/useElementWidth.ts'
+import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { ComposerDivider } from '../../pages/workspace/components/PanelDividers.tsx'
+import { SessionPresetPicker } from '../../pages/workspace/components/rightpanel/chat-rightpanel/SessionPresetPicker.tsx'
 import { CommandPalette } from '../composer/CommandPalette.tsx'
+import { ComposerWorkspaceBar } from '../composer/ComposerWorkspaceBar.tsx'
 import { useComposerDockShellFlags } from '../composer/useComposerDockShellFlags.ts'
-import { QueueDock } from '../conversation/QueueDock.tsx'
-import { AcpComposerReadings } from './AcpComposerControls.tsx'
+import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import {
-  AcpApprovalStack,
-  AcpComposerAttachmentsList,
-  AcpComposerDockAlerts,
-  AcpComposerFooter,
-} from './AcpComposerParts.tsx'
+  AcpComposerDockHeader,
+  AcpComposerQuotaReadings,
+  useAcpQueueRecall,
+  type AcpDraftSetter,
+} from './AcpComposerDockParts.tsx'
+import { AcpComposerAttachmentsList, AcpComposerFooter } from './AcpComposerParts.tsx'
 import { useAcp } from './AcpProvider.tsx'
 import { resolveAcpCommands } from './acp-commands.ts'
-import { buildAcpDesktopQueueSnapshot, toAcpQueueActionPayload } from './acp-queue-adapter.ts'
 import type {
   AcpPermissionRequest,
   AcpQueuedPromptItem,
@@ -104,49 +106,6 @@ const EMPTY_PERMISSIONS: readonly AcpPermissionRequest[] = []
 const EMPTY_INTERACTIONS: readonly AcpUserInteractionRequest[] = []
 const EMPTY_QUEUED_PROMPTS: readonly AcpQueuedPromptItem[] = []
 
-function AcpComposerQueueSection(props: {
-  readonly sessionId: string | null
-  readonly running: boolean
-  readonly queuedPrompts: readonly AcpQueuedPromptItem[]
-}) {
-  const { sessionId, running, queuedPrompts } = props
-  const acp = useAcp()
-  const [updatingIds, setUpdatingIds] = useState<readonly string[]>([])
-  const snapshot = useMemo(() => buildAcpDesktopQueueSnapshot(queuedPrompts), [queuedPrompts])
-  const handleUpdate = useCallback(
-    async (
-      itemId: string,
-      action: Parameters<Parameters<typeof QueueDock>[0]['onUpdate']>[1],
-    ): Promise<boolean> => {
-      if (sessionId === null) return false
-      const payload = toAcpQueueActionPayload(action)
-      if (!payload) return false
-      setUpdatingIds(prev => (prev.includes(itemId) ? prev : [...prev, itemId]))
-      try {
-        return await acp.updateQueue({
-          sessionId,
-          itemId,
-          action: payload.action,
-          ...(payload.text !== undefined ? { text: payload.text } : {}),
-        })
-      } finally {
-        setUpdatingIds(prev => prev.filter(id => id !== itemId))
-      }
-    },
-    [acp, sessionId],
-  )
-  if (sessionId === null || snapshot.totalCount === 0) return null
-  return (
-    <QueueDock
-      queue={snapshot}
-      running={running}
-      updatingIds={updatingIds}
-      allowPromoteWhenIdle={!running}
-      onUpdate={handleUpdate}
-    />
-  )
-}
-
 interface AcpComposerProps {
   readonly sessionId: string | null
   readonly projectId?: string | null | undefined
@@ -179,20 +138,60 @@ function useAutoResizeAcpTextarea(input: {
 
 const acpDraftMemory = new Map<string, string>()
 
-function usePersistedAcpDraft(key: string): readonly [string, (next: string) => void] {
+function usePersistedAcpDraft(key: string): readonly [string, AcpDraftSetter] {
   const [draft, setDraftState] = useState(() => acpDraftMemory.get(key) ?? '')
   useEffect(() => {
     setDraftState(acpDraftMemory.get(key) ?? '')
   }, [key])
-  const setDraft = useCallback(
-    (next: string) => {
-      if (next) acpDraftMemory.set(key, next)
-      else acpDraftMemory.delete(key)
-      setDraftState(next)
+  const setDraft = useCallback<AcpDraftSetter>(
+    next => {
+      setDraftState(current => {
+        const resolved = typeof next === 'function' ? next(current) : next
+        if (resolved) acpDraftMemory.set(key, resolved)
+        else acpDraftMemory.delete(key)
+        return resolved
+      })
     },
     [key],
   )
   return [draft, setDraft] as const
+}
+
+function migrateAcpDraftText(fromKey: string, toKey: string): void {
+  if (fromKey === toKey) return
+  const currentText = acpDraftMemory.get(fromKey)
+  if (!currentText) return
+  const existingTarget = acpDraftMemory.get(toKey)
+  acpDraftMemory.set(toKey, existingTarget ? `${currentText}\n${existingTarget}` : currentText)
+  acpDraftMemory.delete(fromKey)
+}
+
+function useAcpDraftProjectSwitch(input: {
+  readonly sessionKey: string
+  readonly projectId: string | null
+  readonly acp: ReturnType<typeof useAcp>
+}) {
+  const { sessionKey, projectId, acp } = input
+  const store = useWorkspaceStore()
+  const projectWorkspace = useOptionalProjectWorkspace()
+  return useCallback(
+    (targetProjectId: string) => {
+      if (targetProjectId === projectId) return
+      const switchDraft = () => {
+        migrateAcpDraftText(sessionKey, `draft:${targetProjectId}`)
+        acp.openNewDraft(targetProjectId)
+      }
+      if (projectWorkspace !== null) {
+        projectWorkspace.navigateProjectTab(targetProjectId, switchDraft)
+        return
+      }
+      if (store.getSnapshot().selectedProjectId !== null) {
+        store.selectProject(targetProjectId)
+      }
+      switchDraft()
+    },
+    [acp, projectId, projectWorkspace, sessionKey, store],
+  )
 }
 
 function useAcpPromptSubmit(input: {
@@ -367,26 +366,80 @@ function AcpComposerInputCard(props: {
   )
 }
 
-function AcpComposerQuotaReadings({
-  summary,
-  selections,
-  acp,
-}: {
-  readonly summary: AcpSessionSummary | undefined
-  readonly selections: ReturnType<typeof resolveComposerSelections>
-  readonly acp: ReturnType<typeof useAcp>
-}) {
-  const profileId = summary?.profileId ?? acp.selectedProfileId
-  const currentModelName =
-    selections.availableModels.find(item => item.id === selections.currentModelId)?.name ??
-    selections.currentModelId
-  return (
-    <AcpComposerReadings
-      usage={summary?.usage}
-      quota={acp.quotas?.[profileId] ?? null}
-      currentModelName={currentModelName}
-    />
+/** 与原生 ChatComposer 对齐的读数条最小保留宽度，避免极窄窗口下图标挤压溢出。 */
+const READINGS_DOCK_MIN_WIDTH = 180
+
+function useAcpComposerRefs(visible: boolean) {
+  const dockRef = useRef<HTMLDivElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const cardRef = useRef<HTMLElement>(null)
+  const pickerButtonRef = useRef<HTMLButtonElement>(null)
+  const [composerAnchor, setComposerAnchor] = useState<HTMLElement | null>(null)
+  const bindCardRef = useCallback((node: HTMLElement | null) => {
+    cardRef.current = node
+    setComposerAnchor(node)
+  }, [])
+  useComposerDockShellFlags(dockRef, visible)
+  const showReadings = useElementWidthAtLeast(dockRef, READINGS_DOCK_MIN_WIDTH)
+  const restoreTextareaFocus = useCallback(() => {
+    textareaRef.current?.focus()
+  }, [])
+  return {
+    dockRef,
+    textareaRef,
+    cardRef,
+    pickerButtonRef,
+    composerAnchor,
+    bindCardRef,
+    showReadings,
+    restoreTextareaFocus,
+  }
+}
+
+function useAcpComposerModel(props: AcpComposerProps) {
+  const { sessionId, projectId = null, summary, projectReady = true, visible = true } = props
+  const acp = useAcp()
+  const { hostReady, composerHeight, isBottomPreset } = useWorkspaceSelector(
+    state => ({
+      hostReady: state.hostStatus?.kind === 'ready',
+      composerHeight: state.composerHeight,
+      isBottomPreset: state.settings?.emptyConversationPosition === 'bottom',
+    }),
+    shallowEqual,
   )
+  const sessionKey = sessionId ?? `draft:${projectId ?? 'default'}`
+  const [draft, setDraft] = usePersistedAcpDraft(sessionKey)
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
+  const refs = useAcpComposerRefs(visible)
+  const isDraft = sessionId === null || summary === undefined
+  const isRunning = summary?.status === 'running'
+  const isClosed = summary?.status === 'closed'
+  const selections = resolveComposerSelections(acp, summary)
+  const isInstalling =
+    isDraft && acp.installingProfileId === (summary?.profileId ?? acp.selectedProfileId)
+  const inputDisabled =
+    !hostReady || isClosed || (isDraft && (!projectReady || acp.busy || isInstalling))
+  useEffect(() => {
+    if (inputDisabled || !visible) setPlusMenuOpen(false)
+  }, [inputDisabled, projectId, sessionId, visible])
+  return {
+    acp,
+    hostReady,
+    composerHeight,
+    isBottomPreset,
+    sessionKey,
+    draft,
+    setDraft,
+    plusMenuOpen,
+    setPlusMenuOpen,
+    refs,
+    isDraft,
+    isRunning,
+    isClosed,
+    selections,
+    isInstalling,
+    inputDisabled,
+  }
 }
 
 /** 渲染与原生聊天一致的底部输入区（作为 `ConversationFrame` 的直接 `.composer-dock` 子元素）。 */
@@ -401,61 +454,32 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     pendingInteractions = EMPTY_INTERACTIONS,
     queuedPrompts = EMPTY_QUEUED_PROMPTS,
   } = props
-  const acp = useAcp()
-  const { hostReady, composerHeight } = useWorkspaceSelector(
-    state => ({
-      hostReady: state.hostStatus?.kind === 'ready',
-      composerHeight: state.composerHeight,
-    }),
-    shallowEqual,
-  )
-  const [draft, setDraft] = usePersistedAcpDraft(sessionId ?? `draft:${projectId ?? 'default'}`)
-  const [plusMenuOpen, setPlusMenuOpen] = useState(false)
-  const dockRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const cardRef = useRef<HTMLElement>(null)
-  const pickerButtonRef = useRef<HTMLButtonElement>(null)
-  const [composerAnchor, setComposerAnchor] = useState<HTMLElement | null>(null)
-  const bindCardRef = useCallback((node: HTMLElement | null) => {
-    cardRef.current = node
-    setComposerAnchor(node)
-  }, [])
-  useComposerDockShellFlags(dockRef, visible)
-
-  const isDraft = sessionId === null || summary === undefined
-  const isRunning = summary?.status === 'running'
-  const isClosed = summary?.status === 'closed'
-  const selections = resolveComposerSelections(acp, summary)
-  const isInstalling =
-    isDraft && acp.installingProfileId === (summary?.profileId ?? acp.selectedProfileId)
-  const inputDisabled =
-    !hostReady || isClosed || (isDraft && (!projectReady || acp.busy || isInstalling))
-  useEffect(() => {
-    if (inputDisabled || !visible) setPlusMenuOpen(false)
-  }, [inputDisabled, projectId, sessionId, visible])
+  const model = useAcpComposerModel(props)
+  const { acp, refs, selections, draft, setDraft, inputDisabled, isDraft, isRunning, isClosed } =
+    model
   const commandPalette = useAcpCommandPalette({
-    sessionKey: sessionId ?? `draft:${projectId ?? 'default'}`,
+    sessionKey: model.sessionKey,
     draft,
     disabled: inputDisabled,
     visible,
     commands: selections.availableCommands,
     commandSource: selections.commandSource,
-    textareaRef,
+    textareaRef: refs.textareaRef,
     onDraftChange: setDraft,
   })
   const attachments = useAcpComposerAttachments({
     sessionKey: sessionId ?? 'draft',
     canAttach: !inputDisabled,
     visible,
-    cardRef,
+    cardRef: refs.cardRef,
   })
   const canSend =
     !inputDisabled && !attachments.busy && (draft.trim().length > 0 || attachments.items.length > 0)
   useAutoResizeAcpTextarea({
-    textareaRef,
+    textareaRef: refs.textareaRef,
     draft,
     attachmentCount: attachments.items.length,
-    composerHeight,
+    composerHeight: model.composerHeight,
   })
   const { submitPrompt } = useAcpPromptSubmit({
     sessionId,
@@ -468,13 +492,26 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     acp,
     setDraft,
   })
+  const { setPlusMenuOpen } = model
   const handlePlusMenuOpenChange = useCallback(
     (nextOpen: boolean) => {
       if (nextOpen && commandPalette.open) commandPalette.dismiss()
       setPlusMenuOpen(nextOpen)
     },
-    [commandPalette],
+    [commandPalette, setPlusMenuOpen],
   )
+  const handleSelectDraftProject = useAcpDraftProjectSwitch({
+    sessionKey: model.sessionKey,
+    projectId,
+    acp,
+  })
+  const handleRecallQueuedItem = useAcpQueueRecall({
+    sessionId,
+    acp,
+    attachments,
+    setDraft,
+    textareaRef: refs.textareaRef,
+  })
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (commandPalette.handleKeyDown(event)) return
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -484,57 +521,66 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
   }
 
   return (
-    <div ref={dockRef} className="composer-dock">
-      <AcpComposerDockAlerts
+    <div ref={refs.dockRef} className="composer-dock">
+      {isDraft && model.isBottomPreset && (
+        <ComposerWorkspaceBar
+          overrideProjectId={projectId}
+          onSelectProject={handleSelectDraftProject}
+          trailing={<SessionPresetPicker variant="compact" acpDraft projectId={projectId} />}
+        />
+      )}
+      <AcpComposerDockHeader
+        sessionId={sessionId}
+        profileId={summary?.profileId ?? acp.selectedProfileId}
+        isRunning={isRunning}
         dragging={attachments.dragging}
         alertMessage={attachments.error ?? acp.error}
-        profileId={summary?.profileId ?? acp.selectedProfileId}
-        sessionId={sessionId}
-        onDismiss={() => {
+        pendingPermissions={pendingPermissions}
+        pendingInteractions={pendingInteractions}
+        queuedPrompts={queuedPrompts}
+        onDismissAlert={() => {
           attachments.clearError()
           acp.clearError()
         }}
+        onRecallQueuedItem={handleRecallQueuedItem}
       />
-      <AcpComposerQueueSection
-        sessionId={sessionId}
-        running={isRunning}
-        queuedPrompts={queuedPrompts}
-      />
-      {sessionId !== null && (
-        <AcpApprovalStack
-          sessionId={sessionId}
-          pendingPermissions={pendingPermissions}
-          pendingInteractions={pendingInteractions}
-        />
-      )}
       <div className="composer-dock__body">
         <AcpComposerInputCard
           sessionId={sessionId}
           summary={summary}
           selections={selections}
-          hostReady={hostReady}
+          hostReady={model.hostReady}
           isClosed={isClosed}
           isDraft={isDraft}
-          isInstalling={isInstalling}
+          isInstalling={model.isInstalling}
           isRunning={isRunning}
           projectReady={projectReady}
           inputDisabled={inputDisabled}
           draft={draft}
           canSend={canSend}
-          bindCardRef={bindCardRef}
-          composerAnchor={composerAnchor}
-          textareaRef={textareaRef}
-          pickerButtonRef={pickerButtonRef}
-          plusMenuOpen={plusMenuOpen}
+          bindCardRef={refs.bindCardRef}
+          composerAnchor={refs.composerAnchor}
+          textareaRef={refs.textareaRef}
+          pickerButtonRef={refs.pickerButtonRef}
+          plusMenuOpen={model.plusMenuOpen}
           onPlusMenuOpenChange={handlePlusMenuOpenChange}
           commandPalette={commandPalette}
           attachments={attachments}
           onKeyDown={onKeyDown}
           onSubmit={() => submitPrompt(false)}
         />
+        {refs.showReadings && (
+          <AcpComposerQuotaReadings
+            sessionKey={model.sessionKey}
+            summary={summary}
+            availableModels={selections.availableModels}
+            currentModelId={selections.currentModelId}
+            acp={acp}
+            onRestoreFocus={refs.restoreTextareaFocus}
+          />
+        )}
         <ComposerDivider />
       </div>
-      <AcpComposerQuotaReadings summary={summary} selections={selections} acp={acp} />
     </div>
   )
 })

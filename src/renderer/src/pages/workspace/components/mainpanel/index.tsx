@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../../../hooks/useWorkspaceSelector.ts'
 import { useCompactInformation } from '../../../../hooks/useCompactInformation.ts'
@@ -25,6 +25,51 @@ function scopeKey(
   if (island.scope === 'session') return sessionId ?? 'no-session'
   if (island.scope === 'project') return projectId ?? 'no-project'
   return 'window'
+}
+
+function useRightIslandTabTransition(
+  activeRightId: string | undefined,
+  rightIslandOrder: readonly string[],
+): void {
+  const previousRightIdRef = useRef<string | undefined>(activeRightId)
+  const orderRef = useRef<readonly string[]>(rightIslandOrder)
+  orderRef.current = rightIslandOrder
+  useLayoutEffect(() => {
+    const previousId = previousRightIdRef.current
+    previousRightIdRef.current = activeRightId
+    if (previousId === undefined || activeRightId === undefined || previousId === activeRightId) {
+      return
+    }
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (motion.matches) return
+    const content = document.querySelector<HTMLElement>(
+      '.info-island:not([hidden]) > .workspace-island-content',
+    )
+    if (content === null || typeof content.animate !== 'function') return
+    const order = orderRef.current
+    const prevIndex = order.indexOf(previousId)
+    const nextIndex = order.indexOf(activeRightId)
+    let offset = 0
+    if (prevIndex >= 0 && nextIndex >= 0 && prevIndex !== nextIndex) {
+      offset = nextIndex > prevIndex ? 6 : -6
+    }
+    const animation = content.animate(
+      [
+        { transform: `translate3d(${String(offset)}px, 0, 0)`, opacity: 0.84 },
+        { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+      ],
+      { duration: 170, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' },
+    )
+    const onMotionChange = () => {
+      if (motion.matches) animation.cancel()
+    }
+    motion.addEventListener('change', onMotionChange)
+    return () => {
+      animation.cancel()
+      motion.removeEventListener('change', onMotionChange)
+    }
+  }, [activeRightId])
 }
 
 /**
@@ -77,6 +122,8 @@ export function MainPanel() {
     rightIslands.find(island => island.id !== mainIsland?.id)
 
   const firstRightIslandId = rightIslands[0]?.id
+  const rightIslandOrder = rightIslands.map(island => island.id)
+  useRightIslandTabTransition(activeRight?.id, rightIslandOrder)
   useEffect(() => {
     if (!snapshot.rightIslandsInitialized) {
       store.initializeRightIsland(defaultRight?.id ?? firstRightIslandId ?? null)
@@ -131,9 +178,15 @@ export function MainPanel() {
             main &&
             (island.id === 'conversation' || island.id === 'acp') &&
             snapshot.activeView !== 'trajectory'
+          const islandScope = scopeKey(
+            island,
+            snapshot.selectedSessionId,
+            snapshot.selectedProjectId,
+          )
           return (
+            // 外层浮岛仅按贡献键挂载，避免切会话时销毁重建 backdrop-filter 玻璃表面与右栏标签头。
             <section
-              key={`${String(contributionKey(island))}:${scopeKey(island, snapshot.selectedSessionId, snapshot.selectedProjectId)}`}
+              key={String(contributionKey(island))}
               id={main ? 'session-workspace' : right ? 'session-inspector' : undefined}
               role={right && !island.contextual ? 'tabpanel' : undefined}
               className={`island workspace-island${main ? ' main-island' : right ? ` info-island${island.className ? ` ${island.className}` : ''}` : ' workspace-island--parked'}`}
@@ -159,7 +212,7 @@ export function MainPanel() {
                 </div>
               )}
               <div className="workspace-island-content" data-placement={placement}>
-                <PluginBoundary name={island.label}>
+                <PluginBoundary key={islandScope} name={island.label}>
                   <View
                     placement={placement}
                     visibility={visibility}

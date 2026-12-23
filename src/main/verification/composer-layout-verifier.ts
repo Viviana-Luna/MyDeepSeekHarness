@@ -43,7 +43,7 @@ export async function verifyComposerLayout(
               outlined:items.every(item=>getComputedStyle(item.querySelector('img')).outlineWidth==='1px'),
               tools:tools.querySelector('button')===icon&&!!icon?.querySelector('.lucide-plus')&&!card.querySelector('[aria-label="选择 Skill"]'),
               footerFits:[...footer.querySelectorAll('button')].filter(button=>button.checkVisibility()).every(button=>{const r=button.getBoundingClientRect();return r.left>=c.left-1&&r.right<=c.right+1}),
-              removeHidden:items.every(item=>getComputedStyle(item.querySelector('button')).opacity==='0'),
+              removeHidden:items.every(item=>getComputedStyle(item.querySelector('button[aria-label^="移除附件"]')).opacity==='0'),
               rowScrollable:list.scrollWidth<=list.clientWidth||getComputedStyle(list).overflowX==='auto' }
           })()`,
           condition: 'Object.values(state).every(value => value === true)',
@@ -65,20 +65,21 @@ export async function verifyComposerLayout(
       `(() => { const r=document.querySelector('.composer-attachments li').getBoundingClientRect(); return {x:Math.round(r.left+32),y:Math.round(r.top+32)} })()`,
     )) as { x: number; y: number }
     win.webContents.sendInputEvent({ type: 'mouseMove', ...point })
+    const removeSelector = '.composer-attachments button[aria-label^="移除附件"]'
     const hovered = await pollRenderer<string>(win, {
-      probe: `getComputedStyle(document.querySelector('.composer-attachments button')).opacity`,
+      probe: `getComputedStyle(document.querySelector(${JSON.stringify(removeSelector)})).opacity`,
       condition: `state === '1'`,
       timeoutMs: 2_000,
     })
     if (!hovered.ok) throw new Error(`鼠标悬浮时图片删除操作不可见：${JSON.stringify(hovered)}`)
     await win.webContents.executeJavaScript(
-      `document.querySelector('.composer-attachments button').focus()`,
+      `document.querySelector(${JSON.stringify(removeSelector)}).focus()`,
     )
     const keyboard = await pollRenderer<{ matched: boolean; opacity: string }>(win, {
       probe: `(() => {
         const active = document.activeElement
         return {
-          matched: active?.matches('.composer-attachments button') === true,
+          matched: active?.matches(${JSON.stringify(removeSelector)}) === true,
           opacity: active ? getComputedStyle(active).opacity : '',
         }
       })()`,
@@ -101,7 +102,7 @@ export async function verifyComposerLayout(
       maxTouchPoints: 1,
     })
     const touch = await pollRenderer<string[]>(win, {
-      probe: `[...document.querySelectorAll('.composer-attachments button')].map(button=>getComputedStyle(button).opacity)`,
+      probe: `[...document.querySelectorAll(${JSON.stringify(removeSelector)})].map(button=>getComputedStyle(button).opacity)`,
       condition: `state.length === 7 && state.every(value => value === '1')`,
       timeoutMs: 2_000,
     })
@@ -115,7 +116,7 @@ export async function verifyComposerLayout(
       probe: `(() => {
         const forced = matchMedia('(forced-colors: active)').matches
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-        const buttons = [...document.querySelectorAll('.composer-attachments button')].map(button => ({
+        const buttons = [...document.querySelectorAll(${JSON.stringify(removeSelector)})].map(button => ({
           transitionDuration: getComputedStyle(button).transitionDuration,
           opacity: getComputedStyle(button).opacity,
         }))
@@ -142,7 +143,7 @@ export async function verifyComposerLayout(
     })
     await emulateVerificationMedia(win)
     await win.webContents.executeJavaScript(
-      `[...document.querySelectorAll('.composer-attachments button')].reverse().forEach(button=>button.click())`,
+      `[...document.querySelectorAll('.composer-attachments button[aria-label^="移除附件"]')].reverse().forEach(button=>button.click())`,
     )
     win.setBounds(originalBounds)
     await waitForViewportSettled(win)

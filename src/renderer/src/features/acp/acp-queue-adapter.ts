@@ -41,6 +41,8 @@ export function buildAcpDesktopQueueSnapshot(
         placement: 'queued' as const,
         preview,
         previewTruncated: truncated,
+        recallable: true,
+        recallText: item.text,
         edit: item.editable
           ? { kind: 'editable-text' as const, text: item.text }
           : {

@@ -13,7 +13,7 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   resolveDraftProject,
   sessionsForProject,
@@ -302,6 +302,7 @@ function buildWorkspaceBarActions(options: {
   readonly sourceControl: ReturnType<typeof useOptionalSourceControl>
   readonly store: ReturnType<typeof useWorkspaceStore>
   readonly workspaceTabs: ReturnType<typeof useWorkspaceTabs>
+  readonly onSelectProject?: ((projectId: string) => void) | undefined
 }) {
   const {
     setIsOpen,
@@ -315,10 +316,16 @@ function buildWorkspaceBarActions(options: {
     sourceControl,
     store,
     workspaceTabs,
+    onSelectProject,
   } = options
   return {
     selectEntry: (entry: WorkspaceMenuEntry) => {
       setIsOpen(false)
+      if (onSelectProject !== undefined && entry.project !== undefined) {
+        onSelectProject(entry.project.id)
+        triggerRef.current?.focus()
+        return
+      }
       const shouldSwitchOpenedGroup =
         isCollapsedNavigation &&
         !entry.isSelected &&
@@ -354,7 +361,11 @@ function buildWorkspaceBarActions(options: {
   }
 }
 
-function useWorkspaceBarState() {
+function useWorkspaceBarState(options: {
+  readonly overrideProjectId?: string | null | undefined
+  readonly onSelectProject?: ((projectId: string) => void) | undefined
+}) {
+  const { overrideProjectId, onSelectProject } = options
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
   const projectWorkspace = useOptionalProjectWorkspace()
@@ -376,51 +387,60 @@ function useWorkspaceBarState() {
   const sessions = snapshot.sessions ?? []
   const session = sessions.find(item => item.sessionId === snapshot.selectedSessionId)
   const scopedSessionId = session?.sessionId ?? null
-  const isDraftSession = session === undefined || session.blank === true
+  const hasOverride = overrideProjectId !== undefined
+  const isDraftSession = hasOverride ? true : session === undefined || session.blank === true
   const isCollapsedNavigation = snapshot.navigationCollapsed === true
   const selectableProjects = useMemo(
     () => allSpaces.filter(project => project.cwd !== undefined || project.id === WORK_PROJECT_ID),
     [allSpaces],
   )
-  const activeProject = useMemo(
-    () =>
-      resolveDraftProject({
-        projects,
-        workProject,
-        sessions,
-        session,
-        newSessionProjectId: snapshot.newSessionProjectId ?? null,
-        selectedProjectId: snapshot.selectedProjectId ?? null,
-      }),
-    [
+  const activeProject = useMemo(() => {
+    if (hasOverride) {
+      return overrideProjectId === null
+        ? undefined
+        : allSpaces.find(project => project.id === overrideProjectId)
+    }
+    return resolveDraftProject({
       projects,
-      session,
-      sessions,
-      snapshot.newSessionProjectId,
-      snapshot.selectedProjectId,
       workProject,
-    ],
-  )
+      sessions,
+      session,
+      newSessionProjectId: snapshot.newSessionProjectId ?? null,
+      selectedProjectId: snapshot.selectedProjectId ?? null,
+    })
+  }, [
+    allSpaces,
+    hasOverride,
+    overrideProjectId,
+    projects,
+    session,
+    sessions,
+    snapshot.newSessionProjectId,
+    snapshot.selectedProjectId,
+    workProject,
+  ])
   const { groups, activeGroup } = useMemo(
     () => resolveWorkTabGroups(workTabs, allSpaces, activeProject?.id),
     [activeProject?.id, allSpaces, workTabs],
   )
-  const activeKey = activeProject?.id ?? (session !== undefined ? 'unassigned' : activeGroup?.id)
+  const activeKey =
+    activeProject?.id ?? (!hasOverride && session !== undefined ? 'unassigned' : activeGroup?.id)
   const menuSummary = useMemo(
     () =>
       buildWorkspaceMenuSummary({
         projects: selectableProjects,
         groups,
         activeKey,
-        includeUnassignedGroup: isCollapsedNavigation,
-        showTabStats: isCollapsedNavigation,
+        includeUnassignedGroup: !hasOverride && isCollapsedNavigation,
+        showTabStats: !hasOverride && isCollapsedNavigation,
       }),
-    [activeKey, groups, isCollapsedNavigation, selectableProjects],
+    [activeKey, groups, hasOverride, isCollapsedNavigation, selectableProjects],
   )
 
   useEffect(() => {
     setIsOpen(false)
   }, [
+    overrideProjectId,
     snapshot.selectedSessionId,
     snapshot.selectedProjectId,
     snapshot.newSessionProjectId,
@@ -435,12 +455,12 @@ function useWorkspaceBarState() {
   const workspaceLabel = computeWorkspaceBarLabel({
     activeProject,
     activeGroup,
-    sessionCwd: session?.cwd,
-    isCollapsedNavigation,
+    sessionCwd: hasOverride ? undefined : session?.cwd,
+    isCollapsedNavigation: !hasOverride && isCollapsedNavigation,
     isDraftSession,
   })
-  const otherUnread = isCollapsedNavigation ? menuSummary.otherUnread : 0
-  const otherRunning = isCollapsedNavigation ? menuSummary.otherRunning : false
+  const otherUnread = !hasOverride && isCollapsedNavigation ? menuSummary.otherUnread : 0
+  const otherRunning = !hasOverride && isCollapsedNavigation ? menuSummary.otherRunning : false
   const actions = buildWorkspaceBarActions({
     setIsOpen,
     triggerRef,
@@ -453,10 +473,12 @@ function useWorkspaceBarState() {
     sourceControl,
     store,
     workspaceTabs,
+    onSelectProject,
   })
 
-  const isWorkMode =
-    snapshot.selectedProjectId === WORK_PROJECT_ID || activeProject?.id === WORK_PROJECT_ID
+  const isWorkMode = hasOverride
+    ? activeProject?.id === WORK_PROJECT_ID
+    : snapshot.selectedProjectId === WORK_PROJECT_ID || activeProject?.id === WORK_PROJECT_ID
 
   return {
     isWorkMode,
@@ -493,93 +515,113 @@ function useWorkspaceBarState() {
   }
 }
 
+/** 输入区上方工作区切换条属性。 */
+export interface ComposerWorkspaceBarProps {
+  readonly trailing?: ReactNode | undefined
+  /** 在 ACP 贴底草稿等外部托管场景下显式指定当前项目标识，避免回落到原生会话上下文。 */
+  readonly overrideProjectId?: string | null | undefined
+  /** 在外部托管场景下接管项目切换动作，切换后保持留在原模式而非切回原生会话。 */
+  readonly onSelectProject?: ((projectId: string) => void) | undefined
+}
+
 /**
- * 在空会话/待建会话或左侧栏收缩态下于输入框正上方展示当前项目切换胶囊、多路径选择与 Git 分支提示。
+ * 在空会话/待建会话或左侧栏收缩态下于输入框正上方展示当前项目切换胶囊、多路径选择与 Git 分支提示，
+ * 并支持通过 `trailing` 在同一行最右侧并列展示贴底紧凑预设选择器。
  */
-export function ComposerWorkspaceBar() {
-  const state = useWorkspaceBarState()
-  if (state.isWorkMode) return null
+export function ComposerWorkspaceBar({
+  trailing,
+  overrideProjectId,
+  onSelectProject,
+}: ComposerWorkspaceBarProps = {}) {
+  const state = useWorkspaceBarState({ overrideProjectId, onSelectProject })
+  const hasTrailing = trailing !== undefined && trailing !== null
+  if (state.isWorkMode && !hasTrailing) return null
   return (
     <div
       className={joinClasses('composer-workspace-bar', styles.bar)}
       data-composer-workspace-bar="true"
       data-workspace-bar-mode={state.isDraftSession ? 'draft' : 'switch'}
       role="group"
-      aria-label="当前项目"
+      aria-label={state.isWorkMode ? '会话配置' : '当前项目'}
     >
-      <button
-        ref={state.triggerRef}
-        data-glass-host=""
-        type="button"
-        className={joinClasses('composer-workspace-trigger', styles.pill)}
-        aria-label={state.workspaceAriaLabel}
-        aria-haspopup="menu"
-        aria-expanded={state.isOpen}
-        title={state.workspaceTitle}
-        disabled={!state.canSwitch}
-        onClick={() => {
-          state.setIsOpen(value => !value)
-        }}
-      >
-        <GlassControlLayer disabled={!state.canSwitch} active={state.isOpen} />
-        {state.creatingSession ? (
-          <LoaderCircle className="spin" size={13} aria-hidden="true" />
-        ) : (
-          <Folder size={13} aria-hidden="true" />
-        )}
-        <span className={styles.label}>{state.workspaceLabel}</span>
-        {state.otherRunning && <SessionRunningIndicator size={12} label="其他项目进行中" />}
-        {state.otherUnread > 0 && (
-          <span
-            className={joinClasses('session-group-unread', styles.unreadBadge)}
-            data-workspace-unread="true"
+      {!state.isWorkMode && (
+        <>
+          <button
+            ref={state.triggerRef}
+            data-glass-host=""
+            type="button"
+            className={joinClasses('composer-workspace-trigger', styles.pill)}
+            aria-label={state.workspaceAriaLabel}
+            aria-haspopup="menu"
+            aria-expanded={state.isOpen}
+            title={state.workspaceTitle}
+            disabled={!state.canSwitch}
+            onClick={() => {
+              state.setIsOpen(value => !value)
+            }}
           >
-            {state.otherUnread}
-          </span>
-        )}
-        <ChevronDown
-          size={12}
-          className={joinClasses(styles.chevron, state.isOpen && styles.chevronOpen)}
-          aria-hidden="true"
-        />
-      </button>
-      <ProjectPathSwitcher project={state.activeProject} variant="pill" side="top" />
-      {state.activeBranch !== null && state.activeBranch.branch !== null && (
-        <span
-          data-glass-host=""
-          className={joinClasses(styles.pill, styles.branchPill)}
-          data-composer-workspace-branch="true"
-          title={formatBranchTitle(
-            state.activeBranch.branch,
-            state.activeBranch.ahead,
-            state.activeBranch.behind,
+            <GlassControlLayer disabled={!state.canSwitch} active={state.isOpen} />
+            {state.creatingSession ? (
+              <LoaderCircle className="spin" size={13} aria-hidden="true" />
+            ) : (
+              <Folder size={13} aria-hidden="true" />
+            )}
+            <span className={styles.label}>{state.workspaceLabel}</span>
+            {state.otherRunning && <SessionRunningIndicator size={12} label="其他项目进行中" />}
+            {state.otherUnread > 0 && (
+              <span
+                className={joinClasses('session-group-unread', styles.unreadBadge)}
+                data-workspace-unread="true"
+              >
+                {state.otherUnread}
+              </span>
+            )}
+            <ChevronDown
+              size={12}
+              className={joinClasses(styles.chevron, state.isOpen && styles.chevronOpen)}
+              aria-hidden="true"
+            />
+          </button>
+          <ProjectPathSwitcher project={state.activeProject} variant="pill" side="top" />
+          {state.activeBranch !== null && state.activeBranch.branch !== null && (
+            <span
+              data-glass-host=""
+              className={joinClasses(styles.pill, styles.branchPill)}
+              data-composer-workspace-branch="true"
+              title={formatBranchTitle(
+                state.activeBranch.branch,
+                state.activeBranch.ahead,
+                state.activeBranch.behind,
+              )}
+            >
+              <GlassControlLayer />
+              <GitBranch size={13} aria-hidden="true" />
+              <span className={styles.label}>{state.activeBranch.branch}</span>
+            </span>
           )}
-        >
-          <GlassControlLayer />
-          <GitBranch size={13} aria-hidden="true" />
-          <span className={styles.label}>{state.activeBranch.branch}</span>
-        </span>
+          <AnchoredMenu
+            open={state.isOpen}
+            anchorRef={state.triggerRef}
+            side="top"
+            align="start"
+            motion="morph"
+            className={joinClasses('composer-workspace-menu', styles.menu)}
+            label="选择项目"
+            onDismiss={state.dismiss}
+          >
+            <WorkspaceMenuContent
+              entries={state.entries}
+              canCreateWorkspace={state.canCreateWorkspace}
+              showCloseGroup={state.showCloseGroup}
+              onSelect={state.selectEntry}
+              onCloseGroup={state.closeWorkspaceGroup}
+              onCreate={state.openNewWorkspace}
+              onOpenProjectManagement={state.openProjectManagement}
+            />
+          </AnchoredMenu>
+        </>
       )}
-      <AnchoredMenu
-        open={state.isOpen}
-        anchorRef={state.triggerRef}
-        side="top"
-        align="start"
-        motion="morph"
-        className={joinClasses('composer-workspace-menu', styles.menu)}
-        label="选择项目"
-        onDismiss={state.dismiss}
-      >
-        <WorkspaceMenuContent
-          entries={state.entries}
-          canCreateWorkspace={state.canCreateWorkspace}
-          showCloseGroup={state.showCloseGroup}
-          onSelect={state.selectEntry}
-          onCloseGroup={state.closeWorkspaceGroup}
-          onCreate={state.openNewWorkspace}
-          onOpenProjectManagement={state.openProjectManagement}
-        />
-      </AnchoredMenu>
+      {hasTrailing && <div className={styles.trailing}>{trailing}</div>}
     </div>
   )
 }

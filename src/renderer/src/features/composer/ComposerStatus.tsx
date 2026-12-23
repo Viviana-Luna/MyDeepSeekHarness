@@ -10,7 +10,7 @@
  */
 
 import { Database, Gauge, LoaderCircle } from 'lucide-react'
-import { useCallback, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useState } from 'react'
 import { AnchoredPanel } from '../../shared/ui/AnchoredPanel.tsx'
 import { StackedMeter } from '../../shared/ui/StackedMeter.tsx'
 import { PluginActions } from '../../plugins/react.tsx'
@@ -27,8 +27,10 @@ import {
   type HubStats,
   type HubTokenUsage,
 } from '../../domain/session-hub.ts'
+import { ContextRing, ReadingPill } from './ComposerReadingsPrimitives.tsx'
 import styles from './ComposerStatus.module.css'
 
+/** 原生会话输入区读数条属性。 */
 export interface ComposerStatusProps {
   readonly usage: HubTokenUsage | null
   readonly context: HubContext
@@ -43,84 +45,32 @@ export interface ComposerStatusProps {
 /** 同一时刻只允许一个读数面板展开。 */
 type PanelKind = 'context' | 'stats' | 'usage'
 
-/** 读数胶囊：静态读数用 span，可展开的读数用 button。 */
-function Pill({
-  icon,
-  label,
-  title,
-  open,
-  onClick,
-  children,
-}: {
-  readonly icon: ReactNode
-  readonly label: string
-  readonly title: string
-  readonly open?: boolean
-  readonly onClick?: (event: MouseEvent<HTMLButtonElement>) => void
-  readonly children: ReactNode
-}) {
-  const content = (
-    <>
-      {icon}
-      <span className={styles.pillLabel}>{children}</span>
-    </>
-  )
-  if (onClick === undefined) {
-    return (
-      <span className={styles.pill} title={title} aria-label={label}>
-        {content}
-      </span>
-    )
-  }
-  return (
-    <button
-      type="button"
-      className={styles.pill}
-      title={title}
-      aria-label={label}
-      aria-haspopup="dialog"
-      aria-expanded={open === true}
-      onMouseDown={event => {
-        event.preventDefault()
-      }}
-      onClick={onClick}
-    >
-      {content}
-    </button>
-  )
+function resolveContextPillText(context: HubContext): string {
+  if (context.awaitingUsage) return '等待更新'
+  if (context.percent === null) return '上下文'
+  return `${String(context.percent)}%`
 }
 
-/** 上下文占用环：容量未知时只画底环。 */
-function ContextRing({ percent }: { readonly percent: number | null }) {
-  const radius = 5.5
-  const circumference = 2 * Math.PI * radius
-  const filled = percent === null ? 0 : (circumference * Math.min(100, Math.max(0, percent))) / 100
-  return (
-    <svg className={styles.ring} viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
-      <circle
-        cx="7"
-        cy="7"
-        r={radius}
-        fill="none"
-        stroke="currentColor"
-        strokeOpacity="0.24"
-        strokeWidth="1.5"
-      />
-      {filled > 0 && (
-        <circle
-          cx="7"
-          cy="7"
-          r={radius}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeDasharray={`${String(filled)} ${String(circumference)}`}
-          transform="rotate(-90 7 7)"
-        />
-      )}
-    </svg>
-  )
+function resolveContextPillLabel(context: HubContext): string {
+  if (context.awaitingUsage) return '请求占用等待更新'
+  if (context.percent === null) return '上下文占用未知'
+  return `上下文占用 ${String(context.percent)}%`
+}
+
+function resolveContextPillTitle(context: HubContext): string {
+  if (context.awaitingUsage) {
+    return '等待后续成功请求报告有效占用；旧读数不代表压缩后的请求'
+  }
+  if (context.percent === null) return '上下文占用：等待运行核心报告用量'
+  const overLimit = context.percent > 100 ? '，超过标称窗口' : ''
+  const capacity = context.window === null ? '' : `，容量 ${formatHubTokens(context.window)} tok`
+  return `上下文占用 ${String(context.percent)}%${overLimit}${capacity}`
+}
+
+function resolvePanelLabel(panel: PanelKind | null): string {
+  if (panel === 'stats') return '会话统计'
+  if (panel === 'context') return '上下文占用'
+  return 'Token 用量'
 }
 
 /** 会话统计、累计用量与上下文构成分别展开，避免重复信息。 */
@@ -180,8 +130,8 @@ function ContextPanel({
   context,
   breakdown,
 }: {
-  context: HubContext
-  breakdown: HubContextBreakdown | null
+  readonly context: HubContext
+  readonly breakdown: HubContextBreakdown | null
 }) {
   const parts =
     breakdown === null
@@ -196,14 +146,12 @@ function ContextPanel({
     parts.reduce((total, part) => total + part.value, 0),
     1,
   )
+  const percentText = context.percent === null ? '—' : `${String(context.percent)}%`
+  const titleText = context.awaitingUsage ? '请求占用：等待更新' : `上下文已用 ${percentText}`
   return (
     <>
       <header className={styles.panelHead}>
-        <strong>
-          {context.awaitingUsage
-            ? '请求占用：等待更新'
-            : `上下文已用 ${context.percent === null ? '—' : `${String(context.percent)}%`}`}
-        </strong>
+        <strong>{titleText}</strong>
         <span>
           {context.projectedTokens === null ? '—' : `~${formatHubTokens(context.projectedTokens)}`}{' '}
           / {context.window === null ? '—' : formatHubTokens(context.window)}
@@ -252,6 +200,7 @@ function ContextPanel({
   )
 }
 
+/** 渲染原生会话输入卡片下方的读数胶囊组，并按点击锚点向上展开详情面板。 */
 export function ComposerStatus({
   usage,
   context,
@@ -279,11 +228,7 @@ export function ComposerStatus({
   const hasUsage = usage !== null && hubHasUsage(usage)
   const statsVisible = stats !== null && stats.steps > 0
   const speed = stats?.speed?.tokensPerSecond ?? null
-  const contextText = context.awaitingUsage
-    ? '等待更新'
-    : context.percent === null
-      ? '上下文'
-      : `${String(context.percent)}%`
+  const contextText = resolveContextPillText(context)
   const hasContext =
     context.awaitingUsage ||
     context.percent !== null ||
@@ -297,7 +242,7 @@ export function ComposerStatus({
   return (
     <div className={styles.readings} data-composer-readings="true">
       {statsVisible && (
-        <Pill
+        <ReadingPill
           icon={<Gauge size={14} aria-hidden="true" />}
           label={speed === null ? '耗时统计' : `输出速度 ${formatHubSpeed(speed)}`}
           title="点开查看模型与工具耗时、输出速度"
@@ -310,19 +255,19 @@ export function ComposerStatus({
             {stats.turns} 轮 {stats.steps} 步 ·{' '}
           </span>
           {speed === null ? '耗时统计' : formatHubSpeed(speed)}
-        </Pill>
+        </ReadingPill>
       )}
       {!statsVisible && running && (
-        <Pill
+        <ReadingPill
           icon={<LoaderCircle className="spin" size={14} aria-hidden="true" />}
           label="输出速度正在统计"
           title="完成第一个步骤后开始统计"
         >
           统计中…
-        </Pill>
+        </ReadingPill>
       )}
       {hasUsage && usage !== null && (
-        <Pill
+        <ReadingPill
           icon={<Database size={14} aria-hidden="true" />}
           label={`Token 用量：共 ${formatHubExactTokens(hubTotalTokens(usage))} tok`}
           title="点开查看未缓存输入、缓存读取、缓存写入与输出"
@@ -338,31 +283,19 @@ export function ComposerStatus({
               · 缓存命中 {hubCacheHitPercent(usage)}%
             </span>
           )}
-        </Pill>
+        </ReadingPill>
       )}
-      <Pill
+      <ReadingPill
         icon={<ContextRing percent={context.percent} />}
-        label={
-          context.awaitingUsage
-            ? '请求占用等待更新'
-            : context.percent === null
-              ? '上下文占用未知'
-              : `上下文占用 ${String(context.percent)}%`
-        }
-        title={
-          context.awaitingUsage
-            ? '等待后续成功请求报告有效占用；旧读数不代表压缩后的请求'
-            : context.percent === null
-              ? '上下文占用：等待运行核心报告用量'
-              : `上下文占用 ${String(context.percent)}%${context.percent > 100 ? '，超过标称窗口' : ''}${context.window === null ? '' : `，容量 ${formatHubTokens(context.window)} tok`}`
-        }
+        label={resolveContextPillLabel(context)}
+        title={resolveContextPillTitle(context)}
         open={panel === 'context'}
         onClick={event => {
           toggle('context', event.currentTarget)
         }}
       >
         {contextText}
-      </Pill>
+      </ReadingPill>
       <PluginActions name="composer.readings" />
       <AnchoredPanel
         key={panelKey}
@@ -373,7 +306,7 @@ export function ComposerStatus({
         motion="morph"
         onExited={clearLastKind}
         className={styles.panel}
-        label={panel === 'stats' ? '会话统计' : panel === 'context' ? '上下文占用' : 'Token 用量'}
+        label={resolvePanelLabel(panel)}
         onDismiss={dismiss}
       >
         {panel === 'stats' && statsVisible && <StatsPanel stats={stats} />}

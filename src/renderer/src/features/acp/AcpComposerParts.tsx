@@ -4,10 +4,11 @@
  * 运行在 renderer；无独立持久化状态。
  */
 import { ArrowUp, Image, LoaderCircle, Square, Terminal, X } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { ImagePreviewLightbox } from '../../shared/ui/ImagePreviewLightbox.tsx'
 import { ComposerPlusMenu, type ComposerPlusMenuItem } from '../composer/ComposerPlusMenu.tsx'
 import { AcpAuthActions } from './AcpAuthActions.tsx'
 import { AcpModeSelector, AcpModelSelector } from './AcpComposerControls.tsx'
@@ -150,35 +151,65 @@ function AcpComposerSubmitButton(props: {
   )
 }
 
-/** 渲染待发送的图片附件预览列表与单张移除按钮。 */
+/** 渲染待发送的图片附件预览列表与单张移除按钮，点击缩略图可在灯箱中放大查看。 */
 export function AcpComposerAttachmentsList(props: {
   readonly items: readonly AcpImageAttachment[]
   readonly onRemove: (index: number) => void
 }) {
   const { items, onRemove } = props
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  useEffect(() => {
+    if (items.length === 0) setPreviewIndex(null)
+  }, [items.length])
+  const previewItems = useMemo(
+    () =>
+      items.map(attachment => ({
+        src: `data:${attachment.mediaType};base64,${attachment.base64}`,
+        name: attachment.name,
+        meta: formatAcpAttachmentSize(attachment.bytes),
+      })),
+    [items],
+  )
   if (items.length === 0) return null
   return (
-    <ul className="composer-attachments" aria-label="待发送图片">
-      {items.map((attachment, index) => (
-        <li
-          key={`${attachment.name}:${String(index)}`}
-          title={`${attachment.name} · ${formatAcpAttachmentSize(attachment.bytes)}`}
-        >
-          <img
-            src={`data:${attachment.mediaType};base64,${attachment.base64}`}
-            alt={attachment.name}
-          />
-          <button
-            type="button"
-            aria-label={`移除附件 ${attachment.name}`}
-            title="移除图片"
-            onClick={() => onRemove(index)}
+    <>
+      <ul className="composer-attachments" aria-label="待发送图片">
+        {items.map((attachment, index) => (
+          <li
+            key={`${attachment.name}:${String(index)}`}
+            title={`${attachment.name} · ${formatAcpAttachmentSize(attachment.bytes)} · 点击放大查看`}
           >
-            <X size={13} aria-hidden="true" />
-          </button>
-        </li>
-      ))}
-    </ul>
+            <button
+              type="button"
+              className="composer-attachment-preview"
+              aria-label={`放大查看图片 ${attachment.name}`}
+              onClick={() => setPreviewIndex(index)}
+            >
+              <img
+                src={`data:${attachment.mediaType};base64,${attachment.base64}`}
+                alt={attachment.name}
+              />
+            </button>
+            <button
+              type="button"
+              aria-label={`移除附件 ${attachment.name}`}
+              title="移除图片"
+              onClick={() => {
+                setPreviewIndex(null)
+                onRemove(index)
+              }}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <ImagePreviewLightbox
+        items={previewItems}
+        index={previewIndex}
+        onClose={() => setPreviewIndex(null)}
+      />
+    </>
   )
 }
 

@@ -21,6 +21,7 @@ import {
   type RefObject,
   type WheelEvent,
 } from 'react'
+import { WORK_PROJECT_ID } from '../../domain/project.ts'
 import { useCompactInformation } from '../../hooks/useCompactInformation.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
@@ -88,7 +89,7 @@ function ProjectWorkspaceAlert() {
   )
 }
 
-/** 仅在对应视图键真正变化时播放竖向滑入动画，避免顶部标签切换牵动未变化的区域。 */
+/** 仅在左侧竖向模式栏对应视图键变化时播放克制的纵向滑入，彻底避开顶部横向工作标签。 */
 function useVerticalViewSlide(
   shellRef: RefObject<HTMLDivElement | null>,
   selector: string,
@@ -105,7 +106,11 @@ function useVerticalViewSlide(
     const views = [...shell.querySelectorAll<HTMLButtonElement>('.view-tabs [data-view]')].map(
       button => button.dataset.view,
     )
-    const direction = views.indexOf(view) > views.indexOf(from) ? 1 : -1
+    const fromIndex = views.indexOf(from)
+    const toIndex = views.indexOf(view)
+    // 非竖向模式栏内的视图（如终端、浏览器、轨迹）由各自水平/局部动效承接，不触发纵向模式滑入。
+    if (fromIndex < 0 || toIndex < 0) return
+    const direction = toIndex > fromIndex ? 1 : -1
     const contents = shell.querySelectorAll<HTMLElement>(selector)
     const animations = [...contents]
       .filter(
@@ -114,10 +119,10 @@ function useVerticalViewSlide(
       .map(element =>
         element.animate(
           [
-            { transform: `translateY(${String(direction * 24)}px)`, opacity: 0.4 },
-            { transform: 'translateY(0)', opacity: 1 },
+            { transform: `translate3d(0, ${String(direction * 10)}px, 0)`, opacity: 0.8 },
+            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
           ],
-          { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          { duration: 210, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' },
         ),
       )
     const cancel = () => {
@@ -134,6 +139,83 @@ function useVerticalViewSlide(
       motion.removeEventListener('change', onMotionChange)
     }
   }, [selector, shellRef, view])
+}
+
+/** 切换同模式下的代码项目时为左侧导航内容播放克制的微落淡入，避免列表硬切。 */
+function useProjectSwitchSettle(
+  shellRef: RefObject<HTMLDivElement | null>,
+  projectId: string | null,
+  railKey: string,
+): void {
+  const previousRef = useRef({ projectId, railKey })
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const previous = previousRef.current
+    previousRef.current = { projectId, railKey }
+    if (
+      shell === null ||
+      previous.projectId === projectId ||
+      previous.railKey !== railKey ||
+      previous.projectId === null ||
+      projectId === null
+    ) {
+      return
+    }
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (motion.matches) return
+    const contents = shell.querySelectorAll<HTMLElement>(
+      '.navigation-island > :not(.project-focus)',
+    )
+    const animations = [...contents]
+      .filter(
+        element => element.getClientRects().length > 0 && typeof element.animate === 'function',
+      )
+      .map(element =>
+        element.animate(
+          [
+            { transform: 'translate3d(0, 4px, 0)', opacity: 0.8 },
+            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+          ],
+          { duration: 180, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' },
+        ),
+      )
+    const cancel = () => {
+      animations.forEach(animation => {
+        animation.cancel()
+      })
+    }
+    const onMotionChange = () => {
+      if (motion.matches) cancel()
+    }
+    motion.addEventListener('change', onMotionChange)
+    return () => {
+      cancel()
+      motion.removeEventListener('change', onMotionChange)
+    }
+  }, [projectId, railKey, shellRef])
+}
+
+function useWorkspaceViewTransitions(options: {
+  readonly shellRef: RefObject<HTMLDivElement | null>
+  readonly activeView: string
+  readonly navigationView: string
+  readonly selectedProjectId: string | null
+}): void {
+  const { shellRef, activeView, navigationView, selectedProjectId } = options
+  const mainRailView =
+    activeView === 'conversation' && selectedProjectId === WORK_PROJECT_ID ? 'work' : activeView
+  const navigationRailView =
+    navigationView === 'conversation' && selectedProjectId === WORK_PROJECT_ID
+      ? 'work'
+      : navigationView
+  // 主区仅对非工作标签宿主播放竖向模式滑入；左侧栏区分 Code / Work 并为同模式切项目补充轻淡衔接。
+  useVerticalViewSlide(
+    shellRef,
+    '.main-island:not(.workbench-surface) > .workspace-island-content',
+    mainRailView,
+  )
+  useVerticalViewSlide(shellRef, '.navigation-island > :not(.project-focus)', navigationRailView)
+  useProjectSwitchSettle(shellRef, selectedProjectId, navigationRailView)
 }
 
 function forwardDragStripWheel(
@@ -173,7 +255,6 @@ function useDesktopWorkspaceSnapshot() {
       informationWidth: state.informationWidth,
       composerHeight: state.composerHeight,
       panelCapsulesPersistent: state.panelCapsulesPersistent,
-      hasPendingInteraction: (state.pendingInteractions?.length ?? 0) > 0,
     }),
     shallowEqual,
   )
@@ -357,13 +438,12 @@ function DesktopWorkspace() {
     '--composer-height': `${String(snapshot.composerHeight)}px`,
   } as CSSProperties
 
-  // 主区与左侧栏分开订阅各自视图键；切换顶部标签不改动 navigationView，不会引发侧栏晃动。
-  useVerticalViewSlide(shellRef, '.main-island .workspace-island-content', snapshot.activeView)
-  useVerticalViewSlide(
+  useWorkspaceViewTransitions({
     shellRef,
-    '.navigation-island > :not(.project-focus)',
-    snapshot.navigationView,
-  )
+    activeView: snapshot.activeView,
+    navigationView: snapshot.navigationView,
+    selectedProjectId: snapshot.selectedProjectId,
+  })
 
   return (
     <>
@@ -379,7 +459,6 @@ function DesktopWorkspace() {
         data-information-collapsed={snapshot.informationCollapsed || undefined}
         data-composer-visible={composerVisible || undefined}
         data-session-tabs-visible={sessionTabsVisible}
-        data-pending-interaction={snapshot.hasPendingInteraction || undefined}
         data-panel-capsules-persistent={snapshot.panelCapsulesPersistent || undefined}
       >
         <div className="window-drag-region" aria-hidden="true" />

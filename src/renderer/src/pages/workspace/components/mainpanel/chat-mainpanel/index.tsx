@@ -7,6 +7,7 @@ import { useElementWidthAtLeast } from '../../../../../hooks/useElementWidth.ts'
 import { useProjectWorkspace } from '../../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { ConversationView } from '../../../../../features/conversation/ConversationView.tsx'
 import { EmptyConversation } from '../../../../../features/conversation/EmptyConversation.tsx'
+import { QueueDock } from '../../../../../features/conversation/QueueDock.tsx'
 import { Composer } from '../../../../../features/composer/Composer.tsx'
 import { ComposerTodos } from '../../../../../features/composer/ComposerTodos.tsx'
 import { ComposerWorkspaceBar } from '../../../../../features/composer/ComposerWorkspaceBar.tsx'
@@ -79,6 +80,7 @@ export const ChatMainPanel = memo(function ChatMainPanel({
     (newSessionProject.id === WORK_PROJECT_ID ||
       snapshot.selectedProjectId === null ||
       snapshot.selectedProjectId === newSessionProject.id)
+  const isBottomPreset = snapshot.settings?.emptyConversationPosition === 'bottom'
   if (session === undefined) {
     if (newSessionDraftActive && liveSnapshot.sendingNewSession)
       return <ConversationView history={[]} pendingSend />
@@ -92,7 +94,11 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       <EmptyConversation
         title={emptyCopy.title}
         description={emptyCopy.description}
-        preset={newSessionDraftActive || inWorkMode ? <SessionPresetPicker /> : undefined}
+        preset={
+          !isBottomPreset && (newSessionDraftActive || inWorkMode) ? (
+            <SessionPresetPicker />
+          ) : undefined
+        }
       />
     )
   }
@@ -102,7 +108,7 @@ export const ChatMainPanel = memo(function ChatMainPanel({
         <EmptyConversation
           title="这个对话还没有消息"
           description="在下方输入任务，开始这段对话。"
-          preset={<SessionPresetPicker />}
+          preset={!isBottomPreset ? <SessionPresetPicker /> : undefined}
         />
       }
       onOpenPlan={(id, text) => {
@@ -112,7 +118,6 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       turnOutline={historyTurnOutline(snapshot.history) ?? session.projections?.values?.turnOutline}
       sessionId={session?.sessionId ?? null}
       scrollPositions={store.conversationScrollPositions}
-      queue={snapshot.sessionQueue}
       running={
         liveSnapshot.sessions.find(item => item.sessionId === session.sessionId)?.running ===
           true ||
@@ -125,10 +130,6 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       hasMore={snapshot.historyHasMore}
       {...(snapshot.historyError === null ? {} : { error: snapshot.historyError })}
       onLoadOlder={() => store.loadOlderHistory(session.sessionId)}
-      queueUpdatingIds={snapshot.queueUpdatingIds}
-      onUpdateQueue={(itemId, action) =>
-        store.updateSessionQueue(itemId, action, session.sessionId)
-      }
       onListMessageFeedback={sessionId => store.listMessageFeedback(sessionId)}
       onPutMessageFeedback={(sessionId, messageId, rating, ifVersion) =>
         store.putMessageFeedback(sessionId, messageId, rating, ifVersion)
@@ -206,6 +207,7 @@ export function ChatComposer({
   readonly visible?: boolean
   readonly onCollapsedChange?: (collapsed: boolean) => void
 } = {}) {
+  const store = useWorkspaceStore()
   const snapshot = useWorkspaceSelector(
     state => ({
       pendingInteraction: state.pendingInteractions?.[0],
@@ -213,6 +215,13 @@ export function ChatComposer({
       newSessionProjectId: state.newSessionProjectId,
       selectedSessionId: state.selectedSessionId,
       navigationCollapsed: state.navigationCollapsed,
+      projects: state.projects,
+      workProject: state.workProject,
+      emptyConversationPosition: state.settings?.emptyConversationPosition,
+      sessionQueue: state.sessionQueue,
+      queueUpdatingIds: state.queueUpdatingIds,
+      awaitingResponseSessionIds: state.awaitingResponseSessionIds,
+      sendingMessage: state.sendingMessage,
       session: state.sessions?.find(item => item.sessionId === state.selectedSessionId),
     }),
     shallowEqual,
@@ -228,24 +237,62 @@ export function ChatComposer({
   const inWorkMode =
     snapshot.selectedProjectId === WORK_PROJECT_ID ||
     (session === undefined && snapshot.newSessionProjectId === WORK_PROJECT_ID)
+  const isBottomPreset = snapshot.emptyConversationPosition === 'bottom'
+  const hasDraftProject =
+    snapshot.newSessionProjectId !== null &&
+    ((snapshot.newSessionProjectId === WORK_PROJECT_ID &&
+      snapshot.workProject !== null &&
+      snapshot.workProject !== undefined) ||
+      (snapshot.newSessionProjectId !== WORK_PROJECT_ID &&
+        (snapshot.projects ?? []).some(
+          item =>
+            item.id === snapshot.newSessionProjectId &&
+            (snapshot.selectedProjectId === null || snapshot.selectedProjectId === item.id),
+        )))
+  const showCompactPreset =
+    pendingInteraction === undefined &&
+    isBottomPreset &&
+    isDraftSession &&
+    (session !== undefined || hasDraftProject || inWorkMode)
   const showWorkspaceBar =
     pendingInteraction === undefined &&
-    !inWorkMode &&
-    (isDraftSession || snapshot.navigationCollapsed === true)
+    ((!inWorkMode && (isDraftSession || snapshot.navigationCollapsed === true)) ||
+      showCompactPreset)
   const effectiveCollapsed = collapsible && collapsed && pendingInteraction === undefined
+  const replyActive =
+    session !== undefined &&
+    (session.running === true ||
+      snapshot.awaitingResponseSessionIds?.includes(session.sessionId) === true ||
+      snapshot.sendingMessage === true)
+  const focusComposerTextarea = useCallback(() => {
+    requestAnimationFrame(() => {
+      const input = dockRef.current?.querySelector<HTMLTextAreaElement>('textarea')
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+    })
+  }, [])
+  const handleRecallQueuedItem = useCallback(
+    async (itemId: string): Promise<boolean> => {
+      if (session === undefined || typeof store.recallSessionQueueItem !== 'function') return false
+      const recalled = await store.recallSessionQueueItem(itemId, session.sessionId)
+      if (recalled) focusComposerTextarea()
+      return recalled
+    },
+    [focusComposerTextarea, session, store],
+  )
   const toggle = () => {
     const next = !effectiveCollapsed
     onCollapsedChange?.(next)
-    if (!next) {
-      requestAnimationFrame(() => {
-        dockRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
-      })
-    }
+    if (!next) focusComposerTextarea()
   }
   return (
     <div
       className={`composer-dock${effectiveCollapsed ? ' composer-dock--collapsed' : ''}`}
       data-composer-collapsed={effectiveCollapsed ? 'true' : undefined}
+      data-pending-interaction={
+        pendingInteraction !== undefined && !effectiveCollapsed ? 'true' : undefined
+      }
       ref={dockRef}
     >
       {collapsible && pendingInteraction === undefined && (
@@ -253,7 +300,24 @@ export function ChatComposer({
       )}
       {!effectiveCollapsed && (
         <>
-          {showWorkspaceBar && <ComposerWorkspaceBar />}
+          {showWorkspaceBar && (
+            <ComposerWorkspaceBar
+              trailing={showCompactPreset ? <SessionPresetPicker variant="compact" /> : undefined}
+            />
+          )}
+          {session !== undefined &&
+            snapshot.sessionQueue &&
+            snapshot.sessionQueue.totalCount > 0 && (
+              <QueueDock
+                queue={snapshot.sessionQueue}
+                running={replyActive}
+                updatingIds={snapshot.queueUpdatingIds ?? []}
+                onUpdate={(itemId, action) =>
+                  store.updateSessionQueue(itemId, action, session.sessionId)
+                }
+                onRecallToComposer={handleRecallQueuedItem}
+              />
+            )}
           {todos.length > 0 && <ComposerTodos key={session?.sessionId} todos={todos} />}
           {pendingInteraction === undefined ? (
             <div className="composer-dock__body">

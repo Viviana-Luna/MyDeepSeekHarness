@@ -321,13 +321,6 @@ async function verifyMessageQueueDockLayouts(state: LocalVerifyState): Promise<v
       queue: buildQueueSample(state.presentationSession, 1),
     })
     await captureQueue('verify-queue-dark.png')
-    await state.bridge.win.webContents.executeJavaScript(
-      `document.querySelector('[aria-label="消息队列"] button[aria-label="编辑"]').click()`,
-    )
-    await captureQueue('verify-queue-edit.png')
-    await state.bridge.win.webContents.executeJavaScript(
-      `document.querySelector('[aria-label="消息队列"] button[aria-label="取消"]').click()`,
-    )
     state.bridge.settingsController.publish(
       state.bridge.settingsStore.update({ colorScheme: 'light' }),
     )

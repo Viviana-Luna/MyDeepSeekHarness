@@ -155,6 +155,34 @@
   font-size: var(--text-caption);
 }
 
+.compactTrigger {
+  max-width: min(210px, 100%);
+}
+
+.compactTrigger[data-acp-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
+}
+
+.compactMenu {
+  width: min(260px, calc(100vw - 24px));
+  max-height: min(360px, calc(100vh - 80px));
+}
+
+.menuSectionLabel {
+  padding: 4px 8px 2px;
+  color: var(--faint);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.menuDivider {
+  width: calc(100% - 10px);
+  height: 1px;
+  margin: 4px 5px;
+  border: 0;
+  background: var(--line);
+}
+
 .options {
   position: relative;
   display: flex;

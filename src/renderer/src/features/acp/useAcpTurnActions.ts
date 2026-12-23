@@ -5,6 +5,7 @@
 import { useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from 'react'
 import {
   cancelAcpTurn,
+  readAcpQueueItem,
   respondAcpInteraction,
   respondAcpPermission,
   selectAcpMode,
@@ -21,6 +22,7 @@ import {
   type AcpImageAttachment,
   type AcpInteractionAnswerItem,
   type AcpQueueAction,
+  type AcpQueuedPromptPayload,
 } from './acp-types.ts'
 
 interface ThoughtLevelPendingState {
@@ -176,6 +178,42 @@ function useAcpOptionActions(
   )
 }
 
+function useAcpQueueActions(setError: Dispatch<SetStateAction<string | null>>) {
+  const updateQueue = useCallback(
+    async (input: {
+      readonly sessionId: string
+      readonly itemId: string
+      readonly action: AcpQueueAction
+      readonly text?: string | null
+    }): Promise<boolean> => {
+      try {
+        return await updateAcpQueue(input)
+      } catch (cause) {
+        setError(formatAcpError(cause, '更新排队消息失败'))
+        return false
+      }
+    },
+    [setError],
+  )
+
+  const readQueueItem = useCallback(
+    async (input: {
+      readonly sessionId: string
+      readonly itemId: string
+    }): Promise<AcpQueuedPromptPayload | null> => {
+      try {
+        return await readAcpQueueItem(input)
+      } catch (cause) {
+        setError(formatAcpError(cause, '读取排队消息附件失败'))
+        return null
+      }
+    },
+    [setError],
+  )
+
+  return useMemo(() => ({ updateQueue, readQueueItem }), [readQueueItem, updateQueue])
+}
+
 /** 构造单会话内的发送、停止、双通道审批与模型/推理强度/模式切换动作。 */
 export function useAcpTurnActions(
   sessionStore: AcpSessionStore,
@@ -205,22 +243,7 @@ export function useAcpTurnActions(
     [runGuarded],
   )
 
-  const updateQueue = useCallback(
-    async (input: {
-      readonly sessionId: string
-      readonly itemId: string
-      readonly action: AcpQueueAction
-      readonly text?: string | null
-    }): Promise<boolean> => {
-      try {
-        return await updateAcpQueue(input)
-      } catch (cause) {
-        setError(formatAcpError(cause, '更新排队消息失败'))
-        return false
-      }
-    },
-    [setError],
-  )
+  const queueActions = useAcpQueueActions(setError)
 
   const cancelTurn = useCallback(
     (sessionId: string) =>
@@ -255,12 +278,12 @@ export function useAcpTurnActions(
   return useMemo(
     () => ({
       sendPrompt,
-      updateQueue,
+      ...queueActions,
       cancelTurn,
       answerPermission,
       answerInteraction,
       ...optionActions,
     }),
-    [sendPrompt, updateQueue, cancelTurn, answerPermission, answerInteraction, optionActions],
+    [sendPrompt, queueActions, cancelTurn, answerPermission, answerInteraction, optionActions],
   )
 }

@@ -297,9 +297,16 @@ function syncSurfaceBox(surface: SVGSVGElement, geometry: MorphGeometry): void {
   else surface.style.removeProperty('--morph-fill')
 }
 
-function paintMorphFrame(nodes: MorphNodes, frame: PopupMorphFrame, geometry: MorphGeometry): void {
+function paintMorphFrame(input: {
+  readonly nodes: MorphNodes
+  readonly frame: PopupMorphFrame
+  readonly geometry: MorphGeometry
+  readonly applyBlur: boolean
+}): void {
+  const { nodes, frame, geometry, applyBlur } = input
   const { menu, surface, path, mask } = nodes
   menu.dataset.menuMorph = 'active'
+  menu.style.willChange = 'clip-path, opacity'
   surface.style.display = 'block'
   syncSurfaceBox(surface, geometry)
   if (mask !== null) {
@@ -312,7 +319,9 @@ function paintMorphFrame(nodes: MorphNodes, frame: PopupMorphFrame, geometry: Mo
 
   const clip = roundedRectSvgPath(frame.platter, frame.platterRadius)
   menu.style.clipPath = `path('${clip}')`
-  menu.style.filter = frame.contentBlur > 0.15 ? `blur(${frame.contentBlur.toFixed(2)}px)` : 'none'
+  // 收起期内容已在 100ms 内快速淡出，跳过每帧动态高斯模糊以避免切项目时重渲染与模糊叠压掉帧。
+  menu.style.filter =
+    applyBlur && frame.contentBlur > 0.25 ? `blur(${frame.contentBlur.toFixed(2)}px)` : 'none'
 }
 
 function clearMorphStyles(nodes: MorphNodes, settled: boolean): void {
@@ -320,6 +329,7 @@ function clearMorphStyles(nodes: MorphNodes, settled: boolean): void {
   menu.dataset.menuMorph = settled ? 'settled' : 'active'
   menu.style.removeProperty('clip-path')
   menu.style.removeProperty('filter')
+  menu.style.removeProperty('will-change')
   surface.style.display = 'none'
   path.removeAttribute('d')
   path.removeAttribute('mask')
@@ -405,7 +415,7 @@ function runOpenMorph(nodes: MorphNodes, runtime: MorphRuntime, geometry: MorphG
       droplet: frame.droplet,
       progress: frame.progress,
     }
-    paintMorphFrame(nodes, frame, activeGeometry)
+    paintMorphFrame({ nodes, frame, geometry: activeGeometry, applyBlur: true })
     if (elapsed < POPUP_OPEN_DURATION_S) {
       runtime.frame = window.requestAnimationFrame(stepOpen)
     } else {
@@ -420,7 +430,7 @@ function runOpenMorph(nodes: MorphNodes, runtime: MorphRuntime, geometry: MorphG
     card: activeGeometry.card,
     cardRadius: activeGeometry.cardRadius,
   })
-  paintMorphFrame(nodes, initial, activeGeometry)
+  paintMorphFrame({ nodes, frame: initial, geometry: activeGeometry, applyBlur: true })
   runtime.frame = window.requestAnimationFrame(stepOpen)
 }
 
@@ -452,9 +462,9 @@ function runCloseMorph(
   let elapsed = 0
   let previous: number | null = null
   const paintAt = (timeSeconds: number) =>
-    paintMorphFrame(
+    paintMorphFrame({
       nodes,
-      computeClosingMorphFrame({
+      frame: computeClosingMorphFrame({
         timeSeconds,
         totalDurationSeconds: dismissDurationS,
         start: startSnapshot,
@@ -463,7 +473,8 @@ function runCloseMorph(
         cardRadius: geometry.cardRadius,
       }),
       geometry,
-    )
+      applyBlur: false,
+    })
   const stepClose = (now: number) => {
     runtime.frame = null
     if (!nodes.menu.isConnected) return
@@ -501,6 +512,7 @@ function clearDisabledMorph(
   if (menu !== null) {
     menu.style.removeProperty('clip-path')
     menu.style.removeProperty('filter')
+    menu.style.removeProperty('will-change')
     delete menu.dataset.menuMorph
   }
   if (surface !== null) {

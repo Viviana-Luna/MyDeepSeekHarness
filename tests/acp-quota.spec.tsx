@@ -192,6 +192,121 @@ describe('ACP 额度右侧浮岛与底部读数条展示', () => {
         currentModelName="Gemini Neon"
       />,
     )
-    expect(screen.getByText('额度 周 98% · 5h 87%')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Token 用量/u }).textContent).toContain('6.5M tok')
+    expect(screen.getByRole('button', { name: '上下文占用 36%' }).textContent).toContain('36%')
+    expect(screen.getByRole('button', { name: /账号额度/u }).textContent).toContain(
+      '额度 周 98% · 5h 87%',
+    )
+  })
+
+  it('ACP 底部读数胶囊支持逐项点开查看 Token/上下文/额度明细、手动刷新与 Escape 归还焦点', () => {
+    const onRefreshQuota = vi.fn()
+    const input = render(<textarea aria-label="ACP 验收输入框" />).getByRole('textbox')
+    const snapshot: AcpAccountQuotaSnapshot = {
+      profileId: 'builtin-antigravity',
+      supported: true,
+      description: null,
+      error: null,
+      fetchedAt: Date.parse('2026-12-21T10:24:00Z'),
+      groups: parseAntigravityUsageJson(SAMPLE_AGY_USAGE_JSON)!.groups,
+    }
+    render(
+      <AcpComposerReadings
+        usage={{
+          contextUsed: 20_200,
+          contextSize: 1_000_000,
+          inputTokens: 30_000,
+          outputTokens: 8_900,
+          cachedReadTokens: 12_000,
+          totalTokens: 38_900,
+          costAmount: 0.12,
+          costCurrency: 'USD',
+        }}
+        quota={snapshot}
+        currentModelName="Claude Sonnet 5.5"
+        onRefreshQuota={onRefreshQuota}
+        onRestoreFocus={() => {
+          input.focus()
+        }}
+      />,
+    )
+
+    // 1. 点开 Token 用量胶囊，核对输入、缓存读取、输出、合计与费用明细。
+    const usageButton = screen.getByRole('button', { name: /Token 用量/u })
+    expect(usageButton.textContent).toContain('38.9K tok')
+    expect(usageButton.textContent).toContain('$0.12')
+    fireEvent.click(usageButton)
+    const usageDialog = screen.getByRole('dialog', { name: 'Token 用量' })
+    expect(usageDialog.textContent).toContain('缓存读取')
+    expect(usageDialog.textContent).toContain('12,000 tok')
+    expect(usageDialog.textContent).toContain('累计费用')
+    expect(usageDialog.textContent).toContain('$0.12')
+
+    // 2. 切换点开上下文占用胶囊，原弹窗自动收起。
+    const contextButton = screen.getByRole('button', { name: '上下文占用 2%' })
+    fireEvent.click(contextButton)
+    expect(usageButton.getAttribute('aria-expanded')).toBe('false')
+    expect(contextButton.getAttribute('aria-expanded')).toBe('true')
+    const contextDialog = screen.getByRole('dialog', { name: '上下文占用' })
+    expect(contextDialog.textContent).toContain('上下文已用 2%')
+    expect(contextDialog.textContent).toContain('20,200 tok')
+    expect(contextDialog.textContent).toContain('可用空间')
+
+    // 3. 切换点开账号额度胶囊，当前模型分组置顶且可直接手动刷新额度。
+    const quotaButton = screen.getByRole('button', { name: /账号额度/u })
+    fireEvent.click(quotaButton)
+    const quotaDialog = screen.getByRole('dialog', { name: '账号额度' })
+    expect(quotaDialog.textContent).toContain('Claude / GPT 模型')
+    expect(quotaDialog.textContent).toContain('0% · 已用尽')
+    expect(quotaDialog.textContent).toContain('Gemini 模型')
+    fireEvent.click(screen.getByRole('button', { name: '刷新额度' }))
+    expect(onRefreshQuota).toHaveBeenCalledTimes(1)
+
+    // 4. 按 Escape 关闭浮层并将焦点归还给输入框。
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '账号额度' })).toBeNull()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('ACP 底部读数条处理超窗警告、单模型额度回退与无数据不占位边界', () => {
+    const emptyView = render(<AcpComposerReadings usage={null} quota={null} />)
+    expect(document.querySelector('[data-composer-readings="true"]')).toBeNull()
+    emptyView.unmount()
+
+    render(
+      <AcpComposerReadings
+        usage={{
+          contextUsed: 145_000,
+          contextSize: 100_000,
+          inputTokens: null,
+          outputTokens: null,
+          cachedReadTokens: null,
+          totalTokens: null,
+          costAmount: 0.005,
+          costCurrency: 'USD',
+        }}
+        quota={null}
+        currentModelName="Custom Model"
+        models={[
+          {
+            id: 'custom-model',
+            name: 'Custom Model',
+            description: null,
+            quota: { remainingPercent: 35, resetAt: null, label: null },
+          },
+        ]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '上下文占用 145%' }))
+    expect(screen.getByRole('dialog', { name: '上下文占用' }).textContent).toContain('超过标称窗口')
+
+    fireEvent.click(screen.getByRole('button', { name: /模型额度/u }))
+    const modelQuotaDialog = screen.getByRole('dialog', { name: '模型额度' })
+    expect(modelQuotaDialog.textContent).toContain('Custom Model')
+    expect(modelQuotaDialog.textContent).toContain('35%')
+
+    fireEvent.click(screen.getByRole('button', { name: '会话费用：$0.0050' }))
+    expect(screen.getByRole('dialog', { name: 'Token 用量' }).textContent).toContain('$0.0050')
   })
 })

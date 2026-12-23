@@ -14,6 +14,7 @@ import type {
   AcpLogoutResult,
   AcpProbeResult,
   AcpQueueAction,
+  AcpQueuedPromptPayload,
   AcpSessionEvent,
   AcpSessionSummary,
   AcpStatusSnapshot,
@@ -142,6 +143,14 @@ export function updateAcpQueue(request: {
   readonly text?: string | null
 }): Promise<boolean> {
   return callRemote('mydshAcp/updateQueue', { request }) as Promise<boolean>
+}
+
+/** 按需读取活动 ACP 会话单条排队消息的完整文本与图片附件（不修改队列）。 */
+export function readAcpQueueItem(request: {
+  readonly sessionId: string
+  readonly itemId: string
+}): Promise<AcpQueuedPromptPayload | null> {
+  return callRemote('mydshAcp/readQueueItem', { request }) as Promise<AcpQueuedPromptPayload | null>
 }
 
 /** 中止活动 ACP 会话当前轮次。 */

@@ -191,20 +191,22 @@ export const CONVERSATION_FILE_LINKS_PROBE = `(async () => {
   return { ready: await waitFor(() => !document.querySelector('[data-work-tab="file"]')), stage: 'complete' }
 })()`
 
-/** 校验消息队列停靠栏与正文宽度对齐并返回截图裁剪框。 */
+/** 校验消息队列停靠栏停靠在输入区正上方、与正文宽度对齐并返回截图裁剪框。 */
 export const QUEUE_DOCK_CAPTURE_BOUNDS_PROBE = `(async () => {
   for (let attempt = 0; attempt < 80; attempt += 1) {
-    const dock = document.querySelector('[aria-label="消息队列"]')
+    const dock = document.querySelector('.composer-dock [aria-label="消息队列"]')
+    const card = document.querySelector('.composer-dock .composer-card')
     const view = document.querySelector('#conversation-view')
     const list = view?.querySelector(':scope > ol')
-    if (dock && list) {
-      view.scrollTop = view.scrollHeight
+    if (dock && card && list) {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const rect = dock.getBoundingClientRect()
+      const cardRect = card.getBoundingClientRect()
       const body = list.getBoundingClientRect()
       const action = dock.querySelector('button[aria-label="编辑"]')
       if (Math.abs(rect.width - body.width) > 1 || rect.right > innerWidth
         || rect.left < 0 || dock.scrollWidth > dock.clientWidth) throw new Error('队列宽度或溢出验收失败')
+      if (rect.bottom > cardRect.top + 1) throw new Error('队列未停靠在输入卡片正上方')
       if (action && getComputedStyle(action).backgroundColor !== 'rgba(0, 0, 0, 0)') throw new Error('队列按钮仍有常驻底色')
       return { x: Math.floor(rect.x - 4), y: Math.floor(rect.y - 4), width: Math.ceil(rect.width + 8), height: Math.ceil(rect.height + 8) }
     }

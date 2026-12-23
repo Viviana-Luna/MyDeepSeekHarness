@@ -83,4 +83,43 @@ describe('renderer 外观样式表契约', () => {
       /:global\(:root\[data-empty-conversation-position='bottom'\]\)\s+\.content::before,[^{}]*\.content > h2,[^{}]*\.content > p\s*\{\s*display:\s*none;\s*\}/,
     )
   })
+
+  it('运行中幽默提示具备高可读胶囊底托与无障碍降级，且 ACP 底部读数条复用原生样式不保留独立分支', () => {
+    const convCss = readFileSync(
+      'src/renderer/src/features/conversation/ConversationView.module.css',
+      'utf8',
+    )
+    const acpCss = readFileSync('src/renderer/src/features/acp/acp.css', 'utf8')
+    const statusCss = readFileSync(
+      'src/renderer/src/features/composer/ComposerStatus.module.css',
+      'utf8',
+    )
+
+    expect(convCss).toMatch(
+      /\.replyActivity\s*\{[^{}]*border:\s*1px solid var\(--canvas-pill-border\);[^{}]*border-radius:\s*999px;[^{}]*background:\s*var\(--canvas-pill-bg\);/,
+    )
+    expect(convCss).toContain(":global(:root[data-custom-canvas='true']) .replyActivity")
+    expect(convCss).not.toMatch(/\.replyActivity\[data-subtle='true'\]\s*\{[^{}]*opacity:/)
+
+    const convContrast = extractMediaBlocks(convCss, '@media (prefers-contrast: more)')
+    expect(convContrast).toContain('.replyActivity')
+    expect(convCss).toContain('--progressive-blur-horizontal-mask:')
+    expect(convCss).toContain('mask-composite: intersect;')
+    expect(convCss).toContain("data-information-collapsed='true'")
+    expect(convContrast).toContain('.replyText')
+    const convReducedTransparency = extractMediaBlocks(
+      convCss,
+      '@media (prefers-reduced-transparency: reduce)',
+    )
+    expect(convReducedTransparency).toContain('.replyActivity')
+
+    expect(acpCss).toMatch(/\.acp-elapsed\s*\{[^{}]*font-variant-numeric:\s*tabular-nums;/)
+    expect(acpCss).not.toContain('.acp-readings')
+    expect(statusCss).toContain('.quotaGroups')
+    expect(statusCss).toContain(".contextSwatch[data-kind='used']")
+
+    const layout = readFileSync('src/renderer/src/styles/layout.css', 'utf8')
+    expect(layout).toContain(".composer-dock[data-pending-interaction='true']")
+    expect(layout).not.toContain(".app-shell[data-pending-interaction='true']")
+  })
 })

@@ -393,13 +393,20 @@ export interface AcpStatusSnapshot {
   readonly sessions: readonly AcpSessionSummary[]
 }
 
-/** 待发队列中的单条 ACP 消息摘要。 */
+/** 待发队列中的单条 ACP 消息摘要（不含原始 Base64 图片，编辑时按需拉取）。 */
 export interface AcpQueuedPromptItem {
   readonly id: string
   readonly text: string
   readonly imageCount: number
   readonly editable: boolean
   readonly createdAt: number
+}
+
+/** 单条 ACP 排队消息的完整文本与图片附件载荷，供前端按需撤回编辑回填输入框。 */
+export interface AcpQueuedPromptPayload {
+  readonly id: string
+  readonly text: string
+  readonly images: readonly AcpImageAttachment[]
 }
 
 /** ACP 待发队列支持的单条修改动作。 */

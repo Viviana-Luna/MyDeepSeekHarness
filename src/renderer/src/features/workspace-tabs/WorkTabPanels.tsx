@@ -10,6 +10,86 @@ import { WorkbenchSplitDivider } from './WorkbenchSplitDivider.tsx'
 import { useWorkspaceTabs, type WorkTab } from './WorkspaceTabsProvider.tsx'
 import { useWorkTabs } from './useWorkTabs.ts'
 
+const APPLE_PANEL_EASE = 'cubic-bezier(0.2, 0.9, 0.2, 1)'
+
+function animateSplitPanels(input: {
+  readonly panels: readonly HTMLElement[]
+  readonly previous: ReadonlyMap<string, DOMRect>
+  readonly next: ReadonlyMap<string, DOMRect>
+}): Animation[] {
+  const { panels, previous, next } = input
+  const started: Animation[] = []
+  // 分屏、合并或左右交换时仅做轻度位移与透明度过渡，避免非等比 scale 把正文与控件横向拉扁。
+  for (const panel of panels) {
+    if (!panel.animate) continue
+    const id = panel.dataset.workPanel!
+    const bounds = next.get(id)!
+    const before = previous.get(id)
+    if (before !== undefined) {
+      const dx = Math.round((before.x - bounds.x) * 0.35)
+      if (Math.abs(dx) <= 1 && Math.abs(before.width - bounds.width) <= 1) continue
+      started.push(
+        panel.animate(
+          [
+            { transform: `translate3d(${String(dx)}px, 0, 0)`, opacity: 0.88 },
+            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+          ],
+          { duration: 220, easing: APPLE_PANEL_EASE },
+        ),
+      )
+    } else {
+      const enterOffset = panel.dataset.splitPane === 'left' ? -12 : 12
+      started.push(
+        panel.animate(
+          [
+            { transform: `translate3d(${String(enterOffset)}px, 0, 0)`, opacity: 0.35 },
+            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+          ],
+          { duration: 220, easing: APPLE_PANEL_EASE },
+        ),
+      )
+    }
+  }
+  return started
+}
+
+function animateSinglePanelSwitch(input: {
+  readonly panel: HTMLElement
+  readonly previous: ReadonlyMap<string, DOMRect>
+  readonly prevOrder: readonly string[]
+  readonly prevActive: { readonly id: string; readonly projectId: string } | null
+  readonly activeTabMeta: { readonly id: string; readonly projectId: string } | null
+}): Animation[] {
+  const { panel, previous, prevOrder, prevActive, activeTabMeta } = input
+  const id = panel.dataset.workPanel!
+  if (!panel.animate || previous.has(id)) return []
+  // 单窗格切标签/切会话使用高底透明度衔接，绝不跌到 opacity: 0 闪出底层空画布。
+  const sameProject =
+    prevActive !== null &&
+    activeTabMeta !== null &&
+    prevActive.projectId === activeTabMeta.projectId
+  const prevIndex = prevActive ? prevOrder.indexOf(prevActive.id) : -1
+  const nextIndex = prevOrder.indexOf(id)
+  if (sameProject && prevIndex >= 0 && nextIndex >= 0 && prevIndex !== nextIndex) {
+    const direction = nextIndex > prevIndex ? 1 : -1
+    return [
+      panel.animate(
+        [
+          { transform: `translate3d(${String(direction * 10)}px, 0, 0)`, opacity: 0.86 },
+          { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+        ],
+        { duration: 180, easing: APPLE_PANEL_EASE },
+      ),
+    ]
+  }
+  return [
+    panel.animate([{ opacity: 0.86 }, { opacity: 1 }], {
+      duration: 160,
+      easing: APPLE_PANEL_EASE,
+    }),
+  ]
+}
+
 /** 标签的 React 父节点始终不变，分屏只改变稳定宿主的网格位置。 */
 export function WorkTabPanels() {
   const tabs = useWorkTabs()
@@ -25,6 +105,11 @@ export function WorkTabPanels() {
   const resizingSplitRef = useRef(false)
   const geometry = useRef(new Map<string, DOMRect>())
   const animations = useRef<Animation[]>([])
+  const previousSplitVisibleRef = useRef(false)
+  const previousTabOrderRef = useRef<readonly string[]>([])
+  const previousActiveTabRef = useRef<{ readonly id: string; readonly projectId: string } | null>(
+    null,
+  )
   const [mounted, setMounted] = useState<ReadonlySet<string>>(new Set())
   const active = tabs.find(tab => tab.active)
   const ids = JSON.stringify(tabs.map(tab => tab.id))
@@ -202,6 +287,8 @@ export function WorkTabPanels() {
   const minimumRatio = Math.min(0.45, 320 / Math.max(1, surfaceWidth - 8))
   const clampRatio = (value: number) => Math.max(minimumRatio, Math.min(1 - minimumRatio, value))
   const ratio = clampRatio(activeGroup?.ratio ?? 0.5)
+  const tabOrderSnapshot = tabs.map(tab => tab.id)
+  const activeTabMeta = active ? { id: active.id, projectId: active.projectId } : null
   useLayoutEffect(() => {
     const host = surface.current
     if (!host) return
@@ -209,39 +296,51 @@ export function WorkTabPanels() {
       ...host.querySelectorAll<HTMLElement>(':scope > [data-work-panel]:not([hidden])'),
     ]
     const previous = geometry.current
+    const prevSplit = previousSplitVisibleRef.current
+    const prevOrder = previousTabOrderRef.current
+    const prevActive = previousActiveTabRef.current
+    previousSplitVisibleRef.current = splitVisible
+    previousTabOrderRef.current = tabOrderSnapshot
+    previousActiveTabRef.current = activeTabMeta
+
     for (const animation of animations.current) animation.cancel()
     animations.current = []
     const next = new Map<string, DOMRect>()
     for (const panel of panels) {
-      const bounds = panel.getBoundingClientRect(),
-        id = panel.dataset.workPanel!
-      next.set(id, bounds)
-      const before = previous.get(id)
-      if (
-        !panel.animate ||
-        matchMedia('(prefers-reduced-motion: reduce)').matches ||
-        previous.size === 0
-      )
-        continue
-      const changed =
-        before && (Math.abs(before.width - bounds.width) > 1 || Math.abs(before.x - bounds.x) > 1)
-      if (!changed && before) continue
-      const animation = panel.animate(
-        before
-          ? [
-              {
-                transform: `translate(${before.x - bounds.x}px, ${before.y - bounds.y}px) scale(${before.width / bounds.width}, ${before.height / bounds.height})`,
-                transformOrigin: 'top left',
-              },
-              { transform: 'none', transformOrigin: 'top left' },
-            ]
-          : [{ opacity: 0 }, { opacity: 1 }],
-        { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' },
-      )
-      animations.current.push(animation)
+      next.set(panel.dataset.workPanel!, panel.getBoundingClientRect())
     }
+    const reduced =
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    const splitToggled = prevSplit !== splitVisible
+    const movedOrResized = panels.some(panel => {
+      const id = panel.dataset.workPanel!
+      const before = previous.get(id)
+      const bounds = next.get(id)
+      return (
+        before !== undefined &&
+        bounds !== undefined &&
+        (Math.abs(before.width - bounds.width) > 1 || Math.abs(before.x - bounds.x) > 1)
+      )
+    })
+    const isGeometricSplitTransition = splitToggled || movedOrResized
+
+    if (!reduced && previous.size > 0) {
+      if (isGeometricSplitTransition) {
+        animations.current = animateSplitPanels({ panels, previous, next })
+      } else if (panels.length === 1) {
+        animations.current = animateSinglePanelSwitch({
+          panel: panels[0]!,
+          previous,
+          prevOrder,
+          prevActive,
+          activeTabMeta,
+        })
+      }
+    }
+
     geometry.current = next
-    if (animations.current.length) {
+    // 仅在真正发生分屏几何变化时设置 data-layout-moving，普通切标签不遮挡内置浏览器原生视口。
+    if (isGeometricSplitTransition && animations.current.length > 0) {
       host.dataset.layoutMoving = 'true'
       const running = animations.current
       void Promise.allSettled(running.map(animation => animation.finished)).then(() => {

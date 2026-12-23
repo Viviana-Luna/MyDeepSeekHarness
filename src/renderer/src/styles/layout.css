@@ -66,8 +66,9 @@
   --navigation-reveal: 1;
   --information-reveal: 1;
   --session-chrome-reveal: 1;
-  --panel-motion-duration: 420ms;
-  --panel-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --panel-motion-duration: var(--motion-smooth-duration, 280ms);
+  --chrome-motion-duration: var(--motion-snappy-duration, 240ms);
+  --panel-motion-ease: var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
   /* 侧栏与专业工具浮岛统一采用柔和中性色阶（深色以 #2a2a2a 哑光炭灰为基准，浅色以云灰柔墨降低刺眼对比）。 */
   --island-face: light-dark(#fafafc, #28282a);
   --sidebar-face: light-dark(#f7f7f9, #262628);
@@ -132,10 +133,10 @@
   transition:
     --navigation-reveal var(--panel-motion-duration) var(--panel-motion-ease),
     --information-reveal var(--panel-motion-duration) var(--panel-motion-ease),
-    --session-chrome-reveal var(--panel-motion-duration) var(--panel-motion-ease);
+    --session-chrome-reveal var(--chrome-motion-duration) var(--panel-motion-ease);
 }
 
-/* 首屏水合落位前禁用面板显隐过渡，避免启动期触发 420ms 全视口网格重排与 ResizeObserver 风暴。 */
+/* 首屏水合落位前禁用面板显隐过渡，避免启动期触发全视口网格重排与 ResizeObserver 风暴。 */
 .app-shell:not([data-layout-ready='true']) {
   transition: none;
 }
@@ -162,7 +163,8 @@
   --session-chrome-reveal: 0;
 }
 
-.app-shell[data-pending-interaction='true'] {
+/* 仅在真正挂载审批/提问卡的单个输入区容器内放宽高度上限，避免后台其他项目或分屏的权限卡撑高正常输入框。 */
+.composer-dock[data-pending-interaction='true'] {
   --composer-block-size: max(
     180px,
     min(
@@ -344,10 +346,9 @@
   padding: 8px 8px 10px;
   overflow: hidden;
   background: transparent;
-  transform-origin: center bottom;
   transition:
     transform var(--panel-motion-duration) var(--panel-motion-ease),
-    opacity 180ms ease,
+    opacity var(--motion-quick-duration, 160ms) ease,
     visibility 0s;
 }
 
@@ -374,11 +375,9 @@
 }
 body:not([data-workbench-dragging]) .main-island[data-canvas-direct='true']:not([data-drop-side]),
 body:not([data-workbench-dragging])
-  .main-island[data-canvas-direct='true']:not([data-drop-side])
-  .workbench-surface:not([data-workbench-split]),
-body:not([data-workbench-dragging])
-  .main-island[data-canvas-direct='true']:not([data-drop-side])
-  .workbench-surface:not([data-workbench-split])
+  .main-island.workbench-surface[data-canvas-direct='true']:not([data-drop-side]):not(
+    [data-workbench-split]
+  )
   > .work-tab-panel {
   overflow: visible;
 }
@@ -407,10 +406,9 @@ body:not([data-workbench-dragging])
   margin-left: calc(var(--window-gap) * var(--information-reveal));
   padding: 12px;
   overflow: hidden;
-  transform-origin: center bottom;
   transition:
     transform var(--panel-motion-duration) var(--panel-motion-ease),
-    opacity 180ms ease,
+    opacity var(--motion-quick-duration, 160ms) ease,
     visibility 0s;
 }
 .workspace-island--parked {
@@ -601,11 +599,17 @@ body:not([data-workbench-dragging])
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: perspective(900px) translateY(28px) rotateX(-8deg);
   transition:
     transform var(--panel-motion-duration) var(--panel-motion-ease),
-    opacity 180ms ease,
+    opacity var(--motion-quick-duration, 160ms) ease,
     visibility 0s var(--panel-motion-duration);
+}
+/* 侧栏沿自身水平收起轴滑向边缘，避免 3D 翻仰破坏空间直觉并增加合成层负担。 */
+.app-shell[data-navigation-collapsed='true'] .navigation-island {
+  transform: translateX(-14px);
+}
+.app-shell[data-information-collapsed='true'] .info-island {
+  transform: translateX(14px);
 }
 
 /* 拖动侧栏或输入区高度时冻结面板过渡并屏蔽子视图高频悬停重绘，保证 120fps 跟手缩放。 */
@@ -1230,8 +1234,8 @@ body[data-workbench-resizing] .workbench-divider__capsule,
   --capsule-scale-x: 1;
   --capsule-scale-y: 1;
   --capsule-icon-opacity: 1;
-  --capsule-duration: 420ms;
-  --capsule-ease: cubic-bezier(0.18, 1.45, 0.4, 1);
+  --capsule-duration: 280ms;
+  --capsule-ease: var(--panel-motion-ease);
   color: var(--text);
   opacity: 1;
   pointer-events: auto;

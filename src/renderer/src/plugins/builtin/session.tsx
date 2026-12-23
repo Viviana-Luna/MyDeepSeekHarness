@@ -11,6 +11,7 @@ import {
   projectConversation,
 } from '../../../../shared/session-projection.ts'
 import { permissionPresetLabel } from '../../domain/session-controls.ts'
+import { sessionTitle } from '../../domain/session.ts'
 import {
   isAcpAccountQuotaSupported,
   localizeAcpMode,
@@ -58,21 +59,14 @@ function useSessionContent() {
     snapshot,
     content,
     history,
-    switching: snapshot.selectedSessionId !== content.selectedSessionId,
   }
 }
-
-const loading = (
-  <section className="workspace-view workspace-empty" role="status" aria-busy="true">
-    正在读取会话…
-  </section>
-)
 
 /** 对话与轨迹主浮岛组件，承载聊天正文、轨迹时间轴与底部输入区。 */
 export function ConversationMain({ placement, visibility }: IslandPresentationProps) {
   const store = useWorkspaceStore()
   const compact = useCompactInformation()
-  const { snapshot, content, history, switching } = useSessionContent()
+  const { snapshot, content, history } = useSessionContent()
   const focusedSessionId = store.getSnapshot().selectedSessionId
   useEffect(() => {
     if (
@@ -125,10 +119,9 @@ export function ConversationMain({ placement, visibility }: IslandPresentationPr
     snapshot.planPreview?.sessionId === snapshot.selectedSessionId &&
     !snapshot.informationCollapsed
 
+  // 保持 ChatMainPanel 挂载以配合 useDeferredValue 平滑过渡，避免缓存会话切换时先卸载再闪屏重挂。
   let mainBody = <ChatMainPanel snapshot={content} liveSnapshot={snapshot} history={history} />
-  if (switching) {
-    mainBody = loading
-  } else if (view === 'trajectory') {
+  if (view === 'trajectory') {
     mainBody = (
       <DeferredTrajectoryView
         key={session?.sessionId ?? 'no-session'}
@@ -345,7 +338,7 @@ function SessionRight() {
     session === undefined
       ? []
       : [
-          { label: '名称', value: session.title ?? session.name ?? '未命名会话' },
+          { label: '名称', value: sessionTitle(session) },
           { label: '状态', value: session.running ? '运行中' : '已停止' },
           {
             label: '更新时间',

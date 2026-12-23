@@ -348,6 +348,32 @@ describe('输入区上方工作区胶囊', () => {
     const barView = render(<ComposerWorkspaceBar />)
     expect(barView.container.firstChild).toBeNull()
   })
+
+  it('传入 overrideProjectId 与 onSelectProject 时展示托管项目并交由外部切项目，不误触原生切换', () => {
+    const onSelectProject = vi.fn()
+    uiMocks.snapshot.selectedProjectId = null
+    uiMocks.snapshot.selectedSessionId = 'session-a'
+    uiMocks.snapshot.sessions = [
+      {
+        sessionId: 'session-a',
+        cwd: '/work/alpha',
+        updatedAt: 200,
+        running: false,
+        blank: false,
+      },
+    ]
+
+    render(
+      <ComposerWorkspaceBar overrideProjectId={projectB.id} onSelectProject={onSelectProject} />,
+    )
+    const trigger = screen.getByRole('button', { name: /项目：BetaProject/u })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /AlphaProject/u }))
+
+    expect(onSelectProject).toHaveBeenCalledWith(projectA.id)
+    expect(uiMocks.store.switchDraftWorkspace).not.toHaveBeenCalled()
+    expect(uiMocks.store.selectProject).not.toHaveBeenCalled()
+  })
 })
 
 function createWorkspaceSwitchHarness() {

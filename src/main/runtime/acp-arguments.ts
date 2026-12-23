@@ -44,6 +44,7 @@ const ACP_FIELDS: Record<string, readonly string[]> = {
   prompt: ['sessionId', 'text'],
   steerPrompt: ['sessionId', 'text'],
   updateQueue: ['request'],
+  readQueueItem: ['request'],
   cancel: ['sessionId'],
   respondPermission: ['request'],
   respondInteraction: ['request'],
@@ -307,6 +308,17 @@ function checkQueueUpdateRequest(value: unknown): void {
   }
 }
 
+function checkQueueItemLookupRequest(value: unknown): void {
+  if (!isRecord(value)) throw new Error('ACP 队列读取请求必须是对象')
+  assertAllowedFields(value, ['sessionId', 'itemId'], [], 'ACP 队列读取字段不在允许范围内')
+  if (typeof value.sessionId !== 'string' || !UUID_PATTERN.test(value.sessionId)) {
+    throw new Error('ACP 会话标识无效')
+  }
+  if (typeof value.itemId !== 'string' || !UUID_PATTERN.test(value.itemId)) {
+    throw new Error('ACP 排队消息标识无效')
+  }
+}
+
 function checkPromptArguments(args: Record<string, unknown>): void {
   if (typeof args.text !== 'string' || Buffer.byteLength(args.text, 'utf8') > 256 * 1024) {
     throw new Error('ACP 消息内容无效或超过 256 KiB 上限')
@@ -391,4 +403,5 @@ export function checkAcpArguments(method: string, args: Record<string, unknown>)
   if (method === 'respondInteraction') checkInteractionResponse(args.request)
   if (method === 'deleteSession') checkDeleteSessionRequest(args.request)
   if (method === 'updateQueue') checkQueueUpdateRequest(args.request)
+  if (method === 'readQueueItem') checkQueueItemLookupRequest(args.request)
 }

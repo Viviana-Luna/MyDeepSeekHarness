@@ -309,6 +309,71 @@ function useAcpImageImporter(input: {
   return { importFiles, chooseImages, onPaste }
 }
 
+function useAcpAttachmentMutators(input: {
+  readonly itemsRef: { readonly current: readonly AcpImageAttachment[] }
+  readonly generationRef: { current: number }
+  readonly setItems: Dispatch<SetStateAction<readonly AcpImageAttachment[]>>
+  readonly setBusy: Dispatch<SetStateAction<boolean>>
+  readonly setError: Dispatch<SetStateAction<string | null>>
+}) {
+  const { itemsRef, generationRef, setItems, setBusy, setError } = input
+  const appendVerified = useCallback(
+    (added: readonly AcpImageAttachment[]) => {
+      if (added.length === 0) return
+      const limitError = validateAppendedAttachments(itemsRef.current, added)
+      if (limitError) {
+        setError(limitError)
+        return
+      }
+      setItems(current => {
+        const recheck = validateAppendedAttachments(current, added)
+        if (recheck) {
+          setError(recheck)
+          return current
+        }
+        return [...current, ...added]
+      })
+    },
+    [itemsRef, setError, setItems],
+  )
+  const validateRestore = useCallback(
+    (restored: readonly AcpImageAttachment[]): string | null => {
+      if (restored.length === 0) return null
+      return validateAppendedAttachments(itemsRef.current, restored)
+    },
+    [itemsRef],
+  )
+  const restore = useCallback(
+    (restored: readonly AcpImageAttachment[]): boolean => {
+      if (restored.length === 0) return true
+      const limitError = validateAppendedAttachments(itemsRef.current, restored)
+      if (limitError) {
+        setError(limitError)
+        return false
+      }
+      setError(null)
+      appendVerified(restored)
+      return true
+    },
+    [appendVerified, itemsRef, setError],
+  )
+  const removeAt = useCallback(
+    (index: number) => {
+      setItems(current => current.filter((_, itemIndex) => itemIndex !== index))
+      setError(null)
+    },
+    [setError, setItems],
+  )
+  const clear = useCallback(() => {
+    generationRef.current += 1
+    setItems([])
+    setBusy(false)
+    setError(null)
+  }, [generationRef, setBusy, setError, setItems])
+  const clearError = useCallback(() => setError(null), [setError])
+  return { appendVerified, validateRestore, restore, removeAt, clear, clearError }
+}
+
 /** 管理单个 ACP 输入区待发送图片附件的粘贴、拖拽、文件选择与清理生命周期。 */
 export function useAcpComposerAttachments(input: {
   readonly sessionKey: string
@@ -331,23 +396,13 @@ export function useAcpComposerAttachments(input: {
     setError(null)
   }, [sessionKey])
 
-  const appendVerified = useCallback((added: readonly AcpImageAttachment[]) => {
-    if (added.length === 0) return
-    const limitError = validateAppendedAttachments(itemsRef.current, added)
-    if (limitError) {
-      setError(limitError)
-      return
-    }
-    setItems(current => {
-      const recheck = validateAppendedAttachments(current, added)
-      if (recheck) {
-        setError(recheck)
-        return current
-      }
-      return [...current, ...added]
-    })
-  }, [])
-
+  const mutators = useAcpAttachmentMutators({
+    itemsRef,
+    generationRef,
+    setItems,
+    setBusy,
+    setError,
+  })
   const { importFiles, chooseImages, onPaste } = useAcpImageImporter({
     canAttach,
     busy,
@@ -355,9 +410,8 @@ export function useAcpComposerAttachments(input: {
     generationRef,
     setBusy,
     setError,
-    appendVerified,
+    appendVerified: mutators.appendVerified,
   })
-
   const dragging = useAcpImageDrop({
     sessionKey,
     visible,
@@ -369,17 +423,17 @@ export function useAcpComposerAttachments(input: {
     onError: setError,
   })
 
-  const removeAt = useCallback((index: number) => {
-    setItems(current => current.filter((_, itemIndex) => itemIndex !== index))
-    setError(null)
-  }, [])
-  const clear = useCallback(() => {
-    generationRef.current += 1
-    setItems([])
-    setBusy(false)
-    setError(null)
-  }, [])
-  const clearError = useCallback(() => setError(null), [])
-
-  return { items, busy, dragging, error, onPaste, chooseImages, removeAt, clear, clearError }
+  return {
+    items,
+    busy,
+    dragging,
+    error,
+    onPaste,
+    chooseImages,
+    validateRestore: mutators.validateRestore,
+    restore: mutators.restore,
+    removeAt: mutators.removeAt,
+    clear: mutators.clear,
+    clearError: mutators.clearError,
+  }
 }

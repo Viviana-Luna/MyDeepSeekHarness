@@ -31,6 +31,7 @@ import type {
   AcpProbeResult,
   AcpProfileCatalog,
   AcpQueueAction,
+  AcpQueuedPromptPayload,
   AcpToolDomain,
   SaveAcpProfileRequest,
 } from './acp-types.ts'
@@ -123,6 +124,10 @@ export interface AcpContextValue {
     readonly action: AcpQueueAction
     readonly text?: string | null
   }): Promise<boolean>
+  readQueueItem?(input: {
+    readonly sessionId: string
+    readonly itemId: string
+  }): Promise<AcpQueuedPromptPayload | null>
   cancelTurn(sessionId: string): Promise<void>
   answerPermission(sessionId: string, requestId: string, optionId: string | null): Promise<void>
   answerInteraction(input: {

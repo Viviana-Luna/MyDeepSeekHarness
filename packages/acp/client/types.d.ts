@@ -407,6 +407,19 @@ export interface AcpQueuedPromptItem {
   createdAt: number
 }
 
+/** 按需读取 ACP 待发队列单条完整载荷（含图片附件）的请求参数。 */
+export interface AcpReadQueueItemRequest {
+  sessionId: string
+  itemId: string
+}
+
+/** 单条 ACP 排队消息的完整文本与图片载荷，供前端撤回编辑回填输入框。 */
+export interface AcpQueuedPromptPayload {
+  id: string
+  text: string
+  images: readonly AcpImageAttachment[]
+}
+
 /** 修改活动 ACP 会话待发队列单条项目的请求参数。 */
 export interface AcpUpdateQueueRequest {
   sessionId: string

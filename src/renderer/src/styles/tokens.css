@@ -1,9 +1,15 @@
 :root {
   color-scheme: dark light;
   --scrollbar-size: 9px;
-  --menu-enter: 190ms;
-  --menu-exit: 130ms;
-  --menu-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 对齐 Apple HIG Fluid Interfaces / SwiftUI .snappy 与 .smooth 节拍：快启稳停、不过度拖尾。 */
+  --motion-quick-duration: 160ms;
+  --motion-snappy-duration: 240ms;
+  --motion-smooth-duration: 280ms;
+  --motion-ease-apple: cubic-bezier(0.2, 0.9, 0.2, 1);
+  --motion-ease-exit: cubic-bezier(0.32, 0, 0.67, 0);
+  --menu-enter: 170ms;
+  --menu-exit: 120ms;
+  --menu-ease: var(--motion-ease-apple);
   --font-ui:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei UI', sans-serif;

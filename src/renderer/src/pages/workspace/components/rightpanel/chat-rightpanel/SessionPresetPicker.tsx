@@ -15,6 +15,7 @@ import {
   type AgentPresetRoster,
 } from '../../../../../features/settings/settings-model.ts'
 import { AcpPresetTrigger } from './AcpPresetTrigger.tsx'
+import { SessionPresetCompactTrigger } from './SessionPresetCompactTrigger.tsx'
 import styles from './SessionPresetPicker.module.css'
 import { SessionPresetPills } from './SessionPresetPills.tsx'
 
@@ -121,35 +122,16 @@ async function applyAcpDraftNativePreset(input: {
   store.setView?.('conversation')
 }
 
-/**
- * 渲染当前空会话的 Agent 预设分段胶囊及右侧独立的「ACP 智能体」入口按钮；
- * 原生会话开始后自动遵循核心锁定规则禁用切换，ACP 草稿态下点击原生预设可切回普通会话。
- */
-export function SessionPresetPicker({
-  acpDraft = false,
-  projectId = null,
-}: {
-  readonly acpDraft?: boolean
-  readonly projectId?: string | null
-} = {}) {
-  const store = useWorkspaceStore()
-  const snapshot = useWorkspaceSnapshot()
-  const projectWorkspace = useOptionalProjectWorkspace()
-  const sessions = snapshot.sessions ?? []
-  const session = sessions.find(item => item.sessionId === snapshot.selectedSessionId)
+function useAgentPresetRoster(input: {
+  readonly store: WorkspaceStore
+  readonly ready: boolean
+  readonly selectedSessionId: string | null
+  readonly pluginRevision: number
+}) {
+  const { store, ready, selectedSessionId, pluginRevision } = input
   const [roster, setRoster] = useState<AgentPresetRoster | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
   const generation = useRef(0)
-  const savingRequest = useRef<symbol | null>(null)
-  const ready = snapshot.hostStatus?.kind === 'ready'
-
-  useEffect(() => {
-    setSaving(false)
-    return () => {
-      savingRequest.current = null
-    }
-  }, [ready, snapshot.selectedSessionId])
 
   useEffect(() => {
     const current = ++generation.current
@@ -173,7 +155,47 @@ export function SessionPresetPicker({
     return () => {
       generation.current += 1
     }
-  }, [store, ready, snapshot.selectedSessionId, snapshot.pluginRevision])
+  }, [store, ready, selectedSessionId, pluginRevision])
+
+  return { roster, error, setError }
+}
+
+/**
+ * 渲染当前空会话的 Agent 预设选择器：
+ * - `bar`（默认）：画布居中模式下的液态玻璃分段胶囊及右侧独立「ACP 智能体」入口；
+ * - `compact`：贴底模式下的紧凑下拉胶囊，与输入框上方工作区/分支同行并靠右对齐。
+ * 原生会话开始后自动遵循核心锁定规则禁用切换，ACP 草稿态下点击原生预设可切回普通会话。
+ */
+export function SessionPresetPicker({
+  acpDraft = false,
+  projectId = null,
+  variant = 'bar',
+}: {
+  readonly acpDraft?: boolean
+  readonly projectId?: string | null
+  readonly variant?: 'bar' | 'compact'
+} = {}) {
+  const store = useWorkspaceStore()
+  const snapshot = useWorkspaceSnapshot()
+  const projectWorkspace = useOptionalProjectWorkspace()
+  const sessions = snapshot.sessions ?? []
+  const session = sessions.find(item => item.sessionId === snapshot.selectedSessionId)
+  const [saving, setSaving] = useState(false)
+  const savingRequest = useRef<symbol | null>(null)
+  const ready = snapshot.hostStatus?.kind === 'ready'
+  const { roster, error, setError } = useAgentPresetRoster({
+    store,
+    ready,
+    selectedSessionId: snapshot.selectedSessionId,
+    pluginRevision: snapshot.pluginRevision,
+  })
+
+  useEffect(() => {
+    setSaving(false)
+    return () => {
+      savingRequest.current = null
+    }
+  }, [ready, snapshot.selectedSessionId])
 
   const projected = session?.projections?.values?.agentPreset
   const selected = typeof projected === 'string' ? projected : session?.agentPreset
@@ -243,6 +265,24 @@ export function SessionPresetPicker({
   }
 
   const menuSide = snapshot.settings?.emptyConversationPosition === 'bottom' ? 'top' : 'bottom'
+
+  if (variant === 'compact') {
+    return (
+      <SessionPresetCompactTrigger
+        roster={roster}
+        selectedPresetId={acpDraft ? undefined : currentPreset}
+        acpDraft={acpDraft}
+        projectId={resolvedProjectId}
+        disabled={disabled}
+        acpDisabled={busy}
+        saving={saving}
+        error={error}
+        onSelectPreset={id => {
+          void select(id)
+        }}
+      />
+    )
+  }
 
   return (
     <section className={styles.preset} aria-label="会话预设">

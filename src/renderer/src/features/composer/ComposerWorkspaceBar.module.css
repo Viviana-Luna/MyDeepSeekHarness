@@ -10,6 +10,13 @@
   padding-inline: 2px;
 }
 
+.trailing {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  margin-left: auto;
+}
+
 .pill {
   position: relative;
   isolation: isolate;

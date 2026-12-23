@@ -17,12 +17,11 @@ import {
   TerminalSquare,
   Wrench,
 } from 'lucide-react'
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useMemo, useState, type ReactNode } from 'react'
 import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
+import { ImagePreviewLightbox } from '../../shared/ui/ImagePreviewLightbox.tsx'
 import { AnimatedSummary } from '../conversation/AnimatedSummary.tsx'
-import { CrossfadeText } from '../conversation/CrossfadeText.tsx'
 import convStyles from '../conversation/ConversationView.module.css'
-import { useRotatingLoadingQuip } from '../conversation/loading-quips.ts'
 import { MessageMarkdown } from '../conversation/MessageMarkdown.tsx'
 import { PixelMatrix } from '../conversation/PixelMatrix.tsx'
 import {
@@ -325,64 +324,7 @@ const AcpToolDisclosure = memo(function AcpToolDisclosure({
   )
 })
 
-/** ACP 运行中底部活动状态行；上方已有活跃思考或工具步骤时隐藏重复动画，只保留轻量俏皮话与计时。 */
-export function AcpTurnActivity({
-  running,
-  waitingPermission,
-  hasActiveStep = false,
-  visible,
-}: {
-  readonly running: boolean
-  readonly waitingPermission: boolean
-  readonly hasActiveStep?: boolean
-  readonly visible: boolean
-}) {
-  const quip = useRotatingLoadingQuip(running && visible && !waitingPermission)
-  const [elapsedSeconds, setElapsedSeconds] = useState(0)
-
-  useEffect(() => {
-    if (!running) {
-      setElapsedSeconds(0)
-      return
-    }
-    const startedAt = Date.now()
-    setElapsedSeconds(0)
-    if (!visible) return
-    const tick = () => {
-      if (document.hidden) return
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1_000))
-    }
-    const timer = window.setInterval(tick, 1_000)
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  }, [running, visible])
-
-  if (!running) return null
-  const label = waitingPermission ? '等待权限确认…' : quip
-  const subtle = hasActiveStep && !waitingPermission
-  return (
-    <li
-      className={
-        subtle ? `${convStyles.eventRow} ${convStyles.replyActivityRow}` : convStyles.eventRow
-      }
-    >
-      <span
-        className={convStyles.replyActivity}
-        data-subtle={subtle ? 'true' : undefined}
-        role="status"
-        aria-live="polite"
-      >
-        {!subtle && <PixelMatrix />}
-        <span className="visually-hidden">{label}</span>
-        <CrossfadeText text={label} className={convStyles.replyText} dataLoadingQuip />
-        {elapsedSeconds >= 1 && <span className="acp-elapsed">· 已工作 {elapsedSeconds} 秒</span>}
-      </span>
-    </li>
-  )
-}
+export { AcpTurnActivity } from './AcpTurnActivity.tsx'
 
 const AcpUserRow = memo(function AcpUserRow({
   virtualKey,
@@ -392,6 +334,19 @@ const AcpUserRow = memo(function AcpUserRow({
   readonly item: AcpUserItem
 }) {
   const images = item.images ?? []
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const previewItems = useMemo(
+    () =>
+      images.map(image => ({
+        src: `data:${image.mediaType};base64,${image.base64}`,
+        name: image.name,
+        meta:
+          image.bytes < 1024 * 1024
+            ? `${String(Math.max(1, Math.round(image.bytes / 1024)))} KB`
+            : `${(image.bytes / (1024 * 1024)).toFixed(1)} MB`,
+      })),
+    [images],
+  )
   return (
     <li className={`${convStyles.message} ${convStyles.user}`} data-virtual-key={virtualKey}>
       <div className={convStyles.messageBody} data-glass-host="">
@@ -402,12 +357,20 @@ const AcpUserRow = memo(function AcpUserRow({
             aria-label="用户发送的图片"
           >
             {images.map((image, index) => (
-              <img
+              <button
                 key={`${image.name}:${String(index)}`}
-                className="acp-user-image"
-                src={`data:${image.mediaType};base64,${image.base64}`}
-                alt={image.name}
-              />
+                type="button"
+                className="acp-user-image-trigger"
+                aria-label={`放大查看图片 ${image.name}`}
+                title={`${image.name} · 点击放大查看`}
+                onClick={() => setPreviewIndex(index)}
+              >
+                <img
+                  className="acp-user-image"
+                  src={`data:${image.mediaType};base64,${image.base64}`}
+                  alt={image.name}
+                />
+              </button>
             ))}
           </div>
         )}
@@ -415,6 +378,11 @@ const AcpUserRow = memo(function AcpUserRow({
           <div className={`${convStyles.messageText} acp-user-text`}>{item.text}</div>
         )}
       </div>
+      <ImagePreviewLightbox
+        items={previewItems}
+        index={previewIndex}
+        onClose={() => setPreviewIndex(null)}
+      />
     </li>
   )
 })

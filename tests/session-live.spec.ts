@@ -139,6 +139,52 @@ describe('桌面队列安全投影', () => {
     expect(frame.queue.items[0]?.id).toBe('消息-0')
     expect(frame.queue.items.at(-1)?.id).toBe('消息-199')
   })
+
+  it('包含图片附件与文本的排队消息生成图片预览并携带可回填元数据', () => {
+    const frame = parseDesktopSessionFrame({
+      type: 'session/queue',
+      sessionId: '会话-1',
+      items: [
+        {
+          id: '带图消息-1',
+          placement: 'queued',
+          message: {
+            content: [
+              {
+                type: 'image',
+                attachment: {
+                  attachmentId: 'att-img-1',
+                  name: '报错截图.png',
+                  mediaType: 'image/png',
+                  width: 800,
+                  height: 600,
+                  bytes: 4096,
+                },
+              },
+              { type: 'text', text: '帮忙看下这个报错' },
+            ],
+          },
+        },
+      ],
+    })
+    const item = frame?.type === 'session/queue' ? frame.queue.items[0] : undefined
+    expect(item).toMatchObject({
+      preview: '[1 张图片] 帮忙看下这个报错',
+      edit: { kind: 'read-only', reason: 'non-text' },
+      recallable: true,
+      recallText: '帮忙看下这个报错',
+      recallImages: [
+        {
+          attachmentId: 'att-img-1',
+          name: '报错截图.png',
+          mediaType: 'image/png',
+          width: 800,
+          height: 600,
+          bytes: 4096,
+        },
+      ],
+    })
+  })
 })
 
 describe('桌面权限投影安全边界', () => {

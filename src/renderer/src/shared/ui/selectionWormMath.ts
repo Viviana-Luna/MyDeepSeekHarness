@@ -3,8 +3,8 @@
  * 运行在 renderer；无副作用，负责把离散选区或当前运动边界插值为每帧的起止位置与拉伸长度。
  */
 
-/** 一次选择切换动画的总时长（毫秒），对应 FlClash `_indicatorDuration`。 */
-export const SELECTION_WORM_DURATION_MS = 320
+/** 一次选择切换动画的总时长（毫秒），与左侧模式栏 240ms 胶囊滑块节拍对齐并保留极轻尾随。 */
+export const SELECTION_WORM_DURATION_MS = 260
 
 /** 静止态指示条的标准长度（像素），对应 FlClash `_indicatorHeight`。 */
 export const SELECTION_WORM_REST_SIZE = 16

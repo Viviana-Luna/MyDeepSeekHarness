@@ -374,9 +374,9 @@ describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读�
     expect(screen.queryByRole('button', { name: '选择 ACP 引擎' })).toBeNull()
     expect(screen.queryByLabelText('ACP 引擎：Antigravity（已锁定）')).toBeNull()
 
-    // 输入框下方展示来自 ACP 的上下文占用、Token 与费用读数
+    // 输入框下方展示来自 ACP 的上下文占用、Token 与费用读数（与原生读数格式一致）
     expect(screen.getByLabelText('ACP 会话用量读数').textContent).toContain('13%')
-    expect(screen.getByLabelText('ACP 会话用量读数').textContent).toContain('1.5k tokens')
+    expect(screen.getByLabelText('ACP 会话用量读数').textContent).toContain('1.5K tok')
     expect(screen.getByLabelText('ACP 会话用量读数').textContent).toContain('$0.05')
 
     // 从 Turbo 切回普通权限模式时应先关闭 Turbo 再切换模式

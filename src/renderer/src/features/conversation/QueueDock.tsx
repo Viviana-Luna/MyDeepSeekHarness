@@ -25,6 +25,8 @@ export interface QueueDockProps {
   readonly updatingIds: readonly string[]
   readonly allowPromoteWhenIdle?: boolean
   readonly onUpdate: (itemId: string, action: DesktopSessionQueueAction) => Promise<boolean>
+  /** 传入后点击编辑按钮将撤回队列条目，并将文字与图片一并回填至输入框重新编辑。 */
+  readonly onRecallToComposer?: (itemId: string) => Promise<boolean>
 }
 
 function readOnlyReason(reason: 'non-text' | 'multiple-blocks' | 'text-too-large'): string {
@@ -33,12 +35,31 @@ function readOnlyReason(reason: 'non-text' | 'multiple-blocks' | 'text-too-large
   return '消息包含非文本内容，不能在桌面端编辑'
 }
 
+function resolveQueueEditControl(
+  item: DesktopQueueSnapshot['items'][number],
+  hasRecall: boolean,
+): { readonly canEdit: boolean; readonly title: string } {
+  if (hasRecall) {
+    const canRecall = item.recallable === true || item.edit.kind === 'editable-text'
+    if (canRecall) return { canEdit: true, title: '拉回输入框重新编辑' }
+    if (item.edit.kind === 'read-only') {
+      return { canEdit: false, title: readOnlyReason(item.edit.reason) }
+    }
+    return { canEdit: false, title: '无法编辑排队消息' }
+  }
+  if (item.edit.kind === 'editable-text') {
+    return { canEdit: true, title: '编辑排队消息' }
+  }
+  return { canEdit: false, title: readOnlyReason(item.edit.reason) }
+}
+
 export function QueueDock({
   queue,
   running,
   updatingIds,
   allowPromoteWhenIdle = false,
   onUpdate,
+  onRecallToComposer,
 }: QueueDockProps) {
   const visible = useMemo(
     () => queue.items.filter(item => item.placement !== 'context'),
@@ -65,6 +86,12 @@ export function QueueDock({
   const listVisible = queue.totalCount === 1 || expanded
 
   const beginEdit = (item: (typeof visible)[number]) => {
+    if (onRecallToComposer !== undefined) {
+      if (item.recallable === true || item.edit.kind === 'editable-text') {
+        void onRecallToComposer(item.id)
+      }
+      return
+    }
     if (item.edit.kind !== 'editable-text') return
     setEditingId(item.id)
     setDraft(item.edit.text)
@@ -173,21 +200,25 @@ export function QueueDock({
                 )}
                 {queued && !editing && (
                   <div className={styles.actions}>
-                    <IconButton
-                      label="编辑"
-                      className={styles.action}
-                      disabled={updating || item.edit.kind !== 'editable-text'}
-                      title={
-                        item.edit.kind === 'read-only'
-                          ? readOnlyReason(item.edit.reason)
-                          : '编辑排队消息'
-                      }
-                      onClick={() => {
-                        beginEdit(item)
-                      }}
-                    >
-                      <Pencil size={14} aria-hidden="true" />
-                    </IconButton>
+                    {(() => {
+                      const editControl = resolveQueueEditControl(
+                        item,
+                        onRecallToComposer !== undefined,
+                      )
+                      return (
+                        <IconButton
+                          label="编辑"
+                          className={styles.action}
+                          disabled={updating || !editControl.canEdit}
+                          title={editControl.title}
+                          onClick={() => {
+                            beginEdit(item)
+                          }}
+                        >
+                          <Pencil size={14} aria-hidden="true" />
+                        </IconButton>
+                      )
+                    })()}
                     <IconButton
                       label="移除"
                       className={`${styles.action} ${styles.remove}`}

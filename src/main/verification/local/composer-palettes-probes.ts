@@ -211,7 +211,7 @@ export const IMAGE_DROP_AND_PASTE_PROBE = `(async () => {
     error = document.querySelector('.app-alert--floating[role="alert"]')?.textContent?.trim() ?? ''
     if (attachmentVisible || error !== '') break
   }
-  const remove = document.querySelector('.composer-attachments button')
+  const remove = document.querySelector('.composer-attachments [aria-label="移除附件 拖放验收.png"]')
   if (remove instanceof HTMLButtonElement) remove.click()
   const removed = await waitFor(() => ![...document.querySelectorAll('.composer-attachments li')]
     .some(item => item.querySelector('img')?.alt === '拖放验收.png'))

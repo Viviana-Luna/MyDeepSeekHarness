@@ -39,6 +39,7 @@ import { createPortal } from 'react-dom'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { ImagePreviewLightbox } from '../../shared/ui/ImagePreviewLightbox.tsx'
 import {
   COMMAND_PALETTE_LISTBOX_ID,
   FILE_REFERENCE_LISTBOX_ID,
@@ -137,6 +138,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   }>({ status: 'idle', candidates: [], error: null })
   const [draggingFiles, setDraggingFiles] = useState(false)
   const [dropError, setDropError] = useState<string | null>(null)
+  const [previewAttachmentIndex, setPreviewAttachmentIndex] = useState<number | null>(null)
   const dismissError = useCallback(() => {
     setDropError(null)
     store.clearError(snapshot.error)
@@ -203,6 +205,12 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   )
   const attachments =
     sessionId === undefined ? [] : (snapshot.sessionAttachments?.[sessionId] ?? [])
+  useEffect(() => {
+    setPreviewAttachmentIndex(null)
+  }, [sessionId])
+  useEffect(() => {
+    if (attachments.length === 0) setPreviewAttachmentIndex(null)
+  }, [attachments.length])
   const fileAttachments = sessionId === undefined ? [] : (snapshot.sessionFiles?.[sessionId] ?? [])
   const filesPending = fileAttachments.some(file => file.status !== 'ready')
   const choosingAttachments = snapshot.choosingAttachments ?? false
@@ -931,17 +939,25 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
             {attachments.map((attachment, index) => (
               <li
                 key={`${attachment.name}:${String(index)}`}
-                title={`${attachment.name} · ${attachmentSize(attachment.bytes)}`}
+                title={`${attachment.name} · ${attachmentSize(attachment.bytes)} · 点击放大查看`}
               >
-                <img
-                  src={`data:${attachment.mediaType};base64,${attachment.base64}`}
-                  alt={attachment.name}
-                />
+                <button
+                  type="button"
+                  className="composer-attachment-preview"
+                  aria-label={`放大查看图片 ${attachment.name}`}
+                  onClick={() => setPreviewAttachmentIndex(index)}
+                >
+                  <img
+                    src={`data:${attachment.mediaType};base64,${attachment.base64}`}
+                    alt={attachment.name}
+                  />
+                </button>
                 <button
                   type="button"
                   aria-label={`移除附件 ${attachment.name}`}
                   title="移除图片"
                   onClick={() => {
+                    setPreviewAttachmentIndex(null)
                     if (sessionId !== undefined) store.removeSessionAttachment(sessionId, index)
                   }}
                 >
@@ -951,6 +967,15 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
             ))}
           </ul>
         )}
+        <ImagePreviewLightbox
+          items={attachments.map(attachment => ({
+            src: `data:${attachment.mediaType};base64,${attachment.base64}`,
+            name: attachment.name,
+            meta: attachmentSize(attachment.bytes),
+          }))}
+          index={previewAttachmentIndex}
+          onClose={() => setPreviewAttachmentIndex(null)}
+        />
         {fileAttachments.length > 0 && (
           <ul className="composer-file-attachments" aria-label="待发送文件">
             {fileAttachments.map(file => (
