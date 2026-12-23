@@ -1,140 +1,41 @@
-import { renameWithRetry as rename } from '../../runtime/filesystem/file-operations.ts'
+/**
+ * 项目脚本任务主进程控制器：运行在 Electron 主进程。
+ * 统一管理每个项目的混合 `.mydsh/` 脚本存储（`.mydsh/scripts.json` 惰性持久化 + `.mydsh/scripts/` 独立脚本扫描），
+ * 兼容平滑读取旧 `userData/project-tasks.json`，并为终端控制器解析经过路径边界复核的启动规格。
+ */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
+import { extname, resolve } from 'node:path'
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import {
   DESKTOP_PROJECT_TASK_CHANNELS,
   DESKTOP_PROJECT_TASK_LIMITS,
   type DesktopProjectTaskDefinition,
   type DesktopProjectTaskEvent,
-  type DesktopProjectTaskSaveRequest,
+  type ProjectTaskLaunch,
 } from '../../shared/project-tasks.ts'
+import {
+  resolveStandaloneScriptRunner,
+  scanStandaloneProjectScripts,
+} from './project-script-scanner.ts'
+import {
+  isPathInsideRoot,
+  parseProjectId,
+  parseProjectTaskId,
+  parseProjectTaskSaveRequest,
+  readLegacyProjectTasks,
+  readProjectScriptsConfig,
+  resolveRealProjectRoot,
+  writeLegacyProjectTasks,
+  writeProjectScriptsConfig,
+} from './project-task-storage.ts'
 
-interface StoredProjectTasks {
-  version: 1
-  projects: Record<string, DesktopProjectTaskDefinition[]>
-}
-
-import type { ProjectTaskLaunch } from '../../shared/project-tasks.ts'
-import { asRecord } from '../../shared/validation.ts'
 export type { ProjectTaskLaunch } from '../../shared/project-tasks.ts'
 
+/** 主进程项目脚本控制器对外句柄。 */
 export interface ProjectTaskController {
   resolveLaunch(projectId: unknown, taskId: unknown): Promise<ProjectTaskLaunch>
   dispose(): void
-}
-
-function taskId(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-f0-9-]{36}$/u.test(value))
-    throw new Error('项目任务标识无效')
-  return value
-}
-
-function projectId(value: unknown): string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 512)
-    throw new Error('项目任务的项目标识无效')
-  return value
-}
-
-function text(value: unknown, label: string, maximum: number): string {
-  if (typeof value !== 'string' || value.includes('\0')) throw new Error(`${label}无效`)
-  const normalized = value.trim()
-  if (normalized === '' || normalized.length > maximum) throw new Error(`${label}无效`)
-  return normalized
-}
-
-function relativeCwd(value: unknown): string {
-  if (
-    typeof value !== 'string' ||
-    value.includes('\0') ||
-    value.length > DESKTOP_PROJECT_TASK_LIMITS.maxRelativeCwdLength
-  ) {
-    throw new Error('项目任务工作目录无效')
-  }
-  const normalized = value.trim().replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/$/u, '')
-  if (normalized === '' || normalized === '.') return ''
-  if (
-    normalized.startsWith('/') ||
-    isAbsolute(normalized) ||
-    normalized.split('/').includes('..')
-  ) {
-    throw new Error('项目任务工作目录必须位于项目根目录内')
-  }
-  return normalized
-}
-
-function environment(value: unknown): Record<string, string> {
-  const input = asRecord(value)
-  if (
-    input === null ||
-    Object.keys(input).length > DESKTOP_PROJECT_TASK_LIMITS.maxEnvironmentEntries
-  ) {
-    throw new Error('项目任务环境变量无效')
-  }
-  let totalBytes = 0
-  const result: Record<string, string> = {}
-  for (const [key, item] of Object.entries(input)) {
-    if (
-      !/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key) ||
-      typeof item !== 'string' ||
-      item.includes('\0') ||
-      item.length > DESKTOP_PROJECT_TASK_LIMITS.maxEnvironmentValueLength
-    ) {
-      throw new Error('项目任务环境变量无效')
-    }
-    totalBytes += Buffer.byteLength(key) + Buffer.byteLength(item)
-    if (totalBytes > 32 * 1024) throw new Error('项目任务环境变量超过 32 KiB 上限')
-    result[key] = item
-  }
-  return result
-}
-
-function saveRequest(value: unknown): DesktopProjectTaskSaveRequest {
-  const input = asRecord(value)
-  if (
-    input === null ||
-    !Array.isArray(input.args) ||
-    input.args.length > DESKTOP_PROJECT_TASK_LIMITS.maxArguments
-  ) {
-    throw new Error('项目任务定义无效')
-  }
-  const args = input.args.map(argument => {
-    if (
-      typeof argument !== 'string' ||
-      argument.includes('\0') ||
-      argument.length > DESKTOP_PROJECT_TASK_LIMITS.maxArgumentLength
-    ) {
-      throw new Error('项目任务参数无效')
-    }
-    return argument
-  })
-  if (args.reduce((total, argument) => total + Buffer.byteLength(argument), 0) > 32 * 1024) {
-    throw new Error('项目任务参数超过 32 KiB 上限')
-  }
-  if (typeof input.allowConcurrent !== 'boolean') throw new Error('项目任务并发选项无效')
-  return {
-    projectId: projectId(input.projectId),
-    ...(input.taskId === undefined ? {} : { taskId: taskId(input.taskId) }),
-    name: text(input.name, '项目任务名称', DESKTOP_PROJECT_TASK_LIMITS.maxNameLength),
-    executable: text(
-      input.executable,
-      '项目任务可执行程序',
-      DESKTOP_PROJECT_TASK_LIMITS.maxExecutableLength,
-    ),
-    args,
-    cwd: relativeCwd(input.cwd),
-    env: environment(input.env),
-    allowConcurrent: input.allowConcurrent,
-  }
-}
-
-function inside(root: string, target: string): boolean {
-  const fromRoot = relative(root, target)
-  return (
-    fromRoot === '' ||
-    (!fromRoot.startsWith(`..${sep}`) && fromRoot !== '..' && !isAbsolute(fromRoot))
-  )
 }
 
 function cloneDefinition(definition: DesktopProjectTaskDefinition): DesktopProjectTaskDefinition {
@@ -145,28 +46,59 @@ function cloneDefinition(definition: DesktopProjectTaskDefinition): DesktopProje
   }
 }
 
+/** 混合模式项目脚本服务：优先读取项目内 `.mydsh/`，缺省回退旧存储并在保存时惰性迁移。 */
 export class ProjectTaskService {
-  private readonly definitions = new Map<string, DesktopProjectTaskDefinition[]>()
-  private loaded?: Promise<void>
+  private readonly knownConfigTaskOwners = new Map<string, string>()
+  private readonly knownFileTaskIds = new Set<string>()
+  private legacyLoaded?: Promise<Map<string, DesktopProjectTaskDefinition[]>>
+
+  private readonly platform: NodeJS.Platform
+  private readonly env: NodeJS.ProcessEnv
 
   constructor(
     private readonly storagePath: string,
     private readonly resolveProjectDirectory: (projectId: unknown) => string,
     private readonly publish: (event: DesktopProjectTaskEvent) => void,
-  ) {}
-
-  async list(projectIdInput: unknown): Promise<readonly DesktopProjectTaskDefinition[]> {
-    await this.ensureLoaded()
-    const id = projectId(projectIdInput)
-    this.resolveProjectDirectory(id)
-    return (this.definitions.get(id) ?? []).map(cloneDefinition)
+    runtimeOptions: {
+      readonly platform?: NodeJS.Platform
+      readonly env?: NodeJS.ProcessEnv
+    } = {},
+  ) {
+    this.platform = runtimeOptions.platform ?? process.platform
+    this.env = runtimeOptions.env ?? process.env
   }
 
+  /** 列出指定项目的全部脚本（结构化配置在前，`.mydsh/scripts/` 独立脚本在后），不创建 `.mydsh/`。 */
+  async list(projectIdInput: unknown): Promise<readonly DesktopProjectTaskDefinition[]> {
+    const id = parseProjectId(projectIdInput)
+    const projectDirectory = this.resolveProjectDirectory(id)
+    const { tasks: configTasks } = await this.loadEffectiveConfigTasks(id, projectDirectory)
+    const standalone = await scanStandaloneProjectScripts({
+      projectDirectory,
+      projectId: id,
+      platform: this.platform,
+      env: this.env,
+    })
+    this.indexProjectTasks(
+      id,
+      configTasks,
+      standalone.map(item => item.definition),
+    )
+    return [...configTasks, ...standalone.map(item => item.definition)].map(cloneDefinition)
+  }
+
+  /** 新增或更新指定项目的结构化脚本，并惰性创建写入项目内 `.mydsh/scripts.json`。 */
   async save(value: unknown): Promise<DesktopProjectTaskDefinition> {
-    await this.ensureLoaded()
-    const request = saveRequest(value)
-    this.resolveProjectDirectory(request.projectId)
-    const tasks = [...(this.definitions.get(request.projectId) ?? [])]
+    const request = parseProjectTaskSaveRequest(value)
+    const projectDirectory = this.resolveProjectDirectory(request.projectId)
+    if (request.taskId !== undefined && this.knownFileTaskIds.has(request.taskId)) {
+      throw new Error('独立脚本文件请在项目目录 .mydsh/scripts 中管理')
+    }
+    const { tasks: existing } = await this.loadEffectiveConfigTasks(
+      request.projectId,
+      projectDirectory,
+    )
+    const tasks = [...existing]
     const index =
       request.taskId === undefined ? -1 : tasks.findIndex(task => task.id === request.taskId)
     if (request.taskId !== undefined && index === -1) throw new Error('要编辑的项目任务不存在')
@@ -187,161 +119,189 @@ export class ProjectTaskService {
       cwd: request.cwd,
       env: { ...request.env },
       allowConcurrent: request.allowConcurrent,
+      source: 'config',
     }
     if (index === -1) tasks.push(definition)
     else tasks[index] = definition
-    this.definitions.set(request.projectId, tasks)
-    await this.persist()
+    await writeProjectScriptsConfig(projectDirectory, tasks)
+    await this.pruneLegacyProject(request.projectId)
+    this.knownConfigTaskOwners.set(definition.id, request.projectId)
     const snapshot = cloneDefinition(definition)
     this.publish({ type: 'snapshot', projectId: request.projectId, task: snapshot })
     return snapshot
   }
 
+  /** 删除一条结构化脚本；禁止通过此入口删除 `.mydsh/scripts/` 独立脚本文件。 */
   async remove(taskIdInput: unknown): Promise<void> {
-    await this.ensureLoaded()
-    const id = taskId(taskIdInput)
-    const found = this.find(id)
-    this.definitions.set(
-      found.definition.projectId,
-      found.tasks.filter(task => task.id !== id),
+    const id = parseProjectTaskId(taskIdInput)
+    if (this.knownFileTaskIds.has(id)) {
+      throw new Error('独立脚本文件请在项目目录 .mydsh/scripts 中管理')
+    }
+    const ownerProjectId = await this.findConfigTaskOwner(id)
+    if (ownerProjectId === null) throw new Error('项目任务不存在')
+    const projectDirectory = this.resolveProjectDirectory(ownerProjectId)
+    const { fromProjectConfig, tasks } = await this.loadEffectiveConfigTasks(
+      ownerProjectId,
+      projectDirectory,
     )
-    await this.persist()
-    this.publish({ type: 'removed', projectId: found.definition.projectId, taskId: id })
+    if (!tasks.some(task => task.id === id)) throw new Error('项目任务不存在')
+    const nextTasks = tasks.filter(task => task.id !== id)
+    if (fromProjectConfig) {
+      await writeProjectScriptsConfig(projectDirectory, nextTasks)
+      await this.pruneLegacyProject(ownerProjectId)
+    } else {
+      // 仅存在于旧存储且尚未落盘 `.mydsh/` 时直接更新旧存储，保持对项目目录的零污染。
+      const legacy = await this.loadLegacy()
+      if (nextTasks.length === 0) legacy.delete(ownerProjectId)
+      else legacy.set(ownerProjectId, nextTasks)
+      await writeLegacyProjectTasks(this.storagePath, legacy)
+    }
+    this.knownConfigTaskOwners.delete(id)
+    this.publish({ type: 'removed', projectId: ownerProjectId, taskId: id })
   }
 
+  /** 调整指定项目内结构化脚本的展示顺序并写入 `.mydsh/scripts.json`。 */
   async reorder(projectIdInput: unknown, taskIdsInput: unknown): Promise<void> {
-    await this.ensureLoaded()
-    const id = projectId(projectIdInput)
-    this.resolveProjectDirectory(id)
+    const id = parseProjectId(projectIdInput)
+    const projectDirectory = this.resolveProjectDirectory(id)
     if (!Array.isArray(taskIdsInput) || taskIdsInput.some(value => typeof value !== 'string')) {
       throw new Error('项目任务顺序无效')
     }
-    const tasks = this.definitions.get(id) ?? []
-    const ids = taskIdsInput.map(taskId)
+    const { tasks } = await this.loadEffectiveConfigTasks(id, projectDirectory)
+    const ids = taskIdsInput.map(parseProjectTaskId)
     if (
       ids.length !== tasks.length ||
       new Set(ids).size !== ids.length ||
       tasks.some(task => !ids.includes(task.id))
-    )
+    ) {
       throw new Error('项目任务顺序必须完整包含当前项目的全部任务')
+    }
     const byId = new Map(tasks.map(task => [task.id, task]))
-    this.definitions.set(
-      id,
-      ids.map(candidateTaskId => byId.get(candidateTaskId) as DesktopProjectTaskDefinition),
+    const reordered = ids.map(
+      candidateTaskId => byId.get(candidateTaskId) as DesktopProjectTaskDefinition,
     )
-    await this.persist()
+    await writeProjectScriptsConfig(projectDirectory, reordered)
+    await this.pruneLegacyProject(id)
     this.publish({ type: 'reordered', projectId: id, taskIds: ids })
   }
 
+  /** 为终端解析受信任的项目脚本启动参数（支持结构化脚本与 `.mydsh/scripts/` 独立脚本）。 */
   async resolveLaunch(projectIdInput: unknown, taskIdInput: unknown): Promise<ProjectTaskLaunch> {
-    await this.ensureLoaded()
-    const requestedProjectId = projectId(projectIdInput)
-    const requestedTaskId = taskId(taskIdInput)
-    const definition = (this.definitions.get(requestedProjectId) ?? []).find(
-      task => task.id === requestedTaskId,
+    const requestedProjectId = parseProjectId(projectIdInput)
+    const requestedTaskId = parseProjectTaskId(taskIdInput)
+    const projectDirectory = this.resolveProjectDirectory(requestedProjectId)
+    const root = await resolveRealProjectRoot(projectDirectory)
+    const { tasks: configTasks } = await this.loadEffectiveConfigTasks(
+      requestedProjectId,
+      projectDirectory,
     )
-    if (definition === undefined) throw new Error('项目任务不存在或不属于当前项目')
-
-    const root = await realpath(this.resolveProjectDirectory(requestedProjectId)).catch(() => {
-      throw new Error('项目任务所属项目目录不存在')
-    })
-    const requestedCwd = definition.cwd === '' ? root : resolve(root, definition.cwd)
-    const cwd = await realpath(requestedCwd).catch(() => {
-      throw new Error('项目任务工作目录不存在')
-    })
-    if (!inside(root, cwd) || !(await stat(cwd)).isDirectory()) {
-      throw new Error('项目任务工作目录越过了项目根目录')
+    const configMatch = configTasks.find(task => task.id === requestedTaskId)
+    if (configMatch !== undefined) {
+      const requestedCwd = configMatch.cwd === '' ? root : resolve(root, configMatch.cwd)
+      const cwd = await realpath(requestedCwd).catch(() => {
+        throw new Error('项目任务工作目录不存在')
+      })
+      if (!isPathInsideRoot(root, cwd) || !(await stat(cwd)).isDirectory()) {
+        throw new Error('项目任务工作目录越过了项目根目录')
+      }
+      return {
+        taskId: configMatch.id,
+        name: configMatch.name,
+        executable: configMatch.executable,
+        args: [...configMatch.args],
+        cwd,
+        env: { ...configMatch.env },
+        allowConcurrent: configMatch.allowConcurrent,
+      }
     }
+    return this.resolveStandaloneLaunch(requestedProjectId, requestedTaskId, root)
+  }
+
+  private async resolveStandaloneLaunch(
+    projectId: string,
+    requestedTaskId: string,
+    projectRoot: string,
+  ): Promise<ProjectTaskLaunch> {
+    const standalone = await scanStandaloneProjectScripts({
+      projectDirectory: projectRoot,
+      projectId,
+      platform: this.platform,
+      env: this.env,
+    })
+    const matched = standalone.find(item => item.definition.id === requestedTaskId)
+    if (matched === undefined) throw new Error('项目任务不存在或不属于当前项目')
+    const extension = extname(matched.relativeScriptPath).toLowerCase()
+    if (this.platform !== 'win32' && (extension === '.bat' || extension === '.cmd')) {
+      throw new Error('Windows 批处理脚本仅支持在 Windows 运行')
+    }
+    const runner = resolveStandaloneScriptRunner({
+      relativeScriptPath: matched.relativeScriptPath,
+      absoluteScriptPath: matched.realPath,
+      platform: this.platform,
+      env: this.env,
+    })
     return {
-      taskId: definition.id,
-      name: definition.name,
-      executable: definition.executable,
-      args: [...definition.args],
-      cwd,
-      env: { ...definition.env },
-      allowConcurrent: definition.allowConcurrent,
+      taskId: matched.definition.id,
+      name: matched.definition.name,
+      executable: runner.executable,
+      args: runner.args,
+      cwd: projectRoot,
+      env: {},
+      allowConcurrent: false,
     }
   }
 
-  private find(id: string): {
-    definition: DesktopProjectTaskDefinition
-    tasks: DesktopProjectTaskDefinition[]
-  } {
-    for (const tasks of this.definitions.values()) {
-      const definition = tasks.find(task => task.id === id)
-      if (definition !== undefined) return { definition, tasks }
+  private async loadEffectiveConfigTasks(
+    projectId: string,
+    projectDirectory: string,
+  ): Promise<{
+    readonly fromProjectConfig: boolean
+    readonly tasks: DesktopProjectTaskDefinition[]
+  }> {
+    const projectConfig = await readProjectScriptsConfig(projectDirectory, projectId)
+    if (projectConfig.exists) {
+      return { fromProjectConfig: true, tasks: projectConfig.tasks }
     }
-    throw new Error('项目任务不存在')
+    const legacy = await this.loadLegacy()
+    return { fromProjectConfig: false, tasks: (legacy.get(projectId) ?? []).map(cloneDefinition) }
   }
 
-  private ensureLoaded(): Promise<void> {
-    this.loaded ??= this.load()
-    return this.loaded
+  private indexProjectTasks(
+    projectId: string,
+    configTasks: readonly DesktopProjectTaskDefinition[],
+    fileTasks: readonly DesktopProjectTaskDefinition[],
+  ): void {
+    for (const [taskId, owner] of this.knownConfigTaskOwners.entries()) {
+      if (owner === projectId) this.knownConfigTaskOwners.delete(taskId)
+    }
+    for (const task of configTasks) this.knownConfigTaskOwners.set(task.id, projectId)
+    for (const task of fileTasks) this.knownFileTaskIds.add(task.id)
   }
 
-  private async load(): Promise<void> {
-    let input: unknown
-    try {
-      const bytes = await readFile(this.storagePath)
-      if (bytes.byteLength > 2 * 1024 * 1024) throw new Error('项目任务配置超过 2 MiB 上限')
-      input = JSON.parse(bytes.toString('utf8'))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      console.warn('无法读取项目任务配置，将使用空配置：', error)
-      return
+  private async findConfigTaskOwner(id: string): Promise<string | null> {
+    const cached = this.knownConfigTaskOwners.get(id)
+    if (cached !== undefined) return cached
+    const legacy = await this.loadLegacy()
+    for (const [storedProjectId, tasks] of legacy.entries()) {
+      if (tasks.some(task => task.id === id)) return storedProjectId
     }
-    const source = asRecord(input)
-    const projects = asRecord(source?.projects)
-    if (source?.version !== 1 || projects === null) return
-    for (const [storedProjectId, values] of Object.entries(projects)) {
-      if (!Array.isArray(values) || values.length > DESKTOP_PROJECT_TASK_LIMITS.maxTasksPerProject)
-        continue
-      const definitions = values.flatMap(value => {
-        try {
-          const parsed = saveRequest({
-            ...asRecord(value),
-            projectId: storedProjectId,
-            taskId: asRecord(value)?.id,
-          })
-          return [
-            {
-              id: parsed.taskId as string,
-              projectId: parsed.projectId,
-              name: parsed.name,
-              executable: parsed.executable,
-              args: [...parsed.args],
-              cwd: parsed.cwd,
-              env: { ...parsed.env },
-              allowConcurrent: parsed.allowConcurrent,
-            },
-          ]
-        } catch {
-          return []
-        }
-      })
-      if (definitions.length > 0) this.definitions.set(storedProjectId, definitions)
-    }
+    return null
   }
 
-  private async persist(): Promise<void> {
-    const projects = Object.fromEntries(
-      [...this.definitions.entries()].filter(([, tasks]) => tasks.length > 0),
-    )
-    const document: StoredProjectTasks = { version: 1, projects }
-    const temporaryPath = `${this.storagePath}.${randomUUID()}.tmp`
-    await mkdir(dirname(this.storagePath), { recursive: true, mode: 0o700 })
-    try {
-      await writeFile(temporaryPath, `${JSON.stringify(document, null, 2)}\n`, {
-        mode: 0o600,
-        flag: 'wx',
-      })
-      await rename(temporaryPath, this.storagePath)
-    } finally {
-      await rm(temporaryPath, { force: true }).catch(() => undefined)
-    }
+  private loadLegacy(): Promise<Map<string, DesktopProjectTaskDefinition[]>> {
+    this.legacyLoaded ??= readLegacyProjectTasks(this.storagePath)
+    return this.legacyLoaded
+  }
+
+  private async pruneLegacyProject(projectId: string): Promise<void> {
+    const legacy = await this.loadLegacy()
+    if (!legacy.has(projectId)) return
+    legacy.delete(projectId)
+    await writeLegacyProjectTasks(this.storagePath, legacy)
   }
 }
 
+/** 安装项目脚本 IPC 处理器，并返回用于终端解析和退出的控制器句柄。 */
 export function installProjectTaskController(options: {
   window: BrowserWindow
   storagePath: string

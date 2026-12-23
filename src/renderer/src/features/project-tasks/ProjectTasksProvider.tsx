@@ -1,3 +1,8 @@
+/**
+ * 项目脚本状态容器：运行在 renderer。
+ * 随当前选中项目加载 `.mydsh/scripts.json` 与 `.mydsh/scripts/` 混合脚本列表，
+ * 订阅项目任务事件与 `.mydsh` 文件变更事件以自动刷新，并向终端工作区派发运行请求。
+ */
 import {
   createContext,
   useCallback,
@@ -8,12 +13,15 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type {
-  DesktopProjectTaskDefinition,
-  DesktopProjectTaskSaveRequest,
+import { parseDesktopProjectEvent } from '../../../../shared/project-events.ts'
+import {
+  PROJECT_TASK_STORAGE_PATHS,
+  type DesktopProjectTaskDefinition,
+  type DesktopProjectTaskSaveRequest,
 } from '../../../../shared/project-tasks.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { getDesktopBridge } from '../../services/desktop.ts'
+import { resolveWorkspaceProject } from '../project-workspace/workspace-project.ts'
 import {
   parseProjectTaskDefinition,
   parseProjectTaskEvent,
@@ -22,6 +30,7 @@ import {
 
 type TaskDraft = Omit<DesktopProjectTaskSaveRequest, 'projectId'>
 
+/** 派发给终端工作区的一次性项目脚本运行请求。 */
 export interface ProjectTaskLaunchRequest {
   key: number
   projectId: string
@@ -39,6 +48,7 @@ interface ProjectTasksState {
   mutation: string | null
   error: string | null
   clearError(): void
+  refreshTasks(): Promise<void>
   saveTask(draft: TaskDraft): Promise<boolean>
   removeTask(taskId: string): Promise<boolean>
   reorderTasks(taskIds: readonly string[]): Promise<boolean>
@@ -48,25 +58,56 @@ interface ProjectTasksState {
 
 const ProjectTasksContext = createContext<ProjectTasksState | null>(null)
 
-function message(error: unknown): string {
+function formatTaskError(error: unknown): string {
   const raw = error instanceof Error ? error.message : '项目任务操作失败'
   return raw
     .replace(/^Error invoking remote method '[^']+': Error:\s*/u, '')
     .replace(/^Error:\s*/u, '')
 }
 
+function upsertConfigTask(
+  current: readonly DesktopProjectTaskDefinition[],
+  nextTask: DesktopProjectTaskDefinition,
+): readonly DesktopProjectTaskDefinition[] {
+  const index = current.findIndex(task => task.id === nextTask.id)
+  if (index !== -1) {
+    return current.map(task => (task.id === nextTask.id ? nextTask : task))
+  }
+  const firstFileIndex = current.findIndex(task => task.source === 'file')
+  if (firstFileIndex === -1) return [...current, nextTask]
+  return [...current.slice(0, firstFileIndex), nextTask, ...current.slice(firstFileIndex)]
+}
+
+function reorderConfigTasks(
+  current: readonly DesktopProjectTaskDefinition[],
+  taskIds: readonly string[],
+): readonly DesktopProjectTaskDefinition[] {
+  const byId = new Map(current.map(task => [task.id, task]))
+  const orderedConfig = taskIds.flatMap(id => {
+    const task = byId.get(id)
+    return task === undefined ? [] : [task]
+  })
+  const standaloneFiles = current.filter(task => task.source === 'file')
+  return [...orderedConfig, ...standaloneFiles]
+}
+
+function affectsMydshScripts(paths: readonly string[]): boolean {
+  const prefix = `${PROJECT_TASK_STORAGE_PATHS.directory}/`
+  return paths.some(
+    path =>
+      path === PROJECT_TASK_STORAGE_PATHS.directory ||
+      path.startsWith(prefix) ||
+      path.endsWith(`/${PROJECT_TASK_STORAGE_PATHS.directory}`),
+  )
+}
+
+/** 为工作区子组件提供当前项目的 `.mydsh` 脚本列表、增删改排和终端运行入口。 */
 export function ProjectTasksProvider({ children }: { children: ReactNode }) {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
-  const api = getDesktopBridge().projectTasks
-  const selectedSession = snapshot.sessions.find(
-    session => session.sessionId === snapshot.selectedSessionId,
-  )
-  const selectedProjectId =
-    snapshot.selectedProjectId ??
-    snapshot.projects.find(project => project.cwd === selectedSession?.cwd)?.id ??
-    null
-  const project = snapshot.projects.find(candidate => candidate.id === selectedProjectId)
+  const bridge = getDesktopBridge()
+  const api = bridge.projectTasks
+  const project = resolveWorkspaceProject(snapshot)
   const projectId = project?.projectAccessId ?? null
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
@@ -80,6 +121,30 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
     setError(null)
   }, [])
 
+  const loadTasksForProject = useCallback(
+    async (targetProjectId: string, showLoading: boolean): Promise<void> => {
+      if (api === undefined) return
+      if (showLoading) setLoading(true)
+      try {
+        const value = await api.list(targetProjectId)
+        if (projectIdRef.current !== targetProjectId) return
+        setTasks(parseProjectTaskList(value))
+        setError(null)
+      } catch (caught) {
+        if (projectIdRef.current === targetProjectId) setError(formatTaskError(caught))
+      } finally {
+        if (showLoading && projectIdRef.current === targetProjectId) setLoading(false)
+      }
+    },
+    [api],
+  )
+
+  const refreshTasks = useCallback(async () => {
+    const currentProjectId = projectIdRef.current
+    if (currentProjectId === null) return
+    await loadTasksForProject(currentProjectId, false)
+  }, [loadTasksForProject])
+
   useEffect(() => {
     if (api === undefined) return
     return api.onEvent(raw => {
@@ -87,27 +152,16 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
         const event = parseProjectTaskEvent(raw)
         if (event.projectId !== projectIdRef.current) return
         if (event.type === 'snapshot') {
-          setTasks(current => {
-            const index = current.findIndex(task => task.id === event.task.id)
-            return index === -1
-              ? [...current, event.task]
-              : current.map(task => (task.id === event.task.id ? event.task : task))
-          })
+          setTasks(current => upsertConfigTask(current, event.task))
           return
         }
         if (event.type === 'removed') {
           setTasks(current => current.filter(task => task.id !== event.taskId))
           return
         }
-        setTasks(current => {
-          const byId = new Map(current.map(task => [task.id, task]))
-          return event.taskIds.flatMap(id => {
-            const task = byId.get(id)
-            return task === undefined ? [] : [task]
-          })
-        })
+        setTasks(current => reorderConfigTasks(current, event.taskIds))
       } catch (caught) {
-        setError(message(caught))
+        setError(formatTaskError(caught))
       }
     })
   }, [api])
@@ -118,23 +172,20 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
     setLoading(false)
     setError(null)
     if (api === undefined || projectId === null) return
-    let active = true
-    setLoading(true)
-    void api
-      .list(projectId)
-      .then(value => {
-        if (active && projectIdRef.current === projectId) setTasks(parseProjectTaskList(value))
-      })
-      .catch((caught: unknown) => {
-        if (active && projectIdRef.current === projectId) setError(message(caught))
-      })
-      .finally(() => {
-        if (active && projectIdRef.current === projectId) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [api, projectId])
+    void loadTasksForProject(projectId, true)
+  }, [api, loadTasksForProject, projectId])
+
+  useEffect(() => {
+    const listen = bridge.projects?.onEvent
+    if (api === undefined || projectId === null || typeof listen !== 'function') return
+    return listen(raw => {
+      const event = parseDesktopProjectEvent(raw)
+      if (event === null || event.type !== 'files-changed' || event.projectId !== projectId) return
+      if (event.overflow || event.paths.length === 0 || affectsMydshScripts(event.paths)) {
+        void loadTasksForProject(projectId, false)
+      }
+    })
+  }, [api, bridge.projects, loadTasksForProject, projectId])
 
   const saveTask = useCallback(
     async (draft: TaskDraft) => {
@@ -144,14 +195,10 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
       try {
         const task = parseProjectTaskDefinition(await api.save({ ...draft, projectId }))
         if (projectIdRef.current !== projectId) return false
-        setTasks(current =>
-          current.some(candidate => candidate.id === task.id)
-            ? current.map(candidate => (candidate.id === task.id ? task : candidate))
-            : [...current, task],
-        )
+        setTasks(current => upsertConfigTask(current, task))
         return true
       } catch (caught) {
-        if (projectIdRef.current === projectId) setError(message(caught))
+        if (projectIdRef.current === projectId) setError(formatTaskError(caught))
         return false
       } finally {
         if (projectIdRef.current === projectId) setMutation(null)
@@ -171,7 +218,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
         setTasks(current => current.filter(task => task.id !== taskId))
         return true
       } catch (caught) {
-        if (projectIdRef.current === projectId) setError(message(caught))
+        if (projectIdRef.current === projectId) setError(formatTaskError(caught))
         return false
       } finally {
         if (projectIdRef.current === projectId) setMutation(null)
@@ -188,22 +235,16 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
       try {
         await api.reorder(projectId, taskIds)
         if (projectIdRef.current !== projectId) return false
-        const byId = new Map(tasks.map(task => [task.id, task]))
-        setTasks(
-          taskIds.flatMap(id => {
-            const task = byId.get(id)
-            return task === undefined ? [] : [task]
-          }),
-        )
+        setTasks(current => reorderConfigTasks(current, taskIds))
         return true
       } catch (caught) {
-        if (projectIdRef.current === projectId) setError(message(caught))
+        if (projectIdRef.current === projectId) setError(formatTaskError(caught))
         return false
       } finally {
         if (projectIdRef.current === projectId) setMutation(null)
       }
     },
-    [api, projectId, tasks],
+    [api, projectId],
   )
 
   const runTask = useCallback(
@@ -240,6 +281,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
       mutation,
       error,
       clearError,
+      refreshTasks,
       saveTask,
       removeTask,
       reorderTasks,
@@ -254,6 +296,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
       mutation,
       error,
       clearError,
+      refreshTasks,
       saveTask,
       removeTask,
       reorderTasks,
@@ -264,6 +307,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
   return <ProjectTasksContext.Provider value={value}>{children}</ProjectTasksContext.Provider>
 }
 
+/** 读取当前上下文中的项目脚本状态与操作方法。 */
 export function useProjectTasks(): ProjectTasksState {
   const value = useContext(ProjectTasksContext)
   if (value === null) throw new Error('ProjectTasksProvider 尚未挂载')

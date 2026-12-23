@@ -276,7 +276,6 @@
         "src/renderer/src/features/files/FileOutlinePanel.tsx",
         "src/renderer/src/features/files/ProjectSearchDialog.tsx",
         "src/renderer/src/features/files/QuickOpenDialog.tsx",
-        "src/renderer/src/features/project-tasks/ProjectTasksPanel.tsx",
         "src/renderer/src/features/search/SessionSearch.tsx",
         "src/renderer/src/features/settings/ArchivedSessionsSettings.tsx",
         "src/renderer/src/features/settings/ChatGPTSettings.tsx",

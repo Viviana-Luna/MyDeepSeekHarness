@@ -1,12 +1,29 @@
-import { ArrowDown, ArrowUp, Copy, Pencil, Play, Plus, Trash2, X } from 'lucide-react'
+/**
+ * 项目脚本右侧面板与编辑器弹窗：运行在 renderer。
+ * 统一展示当前项目 `.mydsh/scripts.json` 中的结构化脚本与 `.mydsh/scripts/` 中的独立脚本文件，
+ * 支持新建/编辑/排序/删除结构化脚本、打开独立脚本文件以及一键在项目终端运行。
+ */
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  FileCode2,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import type {
   DesktopProjectTaskDefinition,
   DesktopProjectTaskSaveRequest,
 } from '../../../../shared/project-tasks.ts'
-import { useWorkspaceSnapshot } from '../../hooks/useWorkspace.ts'
+import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import { IconButton } from '../../shared/ui/IconButton.tsx'
+import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { useProjectTasks } from './ProjectTasksProvider.tsx'
 import styles from './ProjectTasks.module.css'
 
@@ -52,6 +69,24 @@ function parseEnvironment(value: string): Record<string, string> {
   return env
 }
 
+function formatTaskMeta(task: DesktopProjectTaskDefinition): string {
+  if (task.source === 'file') {
+    return `${task.scriptPath ?? '.mydsh/scripts'} · 复用专属终端`
+  }
+  const location = task.cwd === '' ? '项目根目录' : task.cwd
+  const mode = task.allowConcurrent ? '每次新建终端' : '复用专属终端'
+  return `${location} · ${mode}`
+}
+
+interface TaskEditorDialogProps {
+  seed: EditorSeed | null
+  saving: boolean
+  serverError: string | null
+  onClearServerError(): void
+  onClose(): void
+  onSave(draft: TaskDraft): Promise<boolean>
+}
+
 function TaskEditorDialog({
   seed,
   saving,
@@ -59,14 +94,7 @@ function TaskEditorDialog({
   onClearServerError,
   onClose,
   onSave,
-}: {
-  seed: EditorSeed | null
-  saving: boolean
-  serverError: string | null
-  onClearServerError(): void
-  onClose(): void
-  onSave(draft: TaskDraft): Promise<boolean>
-}) {
+}: TaskEditorDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [name, setName] = useState('')
   const [executable, setExecutable] = useState('')
@@ -230,7 +258,10 @@ function TaskEditorDialog({
             />
             <span>允许同一脚本并发运行</span>
           </label>
-          <p>脚本直接启动程序，不经过 Shell；管道、重定向和复杂逻辑请写入项目已有脚本。</p>
+          <p>
+            脚本保存在项目根目录的 .mydsh/scripts.json；也可直接将独立脚本放入 .mydsh/scripts/
+            目录。
+          </p>
         </div>
         <footer>
           <button type="button" disabled={saving} onClick={close}>
@@ -252,23 +283,189 @@ function TaskEditorDialog({
   )
 }
 
+interface TaskRowProps {
+  task: DesktopProjectTaskDefinition
+  configIndex: number
+  configCount: number
+  busy: boolean
+  mutationActive: boolean
+  canOpenScriptFile: boolean
+  onRun(taskId: string): void
+  onEdit(draft: TaskDraft): void
+  onMove(configIndex: number, direction: -1 | 1): void
+  onRemove(taskId: string): void
+  onOpenScriptFile(scriptPath: string): void
+}
+
+function ProjectTaskRow({
+  task,
+  configIndex,
+  configCount,
+  busy,
+  mutationActive,
+  canOpenScriptFile,
+  onRun,
+  onEdit,
+  onMove,
+  onRemove,
+  onOpenScriptFile,
+}: TaskRowProps) {
+  const isFileScript = task.source === 'file'
+  const commandSummary =
+    task.args.length === 0 ? task.executable : `${task.executable} ${task.args.join(' ')}`
+  return (
+    <li data-task-name={task.name} data-task-source={isFileScript ? 'file' : 'config'}>
+      <div className={styles.taskMain}>
+        <span>
+          <span className={styles.taskHeading}>
+            <strong>{task.name}</strong>
+            {isFileScript && <span className={styles.sourceBadge}>文件</span>}
+          </span>
+          <small>{commandSummary}</small>
+        </span>
+      </div>
+      <div className={styles.actions}>
+        <IconButton
+          label={`在终端运行 ${task.name}`}
+          disabled={busy}
+          onClick={() => {
+            onRun(task.id)
+          }}
+        >
+          <Play size={13} />
+        </IconButton>
+        {isFileScript ? (
+          canOpenScriptFile &&
+          task.scriptPath !== undefined && (
+            <IconButton
+              label={`打开脚本文件 ${task.name}`}
+              disabled={busy}
+              onClick={() => {
+                onOpenScriptFile(task.scriptPath as string)
+              }}
+            >
+              <FileCode2 size={13} />
+            </IconButton>
+          )
+        ) : (
+          <>
+            <IconButton
+              label={`编辑 ${task.name}`}
+              disabled={busy}
+              onClick={() => {
+                onEdit(draftFromTask(task))
+              }}
+            >
+              <Pencil size={13} />
+            </IconButton>
+            <IconButton
+              label={`复制 ${task.name}`}
+              disabled={busy}
+              onClick={() => {
+                onEdit(draftFromTask(task, true))
+              }}
+            >
+              <Copy size={13} />
+            </IconButton>
+            <IconButton
+              label={`上移 ${task.name}`}
+              disabled={configIndex <= 0 || mutationActive}
+              onClick={() => {
+                onMove(configIndex, -1)
+              }}
+            >
+              <ArrowUp size={13} />
+            </IconButton>
+            <IconButton
+              label={`下移 ${task.name}`}
+              disabled={configIndex < 0 || configIndex >= configCount - 1 || mutationActive}
+              onClick={() => {
+                onMove(configIndex, 1)
+              }}
+            >
+              <ArrowDown size={13} />
+            </IconButton>
+            <IconButton
+              label={`删除 ${task.name}`}
+              disabled={busy}
+              onClick={() => {
+                onRemove(task.id)
+              }}
+            >
+              <Trash2 size={13} />
+            </IconButton>
+          </>
+        )}
+      </div>
+      <small>{formatTaskMeta(task)}</small>
+    </li>
+  )
+}
+
+/** 渲染右侧脚本列表与新建/编辑弹窗，兼容结构化 `.mydsh/scripts.json` 和 `.mydsh/scripts/` 独立脚本文件。 */
 export function ProjectTasksPanel({ visible = true }: { visible?: boolean }) {
+  const store = useWorkspaceStore()
   const tasks = useProjectTasks()
+  const workspace = useOptionalProjectWorkspace()
   const { informationCollapsed } = useWorkspaceSnapshot()
   const [editor, setEditor] = useState<EditorSeed | null>(null)
-  const taskIds = useMemo(() => tasks.tasks.map(task => task.id), [tasks.tasks])
+  const configTaskIds = useMemo(
+    () => tasks.tasks.filter(task => task.source !== 'file').map(task => task.id),
+    [tasks.tasks],
+  )
   const openEditor = (draft: TaskDraft) => {
     tasks.clearError()
     setEditor({ key: crypto.randomUUID(), draft })
   }
   const move = (index: number, direction: -1 | 1) => {
     const target = index + direction
-    if (target < 0 || target >= taskIds.length) return
-    const next = [...taskIds]
+    if (target < 0 || target >= configTaskIds.length) return
+    const next = [...configTaskIds]
     const [id] = next.splice(index, 1)
     if (id === undefined) return
     next.splice(target, 0, id)
     void tasks.reorderTasks(next)
+  }
+  const openScriptFile = (scriptPath: string) => {
+    if (workspace === null) return
+    store.setView('files')
+    void workspace.openFile(scriptPath)
+  }
+
+  let body: React.ReactNode
+  if (tasks.projectId === null) {
+    body = <p className="contextual-panel-empty">当前会话没有可访问的项目。</p>
+  } else if (tasks.loading) {
+    body = <p className="contextual-panel-empty">正在读取项目脚本…</p>
+  } else if (tasks.tasks.length === 0) {
+    body = (
+      <p className="contextual-panel-empty">
+        尚未创建脚本。可点击右上角新建，或在项目 .mydsh/scripts/ 目录放入独立脚本文件。
+      </p>
+    )
+  } else {
+    body = (
+      <ul className={styles.taskList}>
+        {tasks.tasks.map(task => (
+          <ProjectTaskRow
+            key={task.id}
+            task={task}
+            configIndex={configTaskIds.indexOf(task.id)}
+            configCount={configTaskIds.length}
+            busy={tasks.mutation === task.id}
+            mutationActive={tasks.mutation !== null}
+            canOpenScriptFile={workspace !== null}
+            onRun={tasks.runTask}
+            onEdit={openEditor}
+            onMove={move}
+            onRemove={id => {
+              void tasks.removeTask(id)
+            }}
+            onOpenScriptFile={openScriptFile}
+          />
+        ))}
+      </ul>
+    )
   }
 
   return (
@@ -277,15 +474,26 @@ export function ProjectTasksPanel({ visible = true }: { visible?: boolean }) {
         <div>
           <h2>脚本</h2>
         </div>
-        <IconButton
-          label="新建脚本"
-          disabled={tasks.projectId === null}
-          onClick={() => {
-            openEditor(EMPTY_DRAFT)
-          }}
-        >
-          <Plus size={15} />
-        </IconButton>
+        <div className={styles.headerActions}>
+          <IconButton
+            label="刷新脚本"
+            disabled={tasks.projectId === null || tasks.loading}
+            onClick={() => {
+              void tasks.refreshTasks()
+            }}
+          >
+            <RefreshCw size={14} />
+          </IconButton>
+          <IconButton
+            label="新建脚本"
+            disabled={tasks.projectId === null}
+            onClick={() => {
+              openEditor(EMPTY_DRAFT)
+            }}
+          >
+            <Plus size={15} />
+          </IconButton>
+        </div>
       </header>
       {visible && !informationCollapsed && editor === null && tasks.error !== null && (
         <AppAlert
@@ -298,91 +506,7 @@ export function ProjectTasksPanel({ visible = true }: { visible?: boolean }) {
           {tasks.error}
         </AppAlert>
       )}
-      {tasks.projectId === null ? (
-        <p className="contextual-panel-empty">当前会话没有可访问的项目。</p>
-      ) : tasks.loading ? (
-        <p className="contextual-panel-empty">正在读取用户脚本…</p>
-      ) : tasks.tasks.length === 0 ? (
-        <p className="contextual-panel-empty">尚未创建脚本。点击运行后在当前项目终端启动。</p>
-      ) : (
-        <ul className={styles.taskList}>
-          {tasks.tasks.map((task, index) => {
-            const busy = tasks.mutation === task.id
-            return (
-              <li key={task.id} data-task-name={task.name}>
-                <div className={styles.taskMain}>
-                  <span>
-                    <strong>{task.name}</strong>
-                    <small>
-                      {task.executable} {task.args.join(' ')}
-                    </small>
-                  </span>
-                </div>
-                <div className={styles.actions}>
-                  <IconButton
-                    label={`在终端运行 ${task.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      tasks.runTask(task.id)
-                    }}
-                  >
-                    <Play size={13} />
-                  </IconButton>
-                  <IconButton
-                    label={`编辑 ${task.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      openEditor(draftFromTask(task))
-                    }}
-                  >
-                    <Pencil size={13} />
-                  </IconButton>
-                  <IconButton
-                    label={`复制 ${task.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      openEditor(draftFromTask(task, true))
-                    }}
-                  >
-                    <Copy size={13} />
-                  </IconButton>
-                  <IconButton
-                    label={`上移 ${task.name}`}
-                    disabled={index === 0 || tasks.mutation !== null}
-                    onClick={() => {
-                      move(index, -1)
-                    }}
-                  >
-                    <ArrowUp size={13} />
-                  </IconButton>
-                  <IconButton
-                    label={`下移 ${task.name}`}
-                    disabled={index === tasks.tasks.length - 1 || tasks.mutation !== null}
-                    onClick={() => {
-                      move(index, 1)
-                    }}
-                  >
-                    <ArrowDown size={13} />
-                  </IconButton>
-                  <IconButton
-                    label={`删除 ${task.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      void tasks.removeTask(task.id)
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </IconButton>
-                </div>
-                <small>
-                  {task.cwd === '' ? '项目根目录' : task.cwd} ·{' '}
-                  {task.allowConcurrent ? '每次新建终端' : '复用专属终端'}
-                </small>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+      {body}
       <TaskEditorDialog
         seed={editor}
         saving={tasks.mutation === 'save'}

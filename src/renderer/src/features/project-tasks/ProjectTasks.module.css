@@ -9,6 +9,11 @@
   justify-content: space-between;
   gap: 8px;
 }
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .alert {
   margin-top: 9px;
 }
@@ -39,11 +44,34 @@
   min-width: 0;
   gap: 1px;
 }
+.taskHeading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
 .taskMain strong,
 .taskMain small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sourceBadge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 11px;
+  line-height: 1.45;
+}
+@media (forced-colors: active) {
+  .sourceBadge {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: Canvas;
+  }
 }
 .taskMain small,
 .taskList > li > small {
