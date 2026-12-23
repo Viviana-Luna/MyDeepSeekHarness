@@ -1,5 +1,5 @@
 /**
- * Windows 原生窗口圆角状态同步与几何算法测试。
+ * Windows 18 DIP 矢量圆角窗口区域状态同步、抗锯齿覆盖与几何切片算法测试。
  */
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
@@ -9,12 +9,12 @@ import {
   roundedWindowShape,
   WINDOW_CORNER_RADIUS,
 } from '../src/main/window-shape.ts'
-import { WINDOWS_NATIVE_CORNER_RADIUS } from '../src/shared/window.ts'
+import { DESKTOP_WINDOW_CORNER_RADIUS } from '../src/shared/window.ts'
 
-describe('Windows 原生 DWM 圆角与状态同步', () => {
-  it('采用 Windows 11 原生 8 DIP 圆角且不调用破坏硬件翻转的 setShape', () => {
-    expect(WINDOW_CORNER_RADIUS).toBe(WINDOWS_NATIVE_CORNER_RADIUS)
-    expect(WINDOW_CORNER_RADIUS).toBe(8)
+describe('Windows 18 DIP 统一圆角与状态同步', () => {
+  it('拉齐至 macOS 级 18 DIP 圆角，开启抗锯齿覆盖后更新 setShape 并按需重算', () => {
+    expect(WINDOW_CORNER_RADIUS).toBe(DESKTOP_WINDOW_CORNER_RADIUS)
+    expect(WINDOW_CORNER_RADIUS).toBe(18)
     const setShape = vi.fn()
     const onShape = vi.fn()
     const win = Object.assign(new EventEmitter(), {
@@ -26,14 +26,17 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
       setShape,
     })
     const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape)
+    expect(setShape).toHaveBeenCalledTimes(1)
+    expect(setShape.mock.calls[0]?.[0]).toEqual(roundedWindowShape(1280, 800, 18, 0))
     shape.setAntialiasing(true)
-    expect(setShape).not.toHaveBeenCalled()
+    expect(setShape).toHaveBeenCalledTimes(2)
+    expect(setShape.mock.calls[1]?.[0]).toEqual(roundedWindowShape(1280, 800, 18, 1))
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
 
-  it('全屏事件早于尺寸变化且状态查询仍为 false 时切换直角，退出后恢复圆角并释放监听', () => {
+  it('全屏事件早于尺寸变化且状态查询仍为 false 时切换直角并清空 setShape，退出后恢复 18 DIP 圆角', () => {
     let size = [1280, 800]
     const setShape = vi.fn()
     const onShape = vi.fn()
@@ -48,19 +51,21 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
     const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape)
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
     win.emit('enter-full-screen')
+    expect(setShape).toHaveBeenLastCalledWith([])
     size = [1600, 1000]
     win.emit('resize')
     expect(onShape).toHaveBeenLastCalledWith(0, 1600)
+    expect(setShape).toHaveBeenLastCalledWith([])
     win.emit('leave-full-screen')
     size = [1280, 800]
     win.emit('resize')
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
-    expect(setShape).not.toHaveBeenCalled()
+    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 18, 0))
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
 
-  it('几何圆角切片函数保持四角对称裁切与边中点覆盖', () => {
+  it('几何圆角切片函数保持 18 DIP 四角对称裁切、外角剔除与边中点覆盖', () => {
     for (const [width, height] of [
       [1280, 800],
       [1600, 1000],
@@ -76,19 +81,23 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
             y < rectangle.y + rectangle.height,
         )
       expect(includes(0, 0)).toBe(false)
+      expect(includes(4, 1)).toBe(false)
+      expect(includes(1, 4)).toBe(false)
       expect(includes(width! - 1, 0)).toBe(false)
       expect(includes(0, height! - 1)).toBe(false)
       expect(includes(width! - 1, height! - 1)).toBe(false)
       expect(includes(0, WINDOW_CORNER_RADIUS)).toBe(true)
       expect(includes(WINDOW_CORNER_RADIUS, 0)).toBe(true)
+      expect(includes(7, 7)).toBe(true)
       expect(includes(width! / 2, height! / 2)).toBe(true)
     }
   })
 
-  it('最大化置零圆角，跨显示器移动后重算，最小化与销毁期间停止更新', () => {
+  it('最大化置零圆角并清空区域，跨显示器移动后重算，最小化与销毁期间停止更新', () => {
     let minimized = false
     let destroyed = false
     let maximized = false
+    const setShape = vi.fn()
     const onShape = vi.fn()
     const win = Object.assign(new EventEmitter(), {
       isDestroyed: () => destroyed,
@@ -96,7 +105,7 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
       isMaximized: () => maximized,
       isFullScreen: () => false,
       getSize: () => [1280, 800],
-      setShape: vi.fn(),
+      setShape,
     })
     const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape)
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
@@ -105,6 +114,7 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
     maximized = true
     win.emit('maximize')
     expect(onShape).toHaveBeenLastCalledWith(0, 1280)
+    expect(setShape).toHaveBeenLastCalledWith([])
     minimized = true
     win.emit('resize')
     expect(onShape).toHaveBeenCalledTimes(3)
@@ -116,9 +126,10 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
     expect(win.eventNames()).toEqual([])
   })
 
-  it('全屏态经外部最大化再还原时清除陈旧全屏标记并恢复圆角与缩放热区', () => {
+  it('全屏态经外部最大化再还原时清除陈旧全屏标记并恢复 18 DIP 圆角与缩放热区', () => {
     let maximized = false
     let size = [1280, 800]
+    const setShape = vi.fn()
     const onShape = vi.fn()
     const win = Object.assign(new EventEmitter(), {
       isDestroyed: () => false,
@@ -126,7 +137,7 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
       isMaximized: () => maximized,
       isFullScreen: () => false,
       getSize: () => size,
-      setShape: vi.fn(),
+      setShape,
     })
     const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape)
     win.emit('enter-full-screen')
@@ -139,6 +150,7 @@ describe('Windows 原生 DWM 圆角与状态同步', () => {
     size = [1280, 800]
     win.emit('unmaximize')
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
+    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 18, 0))
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })

@@ -15,9 +15,10 @@ document.documentElement.lang = 'zh-CN'
 document.documentElement.dataset.platform = /Windows/u.test(navigator.userAgent)
   ? 'win32'
   : 'darwin'
-// macOS 与 Windows 外窗均由各自系统合成器硬件裁切；这里用统一参考外角推导浮岛 10px 曲率。
+// macOS 与 Windows 统一采用 18 DIP 外窗圆角，按 8px 外缘留白同心推导 10px 浮岛圆角。
 const windowOuterRadius = `${String(DESKTOP_WINDOW_CORNER_RADIUS)}px`
 document.documentElement.style.setProperty('--window-outer-radius', windowOuterRadius)
+document.documentElement.style.setProperty('--window-outline-radius', windowOuterRadius)
 document.documentElement.style.setProperty('--window-clip-radius', '0px')
 
 /**

@@ -4,10 +4,16 @@ const update = state => {
   const bounds = document.body.getBoundingClientRect()
   const scale = window.devicePixelRatio || 1
   const clip = state.canvasComposition === 'acrylic' ? state.canvasClip : undefined
-  document.documentElement.style.setProperty(
-    '--window-clip-radius',
-    `${clip === undefined ? (state.canvasComposition === 'acrylic' ? state.cornerRadius : 0) : clip.radius / scale}px`,
-  )
+  const clipRadius =
+    clip === undefined
+      ? state.canvasComposition === 'acrylic'
+        ? state.cornerRadius
+        : 0
+      : clip.radius / scale
+  const outlineRadius = clipRadius > 0 ? clipRadius : Math.max(0, state.cornerRadius)
+  document.documentElement.dataset.canvasComposition = state.canvasComposition
+  document.documentElement.style.setProperty('--window-clip-radius', `${clipRadius}px`)
+  document.documentElement.style.setProperty('--window-outline-radius', `${outlineRadius}px`)
   document.documentElement.style.setProperty(
     '--window-clip-right',
     `${clip === undefined ? 0 : Math.max(0, bounds.width - clip.width / scale)}px`,

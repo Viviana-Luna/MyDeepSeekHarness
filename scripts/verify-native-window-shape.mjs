@@ -86,7 +86,7 @@ function Invoke-MydshInspect([string]$HwndText, [double]$LogicalWidth) {
   $taskTopHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskTopY -shl 16) -bor ($taskMidX -band 65535))).ToInt32()
   $taskScale=$taskWidth/$LogicalWidth
   $taskEdgeInset=[Math]::Max(1,[int][Math]::Floor(1.5*$taskScale))
-  $taskCornerInset=[int][Math]::Ceiling(3*$taskScale)
+  $taskCornerInset=[int][Math]::Ceiling(6.5*$taskScale)
   $taskResizeHits=@()
   $taskChild=[MydshShapeAudit]::RendererWindow($taskWindow)
   foreach($taskPoint in @(@('左上',$taskCornerInset,$taskCornerInset,13),@('右上',($taskWidth-1-$taskCornerInset),$taskCornerInset,14),@('左下',$taskCornerInset,($taskHeight-1-$taskCornerInset),16),@('右下',($taskWidth-1-$taskCornerInset),($taskHeight-1-$taskCornerInset),17),@('左',$taskEdgeInset,[int]($taskHeight/2),10),@('右',($taskWidth-1-$taskEdgeInset),[int]($taskHeight/2),11),@('上',[int]($taskWidth/2),$taskEdgeInset,12),@('下',[int]($taskWidth/2),($taskHeight-1-$taskEdgeInset),15))) {
@@ -115,7 +115,13 @@ function Invoke-MydshCapture([string]$HwndText, [double]$Radius, [string]$Output
   $taskGraphics=[Drawing.Graphics]::FromImage($taskBitmap)
   $taskGraphics.CopyFromScreen($taskRect.Left-12,$taskRect.Top-12,0,0,$taskBitmap.Size)
   $taskBitmap.Save($Output,[Drawing.Imaging.ImageFormat]::Png)
-  [void]$Radius
+  $taskMaxCornerError=0
+  foreach($taskSample in @(@(1,1),@(2,2),@(4,1),@(1,4))){
+   foreach($taskCornerPoint in @(@($taskSample[0],$taskSample[1]),@(($taskWidth-1-$taskSample[0]),$taskSample[1]),@($taskSample[0],($taskHeight-1-$taskSample[1])),@(($taskWidth-1-$taskSample[0]),($taskHeight-1-$taskSample[1])))){
+    $taskColor=$taskBitmap.GetPixel($taskCornerPoint[0]+12,$taskCornerPoint[1]+12)
+    $taskMaxCornerError=[Math]::Max($taskMaxCornerError,[Math]::Max([Math]::Abs($taskColor.R-24),[Math]::Max([Math]::Abs($taskColor.G-190),[Math]::Abs($taskColor.B-123))))
+   }
+  }
   $taskMinCornerGreenLead=255
   foreach($taskCornerPoint in @(@(1,1),@(($taskWidth-2),1),@(1,($taskHeight-2)),@(($taskWidth-2),($taskHeight-2)))){
    $taskColor=$taskBitmap.GetPixel($taskCornerPoint[0]+12,$taskCornerPoint[1]+12)
@@ -127,7 +133,8 @@ function Invoke-MydshCapture([string]$HwndText, [double]$Radius, [string]$Output
    $taskColor=$taskBitmap.GetPixel($taskEdgePoint[0]+12,$taskEdgePoint[1]+12)
    $taskEdgeColors+=@($taskColor.R,$taskColor.G,$taskColor.B)
   }
-  return @{left=$taskRect.Left;top=$taskRect.Top;width=$taskWidth;height=$taskHeight;minCornerGreenLead=$taskMinCornerGreenLead;edge=$taskEdgeColors;canvas=@($taskCanvas.R,$taskCanvas.G,$taskCanvas.B);path=$Output}
+  [void]$Radius
+  return @{left=$taskRect.Left;top=$taskRect.Top;width=$taskWidth;height=$taskHeight;maxCornerError=$taskMaxCornerError;minCornerGreenLead=$taskMinCornerGreenLead;edge=$taskEdgeColors;canvas=@($taskCanvas.R,$taskCanvas.G,$taskCanvas.B);path=$Output}
  } finally {
   if($null -ne $taskGraphics){$taskGraphics.Dispose()}; if($null -ne $taskBitmap){$taskBitmap.Dispose()}
   if($taskPreviousDpi -ne [IntPtr]::Zero){[void][MydshShapeAudit]::SetThreadDpiAwarenessContext($taskPreviousDpi)}
@@ -293,32 +300,45 @@ function hasResizeHit(report) {
 /** 判断最大化或全屏后窗口未设置自定义 SetWindowRgn 且缩放区已释放。 */
 const isShapeReleased = report => report.kind === 0 && !hasResizeHit(report)
 
-/** 判断窗口使用原生 DWM 硬件圆角（不设置破坏 DirectComposition 的自定义 SetWindowRgn）。 */
-const isNativeDwmRegion = report => report.kind === 0
+/** 判断窗口已应用 18 DIP 自定义圆角区域（COMPLEXREGION=3，四角外侧裁除，边中点保留）。 */
+const isRoundedWindowRegion = report =>
+  report.kind === 3 && !report.corner && !report.bottomCorner && report.topMid && report.rightMid
 
 /** 判断父子 HWND 的八方向原生缩放热区与子窗口穿透钩子是否全部就绪。 */
 const isResizeReady = report =>
   nativeBackground.resizeChildCount() >= 1 &&
-  report.resizeHits.every(point => point.hit === point.expected && point.childHit === -1)
+  report.resizeHits.every(
+    point => point.inside && point.hit === point.expected && point.childHit === -1,
+  )
 
-/** 在本地完整桌面模式下抓取并校验当前窗口四角 DWM 硬件裁切与内部表面像素。 */
+/** 在本地完整桌面模式下抓取并校验当前窗口 18 DIP 四角矢量裁切与内部表面像素。 */
 async function captureWindowPixels({ win, hwnd, background, inspector, captureRoot, name }) {
   const viewport = await win.webContents.executeJavaScript(
     '({ width: document.body.getBoundingClientRect().width, height: document.body.getBoundingClientRect().height, scale: devicePixelRatio })',
   )
+  const isOpaque = name === 'opaque'
   const mask = windowClipStyle(
     {
-      canvasComposition: name === 'opaque' ? 'opaque' : 'mica',
+      canvasComposition: isOpaque ? 'opaque' : 'acrylic',
       canvasClip: background.readClip(),
       cornerRadius: background.readCornerRadius(),
     },
     viewport,
   )
-  if (mask.radius !== 0 || mask.right !== 0 || mask.bottom !== 0) {
-    throw new Error(
-      '原生 DWM 圆角与 Mica 模式不应再要求前端根层 clip-path：' + JSON.stringify(mask),
-    )
+  if (isOpaque) {
+    if (mask.radius !== 0 || mask.right !== 0 || mask.bottom !== 0) {
+      throw new Error('实色降级模式不应要求前景 clip-path：' + JSON.stringify(mask))
+    }
+  } else if (mask.radius < WINDOW_CORNER_RADIUS - 1) {
+    throw new Error('Windows 18 DIP 合成模式前景裁剪半径异常：' + JSON.stringify(mask))
   }
+  await win.webContents.executeJavaScript(
+    `document.body.style.clipPath = ${JSON.stringify(
+      mask.radius > 0
+        ? `inset(0 ${mask.right}px ${mask.bottom}px 0 round ${mask.radius}px)`
+        : 'none',
+    )}`,
+  )
   await waitForNextFrames(win)
   await new Promise(resolve => setTimeout(resolve, PIXEL_SETTLE_DELAY_MS))
   const page = await win.webContents.executeJavaScript(
@@ -333,9 +353,9 @@ async function captureWindowPixels({ win, hwnd, background, inspector, captureRo
     radius: WINDOW_CORNER_RADIUS,
     output: join(captureRoot, `${name}.png`),
   })
-  // DWM 硬件圆角裁掉四角外侧像素后露出下方绿色对比底窗（#18be7b，叠加少量系统窗口阴影后 G 通道仍显著高于 R 通道）。
-  if (report.minCornerGreenLead < 50) {
-    throw new Error('原生 DWM 硬件圆角未裁切窗口四角外侧像素：' + JSON.stringify(report))
+  // 18 DIP 矢量圆角裁掉四角外侧像素后露出下方绿色对比底窗（#18be7b），不得残留方角杂色。
+  if (report.maxCornerError > 12 || report.minCornerGreenLead < 80) {
+    throw new Error('Windows 18 DIP 圆角未完整裁切窗口四角外侧像素：' + JSON.stringify(report))
   }
   console.log('原生可见边缘：', JSON.stringify({ name, ...report }))
   return report
@@ -365,12 +385,12 @@ async function main() {
     background = installWindowBackground(win, process.platform, error => {
       throw error
     })
-    win.setBackgroundMaterial('mica')
+    win.setBackgroundMaterial('acrylic')
     win.setBackgroundColor('#00000000')
     background.setEnabled(true)
     await win.loadURL(
       htmlUrl(
-        '<html><body style="margin:0;background:#1b1c2066;display:grid;place-items:center;height:100vh"><div style="width:90%;height:90%;border-radius:10px;border:1px solid #6c7177;background:#1b1c20;color:white;font:18px sans-serif;display:grid;place-items:center">MyDSH 原生圆角验收</div></body></html>',
+        `<html><body style="margin:0;background:#1b1c2066;display:grid;place-items:center;height:100vh"><div style="width:90%;height:90%;border-radius:10px;border:1px solid #6c7177;background:#1b1c20;color:white;font:18px sans-serif;display:grid;place-items:center">MyDSH 18 DIP 圆角验收</div></body></html>`,
       ),
     )
     const hwnd = win.getNativeWindowHandle().readBigUInt64LE().toString()
@@ -407,7 +427,7 @@ async function main() {
       const report = await waitUntil(
         read,
         current =>
-          isNativeDwmRegion(current) &&
+          isRoundedWindowRegion(current) &&
           current.leftHit === 10 &&
           current.topHit === 12 &&
           isResizeReady(current),
@@ -419,8 +439,8 @@ async function main() {
         native: report,
       }
       console.log('原生圆角尺寸：', JSON.stringify(snapshot))
-      if (!isNativeDwmRegion(report))
-        throw new Error('原生窗口不应设置自定义 SetWindowRgn：' + JSON.stringify(report))
+      if (!isRoundedWindowRegion(report))
+        throw new Error('实际原生窗口区域不符合 18 DIP 圆角契约：' + JSON.stringify(report))
       if (report.leftHit !== 10 || report.topHit !== 12)
         throw new Error('无边框圆角窗口失去原生边缘缩放：' + JSON.stringify(report))
       checkResize(report)
@@ -438,19 +458,20 @@ async function main() {
     win.focus()
     const restored = await waitUntil(
       read,
-      c => !win.isMaximized() && isNativeDwmRegion(c) && isResizeReady(c),
+      c => !win.isMaximized() && isRoundedWindowRegion(c) && isResizeReady(c),
     )
-    if (!isNativeDwmRegion(restored) || !isResizeReady(restored))
+    if (!isRoundedWindowRegion(restored) || !isResizeReady(restored))
       throw new Error('还原后没有恢复原生圆角与缩放热区：' + JSON.stringify(restored))
     win.minimize()
     if (!(await waitUntil(() => win.isMinimized(), Boolean)))
       throw new Error('原生窗口未响应最小化')
     win.restore()
+    win.show()
     const afterMinimize = await waitUntil(
       read,
-      c => !win.isMinimized() && isNativeDwmRegion(c) && isResizeReady(c),
+      c => !win.isMinimized() && isRoundedWindowRegion(c) && isResizeReady(c),
     )
-    if (win.isMinimized() || !isNativeDwmRegion(afterMinimize) || !isResizeReady(afterMinimize))
+    if (win.isMinimized() || !isRoundedWindowRegion(afterMinimize) || !isResizeReady(afterMinimize))
       throw new Error('最小化还原后没有恢复原生圆角与缩放：' + JSON.stringify(afterMinimize))
     win.setFullScreen(true)
     const fullScreen = await waitUntil(read, isShapeReleased)
@@ -461,11 +482,11 @@ async function main() {
     win.setFullScreen(false)
     const afterFullScreen = await waitUntil(
       read,
-      c => !win.isFullScreen() && isNativeDwmRegion(c) && isResizeReady(c),
+      c => !win.isFullScreen() && isRoundedWindowRegion(c) && isResizeReady(c),
     )
     if (
       win.isFullScreen() ||
-      !isNativeDwmRegion(afterFullScreen) ||
+      !isRoundedWindowRegion(afterFullScreen) ||
       !isResizeReady(afterFullScreen)
     )
       throw new Error('退出全屏后没有恢复原生圆角与缩放：' + JSON.stringify(afterFullScreen))
@@ -513,14 +534,16 @@ async function main() {
         }),
       )
       win.setAlwaysOnTop(true)
+      win.show()
       win.moveTop()
       for (const [name, canvas, surface] of [
-        ['light', '#f3f4f6d8', '#fff'],
-        ['dark', '#101113d8', '#1b1c20'],
+        ['light', '#f3f4f6b8', '#fff'],
+        ['dark', '#101113b8', '#1b1c20'],
+        ['clear', 'transparent', '#fff'],
       ]) {
         await win.loadURL(
           htmlUrl(
-            `<html><meta charset="utf-8"><body style="margin:0;height:100vh;background:transparent"><div style="position:fixed;inset:0;background:${canvas}"></div><div style="position:absolute;inset:10px;border-radius:10px;border:1px solid #88919b;background:${surface};color:#567;font:14px sans-serif;padding:20px">MyDSH 原生圆角验收</div></body></html>`,
+            `<html><meta charset="utf-8"><body style="margin:0;height:100vh;background:transparent"><div style="position:fixed;inset:0;background:${canvas}"></div><div style="position:absolute;inset:8px;border-radius:10px;border:1px solid #88919b;background:${surface};color:#567;font:14px sans-serif;padding:20px">MyDSH 18 DIP 圆角验收</div></body></html>`,
           ),
         )
         visible.push(await pixels(name))
@@ -528,7 +551,13 @@ async function main() {
           throw new Error('背景状态更新没有保留唯一的原生视觉')
       }
       if (visible[0].canvas[0] <= visible[1].canvas[0] + 80) {
-        throw new Error('浅色与深色画布在 Mica 材质上未呈现明显明度区分')
+        throw new Error('浅色与深色画布在透明合成材质上未呈现明显明度区分')
+      }
+      if (visible[0].canvas.every((value, i) => value === visible[2].canvas[i])) {
+        throw new Error('画布透明度未改变真实原生背景')
+      }
+      if (Math.max(...visible[2].canvas.map((value, i) => Math.abs(value - [24, 190, 123][i]))) > 4) {
+        throw new Error('高透画布没有显示原生窗口后方的内容：' + JSON.stringify(visible[2]))
       }
     }
     // 实色降级与再次启用：完整模式同时校验四角像素与内部实色，无 GPU 模式继续校验原生背景计数与 8 向缩放。
@@ -549,7 +578,7 @@ async function main() {
     if (nativeBackground.activeCount() !== 0) throw new Error('实色降级后没有释放原生背景')
     checkResize(await waitUntil(read, isResizeReady))
     if (nativeBackground.resizeCount() !== 1) throw new Error('实色降级错误地释放了窗口缩放检测')
-    win.setBackgroundMaterial('mica')
+    win.setBackgroundMaterial('acrylic')
     win.setBackgroundColor('#00000000')
     background.setEnabled(true)
     if (!skipPixels) visible.push(await pixels('reenabled'))

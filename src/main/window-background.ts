@@ -1,7 +1,7 @@
 /**
- * Windows 原生窗口圆角与无边框边缘缩放装配器：协调 `window-shape.ts` 圆角状态、
- * 原生 DWM 圆角偏好设置（`window-background.node`）与父子 HWND 8 向缩放子类化。
- * 运行在 Electron 主进程；由 `dispose()` 统一释放原生圆角登记与窗口子类化钩子。
+ * Windows 原生矢量圆角背景裁剪与无边框边缘缩放装配器：协调 `window-shape.ts` 18 DIP 圆角命中区、
+ * WinRT DirectComposition 矢量圆角背景视觉（`window-background.node`）与父子 HWND 8 向缩放子类化。
+ * 运行在 Electron 主进程；由 `dispose()` 统一释放原生视觉资源、区域监听与窗口子类化钩子。
  */
 import { createRequire } from 'node:module'
 import type { BrowserWindow } from 'electron'
@@ -15,7 +15,7 @@ interface NativeWindowBackground {
 }
 
 /**
- * 为目标窗口安装 Windows 原生 DWM 圆角属性同步与 8 向缩放热区；非 Windows 平台返回无副作用空控制器。
+ * 为目标窗口安装 Windows 原生 18 DIP 矢量圆角背景裁剪与 8 向缩放热区；非 Windows 平台返回无副作用空控制器。
  */
 export function installWindowBackground(
   win: BrowserWindow,
@@ -27,7 +27,6 @@ export function installWindowBackground(
   let enabled = false
   let disposed = false
   let radius = 0
-  let syncedRadius = -1
   let logicalWidth = 0
   let clip: DesktopCanvasClip | undefined
   const resize = installWindowResize(win, platform)
@@ -40,7 +39,6 @@ export function installWindowBackground(
 
   const release = (): void => {
     enabled = false
-    syncedRadius = -1
     clip = undefined
     try {
       if (native && handle) native.dispose(handle)
@@ -49,21 +47,13 @@ export function installWindowBackground(
     }
   }
 
-  const syncCornerPreference = (): void => {
-    if (
-      disposed ||
-      !enabled ||
-      platform !== 'win32' ||
-      logicalWidth <= 0 ||
-      win.isDestroyed() ||
-      syncedRadius === radius
-    ) {
+  const syncBackdropGeometry = (): void => {
+    if (disposed || !enabled || platform !== 'win32' || logicalWidth <= 0 || win.isDestroyed()) {
       return
     }
     try {
       const addon = ensureNative()
       clip = addon.update(handle!, radius, logicalWidth)
-      syncedRadius = radius
     } catch (error) {
       if (!enabled) return
       try {
@@ -79,7 +69,7 @@ export function installWindowBackground(
     radius = nextRadius
     logicalWidth = width
     resize.update(radius, logicalWidth)
-    syncCornerPreference()
+    syncBackdropGeometry()
   })
 
   return {
@@ -90,15 +80,12 @@ export function installWindowBackground(
         return
       }
       try {
-        enabled = true
-        shape.setAntialiasing(true)
         if (logicalWidth > 0) {
           const addon = ensureNative()
           clip = addon.update(handle!, radius, logicalWidth)
-          syncedRadius = radius
-        } else {
-          syncedRadius = -1
         }
+        enabled = true
+        shape.setAntialiasing(true)
       } catch (error) {
         try {
           release()

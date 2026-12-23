@@ -16,13 +16,13 @@ export type DesktopWindowAction = 'minimize' | 'toggle-maximize' | 'toggle-fulls
 /** 窗口画布底层的系统合成材质类别。 */
 export type DesktopCanvasComposition = 'transparent' | 'mica' | 'acrylic' | 'opaque'
 
-/** macOS 窗口外角近似半径（DIP），工作台据此推导内部浮岛 10px 圆角曲率。 */
+/** 跨平台统一的窗口外角半径（18 DIP），Windows 与 macOS 共用此基准并按 8px 外缘留白同心推导 10px 内部浮岛圆角。 */
 export const DESKTOP_WINDOW_CORNER_RADIUS = 18
 
-/** Windows 11 原生 DWM `DWMWCP_ROUND` 硬件圆角标准半径（DIP）。 */
+/** Windows 11 系统默认 DWM `DWMWCP_ROUND` 半径常量（仅供历史兼容参考；实际外窗已拉齐至 18 DIP）。 */
 export const WINDOWS_NATIVE_CORNER_RADIUS = 8
 
-/** 旧式自绘裁剪的原生像素矩形描述（原生 DWM 圆角与 Mica 模式下为空）。 */
+/** Windows 矢量圆角裁剪的原生像素矩形描述（实色降级与非 Windows 平台为空）。 */
 export interface DesktopCanvasClip {
   width: number
   height: number
@@ -42,8 +42,9 @@ export interface DesktopWindowState {
 }
 
 /**
- * 计算前端根文档所需的附加裁剪样式。
- * Windows 11 原生 DWM 圆角与 macOS 系统窗口均由操作系统合成器硬件裁切，返回零裁剪以避免整页离屏 RenderPass。
+ * 计算前端根文档所需的附加抗锯齿裁剪样式。
+ * Windows 矢量圆角合成模式（`acrylic`）下按真实物理像素尺寸对齐 18 DIP 圆弧并裁掉分数缩放余量；
+ * 最大化/全屏、实色降级与 macOS 系统窗口返回零裁剪。
  */
 export function windowClipStyle(
   state: DesktopWindowState,

@@ -70,8 +70,8 @@ describe('WindowMenuButton', () => {
       maximizable: true,
       minimizable: true,
       fullscreen: false,
-      canvasComposition: 'mica',
-      cornerRadius: 8,
+      canvasComposition: 'acrylic',
+      cornerRadius: 18,
     }
     window.dshDesktop = {
       window: {
@@ -102,6 +102,11 @@ describe('WindowMenuButton', () => {
     await waitFor(() => {
       expect(document.documentElement.dataset.windowMaximized).toBe('false')
       expect(document.documentElement.dataset.windowFullscreen).toBe('false')
+      expect(document.documentElement.dataset.windowSquare).toBe('false')
+      expect(document.documentElement.style.getPropertyValue('--window-clip-radius')).toBe('18px')
+      expect(document.documentElement.style.getPropertyValue('--window-outline-radius')).toBe(
+        '18px',
+      )
     })
 
     fireEvent.click(trigger)
@@ -109,8 +114,10 @@ describe('WindowMenuButton', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '进入全屏' }))
     expect(actions).toEqual(['toggle-fullscreen'])
 
-    listenerRef.current?.({ ...baseState, maximized: true, fullscreen: true })
+    listenerRef.current?.({ ...baseState, maximized: true, fullscreen: true, cornerRadius: 0 })
     expect(document.documentElement.dataset.windowFullscreen).toBe('true')
+    expect(document.documentElement.dataset.windowSquare).toBe('true')
+    expect(document.documentElement.style.getPropertyValue('--window-outline-radius')).toBe('0px')
     fireEvent.click(trigger)
     expect(await screen.findByRole('menuitem', { name: '退出全屏' })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: '还原窗口' })).toBeTruthy()

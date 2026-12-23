@@ -232,20 +232,20 @@ export function installWindowController(options: {
   }
   const updateComposition = (): void => {
     if (disposed || win.isDestroyed() || platform !== 'win32') return
-    const useMica =
+    const useAcrylic =
       backdropSupported &&
       !backdropFailed &&
       !nativeTheme.prefersReducedTransparency &&
       !nativeTheme.shouldUseHighContrastColors &&
       !nativeTheme.inForcedColorsMode
-    const next: DesktopCanvasComposition = useMica ? 'mica' : 'opaque'
+    const next: DesktopCanvasComposition = useAcrylic ? 'acrylic' : 'opaque'
     try {
-      // 使用系统级缓存壁纸的原生 Mica 材质，避免每帧实时采样模糊桌面造成窗口化掉帧。
-      if (backdropSupported) win.setBackgroundMaterial(useMica ? 'mica' : 'none')
+      // 保留普通可缩放窗口并交给原生 DirectComposition 矢量裁剪承担 18 DIP 抗锯齿圆角与后景透明合成。
+      if (backdropSupported) win.setBackgroundMaterial(useAcrylic ? 'acrylic' : 'none')
       win.setBackgroundColor(
-        useMica ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#101113' : '#f3f4f6',
+        useAcrylic ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#101113' : '#f3f4f6',
       )
-      background.setEnabled(useMica)
+      background.setEnabled(useAcrylic)
       canvasComposition = next
     } catch (error) {
       backdropFailed = true
