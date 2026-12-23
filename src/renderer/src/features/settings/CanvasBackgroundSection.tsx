@@ -3,11 +3,16 @@
  * 运行在 renderer；图片选择、裁剪与持久化完全委托给 WorkspaceStore 与主进程桌面桥。
  */
 import { Check, ImagePlus, Trash2, Upload } from 'lucide-react'
-import { useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useState, type CSSProperties } from 'react'
 
 import { DESKTOP_CANVAS_PRESETS, type DesktopCanvasPreset } from '../../../../shared/appearance.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import type { DesktopSettings } from '../../platform/contracts.ts'
+import {
+  acquireCanvasImageUrl,
+  isSafeBackgroundDataUrl,
+  releaseCanvasImageUrl,
+} from '../appearance/canvas-image-url.ts'
 import { CANVAS_PRESETS, resolveCanvasPreset } from '../appearance/canvas-presets.ts'
 import { SettingRow, SettingsSection } from './SettingsPrimitives.tsx'
 
@@ -29,13 +34,32 @@ function resolvePreviewStyle(presetId: DesktopCanvasPreset): CSSProperties {
   } as CSSProperties
 }
 
+function useCanvasThumbnailUrl(dataUrl: string | null): string | null {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (dataUrl === null) {
+      setResolvedUrl(null)
+      return
+    }
+    const nextUrl = acquireCanvasImageUrl(dataUrl)
+    setResolvedUrl(nextUrl)
+    return () => {
+      releaseCanvasImageUrl(dataUrl)
+    }
+  }, [dataUrl])
+  return dataUrl === null ? null : (resolvedUrl ?? dataUrl)
+}
+
 /** 渲染画布预设缩略网格与自定义图片上传区块，供外观设置页嵌入。 */
 export function CanvasBackgroundSection({ settings }: { readonly settings: DesktopSettings }) {
   const store = useWorkspaceStore()
   const [busy, setBusy] = useState(false)
   const activePreset = resolveCanvasPreset(settings.canvasPreset)
-  const customCanvas = settings.backgrounds.canvas
-  const hasCustomCanvas = typeof customCanvas === 'string' && customCanvas.startsWith('data:image/')
+  const customCanvas = isSafeBackgroundDataUrl(settings.backgrounds.canvas)
+    ? settings.backgrounds.canvas
+    : null
+  const hasCustomCanvas = customCanvas !== null
+  const customCanvasUrl = useCanvasThumbnailUrl(customCanvas)
 
   const handleSelectPreset = async (presetId: DesktopCanvasPreset) => {
     if (busy) return
@@ -129,10 +153,10 @@ export function CanvasBackgroundSection({ settings }: { readonly settings: Deskt
         description="支持 PNG、JPG、WebP，上传后自动按窗口比例居中裁切并保存在本机。"
       >
         <div className="canvas-upload-control">
-          {hasCustomCanvas && (
+          {hasCustomCanvas && customCanvasUrl !== null && (
             <span
               className="canvas-upload-thumb"
-              style={{ backgroundImage: `url("${customCanvas}")` }}
+              style={{ backgroundImage: `url("${customCanvasUrl}")` }}
               aria-label="当前自定义画布预览"
             />
           )}

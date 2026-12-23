@@ -376,15 +376,23 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         pageScrollable: document.documentElement.scrollHeight > innerHeight
           || document.documentElement.scrollWidth > innerWidth,
         islandsOpaque: currentIslands
-          .filter(island => island.dataset.canvasDirect !== 'true')
+          .filter(
+            island =>
+              island.dataset.canvasDirect !== 'true' &&
+              !island.hasAttribute('data-workbench-split'),
+          )
           .map(island => getComputedStyle(island))
-          .every(
-            style =>
+          .every(style => {
+            if (style.opacity !== '1') return false
+            const isLiquidGlass =
+              style.backdropFilter.includes('blur(') && style.backgroundImage.includes('gradient')
+            const isSolidOpaque =
               !['rgba(0, 0, 0, 0)', 'transparent'].includes(style.backgroundColor) &&
               !style.backgroundColor.includes(' / ') &&
               !style.backgroundColor.startsWith('rgba(') &&
-              style.backdropFilter === 'none',
-          ),
+              style.backdropFilter === 'none'
+            return isLiquidGlass || isSolidOpaque
+          }),
         trajectoryVisible,
         trajectoryFocusReady,
         initialHeight,

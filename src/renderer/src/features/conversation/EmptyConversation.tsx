@@ -1,9 +1,8 @@
-/** renderer 空会话引导：呈现像素工坊背景、标题说明与可选预设滑块，不持有会话资源。 */
+/** renderer 空会话引导：直接透出底层画布背景，前景居中呈现标题说明与可选预设滑块，不持有会话资源。 */
 import type { ReactNode } from 'react'
 import styles from './EmptyConversation.module.css'
-import { PixelWorkshopBackground } from './PixelWorkshopBackground.tsx'
 
-/** 展示空会话引导区（标题说明与预设滑块），底层铺满像素工坊微动背景。 */
+/** 展示空会话引导区（标题说明与预设滑块），不再叠加像素装饰画布。 */
 export function EmptyConversation({
   title,
   description,
@@ -15,7 +14,6 @@ export function EmptyConversation({
 }) {
   return (
     <section className={`workspace-view ${styles.stage}`} aria-label="空会话">
-      <PixelWorkshopBackground />
       <div className={styles.content}>
         <h2>{title}</h2>
         <p>{description}</p>

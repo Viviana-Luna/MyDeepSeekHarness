@@ -1,4 +1,4 @@
-/* renderer 空会话：像素工坊微动背景与居中前景排版，保留独立滚动与安全底距。 */
+/* renderer 空会话：直出底层画布背景与居中前景排版，保留独立滚动与安全底距。 */
 .stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -6,22 +6,6 @@
   overflow-x: hidden;
   padding: 28px clamp(20px, 5cqw, 44px) calc(var(--conversation-dock-space, 180px) + 40px);
   container-type: inline-size;
-}
-
-.workshopCanvas {
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  opacity: 0.68;
-  pointer-events: none;
-}
-
-/* 自定义背景图片启用时隐藏像素工坊装饰层，避免旧空态图案叠加遮挡用户壁纸。 */
-:global(:root[data-custom-canvas='true']) .workshopCanvas {
-  display: none;
 }
 
 .content {
@@ -36,20 +20,30 @@
   text-align: center;
 }
 
-/* 柔和无边界光晕托底，既保住标题与预设滑块在肌理画布上的对比度，又不套硬边框矩形卡片。 */
+/* 无边界 closest-side 柔光托底：渐变在垂直边界内自然衰减归零，杜绝硬裁切灰块并保持自定义壁纸通透。 */
 .content::before {
   position: absolute;
   z-index: -1;
-  inset: -24px -28px;
-  border-radius: 40px;
+  inset: -44px -48px;
   background: radial-gradient(
-    ellipse at 50% 48%,
-    color-mix(in srgb, var(--canvas-bg) 78%, transparent) 0%,
-    color-mix(in srgb, var(--canvas-bg) 42%, transparent) 54%,
-    transparent 82%
+    ellipse closest-side at 50% 42%,
+    color-mix(in srgb, var(--canvas-bg) 28%, transparent) 0%,
+    color-mix(in srgb, var(--canvas-bg) 16%, transparent) 34%,
+    color-mix(in srgb, var(--canvas-bg) 6%, transparent) 66%,
+    transparent 100%
   );
   pointer-events: none;
   content: '';
+}
+
+:global(:root[data-custom-canvas='true']) .content::before {
+  background: radial-gradient(
+    ellipse closest-side at 50% 42%,
+    light-dark(rgb(252 253 255 / 0.34), rgb(10 11 16 / 0.3)) 0%,
+    light-dark(rgb(252 253 255 / 0.2), rgb(10 11 16 / 0.18)) 34%,
+    light-dark(rgb(252 253 255 / 0.08), rgb(10 11 16 / 0.07)) 66%,
+    transparent 100%
+  );
 }
 
 .content h2 {
@@ -69,20 +63,70 @@
   line-height: 1.55;
 }
 
+/* 自定义壁纸下以柔和光学文字微影增强可读性，无需深重遮罩压暗画面。 */
+:global(:root[data-custom-canvas='true']) .content h2 {
+  text-shadow:
+    0 1px 14px light-dark(rgb(255 255 255 / 0.9), rgb(0 0 0 / 0.56)),
+    0 1px 3px light-dark(rgb(255 255 255 / 0.72), rgb(0 0 0 / 0.4));
+}
+
+:global(:root[data-custom-canvas='true']) .content > p {
+  color: color-mix(in srgb, var(--text) 84%, var(--muted));
+  text-shadow:
+    0 1px 11px light-dark(rgb(255 255 255 / 0.88), rgb(0 0 0 / 0.58)),
+    0 1px 2px light-dark(rgb(255 255 255 / 0.65), rgb(0 0 0 / 0.4));
+}
+
+@container (max-width: 720px) {
+  .content::before {
+    inset: -32px -16px;
+  }
+}
+
 @container (max-width: 560px) {
   .content {
     padding: 12px 8px;
   }
   .content::before {
-    inset: -16px -14px;
+    inset: -24px -12px;
   }
 }
 
-@media (forced-colors: active) {
-  .workshopCanvas {
-    display: none;
+/* 贴底模式：隐藏空会话大标题、辅助说明与托底柔光，仅在输入框正上方保留精简预设与 ACP 选择胶囊。 */
+:global(:root[data-empty-conversation-position='bottom']) .stage {
+  position: relative;
+  z-index: 6;
+  align-items: end;
+  justify-items: center;
+  padding: 28px clamp(20px, 5cqw, 44px) calc(var(--conversation-dock-space, 180px) - 8px);
+}
+
+:global(:root[data-empty-conversation-position='bottom']) .content {
+  padding: 0 24px;
+}
+
+:global(:root[data-empty-conversation-position='bottom']) .content::before,
+:global(:root[data-empty-conversation-position='bottom']) .content > h2,
+:global(:root[data-empty-conversation-position='bottom']) .content > p {
+  display: none;
+}
+
+:global(:root[data-empty-conversation-position='bottom']) .content > :last-child {
+  margin-bottom: 0;
+}
+
+@container (max-width: 560px) {
+  :global(:root[data-empty-conversation-position='bottom']) .content {
+    padding: 0 8px;
   }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .content::before {
     display: none;
+  }
+  :global(:root[data-custom-canvas='true']) .content h2,
+  :global(:root[data-custom-canvas='true']) .content > p {
+    text-shadow: none;
   }
 }

@@ -14,9 +14,20 @@ import {
   type ReactNode,
 } from 'react'
 
-import { DESKTOP_FONT_SIZE_RANGE, DESKTOP_ISLAND_GAP_RANGE } from '../../../../shared/appearance.ts'
+import {
+  DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION,
+  DESKTOP_EMPTY_CONVERSATION_POSITIONS,
+  DESKTOP_FONT_SIZE_RANGE,
+  DESKTOP_ISLAND_GAP_RANGE,
+  type DesktopEmptyConversationPosition,
+} from '../../../../shared/appearance.ts'
 import { useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import type { DesktopFontFamily, DesktopSettings } from '../../platform/contracts.ts'
+import {
+  bindRootCanvasImageUrl,
+  isSafeBackgroundDataUrl,
+  unbindRootCanvasImageUrl,
+} from './canvas-image-url.ts'
 import { CANVAS_PRESETS, resolveCanvasPreset } from './canvas-presets.ts'
 
 /** 固定默认画布不透明度（对应 32% 默认透明度），不再受旧版自定义滑块配置影响。 */
@@ -120,16 +131,19 @@ function setDatasetIfChanged(root: HTMLElement, key: string, value: string): voi
   }
 }
 
-function isSafeBackgroundDataUrl(value: string | null | undefined): value is string {
-  return (
-    typeof value === 'string' &&
-    /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/u.test(value)
-  )
+function resolveEmptyConversationPosition(
+  position: DesktopEmptyConversationPosition | undefined,
+): DesktopEmptyConversationPosition {
+  if (position !== undefined && DESKTOP_EMPTY_CONVERSATION_POSITIONS.includes(position)) {
+    return position
+  }
+  return DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION
 }
 
 /**
  * 将桌面外观设置写入目标根节点的数据属性与 CSS 变量。
- * 保留画布自定义背景图与内置涂鸦画布预设投影，同时维持官方默认浮岛间隙与通透度基线。
+ * 保留画布自定义背景图与内置抽象肌理预设投影，同时维持官方默认浮岛间隙与通透度基线；
+ * 自定义背景图经短 `blob:` Object URL 投影，避免超过 2 MiB 的 Data URL 被 CSS 变量静默截断。
  */
 export function applyAppearance(
   settings: DesktopSettings | null,
@@ -141,6 +155,11 @@ export function applyAppearance(
   const presetId = resolveCanvasPreset(settings.canvasPreset)
   const preset = CANVAS_PRESETS[presetId]
   setDatasetIfChanged(root, 'canvasPreset', presetId)
+  setDatasetIfChanged(
+    root,
+    'emptyConversationPosition',
+    resolveEmptyConversationPosition(settings.emptyConversationPosition),
+  )
   const nextColorScheme = settings.colorScheme === 'system' ? 'dark light' : settings.colorScheme
   if (root.style.colorScheme !== nextColorScheme) {
     root.style.colorScheme = nextColorScheme
@@ -164,11 +183,9 @@ export function applyAppearance(
   const customCanvas = isSafeBackgroundDataUrl(settings.backgrounds?.canvas)
     ? settings.backgrounds.canvas
     : null
-  setStylePropertyIfChanged(
-    root,
-    '--canvas-image',
-    customCanvas === null ? 'none' : `url("${customCanvas}")`,
-  )
+  const boundCanvas = bindRootCanvasImageUrl(root, customCanvas)
+  setStylePropertyIfChanged(root, '--canvas-image', boundCanvas.cssValue)
+  boundCanvas.finalize()
   setDatasetIfChanged(root, 'customCanvas', customCanvas === null ? 'false' : 'true')
   setStylePropertyIfChanged(
     root,
@@ -229,6 +246,13 @@ export function AppearanceSystem({ children }: { children: ReactNode }) {
     setDatasetIfChanged(root, 'mlgTheme', isDark ? 'dark' : 'light')
     setStylePropertyIfChanged(root, '--mlg-accent', accentColor)
   }, [accentColor, isDark, settings])
+
+  useEffect(
+    () => () => {
+      unbindRootCanvasImageUrl(document.documentElement)
+    },
+    [],
+  )
 
   const antTheme = useMemo<ThemeConfig>(() => {
     const baseFontSize = settings?.fontSize ?? DESKTOP_FONT_SIZE_RANGE.default

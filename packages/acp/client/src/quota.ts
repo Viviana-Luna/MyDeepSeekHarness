@@ -4,7 +4,7 @@
  * 运行在后台 Runtime；每次查询使用短超时一次性子进程并随 `AbortSignal` 自动中止。
  */
 import { execFile } from 'node:child_process'
-import { basename } from 'node:path'
+import { win32 } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   AcpAccountQuotaBucket,
@@ -48,7 +48,8 @@ export function isAccountQuotaSupportedProfile(
   profile: Pick<AcpEngineProfile, 'builtin' | 'command'>,
 ): boolean {
   if (profile.builtin === 'antigravity') return true
-  const base = basename(profile.command.trim()).toLowerCase()
+  // 使用 win32.basename 同时兼容 POSIX `/` 与 Windows `\` 路径分隔符。
+  const base = win32.basename(profile.command.trim()).toLowerCase()
   return base === 'agy' || base === 'agy.exe' || base === 'agy.cmd' || base === 'agy.bat'
 }
 

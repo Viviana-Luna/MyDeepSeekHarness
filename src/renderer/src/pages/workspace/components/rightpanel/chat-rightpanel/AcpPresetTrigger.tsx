@@ -39,10 +39,12 @@ export function AcpPresetTrigger({
   active,
   projectId,
   disabled,
+  menuSide = 'bottom',
 }: {
   readonly active: boolean
   readonly projectId: string | null
   readonly disabled: boolean
+  readonly menuSide?: 'top' | 'bottom'
 }) {
   const acp = useOptionalAcp()
   const [open, setOpen] = useState(false)
@@ -136,7 +138,7 @@ export function AcpPresetTrigger({
         id={menuId}
         open={open && !triggerDisabled}
         anchorRef={triggerRef}
-        side="bottom"
+        side={menuSide}
         align="end"
         motion="morph"
         className={styles.menu!}

@@ -52,6 +52,7 @@ import {
 } from '../../features/workspace-tabs/useWorkTabs.ts'
 import { ConnectionsProvider } from '../../features/connections/ConnectionsProvider.tsx'
 import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
+import { PluginWorkspaceProvider } from '../../features/plugins/PluginWorkspaceProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
 import {
   isShortcutRecordingActive,
@@ -430,16 +431,18 @@ export default function WorkspacePage() {
             <WorkspaceTabsProvider>
               <ConnectionsProvider>
                 <AcpProvider>
-                  <WindowStateSync />
-                  <BrowserAutomationTabSync />
-                  <DesktopWorkspace />
-                  <PluginLoader />
-                  <SettingsDialog />
-                  <WindowCloseConfirmModal />
-                  <UpdateBanner />
-                  <ProjectFolderDropZone />
-                  <ProjectFileDialogs />
-                  <UnsavedChangesDialog />
+                  <PluginWorkspaceProvider>
+                    <WindowStateSync />
+                    <BrowserAutomationTabSync />
+                    <DesktopWorkspace />
+                    <PluginLoader />
+                    <SettingsDialog />
+                    <WindowCloseConfirmModal />
+                    <UpdateBanner />
+                    <ProjectFolderDropZone />
+                    <ProjectFileDialogs />
+                    <UnsavedChangesDialog />
+                  </PluginWorkspaceProvider>
                 </AcpProvider>
               </ConnectionsProvider>
             </WorkspaceTabsProvider>

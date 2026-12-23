@@ -741,9 +741,10 @@
   display: grid;
   gap: 4px;
   padding: 13px;
-  border: 1px solid var(--line);
+  border: 1px solid light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.1));
   border-radius: 11px;
-  background: var(--surface-raised);
+  background: light-dark(rgb(255 255 255 / 0.56), rgb(255 255 255 / 0.06));
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.08));
 }
 .scm-overview dt {
   color: var(--muted);

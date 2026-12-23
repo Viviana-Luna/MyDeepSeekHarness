@@ -24,6 +24,16 @@ export type DesktopCanvasPreset = (typeof DESKTOP_CANVAS_PRESETS)[number]
 /** 默认桌面画布背景预设。 */
 export const DEFAULT_DESKTOP_CANVAS_PRESET: DesktopCanvasPreset = 'contour'
 
+/** 空会话引导区（标题说明与预设/ACP 选择器）在画布中的排布位置选项。 */
+export const DESKTOP_EMPTY_CONVERSATION_POSITIONS = ['center', 'bottom'] as const
+
+/** 空会话引导区位置类型：居中显示或贴近输入框上方以避免遮挡背景图片主体。 */
+export type DesktopEmptyConversationPosition = (typeof DESKTOP_EMPTY_CONVERSATION_POSITIONS)[number]
+
+/** 默认空会话引导区位置。 */
+export const DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION: DesktopEmptyConversationPosition =
+  'center'
+
 /** 桌面界面字体预设列表。 */
 export const DESKTOP_FONT_FAMILIES = ['system', 'humanist', 'monospace'] as const
 

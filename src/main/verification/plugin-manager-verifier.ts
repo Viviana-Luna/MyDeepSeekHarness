@@ -41,7 +41,13 @@ export async function verifyPluginManager(
     win.webContents.executeJavaScript(
       `(() => { const input=document.getElementById('plugin-package-path'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)}); input.dispatchEvent(new Event('input',{bubbles:true})); input.dispatchEvent(new Event('change',{bubbles:true})) })()`,
     )
+  let expandedNavigationForVerify = false
   try {
+    if (navigationCollapsed) {
+      await click('.panel-divider--navigation .panel-divider__capsule')
+      await wait(`!document.querySelector('.app-shell').hasAttribute('data-navigation-collapsed')`)
+      expandedNavigationForVerify = true
+    }
     await click('[data-view="plugins"]')
     await wait(
       `document.querySelector('[aria-label="配置 终端"]') && !document.querySelector('[aria-label="刷新插件"]').disabled`,
@@ -78,6 +84,8 @@ export async function verifyPluginManager(
               visible: bounds.right<=innerWidth && bounds.bottom<=innerHeight && bounds.width>800,
               noOverflow: page.scrollWidth<=page.clientWidth+1 && document.documentElement.scrollWidth===innerWidth,
               navigation: document.querySelector('[data-view="plugins"]').getAttribute('aria-current')==='page',
+              sidebarExpanded: !document.querySelector('.app-shell').hasAttribute('data-navigation-collapsed'),
+              sidebarPlugins: document.querySelectorAll('.plugins-navigation [aria-label="内置插件列表"] .plugins-nav__item').length===6 && Boolean(document.querySelector('.plugins-navigation [aria-label="已安装插件列表"] [data-sidebar-plugin-key="plugin:verify-plugin-manager"]')),
               // 隐藏的会话工作标签仍保留输入区 DOM，只要求不可见。
               noComposer: ![...document.querySelectorAll('.main-island .composer-dock')].some(dock=>dock.checkVisibility()),
               noSelectedChat: !document.querySelector('.session-tab[aria-selected="true"]') }
@@ -112,12 +120,12 @@ export async function verifyPluginManager(
       `!document.querySelector('[aria-label="内置插件"]') && document.querySelector('[aria-label="查看 插件管理验收"]')`,
     )
     await click('.plugin-manager__filters button:first-child')
-    await click('[aria-label="配置 终端"]')
+    await click('.plugins-navigation [data-sidebar-plugin-key="config:shell"]')
     await wait(
-      `document.getElementById('plugin-shell-timeoutMs') && !document.getElementById('plugin-shell-timeoutMs').disabled`,
+      `document.getElementById('plugin-shell-timeoutMs') && !document.getElementById('plugin-shell-timeoutMs').disabled && document.querySelector('.plugins-navigation [data-sidebar-plugin-key="config:shell"]')?.getAttribute('aria-current')==='page'`,
     )
     await capture('verify-plugin-configuration.png')
-    await click('.plugin-manager__back')
+    await click('.plugins-navigation [data-sidebar-plugin-key="all"]')
     await wait(`!!document.querySelector('[aria-label="配置 ChatGPT 订阅"]')`)
     await click('[aria-label="配置 ChatGPT 订阅"]')
     await wait(
@@ -165,8 +173,13 @@ export async function verifyPluginManager(
     })
     await click('[data-view="conversation"]')
     await wait(
-      `document.querySelector('[data-view="conversation"]').getAttribute('aria-current')==='page' && document.querySelector('.app-shell').hasAttribute('data-navigation-collapsed')===${navigationCollapsed}`,
+      `document.querySelector('[data-view="conversation"]').getAttribute('aria-current')==='page' && !document.querySelector('.app-shell').hasAttribute('data-navigation-collapsed')`,
     )
+    if (expandedNavigationForVerify) {
+      await click('.panel-divider--navigation .panel-divider__capsule')
+      await wait(`document.querySelector('.app-shell').hasAttribute('data-navigation-collapsed')`)
+      expandedNavigationForVerify = false
+    }
   } catch (error) {
     console.log(
       'desktop-shell-verify-local: plugin-manager-failure',
@@ -198,6 +211,12 @@ export async function verifyPluginManager(
     await capture('verify-plugin-manager-failure.png')
     throw error
   } finally {
+    if (expandedNavigationForVerify) {
+      await click('.panel-divider--navigation .panel-divider__capsule').catch(() => undefined)
+      await wait(
+        `document.querySelector('.app-shell').hasAttribute('data-navigation-collapsed')`,
+      ).catch(() => undefined)
+    }
     await emulateVerificationMedia(win, [])
     await win.webContents.executeJavaScript(
       `(async () => { const plugins=await window.dshDesktop.host.call('mydshPlugins.list',{}); if(plugins.some(plugin=>plugin.id==='verify-plugin-manager')) await window.dshDesktop.host.call('mydshPlugins.uninstall',{id:'verify-plugin-manager'}) })()`,

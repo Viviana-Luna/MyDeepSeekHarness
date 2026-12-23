@@ -5,6 +5,7 @@ import type {
   DesktopClosePromptDecision,
   DesktopColorScheme,
   DesktopEditorLineHeight,
+  DesktopEmptyConversationPosition,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../../shared/appearance.ts'
@@ -54,6 +55,7 @@ export type {
   DesktopCloseBehavior,
   DesktopClosePromptDecision,
   DesktopEditorLineHeight,
+  DesktopEmptyConversationPosition,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../../shared/appearance.ts'
@@ -82,6 +84,7 @@ export interface DesktopSettings {
   colorScheme: DesktopColorScheme
   canvasColorScheme: DesktopCanvasColorScheme
   canvasPreset?: DesktopCanvasPreset
+  emptyConversationPosition?: DesktopEmptyConversationPosition
   fontFamily: DesktopFontFamily
   fontSize: number
   editorFontSize: number

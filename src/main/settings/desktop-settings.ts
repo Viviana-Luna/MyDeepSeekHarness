@@ -17,12 +17,14 @@ import {
 import { join } from 'node:path'
 import {
   DEFAULT_DESKTOP_CANVAS_PRESET,
+  DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION,
   DESKTOP_CANVAS_COLOR_SCHEMES,
   DESKTOP_CANVAS_PRESETS,
   DESKTOP_CLOSE_BEHAVIORS,
   DESKTOP_COLOR_SCHEMES,
   DESKTOP_EDITOR_FONT_SIZE_RANGE,
   DESKTOP_EDITOR_LINE_HEIGHTS,
+  DESKTOP_EMPTY_CONVERSATION_POSITIONS,
   DESKTOP_FONT_FAMILIES,
   DESKTOP_FONT_SIZE_RANGE,
   DESKTOP_ISLAND_GAP_RANGE,
@@ -32,6 +34,7 @@ import {
   type DesktopCloseBehavior,
   type DesktopColorScheme,
   type DesktopEditorLineHeight,
+  type DesktopEmptyConversationPosition,
   type DesktopFontFamily,
   type DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
@@ -65,6 +68,7 @@ export type {
   DesktopCloseBehavior,
   DesktopColorScheme,
   DesktopEditorLineHeight,
+  DesktopEmptyConversationPosition,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
 } from '../../shared/appearance.ts'
@@ -107,6 +111,7 @@ export interface DesktopSettingsPatch {
   colorScheme?: DesktopColorScheme
   canvasColorScheme?: DesktopCanvasColorScheme
   canvasPreset?: DesktopCanvasPreset
+  emptyConversationPosition?: DesktopEmptyConversationPosition
   fontFamily?: DesktopFontFamily
   fontSize?: number
   editorFontSize?: number
@@ -129,6 +134,7 @@ export interface DesktopSettingsSnapshot {
   colorScheme: DesktopColorScheme
   canvasColorScheme: DesktopCanvasColorScheme
   canvasPreset: DesktopCanvasPreset
+  emptyConversationPosition: DesktopEmptyConversationPosition
   fontFamily: DesktopFontFamily
   fontSize: number
   editorFontSize: number
@@ -153,6 +159,7 @@ interface StoredDesktopSettings {
   colorScheme: DesktopColorScheme
   canvasColorScheme: DesktopCanvasColorScheme
   canvasPreset: DesktopCanvasPreset
+  emptyConversationPosition: DesktopEmptyConversationPosition
   fontFamily: DesktopFontFamily
   fontSize: number
   editorFontSize: number
@@ -186,6 +193,7 @@ const DEFAULT_SETTINGS: StoredDesktopSettings = {
   colorScheme: 'system',
   canvasColorScheme: 'follow-interface',
   canvasPreset: DEFAULT_DESKTOP_CANVAS_PRESET,
+  emptyConversationPosition: DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION,
   fontFamily: 'system',
   fontSize: DESKTOP_FONT_SIZE_RANGE.default,
   editorFontSize: DESKTOP_EDITOR_FONT_SIZE_RANGE.default,
@@ -213,6 +221,7 @@ const PATCHABLE_FIELDS = [
   'colorScheme',
   'canvasColorScheme',
   'canvasPreset',
+  'emptyConversationPosition',
   'fontFamily',
   'fontSize',
   'editorFontSize',
@@ -261,6 +270,7 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
     optional: [
       'canvasColorScheme',
       'canvasPreset',
+      'emptyConversationPosition',
       'editorAutoSave',
       'editorMarkdownDefaultView',
       'closeBehavior',
@@ -348,6 +358,13 @@ const STORED_FIELD_APPLIERS: {
       mapped,
       DESKTOP_CANVAS_PRESETS,
       '画布预设必须是受支持的内置标识',
+    )
+  },
+  emptyConversationPosition: (t, raw) => {
+    t.emptyConversationPosition = normalizeEnumValue(
+      raw,
+      DESKTOP_EMPTY_CONVERSATION_POSITIONS,
+      '空会话引导位置必须是 center 或 bottom',
     )
   },
   fontFamily: (t, raw) => {

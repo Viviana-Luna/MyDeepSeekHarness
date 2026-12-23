@@ -292,6 +292,7 @@ export async function verifyCanvasMaterialAndWindowComposition(
     state.material !== null &&
     nativeIslandsOpaque &&
     (state.material.canvasImage === 'none' ||
+      state.material.canvasImage.startsWith('url("blob:') ||
       state.material.canvasImage.startsWith('url("data:image/png;base64,')) &&
     state.material.canvasOpacity === '1' &&
     state.material.canvasBackgroundImage.includes('gradient') &&

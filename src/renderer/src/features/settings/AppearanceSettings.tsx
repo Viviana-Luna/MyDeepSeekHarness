@@ -5,7 +5,13 @@
 import { Check, Minus, Palette, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
-import { DESKTOP_FONT_FAMILIES, DESKTOP_FONT_SIZE_RANGE } from '../../../../shared/appearance.ts'
+import {
+  DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION,
+  DESKTOP_EMPTY_CONVERSATION_POSITIONS,
+  DESKTOP_FONT_FAMILIES,
+  DESKTOP_FONT_SIZE_RANGE,
+  type DesktopEmptyConversationPosition,
+} from '../../../../shared/appearance.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import type { DesktopFontFamily } from '../../platform/contracts.ts'
 import {
@@ -23,6 +29,13 @@ import {
 } from './SettingsPrimitives.tsx'
 
 const NUMERIC_DRAFT = /^\s*-?\d+(?:\.\d+)?\s*$/u
+
+const EMPTY_CONVERSATION_POSITION_LABELS: Readonly<
+  Record<DesktopEmptyConversationPosition, string>
+> = {
+  center: '画布居中',
+  bottom: '输入框上方',
+}
 
 function clampFontSize(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, Math.round(value)))
@@ -267,6 +280,12 @@ export function AppearanceSettings() {
         <p>管理 MyDSH 的画布背景、字体字号、主题色与交互细节。</p>
       </header>
 
+      {snapshot.settingsError !== null && (
+        <CapabilityNotice title="外观设置操作未完成" tone="error">
+          {snapshot.settingsError}
+        </CapabilityNotice>
+      )}
+
       {settings.warning !== undefined && (
         <CapabilityNotice title="部分外观设置已安全回退" tone="warning">
           {settings.warning}
@@ -305,6 +324,26 @@ export function AppearanceSettings() {
             accentColor={settings.accentColor}
             onSelect={accentColor => {
               void store.updateSettings({ accentColor })
+            }}
+          />
+        </SettingRow>
+        <SettingRow
+          title="空会话引导位置"
+          description="控制空白对话的预设与 ACP 选择器位置；设为输入框上方时隐藏提示文字，避免遮挡背景图片主体。"
+        >
+          <SettingsSelect
+            label="空会话引导位置"
+            value={
+              settings.emptyConversationPosition ?? DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION
+            }
+            options={DESKTOP_EMPTY_CONVERSATION_POSITIONS.map(position => ({
+              value: position,
+              label: EMPTY_CONVERSATION_POSITION_LABELS[position],
+            }))}
+            onChange={value => {
+              void store.updateSettings({
+                emptyConversationPosition: value as DesktopEmptyConversationPosition,
+              })
             }}
           />
         </SettingRow>

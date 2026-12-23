@@ -149,27 +149,33 @@
   align-items: flex-start;
   gap: 13px;
   padding: 14px 16px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid light-dark(rgb(15 23 42 / 0.09), rgb(255 255 255 / 0.12));
   border-radius: 15px;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--surface-raised) 76%, transparent),
-    color-mix(in srgb, var(--surface) 75%, transparent)
+    light-dark(rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.08)),
+    light-dark(rgb(248 250 253 / 0.48), rgb(255 255 255 / 0.04))
   );
-  box-shadow: inset 0 1px var(--island-rim);
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.86), rgb(255 255 255 / 0.12)),
+    0 2px 10px light-dark(rgb(15 23 42 / 0.04), rgb(0 0 0 / 0.14));
   color: var(--text);
   text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    box-shadow 140ms ease;
 }
 button.plugin-manager__row,
 .plugin-manager__open {
   cursor: pointer;
 }
 .plugin-manager__row:hover {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--line-strong));
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line-strong));
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--surface-raised) 90%, var(--text) 10%),
-    color-mix(in srgb, var(--surface) 88%, transparent)
+    light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.12)),
+    light-dark(rgb(250 251 255 / 0.64), rgb(255 255 255 / 0.065))
   );
 }
 .plugin-manager__icon {
@@ -421,17 +427,202 @@ button.plugin-manager__row,
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* 左侧插件列表导航：保持透明透出侧栏液态玻璃，按「全部插件 / 内置 / 已安装」清晰分层。 */
+.plugins-navigation {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: transparent;
+}
+.plugins-nav__header {
+  flex: none;
+}
+.plugins-nav__list {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 2px 4px 10px;
+  background: transparent;
+}
+.plugins-nav__group {
+  display: grid;
+  gap: 4px;
+}
+.plugins-nav__group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 2px;
+  color: color-mix(in srgb, var(--text) 62%, var(--muted));
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.03em;
+}
+.plugins-nav__group-title em {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: color-mix(in srgb, var(--text) 68%, var(--muted));
+  font: var(--weight-medium) 10.5px/1.3 var(--font-mono);
+  font-style: normal;
+}
+.plugins-nav__items {
+  display: grid;
+  gap: 2px;
+}
+.plugins-nav__item {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+  font-size: var(--text-control);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+.plugins-nav__item:hover,
+.plugins-nav__item:focus-visible {
+  background: light-dark(rgb(255 255 255 / 0.54), rgb(255 255 255 / 0.095));
+  color: var(--text);
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.1));
+}
+.plugins-nav__item.is-active {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 20%, transparent) 0%,
+    color-mix(
+        in srgb,
+        var(--accent) 9%,
+        light-dark(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.08))
+      )
+      100%
+  );
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.14)),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--glass-sidebar-divider, var(--line)));
+}
+.plugins-nav__item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: -2px;
+}
+.plugins-nav__icon {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.1));
+  border-radius: 7px;
+  background: light-dark(rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.07));
+  color: var(--accent);
+}
+.plugins-nav__icon--overview {
+  color: var(--text);
+}
+.plugins-nav__icon--agent-loop {
+  color: #a895f3;
+}
+.plugins-nav__icon--subagent {
+  color: #57b5cb;
+}
+.plugins-nav__icon--web-search-deepseek {
+  color: #52b6c7;
+}
+.plugins-nav__icon--chatgpt {
+  color: #62c4a3;
+}
+.plugins-nav__icon--acp {
+  color: var(--accent);
+}
+.plugins-nav__icon--user {
+  color: var(--accent);
+}
+:root[data-color-scheme='light'] .plugins-nav__icon--chatgpt {
+  color: #1d7e5c;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-color-scheme='dark']) .plugins-nav__icon--chatgpt {
+    color: #1d7e5c;
+  }
+}
+.plugins-nav__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugins-nav__count {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: color-mix(in srgb, var(--text) 68%, var(--muted));
+  font: var(--weight-medium) 10.5px/1.3 var(--font-mono);
+}
+.plugins-nav__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--faint);
+}
+.plugins-nav__dot[data-tone='active'] {
+  background: var(--positive);
+}
+.plugins-nav__dot[data-tone='warning'] {
+  background: var(--warning);
+}
+.plugins-nav__dot[data-tone='error'] {
+  background: var(--negative);
+}
+.plugins-nav__empty {
+  margin: 0;
+  padding: 6px 10px;
+  color: color-mix(in srgb, var(--text) 66%, var(--muted));
+  font-size: var(--text-meta);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plugin-manager__row,
+  .plugins-nav__item {
+    transition: none;
+  }
+}
 @media (forced-colors: active) {
   .plugin-manager__row,
-  .plugin-manager__filters button {
+  .plugin-manager__filters button,
+  .plugins-nav__item {
     border-color: ButtonText;
     background: Canvas;
     color: CanvasText;
+    box-shadow: none;
   }
-  .plugin-manager__filters button[aria-pressed='true'] {
+  .plugin-manager__filters button[aria-pressed='true'],
+  .plugins-nav__item.is-active {
     outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
-  .plugin-manager__icon {
+  .plugin-manager__icon,
+  .plugins-nav__icon {
     color: ButtonText;
     border-color: ButtonText;
   }

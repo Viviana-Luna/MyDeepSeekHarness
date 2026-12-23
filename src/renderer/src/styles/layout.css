@@ -219,18 +219,37 @@
   -webkit-app-region: no-drag;
 }
 
-.sidebar-island {
+/* 左侧边栏统一承载单层液态玻璃（以 .island.sidebar-island 压过 .island 通用实色底板，避免内部叠层重算模糊），高光由 ::before 置于文字之下。 */
+.island.sidebar-island {
   position: relative;
+  isolation: isolate;
   z-index: 6;
   grid-column: 1;
   grid-row: 1 / -1;
   display: grid;
   grid-template-columns: var(--sidebar-rail-width) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  background-color: var(--sidebar-face);
+  border-color: var(--glass-sidebar-border);
+  background-color: transparent;
+  background-image: var(--glass-sidebar-bg);
+  backdrop-filter: var(--glass-sidebar-backdrop);
+  -webkit-backdrop-filter: var(--glass-sidebar-backdrop);
+  box-shadow: var(--glass-sidebar-shadow);
+}
+
+.island.sidebar-island::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-sidebar-sheen);
+  pointer-events: none;
+  content: '';
 }
 
 .sidebar-island > .project-focus {
+  position: relative;
+  z-index: 1;
   grid-column: 1 / -1;
   grid-row: 1;
   display: flex;
@@ -239,18 +258,25 @@
   min-width: 0;
   min-height: 31px;
   padding: 1px 6px;
+  background: var(--glass-sidebar-header-bg);
   -webkit-app-region: drag;
 }
 
+/* 模式轨以轻沉降玻璃槽区隔功能区，保持非透明底色且不叠第二层 backdrop-filter，满足清晰度与视觉探针契约。 */
 .mode-rail {
+  position: relative;
+  z-index: 1;
   grid-column: 1;
   grid-row: 2;
   display: flex;
   min-height: 0;
   flex-direction: column;
   padding: 10px 4px 10px;
-  border-right: 1px solid var(--line);
-  background: light-dark(#f1f1f4, #222224);
+  border-right: 1px solid var(--glass-sidebar-divider);
+  background: var(--glass-sidebar-rail-bg);
+  box-shadow: var(--glass-sidebar-rail-inset);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   -webkit-app-region: drag;
 }
 
@@ -271,21 +297,43 @@
   --information-reveal: 0;
 }
 
+/* 浮岛基座统一采用单层液态玻璃材质：非对话主区、右侧信息栏与分屏子窗格均透出底层画布，高光位于 ::before 之下。 */
 .island {
   position: relative;
+  isolation: isolate;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--island-outline);
+  border: 1px solid var(--glass-island-border);
   border-radius: var(--island-radius);
-  background-color: var(--island-face);
-  box-shadow:
-    inset 0 1px 0 var(--relief-light),
-    0 1px 2px light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.24));
+  background-color: transparent;
+  background-image: var(--glass-island-bg);
+  backdrop-filter: var(--glass-island-backdrop);
+  -webkit-backdrop-filter: var(--glass-island-backdrop);
+  box-shadow: var(--glass-island-shadow);
   -webkit-app-region: no-drag;
 }
 
+.island::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-island-sheen);
+  pointer-events: none;
+  content: '';
+}
+
+.island > .workspace-island-toolbar,
+.island > .workspace-island-content,
+.island > .workspace-view {
+  position: relative;
+  z-index: 1;
+}
+
 .navigation-island {
+  position: relative;
+  z-index: 1;
   grid-column: 2;
   grid-row: 2;
   display: flex;
@@ -295,14 +343,7 @@
   flex-direction: column;
   padding: 8px 8px 10px;
   overflow: hidden;
-  background-image:
-    linear-gradient(
-      color-mix(in srgb, var(--sidebar-face) 92%, transparent),
-      color-mix(in srgb, var(--sidebar-face) 92%, transparent)
-    ),
-    var(--sidebar-image);
-  background-position: center;
-  background-size: cover;
+  background: transparent;
   transform-origin: center bottom;
   transition:
     transform var(--panel-motion-duration) var(--panel-motion-ease),
@@ -318,12 +359,18 @@
   flex-direction: column;
   margin-left: var(--window-gap);
 }
-/* 对话与 ACP 单栏视图直接落于底层画布上：保留 1px 透明边框与圆角令牌维持几何契约，卸除底板外影并放开裁切让纯光学上下渐进模糊无缝延展到窗口边缘。 */
-.main-island[data-canvas-direct='true'] {
+/* 对话与 ACP 单栏视图直接落于底层画布上：保留 1px 透明边框与圆角令牌维持几何契约，卸除玻璃底面与外影并放开裁切让纯光学上下渐进模糊无缝延展到窗口边缘。 */
+.island.main-island[data-canvas-direct='true'] {
   z-index: 1;
   border-color: transparent;
   background-color: transparent;
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: none;
+}
+.island.main-island[data-canvas-direct='true']::before {
+  display: none;
 }
 body:not([data-workbench-dragging]) .main-island[data-canvas-direct='true']:not([data-drop-side]),
 body:not([data-workbench-dragging])
@@ -422,8 +469,10 @@ body:not([data-workbench-dragging])
   flex-direction: column;
   gap: var(--composer-readings-gap);
 }
+/* 底部输入卡片采用液态玻璃浮起胶囊：折射与斜向高光放进 ::before 独立底面，保留 overflow: visible 给发送键弹性拉伸。 */
 .composer-card {
   position: relative;
+  isolation: isolate;
   container: composer / inline-size;
   display: flex;
   flex: 0 0 var(--composer-block-size);
@@ -432,30 +481,41 @@ body:not([data-workbench-dragging])
   /* 允许边缘按钮（如右下角发送键）弹性拉伸时略微越出卡片边线而不被裁切 */
   overflow: visible;
   padding: 12px 14px 10px;
-  border: 1px solid light-dark(rgb(0 0 0 / 0.075), rgb(255 255 255 / 0.095));
+  border: 1px solid var(--glass-composer-border);
   border-radius: 18px;
-  background: light-dark(#fcfcfd, #2c2c2e);
-  box-shadow:
-    light-dark(0 5px 18px rgb(0 0 0 / 0.055), 0 8px 24px rgb(0 0 0 / 0.28)),
-    light-dark(0 1px 3px rgb(0 0 0 / 0.035), 0 1px 3px rgb(0 0 0 / 0.16)),
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.04));
+  background: transparent;
+  box-shadow: var(--glass-composer-shadow);
   transition:
     border-color 180ms ease,
     box-shadow 180ms ease;
 }
+.composer-card::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 17px;
+  background: var(--glass-composer-sheen), var(--glass-composer-bg);
+  backdrop-filter: var(--glass-composer-backdrop);
+  -webkit-backdrop-filter: var(--glass-composer-backdrop);
+  pointer-events: none;
+  content: '';
+  transition: background 180ms ease;
+}
+.composer-card:hover:not(:focus-within) {
+  border-color: var(--glass-composer-border-hover);
+}
 .composer-card[data-plan-active='true'] {
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--glass-composer-border));
   box-shadow:
-    light-dark(0 5px 18px rgb(0 0 0 / 0.055), 0 8px 24px rgb(0 0 0 / 0.28)),
-    0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.05));
+    var(--glass-composer-shadow),
+    0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--line-strong));
-  box-shadow:
-    light-dark(0 7px 22px rgb(0 0 0 / 0.07), 0 10px 28px rgb(0 0 0 / 0.32)),
-    0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent),
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.05));
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--glass-composer-border-hover));
+  box-shadow: var(--glass-composer-shadow-focus);
+}
+.composer-card:focus-within::before {
+  background: var(--glass-composer-sheen), var(--glass-composer-bg-focus);
 }
 /* 待响应交互卡片按内容收缩：它的高度不受输入卡片基准约束，同时保持圆角裁切。 */
 .composer-dock > .pending-interaction-card {
@@ -550,9 +610,11 @@ body:not([data-workbench-dragging])
 
 /* 拖动侧栏或输入区高度时冻结面板过渡并屏蔽子视图高频悬停重绘，保证 120fps 跟手缩放。 */
 .app-shell[data-panel-resizing='true'],
+.app-shell[data-panel-resizing='true'] .sidebar-island,
 .app-shell[data-panel-resizing='true'] .navigation-island,
 .app-shell[data-panel-resizing='true'] .info-island,
-.app-shell[data-panel-resizing='true'] .composer-card {
+.app-shell[data-panel-resizing='true'] .composer-card,
+.app-shell[data-panel-resizing='true'] .composer-card::before {
   transition: none !important;
 }
 .app-shell[data-panel-resizing='true'],
@@ -761,8 +823,8 @@ body:not([data-workbench-dragging])
   flex: 1;
   min-height: 0;
   overflow: auto;
-  /* 保持不透明实色底板以启用 Chromium 不透明滚动合成层与亚像素文字光栅化快路径。 */
-  background-color: var(--island-face);
+  /* 保持透明以透出父级浮岛的单层液态玻璃材质，减少透明与高对比度模式统一回退实色。 */
+  background-color: transparent;
 }
 .right-island-layer::-webkit-scrollbar-track:vertical,
 .workspace-view::-webkit-scrollbar-track:vertical {
@@ -837,26 +899,59 @@ body:not([data-workbench-dragging])
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .sidebar-island::before {
-    display: none;
+  .island::before,
+  .island.sidebar-island::before,
+  .composer-card::before {
+    display: none !important;
   }
   .island,
+  .island.sidebar-island,
   .navigation-island,
-  .workspace-view {
+  .workspace-view,
+  .composer-card {
+    border-color: var(--island-outline);
     background-color: var(--island-face) !important;
     background-image: none !important;
     backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow:
+      inset 0 1px 0 var(--relief-light),
+      0 1px 2px light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.24)) !important;
   }
-  .main-island[data-canvas-direct='true'],
-  .main-island[data-canvas-direct='true'] .workspace-view {
+  .island.main-island[data-canvas-direct='true'],
+  .main-island[data-canvas-direct='true'] .workspace-view,
+  .island.workbench-surface[data-workbench-split] {
+    border-color: transparent !important;
     background-color: transparent !important;
+    box-shadow: none !important;
   }
-  .sidebar-island,
-  .navigation-island {
+  .island.sidebar-island,
+  .navigation-island,
+  .session-navigation {
     background-color: var(--sidebar-face) !important;
+    background-image: none !important;
+    box-shadow:
+      inset 0 1px 0 var(--relief-light),
+      0 1px 2px light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.24)) !important;
+  }
+  .sidebar-island > .project-focus {
+    background: transparent !important;
+  }
+  .mode-rail {
+    background: light-dark(#f1f1f4, #222224) !important;
+    box-shadow: none !important;
   }
   .composer-card {
+    border-color: var(--line-strong) !important;
     background: var(--surface-raised) !important;
+  }
+  .composer-card[data-plan-active='true'] {
+    border-color: color-mix(in srgb, var(--accent) 56%, var(--line-strong)) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent) !important;
+  }
+  .composer-card:focus-within {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent) !important;
   }
   .background-layer {
     background-color: var(--canvas-layer-bg, var(--canvas-bg)) !important;
@@ -870,7 +965,9 @@ body:not([data-workbench-dragging])
 
 @media (prefers-reduced-motion: reduce) {
   .sidebar-island,
-  .mode-rail {
+  .mode-rail,
+  .composer-card,
+  .composer-card::before {
     transition: none;
   }
   .panel-divider__capsule::before {
@@ -879,7 +976,9 @@ body:not([data-workbench-dragging])
 }
 
 @media (forced-colors: active) {
-  .sidebar-island::before {
+  .island::before,
+  .island.sidebar-island::before,
+  .composer-card::before {
     display: none;
   }
   .background-layer {
@@ -893,6 +992,7 @@ body:not([data-workbench-dragging])
     border-color: Highlight;
   }
   .island,
+  .island.sidebar-island,
   .mode-rail,
   .composer-card,
   .project-selector,
@@ -902,11 +1002,18 @@ body:not([data-workbench-dragging])
     border: 1px solid CanvasText;
   }
   .island,
+  .island.sidebar-island,
+  .mode-rail,
+  .navigation-island,
+  .session-navigation,
+  .workspace-view,
   .composer-card {
     background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     box-shadow: none;
   }
-  .main-island[data-canvas-direct='true'] {
+  .island.main-island[data-canvas-direct='true'] {
     border: 1px solid CanvasText;
     background: Canvas;
   }
@@ -925,11 +1032,35 @@ body:not([data-workbench-dragging])
 @media (prefers-contrast: more) {
   .app-shell {
     --island-outline: var(--line-strong);
+    --glass-composer-border-hover: var(--line-strong);
     --relief-raised: none;
     --relief-recessed: none;
   }
+  .island::before,
+  .island.sidebar-island::before,
+  .composer-card::before {
+    display: none;
+  }
   .island,
+  .island.sidebar-island,
   .composer-card {
+    border-color: var(--line-strong);
+    background: var(--island-face);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .island.main-island[data-canvas-direct='true'],
+  .island.workbench-surface[data-workbench-split] {
+    border-color: transparent;
+    background: transparent;
+  }
+  .island.sidebar-island {
+    border-color: var(--line-strong);
+    background: var(--sidebar-face);
+  }
+  .mode-rail {
+    background: light-dark(#f1f1f4, #222224);
     box-shadow: none;
   }
   .composer-card {
@@ -966,8 +1097,7 @@ body:not([data-workbench-dragging])
   overflow: visible;
 }
 :root[data-platform='win32'] .navigation-island {
-  background-color: var(--sidebar-face);
-  background-image: none;
+  background: transparent;
   border-bottom-right-radius: max(0px, calc(var(--island-radius) - 1px));
 }
 :root[data-platform='win32'] .sidebar-island > .project-focus {
@@ -987,7 +1117,7 @@ body:not([data-workbench-dragging])
   border-radius: max(0px, calc(var(--island-radius) - 1px));
 }
 :root[data-platform='win32'] .workspace-island-content[data-placement='right'] {
-  background-color: var(--island-face);
+  background-color: transparent;
 }
 
 /* 内容实例共享稳定网格；检查栏在双窗格时让出宽度，用户偏好保持原值。 */
@@ -1031,10 +1161,16 @@ body:not([data-workbench-dragging])
   }
 }
 
-.workbench-surface[data-workbench-split] {
+.island.workbench-surface[data-workbench-split] {
   border: 0;
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   box-shadow: none;
+}
+.island.workbench-surface[data-workbench-split]::before {
+  display: none;
 }
 .workbench-surface:not([data-workbench-split]) > .work-tab-panel {
   border: 0;

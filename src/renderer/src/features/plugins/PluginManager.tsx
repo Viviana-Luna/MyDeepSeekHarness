@@ -3,14 +3,12 @@ import {
   ArrowLeft,
   ChevronRight,
   FolderOpen,
-  GitFork,
   LoaderCircle,
   Plus,
   Puzzle,
   RefreshCw,
   Search,
   Sparkles,
-  TerminalSquare,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { MydshPluginInfo } from '../../../../shared/plugins.ts'
@@ -23,58 +21,28 @@ import {
   PluginConfigurationFields,
 } from '../settings/PluginConfigurationFields.tsx'
 import { ACP_BUILTIN_PLUGIN, AcpBuiltinPluginRow, AcpPluginSettings } from './AcpPluginSettings.tsx'
+import {
+  BUILTIN_PLUGIN_ICONS,
+  BUILTIN_SETTINGS_IDS,
+  CHATGPT_BUILTIN_PLUGIN,
+  formatPluginStatusLabel,
+} from './plugin-catalog.ts'
+import { useOptionalPluginWorkspace } from './PluginWorkspaceProvider.tsx'
 import { useRuntimePlugins } from './useRuntimePlugins.ts'
 import '../settings/settings.css'
 import './plugins.css'
-
-const icons = {
-  shell: TerminalSquare,
-  'agent-loop': Sparkles,
-  subagent: GitFork,
-  'web-search-deepseek': Search,
-}
-const CHATGPT_BUILTIN_PLUGIN = {
-  key: 'builtin:chatgpt',
-  title: 'ChatGPT 订阅',
-  description: '连接 OpenAI 官方账号，使用 ChatGPT 订阅额度与可用模型。',
-  detailDescription: '连接 ChatGPT 账号，使用订阅可用的 GPT 模型。',
-} as const
-const builtinSettings = new Set([
-  'general',
-  'appearance',
-  'shortcuts',
-  'models',
-  'presets',
-  'projects',
-  'archived-sessions',
-  'automation',
-])
-function statusLabel(plugin: MydshPluginInfo): string {
-  if (plugin.pending)
-    return {
-      enable: '重启后启用',
-      disable: '重启后停用',
-      update: '重启后更新',
-      uninstall: '重启后卸载',
-    }[plugin.pending.action]
-  return (
-    {
-      active: '已启用',
-      disabled: '已停用',
-      waiting: '等待依赖',
-      pending: '等待资源释放',
-      error: '加载失败',
-    }[plugin.status] ?? '状态未知'
-  )
-}
 
 export function PluginManager({
   standalone = false,
   ...settings
 }: SettingsPageProps & { standalone?: boolean }) {
-  const runtime = useRuntimePlugins()
-  const contributed = usePluginSettings().filter(item => !builtinSettings.has(item.id))
-  const [selected, setSelected] = useState<string | null>(null)
+  const workspace = useOptionalPluginWorkspace()
+  const fallbackRuntime = useRuntimePlugins({ enabled: workspace === null })
+  const runtime = workspace?.runtime ?? fallbackRuntime
+  const contributed = usePluginSettings().filter(item => !BUILTIN_SETTINGS_IDS.has(item.id))
+  const [localSelected, setLocalSelected] = useState<string | null>(null)
+  const selected = workspace ? workspace.selectedKey : localSelected
+  const setSelected = workspace ? workspace.setSelectedKey : setLocalSelected
   const [adding, setAdding] = useState(false)
   const [path, setPath] = useState('')
   const [picking, setPicking] = useState(false)
@@ -91,6 +59,13 @@ export function PluginManager({
       mounted.current = false
     }
   }, [])
+  useEffect(() => {
+    if (!workspace?.pendingInstall) return
+    workspace.consumeInstallRequest()
+    runtime.clearError()
+    setPickerError(null)
+    setAdding(true)
+  }, [runtime, workspace])
   useEffect(() => {
     if (selected) {
       page.current?.scrollTo?.(0, 0)
@@ -252,7 +227,7 @@ export function PluginManager({
             <dl>
               <div>
                 <dt>状态</dt>
-                <dd>{statusLabel(extension)}</dd>
+                <dd>{formatPluginStatusLabel(extension)}</dd>
               </div>
               <div>
                 <dt>版本</dt>
@@ -345,7 +320,7 @@ export function PluginManager({
                   内置 <span>{builtinTotal}</span>
                 </h3>
                 {configured.map(item => {
-                  const Icon = icons[item.ns]
+                  const Icon = BUILTIN_PLUGIN_ICONS[item.ns]
                   return (
                     <button
                       className="plugin-manager__row"
@@ -439,7 +414,9 @@ export function PluginManager({
                           {plugin.id} · {plugin.version}
                         </small>
                         {plugin.status !== 'active' && (
-                          <small data-status={plugin.status}>{statusLabel(plugin)}</small>
+                          <small data-status={plugin.status}>
+                            {formatPluginStatusLabel(plugin)}
+                          </small>
                         )}
                         {plugin.error && <small data-status="error">{plugin.error}</small>}
                       </span>

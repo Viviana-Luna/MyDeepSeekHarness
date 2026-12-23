@@ -268,6 +268,7 @@ export interface WorkspaceSnapshot {
   conversationWidth: number | null
   panelCapsulesPersistent: boolean
   historyError: string | null
+  settingsError: string | null
   error: string | null
 }
 
@@ -714,6 +715,7 @@ export class WorkspaceStore {
       conversationWidth: panelLayout.conversationWidth,
       panelCapsulesPersistent: panelLayout.panelCapsulesPersistent,
       historyError: null,
+      settingsError: null,
       error: null,
     }
   }
@@ -4918,11 +4920,17 @@ export class WorkspaceStore {
       settingsOpen: true,
       settingsSection: section ?? null,
       settingsFocusProjectId: options?.projectId ?? null,
+      settingsError: null,
     })
   }
 
   closeSettings(): void {
-    this.set({ settingsOpen: false, settingsSection: null, settingsFocusProjectId: null })
+    this.set({
+      settingsOpen: false,
+      settingsSection: null,
+      settingsFocusProjectId: null,
+      settingsError: null,
+    })
   }
 
   clearSettingsTarget(): void {
@@ -5025,9 +5033,9 @@ export class WorkspaceStore {
 
   async updateSettings(patch: Parameters<DesktopBridge['settings']['update']>[0]): Promise<void> {
     try {
-      this.set({ settings: await this.bridge.settings.update(patch), error: null })
+      this.set({ settings: await this.bridge.settings.update(patch), settingsError: null })
     } catch (error) {
-      this.set({ error: errorMessage(error) })
+      this.set({ settingsError: errorMessage(error) })
     }
   }
 
@@ -5049,18 +5057,18 @@ export class WorkspaceStore {
           selectionId: selection.id,
           crop,
         }),
-        error: null,
+        settingsError: null,
       })
     } catch (error) {
-      this.set({ error: errorMessage(error) })
+      this.set({ settingsError: errorMessage(error) })
     }
   }
 
   async clearBackground(layer: BackgroundLayer): Promise<void> {
     try {
-      this.set({ settings: await this.bridge.settings.clearBackground(layer), error: null })
+      this.set({ settings: await this.bridge.settings.clearBackground(layer), settingsError: null })
     } catch (error) {
-      this.set({ error: errorMessage(error) })
+      this.set({ settingsError: errorMessage(error) })
     }
   }
 

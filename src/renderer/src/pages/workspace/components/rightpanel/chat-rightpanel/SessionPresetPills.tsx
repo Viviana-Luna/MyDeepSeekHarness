@@ -34,12 +34,14 @@ export function SessionPresetPills({
   selected,
   disabled,
   saving,
+  menuSide = 'bottom',
   onSelect,
 }: {
   roster: AgentPresetRoster
   selected: string | undefined
   disabled: boolean
   saving: boolean
+  menuSide?: 'top' | 'bottom'
   onSelect: (id: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -129,7 +131,7 @@ export function SessionPresetPills({
         open={showMenu}
         anchorRef={moreRef}
         align="end"
-        side="bottom"
+        side={menuSide}
         motion="morph"
         className={styles.menu!}
         label="更多预设"

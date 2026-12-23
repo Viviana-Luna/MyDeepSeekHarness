@@ -5,7 +5,7 @@
 // @vitest-environment jsdom
 
 import { Provider } from '@umijs/max'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,8 +17,11 @@ import {
   accentContrastColor,
   applyAppearance,
 } from '../src/renderer/src/features/appearance/appearance-system.tsx'
+import { unbindRootCanvasImageUrl } from '../src/renderer/src/features/appearance/canvas-image-url.ts'
 import { AppearanceSettings } from '../src/renderer/src/features/settings/AppearanceSettings.tsx'
+import { useWorkspaceStore } from '../src/renderer/src/hooks/useWorkspace.ts'
 import useWorkspaceModel from '../src/renderer/src/models/workspace.ts'
+import type { WorkspaceStore } from '../src/renderer/src/models/workspace/store.ts'
 import type {
   DesktopBridge,
   DesktopFontFamily,
@@ -122,19 +125,31 @@ function createAppearanceBridge(initial: DesktopSettings = settings()): {
 async function renderAppearanceSettings(initial: DesktopSettings = settings()) {
   const mocked = createAppearanceBridge(initial)
   window.dshDesktop = mocked.bridge
+  let capturedStore: WorkspaceStore | null = null
+  function StoreCapture() {
+    capturedStore = useWorkspaceStore()
+    return null
+  }
   render(
     <Provider models={{ workspace: useWorkspaceModel }}>
+      <StoreCapture />
       <AppearanceSystem>
         <AppearanceSettings />
       </AppearanceSystem>
     </Provider>,
   )
   await screen.findByRole('spinbutton', { name: '界面字号' })
-  return mocked
+  if (capturedStore === null) throw new Error('测试未捕获 WorkspaceStore')
+  return { ...mocked, store: capturedStore as WorkspaceStore }
 }
 
 beforeEach(() => {
   window.localStorage.clear()
+  // jsdom 未实现原生的 Popover Top Layer，显式展开 [popover][data-open] 以便无障碍角色查询命中。
+  const style = document.createElement('style')
+  style.dataset.testPopover = 'true'
+  style.textContent = '[popover][data-open]{display:block!important;}'
+  document.head.appendChild(style)
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -155,6 +170,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  document.head.querySelector('style[data-test-popover="true"]')?.remove()
+  unbindRootCanvasImageUrl(document.documentElement)
   delete window.dshDesktop
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -162,6 +179,7 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-color-scheme')
   document.documentElement.removeAttribute('data-canvas-color-scheme')
   document.documentElement.removeAttribute('data-canvas-preset')
+  document.documentElement.removeAttribute('data-empty-conversation-position')
   document.documentElement.removeAttribute('data-custom-canvas')
   document.documentElement.removeAttribute('style')
 })
@@ -261,6 +279,18 @@ describe('renderer 外观系统', () => {
     )
   })
 
+  it('将空会话引导位置投影到根节点，缺省回退 center 并支持切换为 bottom', () => {
+    const root = document.documentElement
+    applyAppearance(settings())
+    expect(root.dataset.emptyConversationPosition).toBe('center')
+
+    applyAppearance(settings({ emptyConversationPosition: 'bottom' }))
+    expect(root.dataset.emptyConversationPosition).toBe('bottom')
+
+    applyAppearance(settings({ emptyConversationPosition: 'center' }))
+    expect(root.dataset.emptyConversationPosition).toBe('center')
+  })
+
   it('投影默认抽象肌理画布预设与自定义画布背景图，拒绝非法图片 URL 并忽略侧栏/内容背景图', () => {
     const root = document.documentElement
     applyAppearance(settings())
@@ -273,6 +303,11 @@ describe('renderer 外观系统', () => {
     applyAppearance(settings({ canvasPreset: 'clean' }))
     expect(root.dataset.canvasPreset).toBe('clean')
     expect(root.style.getPropertyValue('--canvas-pattern-image')).toBe('none')
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:mydsh-test/canvas-1')
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
 
     applyAppearance(
       settings({
@@ -297,12 +332,20 @@ describe('renderer 外观系统', () => {
     expect(root.style.getPropertyValue('--scrim-alpha')).toBe('0.84')
     expect(root.style.getPropertyValue('--island-alpha')).toBe('')
     expect(root.style.getPropertyValue('--content-alpha')).toBe('')
-    expect(root.style.getPropertyValue('--canvas-image')).toBe(
-      'url("data:image/png;base64,Y2FudmFz")',
-    )
+    expect(root.style.getPropertyValue('--canvas-image')).toBe('url("blob:mydsh-test/canvas-1")')
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
     expect(root.style.getPropertyValue('--canvas-pattern-image')).toBe('none')
     expect(root.style.getPropertyValue('--sidebar-image')).toBe('none')
     expect(root.style.getPropertyValue('--content-image')).toBe('none')
+
+    // 同一张背景重复应用时直接复用已创建的 Object URL，不重复分配也不误释放。
+    applyAppearance(
+      settings({
+        backgrounds: { canvas: 'data:image/png;base64,Y2FudmFz', sidebar: null, content: null },
+      }),
+    )
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalled()
 
     applyAppearance(
       settings({
@@ -315,8 +358,63 @@ describe('renderer 外观系统', () => {
     expect(root.dataset.canvasColorScheme).toBe('follow-interface')
     expect(root.dataset.customCanvas).toBe('false')
     expect(root.style.getPropertyValue('--canvas-image')).toBe('none')
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mydsh-test/canvas-1')
     expect(root.style.getPropertyValue('--canvas-layer-bg')).toBe('var(--canvas-bg)')
     expect(root.style.getPropertyValue('--canvas-alpha')).toBe('0.68')
+  })
+
+  it('超过 2 MiB 的大图 Data URL 会转为短 blob URL，切换或回退环境均正确处理', () => {
+    const root = document.documentElement
+    const hugeBase64 = 'AAAA'.repeat(600_000)
+    const hugeDataUrl = `data:image/png;base64,${hugeBase64}`
+    expect(hugeDataUrl.length).toBeGreaterThan(2 * 1024 * 1024)
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:mydsh-test/huge-1')
+      .mockReturnValueOnce('blob:mydsh-test/huge-2')
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+
+    applyAppearance(
+      settings({ backgrounds: { canvas: hugeDataUrl, sidebar: null, content: null } }),
+    )
+    const appliedCssValue = root.style.getPropertyValue('--canvas-image')
+    expect(appliedCssValue).toBe('url("blob:mydsh-test/huge-1")')
+    expect(appliedCssValue.length).toBeLessThan(128)
+    expect(root.dataset.customCanvas).toBe('true')
+
+    applyAppearance(
+      settings({
+        backgrounds: { canvas: 'data:image/png;base64,bmV3aW1n', sidebar: null, content: null },
+      }),
+    )
+    expect(root.style.getPropertyValue('--canvas-image')).toBe('url("blob:mydsh-test/huge-2")')
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mydsh-test/huge-1')
+
+    unbindRootCanvasImageUrl(root)
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mydsh-test/huge-2')
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(2)
+
+    // 运行环境缺少 URL.createObjectURL 时安全回退为原 Data URL。
+    createObjectUrlSpy.mockRestore()
+    const originalCreate = URL.createObjectURL
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: undefined })
+    try {
+      applyAppearance(
+        settings({
+          backgrounds: {
+            canvas: 'data:image/png;base64,ZmFsbGJhY2s=',
+            sidebar: null,
+            content: null,
+          },
+        }),
+      )
+      expect(root.style.getPropertyValue('--canvas-image')).toBe(
+        'url("data:image/png;base64,ZmFsbGJhY2s=")',
+      )
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: originalCreate })
+    }
   })
 
   it('分别应用跟随系统、浅色和深色配色', () => {
@@ -361,6 +459,7 @@ describe('AppearanceSettings 外观设置页', () => {
       'true',
     )
     expect(screen.getByRole('button', { name: '上传图片…' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: '空会话引导位置' })).toBeTruthy()
     expect(screen.getByRole('spinbutton', { name: '界面字号' })).toBeTruthy()
     expect(screen.queryByRole('switch', { name: '缩放胶囊常驻' })).toBeNull()
     expect(screen.getByRole('radiogroup', { name: '主题色' })).toBeTruthy()
@@ -393,6 +492,23 @@ describe('AppearanceSettings 外观设置页', () => {
       expect(clearBackgroundMock).toHaveBeenCalledWith('canvas')
       expect(updateMock).toHaveBeenLastCalledWith({ canvasPreset: 'mist' })
     })
+  })
+
+  it('上传背景图失败时在外观设置页直接呈现明确错误提示，且不误报无关工作台全局错误', async () => {
+    const { store, chooseBackgroundMock } = await renderAppearanceSettings()
+    await act(async () => {
+      ;(store as unknown as { set: (patch: { error: string }) => void }).set({
+        error: '无关的会话加载失败',
+      })
+    })
+    expect(screen.queryByText('外观设置操作未完成')).toBeNull()
+    expect(screen.queryByText('无关的会话加载失败')).toBeNull()
+
+    chooseBackgroundMock.mockRejectedValueOnce(new Error('无法解码所选背景图片'))
+
+    fireEvent.click(screen.getByRole('button', { name: '上传图片…' }))
+    expect(await screen.findByText('外观设置操作未完成')).toBeTruthy()
+    expect(screen.getByText('无法解码所选背景图片')).toBeTruthy()
   })
 
   it('步进字号输入框支持按钮加减、直接键入、键盘调节、越界夹紧与非法回退', async () => {
@@ -471,6 +587,21 @@ describe('AppearanceSettings 外观设置页', () => {
       expect(updateMock).toHaveBeenLastCalledWith({ accentColor: '#2f9d77' })
       expect(pineSwatch.getAttribute('aria-checked')).toBe('true')
       expect(screen.getByText('#2F9D77')).toBeTruthy()
+    })
+  })
+
+  it('外观设置页支持切换空会话引导位置为输入框上方或画布居中', async () => {
+    const { updateMock } = await renderAppearanceSettings(
+      settings({ emptyConversationPosition: 'center' }),
+    )
+    const selectTrigger = screen.getByRole('combobox', { name: '空会话引导位置' })
+    expect(selectTrigger.textContent).toContain('画布居中')
+
+    fireEvent.click(selectTrigger)
+    fireEvent.click(await screen.findByRole('option', { name: '输入框上方' }))
+    await waitFor(() => {
+      expect(updateMock).toHaveBeenLastCalledWith({ emptyConversationPosition: 'bottom' })
+      expect(document.documentElement.dataset.emptyConversationPosition).toBe('bottom')
     })
   })
 })

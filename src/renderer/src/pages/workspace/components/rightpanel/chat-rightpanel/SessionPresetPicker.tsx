@@ -242,6 +242,8 @@ export function SessionPresetPicker({
     }
   }
 
+  const menuSide = snapshot.settings?.emptyConversationPosition === 'bottom' ? 'top' : 'bottom'
+
   return (
     <section className={styles.preset} aria-label="会话预设">
       <div className={styles.row}>
@@ -251,12 +253,18 @@ export function SessionPresetPicker({
             selected={acpDraft ? undefined : currentPreset}
             disabled={disabled}
             saving={saving}
+            menuSide={menuSide}
             onSelect={id => {
               void select(id)
             }}
           />
         )}
-        <AcpPresetTrigger active={acpDraft} projectId={resolvedProjectId} disabled={busy} />
+        <AcpPresetTrigger
+          active={acpDraft}
+          projectId={resolvedProjectId}
+          disabled={busy}
+          menuSide={menuSide}
+        />
       </div>
       {error !== null && <p role="alert">{error}</p>}
     </section>

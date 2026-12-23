@@ -1,0 +1,109 @@
+/**
+ * 插件工作区共享上下文：协调左侧插件列表与主区插件管理页之间的选中项、
+ * 运行时插件清单及本地安装弹窗触发，避免两侧各自轮询或状态脱节。
+ * 运行在 renderer；仅在首次进入插件视图或侧栏时惰性激活插件清单读取，不增加冷启动开销。
+ */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
+import { useRuntimePlugins, type RuntimePluginsHandle } from './useRuntimePlugins.ts'
+
+/** 插件工作区共享句柄契约。 */
+export interface PluginWorkspaceContextValue {
+  /** 当前选中的插件键；`null` 表示显示全部插件总览。 */
+  readonly selectedKey: string | null
+  /** 更新当前选中的插件键。 */
+  readonly setSelectedKey: (key: string | null) => void
+  /** 从侧栏打开指定插件或总览，并在主区位于其他标签时切回插件工作区。 */
+  readonly openPlugin: (key: string | null) => void
+  /** 是否存在尚未被主区消费的「添加插件」弹窗请求。 */
+  readonly pendingInstall: boolean
+  /** 请求主区打开「添加插件」安装弹窗。 */
+  readonly requestInstall: () => void
+  /** 标记侧栏发起的安装弹窗请求已被主区消费，避免卸载重建后重复弹出。 */
+  readonly consumeInstallRequest: () => void
+  /** 共享的运行时插件清单与安装/启停操作句柄。 */
+  readonly runtime: RuntimePluginsHandle
+}
+
+const PluginWorkspaceContext = createContext<PluginWorkspaceContextValue | null>(null)
+
+/** 为工作台提供插件模式的左右双向同步上下文。 */
+export function PluginWorkspaceProvider({ children }: { readonly children: ReactNode }) {
+  const store = useWorkspaceStore()
+  const { activeView, navigationView } = useWorkspaceSelector(
+    state => ({ activeView: state.activeView, navigationView: state.navigationView }),
+    shallowEqual,
+  )
+  const inPluginsMode = activeView === 'plugins' || navigationView === 'plugins'
+  const [activated, setActivated] = useState(inPluginsMode)
+  useEffect(() => {
+    if (inPluginsMode && !activated) setActivated(true)
+  }, [activated, inPluginsMode])
+
+  const runtime = useRuntimePlugins({ enabled: activated })
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [pendingInstall, setPendingInstall] = useState(false)
+  const previousActiveView = useRef(activeView)
+
+  useEffect(() => {
+    const enteringPlugins = previousActiveView.current !== 'plugins' && activeView === 'plugins'
+    previousActiveView.current = activeView
+    if (!enteringPlugins) return
+    runtime.clearNotice()
+    runtime.clearError()
+    if (activated) void runtime.load()
+  }, [activated, activeView, runtime])
+
+  const openPlugin = useCallback(
+    (key: string | null) => {
+      setActivated(true)
+      setSelectedKey(key)
+      if (store.getSnapshot().activeView !== 'plugins') {
+        store.setView('plugins')
+      }
+    },
+    [store],
+  )
+
+  const requestInstall = useCallback(() => {
+    setActivated(true)
+    if (store.getSnapshot().activeView !== 'plugins') {
+      store.setView('plugins')
+    }
+    setPendingInstall(true)
+  }, [store])
+
+  const consumeInstallRequest = useCallback(() => {
+    setPendingInstall(false)
+  }, [])
+
+  const value = useMemo<PluginWorkspaceContextValue>(
+    () => ({
+      selectedKey,
+      setSelectedKey,
+      openPlugin,
+      pendingInstall,
+      requestInstall,
+      consumeInstallRequest,
+      runtime,
+    }),
+    [consumeInstallRequest, openPlugin, pendingInstall, requestInstall, runtime, selectedKey],
+  )
+
+  return <PluginWorkspaceContext.Provider value={value}>{children}</PluginWorkspaceContext.Provider>
+}
+
+/** 读取可选的插件工作区上下文；在独立单测或弹窗中未挂载 Provider 时返回 `null`。 */
+export function useOptionalPluginWorkspace(): PluginWorkspaceContextValue | null {
+  return useContext(PluginWorkspaceContext)
+}

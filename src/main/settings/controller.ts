@@ -1,14 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { statSync } from 'node:fs'
 import {
   BrowserWindow,
   dialog,
   ipcMain,
-  nativeImage,
   type Event as ElectronEvent,
   type IpcMainInvokeEvent,
   type NativeImage,
 } from 'electron'
+import { decodeBackgroundImageFile } from './background-image-decoder.ts'
 import {
   DESKTOP_SETTINGS_CHANNELS,
   DesktopSettingsStore,
@@ -21,8 +20,6 @@ import {
   type DesktopSettingsSnapshot,
 } from './desktop-settings.ts'
 
-const MAX_BACKGROUND_SOURCE_BYTES = 32 * 1024 * 1024
-const MAX_BACKGROUND_EDGE = 8_192
 const MAX_BACKGROUND_PREVIEW_EDGE = 1_600
 const MAX_BACKGROUND_OUTPUT_EDGE = 4_096
 const BACKGROUND_SELECTION_TTL_MS = 5 * 60 * 1_000
@@ -36,25 +33,6 @@ export interface DesktopSettingsController {
   requestOpen(): void
   publish(snapshot: DesktopSettingsSnapshot): DesktopSettingsSnapshot
   dispose(): void
-}
-
-function decodeBackgroundImage(path: string): NativeImage {
-  let stats
-  try {
-    stats = statSync(path)
-  } catch {
-    throw new DesktopSettingsValidationError('无法读取所选背景图片')
-  }
-  if (!stats.isFile() || stats.size === 0 || stats.size > MAX_BACKGROUND_SOURCE_BYTES) {
-    throw new DesktopSettingsValidationError('背景源文件必须是 32 MB 以内的非空图片')
-  }
-  const image = nativeImage.createFromPath(path)
-  if (image.isEmpty()) throw new DesktopSettingsValidationError('无法解码所选背景图片')
-  const { width, height } = image.getSize()
-  if (width <= 0 || height <= 0 || width > MAX_BACKGROUND_EDGE || height > MAX_BACKGROUND_EDGE) {
-    throw new DesktopSettingsValidationError('背景图片边长必须在 1 到 8192 像素之间')
-  }
-  return image
 }
 
 function backgroundPreviewDataUrl(image: NativeImage): string {
@@ -143,7 +121,7 @@ async function chooseBackgroundImage(
     path = result.filePaths[0]
     if (result.canceled || path === undefined) return null
   }
-  const image = decodeBackgroundImage(path)
+  const image = await decodeBackgroundImageFile(path)
   const { width, height } = image.getSize()
   return {
     image,

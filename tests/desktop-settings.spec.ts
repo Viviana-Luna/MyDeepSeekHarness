@@ -59,6 +59,7 @@ describe('Electron 自有桌面设置', () => {
       colorScheme: 'system',
       canvasColorScheme: 'follow-interface',
       canvasPreset: 'contour',
+      emptyConversationPosition: 'center',
       fontFamily: 'system',
       fontSize: 12,
       editorFontSize: 13,
@@ -85,6 +86,7 @@ describe('Electron 自有桌面设置', () => {
         colorScheme: 'dark',
         canvasColorScheme: 'light',
         canvasPreset: 'mist',
+        emptyConversationPosition: 'bottom',
         fontFamily: 'humanist',
         fontSize: 15,
         editorFontSize: 17,
@@ -104,6 +106,7 @@ describe('Electron 自有桌面设置', () => {
       colorScheme: 'dark',
       canvasColorScheme: 'light',
       canvasPreset: 'mist',
+      emptyConversationPosition: 'bottom',
       fontFamily: 'humanist',
       fontSize: 15,
       editorFontSize: 17,
@@ -123,6 +126,7 @@ describe('Electron 自有桌面设置', () => {
       colorScheme: 'dark',
       canvasColorScheme: 'light',
       canvasPreset: 'mist',
+      emptyConversationPosition: 'bottom',
       fontFamily: 'humanist',
       fontSize: 15,
       editorFontSize: 17,
@@ -140,6 +144,7 @@ describe('Electron 自有桌面设置', () => {
       colorScheme: 'dark',
       canvasColorScheme: 'light',
       canvasPreset: 'mist',
+      emptyConversationPosition: 'bottom',
       fontFamily: 'humanist',
       fontSize: 15,
       editorFontSize: 17,
@@ -171,6 +176,12 @@ describe('Electron 自有桌面设置', () => {
       fontSize: 11,
     })
     expect(() => parseDesktopSettingsPatch({ canvasPreset: 'invalid' })).toThrow(
+      DesktopSettingsValidationError,
+    )
+    expect(parseDesktopSettingsPatch({ emptyConversationPosition: 'bottom' })).toEqual({
+      emptyConversationPosition: 'bottom',
+    })
+    expect(() => parseDesktopSettingsPatch({ emptyConversationPosition: 'top' })).toThrow(
       DesktopSettingsValidationError,
     )
     expect(parseDesktopSettingsPatch({ fontSize: 18 })).toEqual({ fontSize: 18 })
