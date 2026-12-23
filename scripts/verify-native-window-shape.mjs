@@ -556,7 +556,9 @@ async function main() {
       if (visible[0].canvas.every((value, i) => value === visible[2].canvas[i])) {
         throw new Error('画布透明度未改变真实原生背景')
       }
-      if (Math.max(...visible[2].canvas.map((value, i) => Math.abs(value - [24, 190, 123][i]))) > 4) {
+      if (
+        Math.max(...visible[2].canvas.map((value, i) => Math.abs(value - [24, 190, 123][i]))) > 4
+      ) {
         throw new Error('高透画布没有显示原生窗口后方的内容：' + JSON.stringify(visible[2]))
       }
     }
