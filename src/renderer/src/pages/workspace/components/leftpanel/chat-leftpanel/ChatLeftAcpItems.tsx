@@ -3,7 +3,7 @@
  * 运行在 renderer；仅接收来自 `ChatLeftPanel` 的只读快照与回调，不持有独立后台订阅。
  */
 import { Tooltip } from 'antd'
-import { LoaderCircle, Trash2, X } from 'lucide-react'
+import { LoaderCircle, Pin, PinOff, Trash2, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type DragEvent } from 'react'
 import { projectContainsPath, type ProjectSummary } from '../../../../../domain/project.ts'
 import { relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
@@ -157,18 +157,33 @@ function closeDeleteDialog(dialog: HTMLDialogElement | null, onClose: () => void
   }
 }
 
-/** 渲染单条内嵌于普通对话项目列表中的 ACP 会话行，支持与普通会话统一的手动拖拽排序。 */
+function renderAcpLeadingIndicator(isRunning: boolean, pinned: boolean) {
+  if (isRunning) return <SessionRunningIndicator />
+  if (!pinned) return null
+  return (
+    <Pin
+      className="session-row__leading-icon session-row__pin-icon"
+      size={13}
+      aria-hidden="true"
+      data-pin-indicator="true"
+    />
+  )
+}
+
+/** 渲染单条内嵌于普通对话项目列表中的 ACP 会话行，支持按项目置顶与统一的手动拖拽排序。 */
 export const AcpSessionRow = memo(function AcpSessionRow(props: {
   readonly entry: AcpUnifiedEntry
   readonly entryOrderKey: string
   readonly projectId: string
   readonly selected: boolean
+  readonly pinned?: boolean
   readonly disabled: boolean
   readonly reorderable?: boolean
   readonly dragging?: boolean
   readonly dropPlacement?: 'before' | 'after' | undefined
   readonly onSelectLive: (sessionId: string) => void
   readonly onOpenHistory: (item: AcpHistorySessionItem) => void
+  readonly onTogglePinned?: (entryOrderKey: string) => void
   readonly onRequestDelete: (target: AcpDeleteTarget) => void
   readonly onDragEntry?: (event: DragEvent<HTMLDivElement>, entryKey: string) => void
   readonly onDragEntryOver?: (event: DragEvent<HTMLDivElement>) => void
@@ -180,12 +195,14 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
     entryOrderKey,
     projectId,
     selected,
+    pinned = false,
     disabled,
     reorderable = false,
     dragging = false,
     dropPlacement,
     onSelectLive,
     onOpenHistory,
+    onTogglePinned,
     onRequestDelete,
     onDragEntry,
     onDragEntryOver,
@@ -194,11 +211,15 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
   } = props
   const [titleOpen, setTitleOpen] = useState(false)
   const timeText = formatEntryTime(entry)
+  const isRunning = entry.kind === 'live' && entry.running
+  const isUnread = entry.kind === 'live' && !entry.running && entry.unread
   return (
     <div
-      className={`session-row-shell session-row-shell--acp${dragging ? ' is-dragging' : ''}${dropPlacement === undefined ? '' : ` is-drop-${dropPlacement}`}`}
+      className={`session-row-shell session-row-shell--acp${pinned ? ' is-pinned' : ''}${dragging ? ' is-dragging' : ''}${dropPlacement === undefined ? '' : ` is-drop-${dropPlacement}`}`}
       data-project-id={projectId}
       data-acp-entry={entry.key}
+      data-acp-pin-key={entryOrderKey}
+      data-pinned={pinned ? 'true' : undefined}
       draggable={reorderable}
       onDragStart={event => {
         event.stopPropagation()
@@ -237,7 +258,7 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
         classNames={{ root: 'session-title-tooltip' }}
       >
         <button
-          className={selected ? 'session-row is-active' : 'session-row'}
+          className={`session-row${selected ? ' is-active' : ''}${pinned ? ' session-row--pinned' : ''}`}
           type="button"
           data-project-id={projectId}
           aria-current={selected ? 'page' : undefined}
@@ -251,16 +272,34 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
           }}
         >
           <span className="session-row__title">
-            {entry.kind === 'live' && entry.running && <SessionRunningIndicator />}
-            {entry.kind === 'live' && !entry.running && entry.unread && (
-              <i className="acp-dot acp-dot--accent" aria-label="未读" />
-            )}
+            {renderAcpLeadingIndicator(isRunning, pinned)}
+            {isUnread && <i className="acp-dot acp-dot--accent" aria-label="未读" />}
             <strong>{entry.title}</strong>
           </span>
           {timeText && <time>{timeText}</time>}
         </button>
       </Tooltip>
       <div className="session-row__actions" role="group" aria-label={`${entry.title}的会话操作`}>
+        {onTogglePinned !== undefined && (
+          <button
+            className={`session-row__action${pinned ? ' is-active' : ''}`}
+            type="button"
+            aria-label={
+              pinned ? `取消置顶 ACP 会话 ${entry.title}` : `置顶 ACP 会话 ${entry.title}`
+            }
+            title={pinned ? '取消置顶' : '置顶会话（仅在此设备显示）'}
+            onClick={event => {
+              event.stopPropagation()
+              onTogglePinned(entryOrderKey)
+            }}
+          >
+            {pinned ? (
+              <PinOff size={14} aria-hidden="true" />
+            ) : (
+              <Pin size={14} aria-hidden="true" />
+            )}
+          </button>
+        )}
         <button
           className="session-row__action"
           type="button"

@@ -22,12 +22,12 @@ import {
   projectPathBadge,
   type ProjectSummary,
 } from '../../../../../domain/project.ts'
-import type { SessionSummary } from '../../../../../domain/session.ts'
 import type { AcpHistorySessionItem } from '../../../../../features/acp/acp-types.ts'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
 import { AcpSessionRow, type AcpDeleteTarget, type MixedProjectEntry } from './ChatLeftAcpItems.tsx'
 import { ProjectActionDialog, type ProjectDialogAction } from './ChatLeftDialogs.tsx'
+import { PinnedSessionsSection } from './PinnedSessionsSection.tsx'
 import { SessionNavigationRow } from './SessionNavigationRow.tsx'
 import { mixedEntryOrderKey } from './project-session-order.ts'
 
@@ -211,59 +211,33 @@ export function NoProjectEmptyState({
   )
 }
 
-/** 置顶会话区块，仅展示当前活跃工作空间下的置顶会话。 */
-export function PinnedSessionsSection({
-  pinnedSessions,
-  space,
-  selectedSessionId,
-  isAcpView,
-  archiveCapability,
-  archivingSessionIds,
-  onSelectSession,
-  onTogglePinnedSession,
-  onArchiveSession,
-  onRenameRequest,
-  onForkSession,
-}: {
-  readonly pinnedSessions: readonly SessionSummary[]
+/** 扁平化会话列表组件参数。 */
+export interface SessionFlatListProps {
+  readonly spaceKind: 'project' | 'work'
   readonly space: ProjectSummary
+  readonly mixedEntries: readonly MixedProjectEntry[]
+  readonly totalCount: number
   readonly selectedSessionId: string | null
   readonly isAcpView: boolean
   readonly archiveCapability: SessionArchiveCapability
   readonly archivingSessionIds: readonly string[]
+  readonly acpActiveSessionId: string | null
+  readonly acpBusy: boolean
+  readonly draggedSession: DraggedSessionState | null
+  readonly dropPreview: DropPreview | null
   readonly onSelectSession: (sessionId: string) => void
   readonly onTogglePinnedSession: (sessionId: string) => void
+  readonly onTogglePinnedAcp: (entryOrderKey: string) => void
   readonly onArchiveSession: (sessionId: string) => void
   readonly onRenameRequest: (sessionId: string) => void
   readonly onForkSession: (sessionId: string) => void
-}) {
-  if (pinnedSessions.length === 0) return null
-  return (
-    <section className="pinned-session-group" aria-labelledby="pinned-session-heading">
-      <h2 className="session-navigation__section-title" id="pinned-session-heading">
-        置顶
-      </h2>
-      <div className="pinned-session-list" role="group" aria-label="置顶聊天">
-        {pinnedSessions.map(session => (
-          <SessionNavigationRow
-            key={session.sessionId}
-            session={session}
-            projectId={space.id}
-            pathBadge={projectPathBadge(space, session.cwd)}
-            selected={!isAcpView && session.sessionId === selectedSessionId}
-            pinned
-            archiveCapability={archiveCapability}
-            archiving={archivingSessionIds.includes(session.sessionId)}
-            onSelectSession={onSelectSession}
-            onTogglePinnedSession={onTogglePinnedSession}
-            onArchiveSession={onArchiveSession}
-            onRenameRequest={onRenameRequest}
-            onForkSession={onForkSession}
-          />
-        ))}
-      </div>
-    </section>
-  )
+  readonly onSelectAcpLive: (sessionId: string) => void
+  readonly onOpenAcpHistory: (item: AcpHistorySessionItem) => void
+  readonly onRequestAcpDelete: (target: AcpDeleteTarget) => void
+  readonly onStartDrag: (next: DraggedSessionState) => void
+  readonly onDragOverEntry: (preview: DropPreview | null) => void
+  readonly onDropEntry: (event: DragEvent<HTMLDivElement>, targetEntryKey: string) => void
+  readonly onEndDrag: () => void
 }
 
 /** 扁平化的单空间会话列表，统一渲染原生会话与外部 ACP 代理会话并支持同空间内排序。 */
@@ -282,6 +256,7 @@ export function SessionFlatList({
   dropPreview,
   onSelectSession,
   onTogglePinnedSession,
+  onTogglePinnedAcp,
   onArchiveSession,
   onRenameRequest,
   onForkSession,
@@ -292,32 +267,7 @@ export function SessionFlatList({
   onDragOverEntry,
   onDropEntry,
   onEndDrag,
-}: {
-  readonly spaceKind: 'project' | 'work'
-  readonly space: ProjectSummary
-  readonly mixedEntries: readonly MixedProjectEntry[]
-  readonly totalCount: number
-  readonly selectedSessionId: string | null
-  readonly isAcpView: boolean
-  readonly archiveCapability: SessionArchiveCapability
-  readonly archivingSessionIds: readonly string[]
-  readonly acpActiveSessionId: string | null
-  readonly acpBusy: boolean
-  readonly draggedSession: DraggedSessionState | null
-  readonly dropPreview: DropPreview | null
-  readonly onSelectSession: (sessionId: string) => void
-  readonly onTogglePinnedSession: (sessionId: string) => void
-  readonly onArchiveSession: (sessionId: string) => void
-  readonly onRenameRequest: (sessionId: string) => void
-  readonly onForkSession: (sessionId: string) => void
-  readonly onSelectAcpLive: (sessionId: string) => void
-  readonly onOpenAcpHistory: (item: AcpHistorySessionItem) => void
-  readonly onRequestAcpDelete: (target: AcpDeleteTarget) => void
-  readonly onStartDrag: (next: DraggedSessionState) => void
-  readonly onDragOverEntry: (preview: DropPreview | null) => void
-  readonly onDropEntry: (event: DragEvent<HTMLDivElement>, targetEntryKey: string) => void
-  readonly onEndDrag: () => void
-}) {
+}: SessionFlatListProps) {
   return (
     <div
       className="project-session-list project-session-list--flat"
@@ -345,6 +295,7 @@ export function SessionFlatList({
               dropPlacement={rowDropPlacement}
               onSelectLive={onSelectAcpLive}
               onOpenHistory={onOpenAcpHistory}
+              onTogglePinned={onTogglePinnedAcp}
               onRequestDelete={onRequestAcpDelete}
               onDragEntry={(event, entryKey) => {
                 event.dataTransfer.effectAllowed = 'move'
@@ -471,7 +422,7 @@ export function SpaceSectionHeader({
 export interface SpaceNavigationBodyProps {
   readonly spaceKind: 'project' | 'work'
   readonly space: ProjectSummary
-  readonly pinnedSessions: readonly SessionSummary[]
+  readonly pinnedEntries: readonly MixedProjectEntry[]
   readonly mixedEntries: readonly MixedProjectEntry[]
   readonly totalCount: number
   readonly selectedSessionId: string | null
@@ -489,6 +440,7 @@ export interface SpaceNavigationBodyProps {
   readonly dropPreview: DropPreview | null
   readonly onSelectSession: (sessionId: string) => void
   readonly onTogglePinnedSession: (sessionId: string) => void
+  readonly onTogglePinnedAcp: (entryOrderKey: string) => void
   readonly onArchiveSession: (sessionId: string) => void
   readonly onCreateSession: (spaceId: string) => void
   readonly onEditProject?: ((spaceId: string) => void) | undefined
@@ -517,19 +469,25 @@ export function SpaceNavigationBody(props: SpaceNavigationBodyProps) {
   return (
     <>
       <PinnedSessionsSection
-        pinnedSessions={props.pinnedSessions}
+        pinnedEntries={props.pinnedEntries}
         space={space}
         selectedSessionId={props.selectedSessionId}
         isAcpView={props.isAcpView}
         archiveCapability={props.archiveCapability}
         archivingSessionIds={props.archivingSessionIds}
+        acpActiveSessionId={props.acpActiveSessionId}
+        acpBusy={props.acpBusy}
         onSelectSession={props.onSelectSession}
         onTogglePinnedSession={props.onTogglePinnedSession}
+        onTogglePinnedAcp={props.onTogglePinnedAcp}
         onArchiveSession={props.onArchiveSession}
         onRenameRequest={props.onRenameRequest}
         onForkSession={sessionId => {
           void props.onForkSession(sessionId)
         }}
+        onSelectAcpLive={props.onSelectAcpLive}
+        onOpenAcpHistory={props.onOpenAcpHistory}
+        onRequestAcpDelete={props.onRequestAcpDelete}
       />
       <SpaceSectionHeader
         headerTitle={spaceKind === 'work' ? 'Work 会话' : '会话'}
@@ -557,6 +515,7 @@ export function SpaceNavigationBody(props: SpaceNavigationBodyProps) {
         dropPreview={props.dropPreview}
         onSelectSession={props.onSelectSession}
         onTogglePinnedSession={props.onTogglePinnedSession}
+        onTogglePinnedAcp={props.onTogglePinnedAcp}
         onArchiveSession={props.onArchiveSession}
         onRenameRequest={props.onRenameRequest}
         onForkSession={sessionId => {

@@ -107,11 +107,13 @@
   line-height: 1.3;
 }
 .pinned-session-group {
-  padding-bottom: 3px;
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
 }
 .pinned-session-list {
   display: grid;
-  gap: 1px;
+  gap: 2px;
 }
 .project-section-heading {
   display: flex;
@@ -712,6 +714,17 @@
   flex: none;
   color: var(--muted);
 }
+.session-row__pin-icon {
+  color: color-mix(in srgb, var(--accent) 78%, var(--muted));
+}
+.session-row.is-active .session-row__pin-icon {
+  color: var(--accent);
+}
+@media (forced-colors: active) {
+  .session-row__pin-icon {
+    color: Highlight;
+  }
+}
 .session-title-tooltip {
   max-width: min(360px, calc(100vw - 32px));
   overflow-wrap: anywhere;
@@ -764,7 +777,7 @@
 }
 .session-row-shell--acp:hover .session-row,
 .session-row-shell--acp:focus-within .session-row {
-  padding-inline-end: 36px;
+  padding-inline-end: 64px;
 }
 .session-row-shell:hover .session-row time,
 .session-row-shell:focus-within .session-row time {

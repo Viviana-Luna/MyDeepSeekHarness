@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  PINNED_ACP_SESSIONS_STORAGE_KEY,
   PINNED_SESSION_IDS_STORAGE_KEY,
   persistPinnedSessionIds,
+  persistProjectPinnedAcpKeys,
   readPinnedSessionIds,
+  readProjectPinnedAcpKeys,
   reconcilePinnedSessionIds,
+  removeProjectPinnedAcpKey,
+  sortPinnedByActivity,
   togglePinnedSessionId,
+  toggleProjectPinnedAcpKey,
   type SessionPinStorage,
 } from '../src/renderer/src/domain/session-pins.ts'
 
@@ -151,6 +157,57 @@ describe('会话置顶持久化', () => {
     ]
     expect(reconcilePinnedSessionIds(['目标会话'], moreThanTwoHundredSessions)).toEqual([
       '目标会话',
+    ])
+  })
+
+  it('按项目隔离持久化 ACP 置顶会话，支持损坏恢复、切换、删除清理与按最近活跃时间倒序排列', () => {
+    expect(readProjectPinnedAcpKeys(storageMock())).toEqual({})
+    expect(
+      readProjectPinnedAcpKeys(storageMock({ [PINNED_ACP_SESSIONS_STORAGE_KEY]: 'not-json' })),
+    ).toEqual({})
+    expect(
+      readProjectPinnedAcpKeys(storageMock({ [PINNED_ACP_SESSIONS_STORAGE_KEY]: '[]' })),
+    ).toEqual({})
+
+    const storage = storageMock()
+    let map = toggleProjectPinnedAcpKey({}, 'proj-a', 'acp:antigravity:r-1')
+    map = toggleProjectPinnedAcpKey(map, 'proj-a', 'acp:antigravity:r-2')
+    map = toggleProjectPinnedAcpKey(map, 'proj-b', 'acp:antigravity:r-9')
+    persistProjectPinnedAcpKeys(map, storage)
+
+    const reloaded = readProjectPinnedAcpKeys(storage)
+    expect(reloaded).toEqual({
+      'proj-a': ['acp:antigravity:r-2', 'acp:antigravity:r-1'],
+      'proj-b': ['acp:antigravity:r-9'],
+    })
+
+    // 取消项目 A 中的置顶不影响项目 B。
+    const unpinnedA = toggleProjectPinnedAcpKey(reloaded, 'proj-a', 'acp:antigravity:r-2')
+    expect(unpinnedA).toEqual({
+      'proj-a': ['acp:antigravity:r-1'],
+      'proj-b': ['acp:antigravity:r-9'],
+    })
+
+    // 删除指定 ACP 置顶键时自动移除空项目条目。
+    const cleaned = removeProjectPinnedAcpKey(unpinnedA, 'acp:antigravity:r-1')
+    expect(cleaned).toEqual({ 'proj-b': ['acp:antigravity:r-9'] })
+
+    // 置顶组严格按最近活跃时间倒序排序，同时间戳按稳定键保序。
+    const sorted = sortPinnedByActivity(
+      [
+        { key: 'native:s-1', updatedAt: 100 },
+        { key: 'acp:antigravity:r-2', updatedAt: 500 },
+        { key: 'native:s-2', updatedAt: 300 },
+        { key: 'acp:antigravity:r-1', updatedAt: 300 },
+      ],
+      item => item.updatedAt,
+      item => item.key,
+    )
+    expect(sorted.map(item => item.key)).toEqual([
+      'acp:antigravity:r-2',
+      'acp:antigravity:r-1',
+      'native:s-2',
+      'native:s-1',
     ])
   })
 })

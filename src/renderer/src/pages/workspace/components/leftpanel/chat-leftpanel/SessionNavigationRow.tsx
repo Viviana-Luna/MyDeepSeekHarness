@@ -4,16 +4,7 @@
  */
 import type { SessionArchiveCapability } from '../../../../../models/workspace/store.ts'
 import { Tooltip } from 'antd'
-import {
-  Archive,
-  Ellipsis,
-  GitFork,
-  LoaderCircle,
-  MessageCircle,
-  Pencil,
-  Pin,
-  PinOff,
-} from 'lucide-react'
+import { Archive, Ellipsis, GitFork, LoaderCircle, Pencil, Pin, PinOff } from 'lucide-react'
 import { useRef, useState, type DragEvent } from 'react'
 import { sessionTitle, relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
@@ -133,14 +124,18 @@ function SessionRowContextMenu({
   open,
   anchorRef,
   title,
+  pinned,
   onDismiss,
+  onTogglePinned,
   onRename,
   onFork,
 }: {
   readonly open: boolean
   readonly anchorRef: React.RefObject<HTMLButtonElement | null>
   readonly title: string
+  readonly pinned: boolean
   onDismiss(): void
+  onTogglePinned(): void
   onRename(): void
   onFork(): void
 }) {
@@ -153,6 +148,17 @@ function SessionRowContextMenu({
       label={`${title}的更多聊天操作`}
       onDismiss={onDismiss}
     >
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onTogglePinned()
+          onDismiss()
+        }}
+      >
+        {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
+        {pinned ? '取消置顶' : '置顶聊天'}
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -268,7 +274,12 @@ export function SessionNavigationRow({
               <SessionRunningIndicator />
             ) : (
               pinned && (
-                <MessageCircle className="session-row__leading-icon" size={14} aria-hidden="true" />
+                <Pin
+                  className="session-row__leading-icon session-row__pin-icon"
+                  size={13}
+                  aria-hidden="true"
+                  data-pin-indicator="true"
+                />
               )
             )}
             <strong>{title}</strong>
@@ -305,8 +316,12 @@ export function SessionNavigationRow({
         open={menuOpen}
         anchorRef={menuAnchor}
         title={title}
+        pinned={pinned}
         onDismiss={() => {
           setMenuOpen(false)
+        }}
+        onTogglePinned={() => {
+          onTogglePinnedSession(session.sessionId)
         }}
         onRename={() => {
           onRenameRequest(session.sessionId)

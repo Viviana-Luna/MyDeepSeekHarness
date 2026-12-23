@@ -399,6 +399,152 @@ describe('单工作区会话导航与工作模式列表', () => {
     const pinnedGroup = await screen.findByRole('group', { name: '置顶聊天' })
     expect(within(pinnedGroup).queryByRole('button', { name: /甲项目当前会话/u })).toBeNull()
     expect(within(pinnedGroup).getByRole('button', { name: /乙项目会话/u })).toBeTruthy()
+    expect(pinnedGroup.querySelector('[data-pin-indicator="true"]')).toBeTruthy()
+  })
+
+  it('置顶组按所属项目最近活跃时间倒序展示图钉标识，支持原生与 ACP 置顶及切换项目隔离', async () => {
+    window.localStorage.clear()
+    const multiSessions = [
+      {
+        sessionId: 'a-old',
+        title: '甲旧置顶',
+        cwd: '/work/a',
+        updatedAt: 100,
+        running: false,
+        blank: false,
+      },
+      {
+        sessionId: 'a-new',
+        title: '甲新置顶',
+        cwd: '/work/a',
+        updatedAt: 500,
+        running: false,
+        blank: false,
+      },
+      {
+        sessionId: 'b-only',
+        title: '乙项目会话',
+        cwd: '/work/b',
+        updatedAt: 900,
+        running: false,
+        blank: false,
+      },
+    ]
+    const acpHistory = [
+      {
+        profileId: 'builtin-antigravity',
+        remoteSessionId: 'acp-r-mid',
+        projectId: 'project-a',
+        workspaceId: 'project-a',
+        cwd: '/work/a',
+        title: '甲 ACP 会话',
+        source: 'local' as const,
+        updatedAt: 300,
+      },
+      {
+        profileId: 'builtin-antigravity',
+        remoteSessionId: 'acp-r-b',
+        projectId: 'project-b',
+        workspaceId: 'project-b',
+        cwd: '/work/b',
+        title: '乙 ACP 会话',
+        source: 'local' as const,
+        updatedAt: 600,
+      },
+    ]
+    const togglePinnedSession = vi.fn()
+    const view = render(
+      <ProjectSessionNavigation
+        projects={projects}
+        sessions={multiSessions}
+        selectedProjectId="project-a"
+        selectedSessionId="a-new"
+        pinnedSessionIds={['a-old', 'a-new', 'b-only']}
+        acpEnabled
+        acpLiveSessions={[]}
+        acpHistory={acpHistory}
+        onSelectSession={() => {}}
+        onTogglePinnedSession={togglePinnedSession}
+      />,
+    )
+
+    // 先在甲项目中置顶 ACP 会话，确认置顶组按最近活跃时间倒序（500 > 300 > 100）且全员展示图钉图标。
+    fireEvent.click(screen.getByRole('button', { name: '置顶 ACP 会话 甲 ACP 会话' }))
+    const pinnedGroupA = await screen.findByRole('group', { name: '置顶聊天' })
+    const pinnedTitlesA = [...pinnedGroupA.querySelectorAll('.session-row strong')].map(
+      node => node.textContent,
+    )
+    expect(pinnedTitlesA).toEqual(['甲新置顶', '甲 ACP 会话', '甲旧置顶'])
+    expect(pinnedGroupA.querySelectorAll('[data-pin-indicator="true"]')).toHaveLength(3)
+
+    // 原生会话「更多聊天操作」菜单中也提供取消置顶入口。
+    const actionsA = within(pinnedGroupA).getByRole('group', { name: '甲新置顶的会话操作' })
+    fireEvent.click(within(actionsA).getByRole('button', { name: '更多聊天操作' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: '取消置顶' }))
+    expect(togglePinnedSession).toHaveBeenCalledWith('a-new')
+
+    // 切换到乙项目后，只展示乙项目的置顶会话，不混入甲项目原生或 ACP 置顶。
+    view.rerender(
+      <ProjectSessionNavigation
+        projects={projects}
+        sessions={multiSessions}
+        selectedProjectId="project-b"
+        selectedSessionId="b-only"
+        pinnedSessionIds={['a-old', 'a-new', 'b-only']}
+        acpEnabled
+        acpLiveSessions={[]}
+        acpHistory={acpHistory}
+        onSelectSession={() => {}}
+        onTogglePinnedSession={togglePinnedSession}
+      />,
+    )
+    const pinnedGroupB = await screen.findByRole('group', { name: '置顶聊天' })
+    const pinnedTitlesB = [...pinnedGroupB.querySelectorAll('.session-row strong')].map(
+      node => node.textContent,
+    )
+    expect(pinnedTitlesB).toEqual(['乙项目会话'])
+
+    // 切回甲项目并把该 ACP 会话从历史态切换为活动态时，仍保持置顶且可取消置顶。
+    view.rerender(
+      <ProjectSessionNavigation
+        projects={projects}
+        sessions={multiSessions}
+        selectedProjectId="project-a"
+        selectedSessionId="a-new"
+        pinnedSessionIds={['a-old', 'a-new', 'b-only']}
+        acpEnabled
+        acpLiveSessions={[
+          {
+            id: 'live-acp-1',
+            remoteSessionId: 'acp-r-mid',
+            profileId: 'builtin-antigravity',
+            profileName: 'Antigravity',
+            projectId: 'project-a',
+            cwd: '/work/a',
+            title: '甲 ACP 会话',
+            status: 'idle',
+            running: false,
+            unread: false,
+            updatedAt: 700,
+          },
+        ]}
+        acpHistory={acpHistory}
+        onSelectSession={() => {}}
+        onTogglePinnedSession={togglePinnedSession}
+      />,
+    )
+    const pinnedGroupBack = await screen.findByRole('group', { name: '置顶聊天' })
+    const backTitles = [...pinnedGroupBack.querySelectorAll('.session-row strong')].map(
+      node => node.textContent,
+    )
+    expect(backTitles).toEqual(['甲 ACP 会话', '甲新置顶', '甲旧置顶'])
+
+    fireEvent.click(screen.getByRole('button', { name: '取消置顶 ACP 会话 甲 ACP 会话' }))
+    const afterUnpinTitles = [
+      ...screen.getByRole('group', { name: '置顶聊天' }).querySelectorAll('.session-row strong'),
+    ].map(node => node.textContent)
+    expect(afterUnpinTitles).toEqual(['甲新置顶', '甲旧置顶'])
+    window.localStorage.clear()
   })
 
   it('归档能力未确认或正在执行时禁用动作并说明原因', async () => {

@@ -17,6 +17,14 @@ import {
   type ProjectSummary,
 } from '../../../../../domain/project.ts'
 import type { SessionSummary } from '../../../../../domain/session.ts'
+import {
+  persistProjectPinnedAcpKeys,
+  readProjectPinnedAcpKeys,
+  removeProjectPinnedAcpKey,
+  sortPinnedByActivity,
+  toggleProjectPinnedAcpKey,
+  type ProjectPinnedAcpMap,
+} from '../../../../../domain/session-pins.ts'
 import { ProjectDeleteDialog } from '../../../../../features/projects/ProjectDeleteDialog.tsx'
 import {
   useOptionalAcp,
@@ -31,6 +39,7 @@ import {
   buildProjectAcpEntries,
   mergeProjectConversationEntries,
   type AcpDeleteTarget,
+  type MixedProjectEntry,
 } from './ChatLeftAcpItems.tsx'
 import { SessionRenameDialog, type ProjectDialogAction } from './ChatLeftDialogs.tsx'
 import {
@@ -42,6 +51,7 @@ import {
 } from './ProjectSessionList.tsx'
 import {
   applyManualProjectOrder,
+  mixedEntryOrderKey,
   persistProjectSessionOrder,
   readProjectSessionOrder,
   reorderMixedEntryKeys,
@@ -94,6 +104,21 @@ export interface ProjectSessionNavigationProps {
   readonly onRefreshAcpHistory?: () => void
 }
 
+function entryUpdatedAt(item: MixedProjectEntry): number {
+  return item.kind === 'native' ? item.session.updatedAt : item.entry.updatedAt
+}
+
+function acpDeletePinKeys(target: AcpDeleteTarget): readonly string[] {
+  const keys: string[] = []
+  if (target.remoteSessionId !== null) {
+    keys.push(`acp:${target.profileId}:${target.remoteSessionId}`)
+  }
+  if (target.sessionId !== null) {
+    keys.push(`acp-live:${target.sessionId}`)
+  }
+  return keys
+}
+
 function useSingleSpaceSessions(options: {
   readonly projects: readonly ProjectSummary[]
   readonly sessions: readonly SessionSummary[]
@@ -115,6 +140,9 @@ function useSingleSpaceSessions(options: {
   const [manualSessionOrder, setManualSessionOrder] = useState<
     Readonly<Record<string, readonly string[]>>
   >(() => readProjectSessionOrder())
+  const [pinnedAcpByProject, setPinnedAcpByProject] = useState<ProjectPinnedAcpMap>(() =>
+    readProjectPinnedAcpKeys(),
+  )
   const currentSpace = useMemo(
     () => projects.find(project => project.id === selectedProjectId) ?? projects[0],
     [projects, selectedProjectId],
@@ -124,14 +152,6 @@ function useSingleSpaceSessions(options: {
     [currentSpace, sessions],
   )
   const pinnedSessionIdSet = useMemo(() => new Set(pinnedSessionIds), [pinnedSessionIds])
-  const pinnedSessions = useMemo(
-    () => visibleSpaceSessions.filter(session => pinnedSessionIdSet.has(session.sessionId)),
-    [pinnedSessionIdSet, visibleSpaceSessions],
-  )
-  const unpinnedSessions = useMemo(
-    () => visibleSpaceSessions.filter(session => !pinnedSessionIdSet.has(session.sessionId)),
-    [pinnedSessionIdSet, visibleSpaceSessions],
-  )
   const acpEntries = useMemo(
     () =>
       acpEnabled && currentSpace !== undefined
@@ -139,19 +159,44 @@ function useSingleSpaceSessions(options: {
         : [],
     [acpEnabled, acpHistory, acpLiveSessions, currentSpace],
   )
+  const currentProjectPinnedAcpSet = useMemo(
+    () => new Set(currentSpace ? (pinnedAcpByProject[currentSpace.id] ?? []) : []),
+    [currentSpace, pinnedAcpByProject],
+  )
+  const pinnedEntries = useMemo(() => {
+    const pinnedNative: MixedProjectEntry[] = visibleSpaceSessions
+      .filter(session => pinnedSessionIdSet.has(session.sessionId))
+      .map(session => ({ kind: 'native', session }))
+    const pinnedAcp: MixedProjectEntry[] = acpEntries
+      .map(entry => ({ kind: 'acp', entry }) as const)
+      .filter(item => currentProjectPinnedAcpSet.has(mixedEntryOrderKey(item)))
+    // 置顶组统一按所属项目内最近活跃时间倒序排列，切换项目互不干扰。
+    return sortPinnedByActivity([...pinnedNative, ...pinnedAcp], entryUpdatedAt, mixedEntryOrderKey)
+  }, [acpEntries, currentProjectPinnedAcpSet, pinnedSessionIdSet, visibleSpaceSessions])
+  const unpinnedSessions = useMemo(
+    () => visibleSpaceSessions.filter(session => !pinnedSessionIdSet.has(session.sessionId)),
+    [pinnedSessionIdSet, visibleSpaceSessions],
+  )
+  const unpinnedAcpEntries = useMemo(
+    () =>
+      acpEntries.filter(
+        entry => !currentProjectPinnedAcpSet.has(mixedEntryOrderKey({ kind: 'acp', entry })),
+      ),
+    [acpEntries, currentProjectPinnedAcpSet],
+  )
   const mixedEntries = useMemo(
     () =>
       currentSpace === undefined
         ? []
         : applyManualProjectOrder(
-            mergeProjectConversationEntries(unpinnedSessions, acpEntries),
+            mergeProjectConversationEntries(unpinnedSessions, unpinnedAcpEntries),
             manualSessionOrder[currentSpace.id],
           ),
-    [acpEntries, currentSpace, manualSessionOrder, unpinnedSessions],
+    [currentSpace, manualSessionOrder, unpinnedAcpEntries, unpinnedSessions],
   )
   return {
     currentSpace,
-    pinnedSessions,
+    pinnedEntries,
     mixedEntries,
     totalCount: visibleSpaceSessions.length + acpEntries.length,
     saveManualOrder: (spaceId: string, keys: readonly string[]) => {
@@ -159,6 +204,20 @@ function useSingleSpaceSessions(options: {
         const updated = { ...current, [spaceId]: keys }
         persistProjectSessionOrder(updated)
         return updated
+      })
+    },
+    togglePinnedAcp: (spaceId: string, entryKey: string) => {
+      setPinnedAcpByProject(current =>
+        persistProjectPinnedAcpKeys(toggleProjectPinnedAcpKey(current, spaceId, entryKey)),
+      )
+    },
+    removePinnedAcpForTarget: (target: AcpDeleteTarget) => {
+      const keys = acpDeletePinKeys(target)
+      if (keys.length === 0) return
+      setPinnedAcpByProject(current => {
+        let next = current
+        for (const key of keys) next = removeProjectPinnedAcpKey(next, key)
+        return next === current ? current : persistProjectPinnedAcpKeys(next)
       })
     },
   }
@@ -208,16 +267,23 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null)
   const [acpDeleteTarget, setAcpDeleteTarget] = useState<AcpDeleteTarget | null>(null)
   const spaceMenuAnchor = useRef<HTMLButtonElement>(null)
-  const { currentSpace, pinnedSessions, mixedEntries, totalCount, saveManualOrder } =
-    useSingleSpaceSessions({
-      projects: props.projects,
-      sessions: props.sessions,
-      selectedProjectId: props.selectedProjectId,
-      pinnedSessionIds: props.pinnedSessionIds ?? [],
-      acpEnabled: props.acpEnabled ?? false,
-      acpLiveSessions: props.acpLiveSessions ?? [],
-      acpHistory: props.acpHistory ?? [],
-    })
+  const {
+    currentSpace,
+    pinnedEntries,
+    mixedEntries,
+    totalCount,
+    saveManualOrder,
+    togglePinnedAcp,
+    removePinnedAcpForTarget,
+  } = useSingleSpaceSessions({
+    projects: props.projects,
+    sessions: props.sessions,
+    selectedProjectId: props.selectedProjectId,
+    pinnedSessionIds: props.pinnedSessionIds ?? [],
+    acpEnabled: props.acpEnabled ?? false,
+    acpLiveSessions: props.acpLiveSessions ?? [],
+    acpHistory: props.acpHistory ?? [],
+  })
   const renameSession = props.sessions.find(session => session.sessionId === renameSessionId)
 
   return (
@@ -235,7 +301,7 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
         <SpaceNavigationBody
           spaceKind={spaceKind}
           space={currentSpace}
-          pinnedSessions={pinnedSessions}
+          pinnedEntries={pinnedEntries}
           mixedEntries={mixedEntries}
           totalCount={totalCount}
           selectedSessionId={props.selectedSessionId}
@@ -253,6 +319,9 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
           dropPreview={dropPreview}
           onSelectSession={props.onSelectSession}
           onTogglePinnedSession={props.onTogglePinnedSession ?? (() => undefined)}
+          onTogglePinnedAcp={entryKey => {
+            togglePinnedAcp(currentSpace.id, entryKey)
+          }}
           onArchiveSession={props.onArchiveSession ?? (() => undefined)}
           onCreateSession={props.onCreateSessionForProject ?? (() => undefined)}
           onEditProject={props.onEditProject}
@@ -311,7 +380,11 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
         onClose={() => {
           setAcpDeleteTarget(null)
         }}
-        onConfirm={props.onDeleteAcpSession ?? (async () => false)}
+        onConfirm={async target => {
+          const ok = await (props.onDeleteAcpSession?.(target) ?? Promise.resolve(false))
+          if (ok) removePinnedAcpForTarget(target)
+          return ok
+        }}
       />
       <ProjectDeleteDialog
         project={deletingProject}

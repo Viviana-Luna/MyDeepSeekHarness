@@ -80,7 +80,6 @@
     "src/renderer/src/domain/session-controls.ts",
     "src/renderer/src/domain/session-cost.ts",
     "src/renderer/src/domain/session-hub.ts",
-    "src/renderer/src/domain/session-pins.ts",
     "src/renderer/src/domain/session.ts",
     "src/renderer/src/features/browser/BrowserPanel.tsx",
     "src/renderer/src/features/composer/CommandPalette.tsx",
