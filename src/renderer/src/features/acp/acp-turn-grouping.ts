@@ -180,14 +180,22 @@ export function buildAcpDisplayEntries(
       output.push(...groupConsecutiveExploreTools(turn.rest))
       continue
     }
-    const processItems = turn.rest.slice(0, -1)
-    output.push({
-      kind: 'turn-process',
-      key: `process:${turn.key}`,
-      turnKey: turn.key,
-      label: formatTurnProcessLabel(processItems),
-      entries: groupConsecutiveExploreTools(processItems),
-    })
+    const beforeLast = turn.rest.slice(0, -1)
+    const planItems = beforeLast.filter(item => item.kind === 'plan')
+    const processItems = beforeLast.filter(item => item.kind !== 'plan')
+    if (processItems.length > 0) {
+      output.push({
+        kind: 'turn-process',
+        key: `process:${turn.key}`,
+        turnKey: turn.key,
+        label: formatTurnProcessLabel(processItems),
+        entries: groupConsecutiveExploreTools(processItems),
+      })
+    }
+    // 执行计划与方案文档属于核心交付结果，不得随过程工具调用一并折入默认收起区。
+    for (const planItem of planItems) {
+      output.push({ kind: 'item', key: planItem.id, item: planItem })
+    }
     output.push({ kind: 'item', key: last.id, item: last })
   }
   return output

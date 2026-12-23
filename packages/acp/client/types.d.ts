@@ -273,6 +273,10 @@ export type AcpTimelineItem =
   | {
       kind: 'plan'
       id: string
+      title?: string | null
+      summary?: string | null
+      markdown?: string | null
+      filePath?: string | null
       entries: AcpPlanEntry[]
       updatedAt: number
     }

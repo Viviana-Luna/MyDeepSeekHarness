@@ -35,7 +35,10 @@ function isLatestTurnCompacting(items: readonly AcpTimelineItem[]): boolean {
 }
 
 function isCompactEventRow(row: ReturnType<typeof flattenAcpEntries>[number]): boolean {
-  return row.kind !== 'item' || (row.item.kind !== 'user' && row.item.kind !== 'assistant')
+  return (
+    row.kind !== 'item' ||
+    (row.item.kind !== 'user' && row.item.kind !== 'assistant' && row.item.kind !== 'plan')
+  )
 }
 
 function hasPendingTool(items: readonly AcpTimelineItem[]): boolean {
@@ -54,7 +57,11 @@ function buildTailVersion(
   const len = last?.kind === 'assistant' || last?.kind === 'thought' ? last.text.length : 0
   const userImages = last?.kind === 'user' ? (last.images?.length ?? 0) : 0
   const toolStamp = last?.kind === 'tool' ? `${last.status}:${String(last.updatedAt)}` : ''
-  return `${String(items.length)}:${last?.id ?? ''}:${String(len)}:${String(userImages)}:${toolStamp}:${String(running)}`
+  const planStamp =
+    last?.kind === 'plan'
+      ? `${String(last.entries.length)}:${String(last.markdown?.length ?? 0)}:${String(last.updatedAt)}`
+      : ''
+  return `${String(items.length)}:${last?.id ?? ''}:${String(len)}:${String(userImages)}:${toolStamp}:${planStamp}:${String(running)}`
 }
 
 function useToggleKeySet() {

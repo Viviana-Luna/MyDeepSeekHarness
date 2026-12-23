@@ -6,17 +6,57 @@
 import { randomUUID } from 'node:crypto'
 import type { AcpImageAttachment, AcpSessionEvent, AcpTimelineItem } from '../types.d.ts'
 import { ACP_IMAGE_MAX_ITEMS } from './image-attachments.ts'
+import {
+  applyPlanTextEdits,
+  derivePlanTitleFromMarkdown,
+  type AcpPlanUpdatePatch,
+} from './plan-extractor.ts'
 import type { NormalizedSessionUpdate } from './update-normalizer.ts'
 
 const MAX_TIMELINE_ITEMS = 600
+
+type AcpPlanItem = Extract<AcpTimelineItem, { kind: 'plan' }>
+
+function normalizePlanPathKey(filePath: string | null | undefined): string {
+  return filePath ? filePath.trim().replaceAll('\\', '/').toLowerCase() : ''
+}
+
+function buildMergedPlanItem(input: {
+  readonly id: string
+  readonly base: AcpPlanItem | null
+  readonly patch: AcpPlanUpdatePatch
+  readonly nextMarkdown: string | null
+}): AcpPlanItem {
+  const { id, base, patch, nextMarkdown } = input
+  const filePath = patch.filePath ?? base?.filePath ?? null
+  const markdown = nextMarkdown ?? base?.markdown ?? null
+  const title =
+    patch.title ??
+    (nextMarkdown !== null ? derivePlanTitleFromMarkdown(nextMarkdown, filePath) : null) ??
+    base?.title ??
+    null
+  const summary = patch.summary ?? base?.summary ?? null
+  const entries = patch.entries !== undefined ? patch.entries : (base?.entries ?? [])
+  return {
+    kind: 'plan',
+    id,
+    ...(title ? { title } : {}),
+    ...(summary ? { summary } : {}),
+    ...(markdown ? { markdown } : {}),
+    ...(filePath ? { filePath } : {}),
+    entries,
+    updatedAt: Date.now(),
+  }
+}
 
 /** 单会话时间轴的增量状态容器。 */
 export class AcpTimelineStore {
   private items: AcpTimelineItem[] = []
   private readonly toolIndexByCallId = new Map<string, number>()
+  private readonly appliedPlanEditToolIds = new Set<string>()
   private readonly emit: (event: AcpSessionEvent) => void
   private readonly hasListeners: (() => boolean) | undefined
-  private planIndex = -1
+  private currentTurnPlanIndex = -1
   private streamingAssistantIndex = -1
   private streamingThoughtIndex = -1
   private replaying = false
@@ -49,7 +89,8 @@ export class AcpTimelineStore {
   clear(): void {
     this.items = []
     this.toolIndexByCallId.clear()
-    this.planIndex = -1
+    this.appliedPlanEditToolIds.clear()
+    this.currentTurnPlanIndex = -1
     this.streamingAssistantIndex = -1
     this.streamingThoughtIndex = -1
   }
@@ -94,10 +135,11 @@ export class AcpTimelineStore {
     }
     const index = this.items.length
     this.items.push(item)
+    if (item.kind === 'user') this.currentTurnPlanIndex = -1
     if (item.kind === 'assistant' && item.streaming) this.streamingAssistantIndex = index
     if (item.kind === 'thought' && item.streaming) this.streamingThoughtIndex = index
     if (item.kind === 'tool') this.toolIndexByCallId.set(item.toolCallId, index)
-    if (item.kind === 'plan') this.planIndex = index
+    if (item.kind === 'plan') this.currentTurnPlanIndex = index
     this.emitUpsert(item)
   }
 
@@ -205,29 +247,71 @@ export class AcpTimelineStore {
     if (previous !== null && index >= 0) {
       this.items[index] = merged
       this.emitUpsert(merged)
-      return
+    } else {
+      this.append(merged)
     }
-    this.append(merged)
+    if (update.planUpdate) {
+      this.upsertPlan(update.planUpdate)
+    }
   }
 
-  /** 原地更新或插入 ACP 执行计划列表。 */
-  upsertPlan(entries: Extract<NormalizedSessionUpdate, { kind: 'plan' }>['entries']): void {
+  /** 按当前轮次原地更新或插入 ACP 执行计划（支持标准步骤清单、Markdown 计划文档与增量修订补丁）。 */
+  upsertPlan(patch: AcpPlanUpdatePatch): void {
+    this.finishStreaming()
     const existing =
-      this.planIndex >= 0 && this.items[this.planIndex]?.kind === 'plan'
-        ? this.items[this.planIndex]!
+      this.currentTurnPlanIndex >= 0 && this.items[this.currentTurnPlanIndex]?.kind === 'plan'
+        ? (this.items[this.currentTurnPlanIndex] as AcpPlanItem)
         : null
-    const item: Extract<AcpTimelineItem, { kind: 'plan' }> = {
-      kind: 'plan',
-      id: existing ? existing.id : 'acp-plan',
-      entries,
-      updatedAt: Date.now(),
+    const baseline = existing ?? this.findPreviousMarkdownPlan(patch.filePath)
+    const resolvedMarkdown = this.resolvePlanMarkdown(patch, baseline)
+    const hasEntries = patch.entries !== undefined
+    if (resolvedMarkdown === null && !hasEntries) {
+      if (existing === null) return
+      if (!patch.title && !patch.summary && !patch.filePath) return
     }
+    const item = buildMergedPlanItem({
+      id: existing ? existing.id : `plan:${randomUUID()}`,
+      base: existing ?? (resolvedMarkdown !== null ? baseline : null),
+      patch,
+      nextMarkdown: resolvedMarkdown,
+    })
     if (existing !== null) {
-      this.items[this.planIndex] = item
+      this.items[this.currentTurnPlanIndex] = item
       this.emitUpsert(item)
       return
     }
     this.append(item)
+  }
+
+  private findPreviousMarkdownPlan(filePath: string | null | undefined): AcpPlanItem | null {
+    const targetKey = normalizePlanPathKey(filePath)
+    let fallback: AcpPlanItem | null = null
+    for (let index = this.items.length - 1; index >= 0; index -= 1) {
+      const item = this.items[index]
+      if (!item || item.kind !== 'plan' || !item.markdown) continue
+      if (targetKey && normalizePlanPathKey(item.filePath) === targetKey) return item
+      if (fallback === null) fallback = item
+    }
+    return fallback
+  }
+
+  private resolvePlanMarkdown(
+    patch: AcpPlanUpdatePatch,
+    baseline: AcpPlanItem | null,
+  ): string | null {
+    if (typeof patch.markdown === 'string' && patch.markdown.trim().length > 0) {
+      if (patch.sourceToolCallId) this.appliedPlanEditToolIds.add(patch.sourceToolCallId)
+      return patch.markdown
+    }
+    if (!patch.edits || patch.edits.length === 0) return null
+    if (patch.sourceToolCallId && this.appliedPlanEditToolIds.has(patch.sourceToolCallId)) {
+      return null
+    }
+    if (!baseline?.markdown) return null
+    const edited = applyPlanTextEdits(baseline.markdown, patch.edits)
+    if (edited === null) return null
+    if (patch.sourceToolCallId) this.appliedPlanEditToolIds.add(patch.sourceToolCallId)
+    return edited
   }
 
   private shouldEmit(): boolean {
@@ -261,13 +345,14 @@ export class AcpTimelineStore {
 
   private rebuildIndices(): void {
     this.toolIndexByCallId.clear()
-    this.planIndex = -1
+    this.currentTurnPlanIndex = -1
     this.streamingAssistantIndex = -1
     this.streamingThoughtIndex = -1
     for (let index = 0; index < this.items.length; index += 1) {
       const item = this.items[index]!
-      if (item.kind === 'tool') this.toolIndexByCallId.set(item.toolCallId, index)
-      else if (item.kind === 'plan') this.planIndex = index
+      if (item.kind === 'user') this.currentTurnPlanIndex = -1
+      else if (item.kind === 'tool') this.toolIndexByCallId.set(item.toolCallId, index)
+      else if (item.kind === 'plan') this.currentTurnPlanIndex = index
       else if (item.kind === 'assistant' && item.streaming) this.streamingAssistantIndex = index
       else if (item.kind === 'thought' && item.streaming) this.streamingThoughtIndex = index
     }

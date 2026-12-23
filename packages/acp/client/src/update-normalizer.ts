@@ -11,11 +11,16 @@ import type {
   AcpOptionItem,
   AcpPermissionOption,
   AcpPermissionRequest,
-  AcpPlanEntry,
   AcpSessionUsage,
   AcpToolDiff,
 } from '../types.d.ts'
 import { extractImagesFromAcpContent } from './image-attachments.ts'
+import {
+  extractPlanFromToolUpdate,
+  extractPlanFromUpdate,
+  extractTextFromAcpContent,
+  type AcpPlanUpdatePatch,
+} from './plan-extractor.ts'
 import { buildUnifiedDiff } from './text-diff.ts'
 
 /** 解析后的 `initialize` 握手能力摘要。 */
@@ -61,8 +66,9 @@ export type NormalizedSessionUpdate =
       readonly inputPreview: string | null
       readonly outputText: string | null
       readonly diffs: AcpToolDiff[]
+      readonly planUpdate?: AcpPlanUpdatePatch | null
     }
-  | { readonly kind: 'plan'; readonly entries: AcpPlanEntry[] }
+  | ({ readonly kind: 'plan' } & AcpPlanUpdatePatch)
   | { readonly kind: 'mode-changed'; readonly modeId: string }
   | {
       readonly kind: 'options-changed'
@@ -460,26 +466,12 @@ export function parseSessionMetadata(raw: unknown): ParsedSessionMetadata {
   }
 }
 
-function extractTextFromContent(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    return content
-      .map(item => extractTextFromContent(item))
-      .filter(Boolean)
-      .join('\n')
-  }
-  if (!isRecord(content)) return ''
-  if (typeof content.text === 'string') return content.text
-  if (isRecord(content.content)) return extractTextFromContent(content.content)
-  return ''
-}
-
 function extractToolContentAndDiffs(rawContent: unknown): {
   outputText: string | null
   diffs: AcpToolDiff[]
 } {
   if (!Array.isArray(rawContent)) {
-    const text = extractTextFromContent(rawContent)
+    const text = extractTextFromAcpContent(rawContent)
     return { outputText: text ? truncateText(text, 8_000) : null, diffs: [] }
   }
   const textParts: string[] = []
@@ -504,11 +496,41 @@ function extractToolContentAndDiffs(rawContent: unknown): {
       }
       continue
     }
-    const text = extractTextFromContent(item)
+    const text = extractTextFromAcpContent(item)
     if (text) textParts.push(text)
   }
   const joined = textParts.join('\n').trim()
   return { outputText: joined ? truncateText(joined, 8_000) : null, diffs }
+}
+
+function normalizeToolCallUpdate(update: Record<string, unknown>): NormalizedSessionUpdate {
+  const toolCallId = readString(update, 'toolCallId', 'tool_call_id', 'id')
+  if (!toolCallId) return { kind: 'ignore' }
+  const rawInput = update.rawInput ?? update.raw_input ?? update.args
+  const toolName = readString(update, 'name')
+  const title = readString(update, 'title', 'name')
+  const { outputText, diffs } = extractToolContentAndDiffs(update.content)
+  const fallbackOutput = outputText ?? stringifyPreview(update.rawOutput ?? update.raw_output, true)
+  const planUpdate = extractPlanFromToolUpdate({
+    toolCallId,
+    toolName,
+    title,
+    rawInput,
+    rawContent: update.content,
+    locations: update.locations,
+  })
+  return {
+    kind: 'tool',
+    toolCallId,
+    toolName,
+    title,
+    toolKind: readString(update, 'kind'),
+    status: readString(update, 'status'),
+    inputPreview: stringifyPreview(rawInput),
+    outputText: fallbackOutput,
+    diffs,
+    ...(planUpdate ? { planUpdate } : {}),
+  }
 }
 
 /** 将 ACP `session/update` 通知参数归一化为强类型增量动作。 */
@@ -517,48 +539,25 @@ export function normalizeSessionUpdate(params: unknown): NormalizedSessionUpdate
   const update = isRecord(params.update) ? params.update : params
   const kind = readString(update, 'sessionUpdate', 'session_update', 'type')
   if (kind === 'user_message_chunk') {
-    const text = extractTextFromContent(update.content)
+    const text = extractTextFromAcpContent(update.content)
     const images = extractImagesFromAcpContent(update.content)
     if (!text && images.length === 0) return { kind: 'ignore' }
     return { kind: 'user-chunk', text, ...(images.length > 0 ? { images } : {}) }
   }
   if (kind === 'agent_message_chunk') {
-    const text = extractTextFromContent(update.content)
+    const text = extractTextFromAcpContent(update.content)
     return text ? { kind: 'assistant-chunk', text } : { kind: 'ignore' }
   }
   if (kind === 'agent_thought_chunk') {
-    const text = extractTextFromContent(update.content)
+    const text = extractTextFromAcpContent(update.content)
     return text ? { kind: 'thought-chunk', text } : { kind: 'ignore' }
   }
   if (kind === 'tool_call' || kind === 'tool_call_update') {
-    const toolCallId = readString(update, 'toolCallId', 'tool_call_id', 'id')
-    if (!toolCallId) return { kind: 'ignore' }
-    const { outputText, diffs } = extractToolContentAndDiffs(update.content)
-    const fallbackOutput =
-      outputText ?? stringifyPreview(update.rawOutput ?? update.raw_output, true)
-    return {
-      kind: 'tool',
-      toolCallId,
-      toolName: readString(update, 'name'),
-      title: readString(update, 'title', 'name'),
-      toolKind: readString(update, 'kind'),
-      status: readString(update, 'status'),
-      inputPreview: stringifyPreview(update.rawInput ?? update.raw_input ?? update.args),
-      outputText: fallbackOutput,
-      diffs,
-    }
+    return normalizeToolCallUpdate(update)
   }
-  if (kind === 'plan' && Array.isArray(update.entries)) {
-    const entries: AcpPlanEntry[] = []
-    for (const item of update.entries) {
-      if (!isRecord(item) || typeof item.content !== 'string') continue
-      entries.push({
-        content: item.content,
-        status: readString(item, 'status') ?? 'pending',
-        priority: readString(item, 'priority'),
-      })
-    }
-    return { kind: 'plan', entries }
+  if (kind === 'plan') {
+    const parsedPlan = extractPlanFromUpdate(update)
+    return parsedPlan ? { kind: 'plan', ...parsedPlan } : { kind: 'ignore' }
   }
   if (kind === 'current_mode_update') {
     const modeId = readString(update, 'currentModeId', 'current_mode_id', 'modeId')

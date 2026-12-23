@@ -134,10 +134,124 @@
 .acp-plan-card__head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 10px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 64%, transparent);
   font-size: var(--text-caption);
   color: var(--muted);
+}
+
+.acp-plan-card[data-collapsed='true'] .acp-plan-card__head {
+  border-bottom: 0;
+}
+
+.acp-plan-card__title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.acp-plan-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+
+.acp-plan-card__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.acp-plan-card__badge,
+.acp-plan-card__file {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.acp-plan-card__badge {
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-plan-card__file {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.acp-plan-card__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.acp-plan-card__toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.acp-plan-card__toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: 1px;
+}
+
+.acp-plan-card__chevron {
+  transition: transform 140ms ease;
+}
+
+.acp-plan-card[data-collapsed='true'] .acp-plan-card__chevron {
+  transform: rotate(-90deg);
+}
+
+.acp-plan-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 14px 13px;
+}
+
+.acp-plan-card__summary {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.acp-plan-card__markdown {
+  min-width: 0;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
 }
 
 .acp-approval-card__code,
@@ -184,17 +298,73 @@
 
 .acp-plan-card__list {
   margin: 0;
-  padding: 6px 14px 10px 24px;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: var(--text-meta);
 }
 
-.acp-plan-card__list li {
+.acp-plan-card__entry {
   display: flex;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+}
+
+.acp-plan-card__entry-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 2px;
+  flex: none;
+  color: var(--muted);
+}
+
+.acp-plan-card__entry[data-status='done'] .acp-plan-card__entry-icon {
+  color: var(--positive);
+}
+
+.acp-plan-card__entry[data-status='active'] .acp-plan-card__entry-icon {
+  color: var(--accent);
+}
+
+.acp-plan-card__entry[data-status='failed'] .acp-plan-card__entry-icon {
+  color: var(--negative);
+}
+
+.acp-plan-card__entry-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.acp-plan-card__entry[data-status='skipped'] .acp-plan-card__entry-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.acp-plan-card__entry-status {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.acp-plan-card__entry[data-status='done'] .acp-plan-card__entry-status {
+  color: var(--positive);
+}
+
+.acp-plan-card__entry[data-status='active'] .acp-plan-card__entry-status {
+  color: var(--accent);
+}
+
+.acp-plan-card__entry[data-status='failed'] .acp-plan-card__entry-status {
+  color: var(--negative);
 }
 
 .acp-notice {
@@ -556,6 +726,18 @@
   .acp-pane .spin,
   .acp-empty-controls .spin {
     animation: none;
+  }
+  .acp-plan-card__chevron {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .acp-plan-card__head,
+  .acp-plan-card__summary,
+  .acp-plan-card__badge,
+  .acp-plan-card__file {
+    border-color: var(--line-strong);
   }
 }
 

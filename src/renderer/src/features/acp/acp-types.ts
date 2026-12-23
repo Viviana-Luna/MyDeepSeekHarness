@@ -315,6 +315,10 @@ export type AcpTimelineItem =
   | {
       readonly kind: 'plan'
       readonly id: string
+      readonly title?: string | null
+      readonly summary?: string | null
+      readonly markdown?: string | null
+      readonly filePath?: string | null
       readonly entries: readonly AcpPlanEntry[]
       readonly updatedAt: number
     }

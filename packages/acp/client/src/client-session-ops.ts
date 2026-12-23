@@ -250,7 +250,7 @@ export function dispatchNormalizedAcpUpdate(input: {
   if (update.kind === 'thought-chunk') return timeline.appendThoughtChunk(update.text)
   if (update.kind === 'assistant-chunk') return timeline.appendAssistantChunk(update.text)
   if (update.kind === 'tool') return timeline.upsertToolCall(update)
-  if (update.kind === 'plan') return timeline.upsertPlan(update.entries)
+  if (update.kind === 'plan') return timeline.upsertPlan(update)
   if (update.kind === 'mode-changed') return updateSummary({ currentModeId: update.modeId })
   if (update.kind === 'options-changed') {
     return applyMetadata({

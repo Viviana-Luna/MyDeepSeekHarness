@@ -10,7 +10,6 @@ import {
   FileCode2,
   FileText,
   Globe,
-  ListChecks,
   Monitor,
   Search,
   Sparkles,
@@ -36,6 +35,7 @@ import {
 } from '../conversation/tool-card/tool-view-model.ts'
 import { extractThinkingPreview } from '../conversation/tool-summary.ts'
 import { AcpAuthNoticeCard } from './AcpAuthActions.tsx'
+import { AcpPlanRow, estimateAcpPlanHeight } from './AcpPlanCard.tsx'
 import type { AcpDisplayEntry } from './acp-turn-grouping.ts'
 import { isAcpAuthErrorMessage, type AcpTimelineItem } from './acp-types.ts'
 
@@ -43,7 +43,6 @@ type AcpUserItem = Extract<AcpTimelineItem, { kind: 'user' }>
 type AcpAssistantItem = Extract<AcpTimelineItem, { kind: 'assistant' }>
 type AcpToolItem = Extract<AcpTimelineItem, { kind: 'tool' }>
 type AcpThoughtItem = Extract<AcpTimelineItem, { kind: 'thought' }>
-type AcpPlanItem = Extract<AcpTimelineItem, { kind: 'plan' }>
 type AcpNoticeItem = Extract<AcpTimelineItem, { kind: 'notice' }>
 
 /** ACP 对话内点击项目文件引用的打开回调。 */
@@ -67,13 +66,6 @@ export type FlatAcpRow =
       readonly expanded: boolean
     }
 
-function planStatusLabel(status: string): string {
-  const normalized = status.toLowerCase()
-  if (normalized === 'completed' || normalized === 'done') return '已完成'
-  if (normalized === 'in_progress' || normalized === 'running') return '进行中'
-  return '待办'
-}
-
 /** 估算单条扁平 ACP 行的初始像素高度，供动态虚拟列表首次挂载前计算总偏移。 */
 export function estimateAcpRowHeight(row: FlatAcpRow): number {
   if (row.kind !== 'item') return 36
@@ -85,7 +77,7 @@ export function estimateAcpRowHeight(row: FlatAcpRow): number {
   if (item.kind === 'assistant') {
     return 64 + Math.min(480, Math.ceil(item.text.length / 70) * 24)
   }
-  if (item.kind === 'plan') return 60 + Math.min(240, item.entries.length * 26)
+  if (item.kind === 'plan') return estimateAcpPlanHeight(item)
   if (
     item.kind === 'notice' &&
     (item.authRequired === true || (item.tone === 'error' && isAcpAuthErrorMessage(item.text)))
@@ -419,33 +411,6 @@ const AcpAssistantRow = memo(function AcpAssistantRow({
   )
 })
 
-const AcpPlanRow = memo(function AcpPlanRow({
-  virtualKey,
-  item,
-}: {
-  readonly virtualKey: string
-  readonly item: AcpPlanItem
-}) {
-  return (
-    <li className={convStyles.eventRow} data-virtual-key={virtualKey} data-row-status="settled">
-      <section className="acp-plan-card" aria-label="执行计划">
-        <header className="acp-plan-card__head">
-          <ListChecks size={14} aria-hidden="true" />
-          <strong>执行计划</strong>
-        </header>
-        <ul className="acp-plan-card__list">
-          {item.entries.map((entry, index) => (
-            <li key={`${entry.content}:${index}`} data-status={entry.status}>
-              <span>{entry.content}</span>
-              <small>{planStatusLabel(entry.status)}</small>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </li>
-  )
-})
-
 const AcpNoticeRow = memo(function AcpNoticeRow({
   virtualKey,
   item,
@@ -585,7 +550,17 @@ export function renderFlatAcpRow(input: {
       />
     )
   }
-  if (item.kind === 'plan') return <AcpPlanRow key={row.key} virtualKey={row.key} item={item} />
+  if (item.kind === 'plan') {
+    return (
+      <AcpPlanRow
+        key={row.key}
+        virtualKey={row.key}
+        item={item}
+        projectCwd={projectCwd}
+        onOpenFile={onOpenFile}
+      />
+    )
+  }
   return (
     <AcpNoticeRow
       key={row.key}
