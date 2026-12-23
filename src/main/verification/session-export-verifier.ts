@@ -4,7 +4,7 @@
  */
 /* oxlint-disable no-await-in-loop -- 按中央目录顺序校验并解包，避免并行读取放大日志内存占用。 */
 import { dialog, type BrowserWindow } from 'electron'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -167,6 +167,38 @@ async function verifyEmptyTrajectoryAndSeedRecords(
   if (!exportReady.ok) throw new Error('有轨迹记录后未出现导出日志按钮')
 }
 
+async function currentSessionLogSize(dataRoot: string, sessionId: string): Promise<number> {
+  try {
+    const entries = await collectSessionLogsForExport(dataRoot, sessionId)
+    const primary = entries.find(entry => entry.sessionId === sessionId)
+    if (!primary) return 0
+    return (await stat(primary.sourcePath)).size
+  } catch {
+    return 0
+  }
+}
+
+async function materializeSessionLogForExport(
+  win: BrowserWindow,
+  dataRoot: string,
+  sessionId: string,
+): Promise<void> {
+  const initialSize = await currentSessionLogSize(dataRoot, sessionId)
+  // 空会话可能尚未物化到磁盘；用真实改名事件产生可导出的日志，并等待后台批写落盘后再导出校验。
+  await win.webContents.executeJavaScript(`(async () => {
+    const sessionId = ${JSON.stringify(sessionId)}
+    const { items } = await window.dshDesktop.host.call('listSessions', {})
+    const title = items.find(item => item.sessionId === sessionId)?.title || '导出验收会话'
+    await window.dshDesktop.host.call('renameSession', { sessionId, title })
+  })()`)
+  const deadline = Date.now() + 3_000
+  while (Date.now() < deadline) {
+    if ((await currentSessionLogSize(dataRoot, sessionId)) > initialSize) return
+    await delay(40)
+  }
+  throw new Error('改名物化后的会话日志未在预期时间内落盘')
+}
+
 /**
  * 从当前隔离会话的轨迹按钮触发导出，校验原生对话框参数、结果提示、内容与取消路径。
  * 保存路径由验收临时返回，操作系统保存面板本身仍需人工交互验收。
@@ -180,16 +212,10 @@ export async function verifySessionLogExport(
     cancelPending: () => void
   },
 ): Promise<void> {
-  // 空会话可能尚未物化到磁盘；用真实改名事件产生可导出的日志，不把界面投影夹具当成持久记录。
-  await win.webContents.executeJavaScript(`(async () => {
-    const sessionId = ${JSON.stringify(options.sessionId)}
-    const { items } = await window.dshDesktop.host.call('listSessions', {})
-    const title = items.find(item => item.sessionId === sessionId)?.title || '导出验收会话'
-    await window.dshDesktop.host.call('renameSession', { sessionId, title })
-  })()`)
+  const dataRoot = join(options.installation.mydshHome, 'data')
+  await materializeSessionLogForExport(win, dataRoot, options.sessionId)
   const directory = await mkdtemp(join(tmpdir(), 'mydsh-export-verify-'))
   const destination = join(directory, 'MyDSH-会话日志.zip')
-  const dataRoot = join(options.installation.mydshHome, 'data')
   const originalDialog = dialog.showSaveDialog
   let cancel = false
   let dialogCount = 0
