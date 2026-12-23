@@ -32,6 +32,7 @@ import {
 } from '../../shared/image-attachments.ts'
 import { isRecord } from '../../shared/validation.ts'
 import { GIT_AI_OPERATIONS } from '../../shared/git-ai.ts'
+import { resolveGitIgnoredPaths } from './git-ignore-resolver.ts'
 
 const execFileAsync = promisify(execFile)
 // Windows 上普通 fs.realpath 不归一盘符和目录大小写，使用 native 变体保持真实磁盘大小写一致。
@@ -82,6 +83,7 @@ export interface ProjectDirectoryEntry {
   relativePath: string
   kind: 'directory' | 'file' | 'symlink'
   size?: number
+  gitIgnored?: boolean
 }
 
 interface ProjectFileBase {
@@ -498,6 +500,12 @@ async function listDirectory(
   const entries: ProjectDirectoryEntry[] = resolved.filter(
     (entry): entry is ProjectDirectoryEntry => entry !== null,
   )
+  const ignoredPaths = await resolveGitIgnoredPaths(project.realCwd, entries)
+  if (ignoredPaths.size > 0) {
+    for (const entry of entries) {
+      if (ignoredPaths.has(entry.relativePath)) entry.gitIgnored = true
+    }
+  }
   entries.sort((left, right) => {
     const leftRank = left.kind === 'directory' ? 0 : left.kind === 'file' ? 1 : 2
     const rightRank = right.kind === 'directory' ? 0 : right.kind === 'file' ? 1 : 2

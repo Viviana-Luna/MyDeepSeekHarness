@@ -10,6 +10,7 @@ export interface DirectoryEntry {
   relativePath: string
   kind: 'directory' | 'file' | 'symlink'
   size?: number
+  gitIgnored?: boolean
 }
 
 export interface DirectoryListing {
@@ -150,6 +151,7 @@ export function parseDirectoryListing(value: unknown): DirectoryListing {
         relativePath: entry.relativePath,
         kind: entry.kind as DirectoryEntry['kind'],
         ...(Number.isFinite(Number(entry.size)) ? { size: Number(entry.size) } : {}),
+        ...(entry.gitIgnored === true ? { gitIgnored: true } : {}),
       },
     ]
   })

@@ -93,6 +93,82 @@ interface TreeEntryProps {
   readonly pendingPath?: string | null | undefined
 }
 
+function formatTreeEntryTitle(entry: DirectoryEntry): string {
+  if (entry.kind === 'symlink') {
+    return `${entry.relativePath}（为避免越过项目边界，暂不跟随符号链接）`
+  }
+  return entry.gitIgnored === true ? `${entry.relativePath}（已被 Git 忽略）` : entry.relativePath
+}
+
+function TreeFileContextMenu({
+  entry,
+  open,
+  anchorRef,
+  canPreviewInBrowser,
+  directBrowserOpen,
+  onDismiss,
+  onOpenFile,
+  onOpenPinnedFile,
+  onOpenInBrowser,
+}: {
+  readonly entry: DirectoryEntry
+  readonly open: boolean
+  readonly anchorRef: { readonly current: HTMLButtonElement | null }
+  readonly canPreviewInBrowser: boolean
+  readonly directBrowserOpen: boolean
+  readonly onDismiss: () => void
+  readonly onOpenFile: (relativePath: string) => void | Promise<unknown>
+  readonly onOpenPinnedFile?: ((relativePath: string) => void | Promise<unknown>) | undefined
+  readonly onOpenInBrowser?: ((relativePath: string) => void | Promise<unknown>) | undefined
+}) {
+  return (
+    <AnchoredMenu
+      open={open}
+      anchorRef={anchorRef}
+      className="file-tree-context-menu"
+      label={`${entry.name} 操作`}
+      onDismiss={onDismiss}
+    >
+      {canPreviewInBrowser && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onDismiss()
+            void onOpenInBrowser?.(entry.relativePath)
+          }}
+        >
+          在内置浏览器中打开
+        </button>
+      )}
+      {!directBrowserOpen && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onDismiss()
+            void onOpenFile(entry.relativePath)
+          }}
+        >
+          在编辑器中打开
+        </button>
+      )}
+      {!directBrowserOpen && onOpenPinnedFile !== undefined && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onDismiss()
+            void onOpenPinnedFile(entry.relativePath)
+          }}
+        >
+          固定标签打开
+        </button>
+      )}
+    </AnchoredMenu>
+  )
+}
+
 function TreeFileEntry({
   entry,
   depth,
@@ -121,25 +197,26 @@ function TreeFileEntry({
   const directBrowserOpen = canPreviewInBrowser && isBrowserDirectOpenPath(entry.relativePath)
   const hasContextMenu =
     entry.kind === 'file' && (canPreviewInBrowser || onOpenPinnedFile !== undefined)
+  const gitIgnored = entry.gitIgnored === true
 
   return (
     <li>
-      <div className={`tree-row-shell${selected ? ' is-selected' : ''}`}>
+      <div
+        className={`tree-row-shell${selected ? ' is-selected' : ''}`}
+        data-git-ignored={gitIgnored ? 'true' : undefined}
+      >
         <button
           ref={rowRef}
           className={`tree-row${selected ? ' is-selected' : ''}`}
           style={{ paddingInlineStart: `${String(22 + depth * 14)}px` }}
           type="button"
           disabled={entry.kind === 'symlink'}
+          data-git-ignored={gitIgnored ? 'true' : undefined}
           aria-busy={pending || undefined}
           aria-current={selected ? 'page' : undefined}
           aria-keyshortcuts={hasContextMenu ? 'Shift+F10' : undefined}
           aria-label={`${entry.name}，${describeFileIcon(entry).label}`}
-          title={
-            entry.kind === 'symlink'
-              ? `${entry.relativePath}（为避免越过项目边界，暂不跟随符号链接）`
-              : entry.relativePath
-          }
+          title={formatTreeEntryTitle(entry)}
           onClick={event => {
             if (pending || event.detail > 1) return
             if (directBrowserOpen) void onOpenInBrowser?.(entry.relativePath)
@@ -194,50 +271,17 @@ function TreeFileEntry({
         )}
       </div>
       {hasContextMenu && (
-        <AnchoredMenu
+        <TreeFileContextMenu
+          entry={entry}
           open={menuOpen}
           anchorRef={rowRef}
-          className="file-tree-context-menu"
-          label={`${entry.name} 操作`}
+          canPreviewInBrowser={canPreviewInBrowser}
+          directBrowserOpen={directBrowserOpen}
           onDismiss={dismissMenu}
-        >
-          {canPreviewInBrowser && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                dismissMenu()
-                void onOpenInBrowser?.(entry.relativePath)
-              }}
-            >
-              在内置浏览器中打开
-            </button>
-          )}
-          {!directBrowserOpen && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                dismissMenu()
-                void onOpenFile(entry.relativePath)
-              }}
-            >
-              在编辑器中打开
-            </button>
-          )}
-          {!directBrowserOpen && onOpenPinnedFile !== undefined && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                dismissMenu()
-                void onOpenPinnedFile(entry.relativePath)
-              }}
-            >
-              固定标签打开
-            </button>
-          )}
-        </AnchoredMenu>
+          onOpenFile={onOpenFile}
+          onOpenPinnedFile={onOpenPinnedFile}
+          onOpenInBrowser={onOpenInBrowser}
+        />
       )}
     </li>
   )
@@ -255,13 +299,15 @@ function TreeEntry({
   const expanded = workspace.expandedDirectories.has(entry.relativePath)
   const children = workspace.directories[entry.relativePath]?.entries ?? []
   if (entry.kind === 'directory') {
+    const gitIgnored = entry.gitIgnored === true
     return (
       <li>
         <button
           className="tree-row"
           style={{ paddingInlineStart: `${String(8 + depth * 14)}px` }}
           type="button"
-          title={entry.relativePath}
+          data-git-ignored={gitIgnored ? 'true' : undefined}
+          title={gitIgnored ? `${entry.relativePath}（已被 Git 忽略）` : entry.relativePath}
           aria-label={`${entry.name}，${describeFileIcon(entry).label}`}
           aria-expanded={expanded}
           onClick={() => {

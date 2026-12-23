@@ -68,7 +68,8 @@ function sameDirectoryListing(
       candidate.name === entry.name &&
       candidate.relativePath === entry.relativePath &&
       candidate.kind === entry.kind &&
-      candidate.size === entry.size
+      candidate.size === entry.size &&
+      Boolean(candidate.gitIgnored) === Boolean(entry.gitIgnored)
     )
   })
 }
@@ -78,7 +79,12 @@ function affectedExpandedDirectories(
   changedPaths: readonly string[] | null | undefined,
 ): string[] {
   const list = [...expanded]
-  if (changedPaths === undefined || changedPaths === null || changedPaths.length === 0) {
+  if (
+    changedPaths === undefined ||
+    changedPaths === null ||
+    changedPaths.length === 0 ||
+    changedPaths.some(path => path === '.gitignore' || path.endsWith('/.gitignore'))
+  ) {
     return list
   }
   const targets = new Set<string>([''])
