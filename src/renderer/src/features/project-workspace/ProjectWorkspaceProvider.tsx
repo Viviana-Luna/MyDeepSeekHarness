@@ -68,6 +68,10 @@ interface ProjectWorkspaceState {
   canNavigateForward: boolean
   treeScrollLeft: number
   treeScrollTop: number
+  /** 仅在切换项目或从磁盘恢复状态时递增，用于通知文件树单向回放保存的滚动位置。 */
+  treeScrollRestoreRevision?: number
+  /** 同步读取当前文件树最新的滚动偏移，避免高频滚动触发 Provider 全树重渲染。 */
+  readTreeScroll?(): { readonly left: number; readonly top: number }
   fileIndexStatus: FileIndexStatus
   loading: boolean
   error: string | null
@@ -321,6 +325,10 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const [recentFiles, setRecentFiles] = useState<string[]>([])
   const [treeScrollLeft, setTreeScrollLeft] = useState(0)
   const [treeScrollTop, setTreeScrollTop] = useState(0)
+  const [treeScrollRestoreRevision, setTreeScrollRestoreRevision] = useState(0)
+  const [treeScrollSaveTick, setTreeScrollSaveTick] = useState(0)
+  const treeScrollRef = useRef({ left: 0, top: 0 })
+  const treeScrollSaveTimerRef = useRef<number | null>(null)
   const [workspaceRestored, setWorkspaceRestored] = useState(false)
   const [fileIndexStatus, setFileIndexStatus] = useState<FileIndexStatus>(EMPTY_FILE_INDEX_STATUS)
   const [loading, setLoading] = useState(false)
@@ -580,10 +588,22 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     [store],
   )
 
+  const readTreeScroll = useCallback(() => treeScrollRef.current, [])
+
   const updateTreeScroll = useCallback((left: number, top: number) => {
     if (!Number.isFinite(left) || !Number.isFinite(top)) return
-    setTreeScrollLeft(Math.max(0, Math.round(left)))
-    setTreeScrollTop(Math.max(0, Math.round(top)))
+    const nextLeft = Math.max(0, Math.round(left))
+    const nextTop = Math.max(0, Math.round(top))
+    if (treeScrollRef.current.left === nextLeft && treeScrollRef.current.top === nextTop) return
+    treeScrollRef.current = { left: nextLeft, top: nextTop }
+    // 滚动停顿后再触发工作区状态落盘，避免每次 scroll 事件引发整棵 Provider 子树重渲染。
+    if (treeScrollSaveTimerRef.current !== null) {
+      window.clearTimeout(treeScrollSaveTimerRef.current)
+    }
+    treeScrollSaveTimerRef.current = window.setTimeout(() => {
+      treeScrollSaveTimerRef.current = null
+      setTreeScrollSaveTick(current => current + 1)
+    }, 120)
   }, [])
 
   const pinFile = useCallback((relativePath: string) => {
@@ -789,8 +809,14 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     setFileHistory([])
     setFileHistoryIndex(-1)
     setRecentFiles([])
+    if (treeScrollSaveTimerRef.current !== null) {
+      window.clearTimeout(treeScrollSaveTimerRef.current)
+      treeScrollSaveTimerRef.current = null
+    }
+    treeScrollRef.current = { left: 0, top: 0 }
     setTreeScrollLeft(0)
     setTreeScrollTop(0)
+    setTreeScrollRestoreRevision(current => current + 1)
     void (async () => {
       const root = await performRefresh({ deferIndex: true })
       if (!active || projectAccessId === null || root === null) {
@@ -873,8 +899,10 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       )
       setOpenFiles(tabs)
       setRecentFiles(restored.recentFiles.filter(validFile).slice(0, 100))
+      treeScrollRef.current = { left: restored.treeScrollLeft, top: restored.treeScrollTop }
       setTreeScrollLeft(restored.treeScrollLeft)
       setTreeScrollTop(restored.treeScrollTop)
+      setTreeScrollRestoreRevision(current => current + 1)
       const openedPending = await consumePendingOpen()
       if (!openedPending && activeFile !== undefined) {
         const opened = await performOpenFile(activeFile, restored.activeLine, {
@@ -898,6 +926,10 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     return () => {
       active = false
       clearDeferredIndexTimer()
+      if (treeScrollSaveTimerRef.current !== null) {
+        window.clearTimeout(treeScrollSaveTimerRef.current)
+        treeScrollSaveTimerRef.current = null
+      }
       generation.current += 1
       fileIndexRequestGeneration.current += 1
       fileRequestGeneration.current += 1
@@ -939,8 +971,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
               .slice(-(DESKTOP_FILE_WORKSPACE_LIMITS.maxExpandedDirectories - 1)),
           ],
           recentFiles: recentFiles.slice(0, DESKTOP_FILE_WORKSPACE_LIMITS.maxRecentFiles),
-          treeScrollLeft,
-          treeScrollTop,
+          treeScrollLeft: treeScrollRef.current.left,
+          treeScrollTop: treeScrollRef.current.top,
         })
         .catch((caught: unknown) => {
           if (projectAccessIdRef.current === projectAccessId) {
@@ -959,6 +991,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     recentFiles,
     selectedFile,
     treeScrollLeft,
+    treeScrollSaveTick,
     treeScrollTop,
     workspaceRestored,
   ])
@@ -1792,6 +1825,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       canNavigateForward: fileHistoryIndex >= 0 && fileHistoryIndex < fileHistory.length - 1,
       treeScrollLeft,
       treeScrollTop,
+      treeScrollRestoreRevision,
+      readTreeScroll,
       fileIndexStatus,
       loading,
       error,
@@ -1861,6 +1896,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       fileHistoryIndex,
       treeScrollLeft,
       treeScrollTop,
+      treeScrollRestoreRevision,
+      readTreeScroll,
       fileIndexStatus,
       loading,
       error,

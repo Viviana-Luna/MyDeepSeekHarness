@@ -322,14 +322,30 @@ export function ProjectFileTree({
   const workspace = useProjectWorkspace()
   const root = workspace.directories['']
   const treeRef = useRef<HTMLUListElement>(null)
+  const hasEntries = root !== undefined && root.entries.length > 0
+  const readScrollRef = useRef<() => { readonly left: number; readonly top: number }>(() => ({
+    left: workspace.treeScrollLeft,
+    top: workspace.treeScrollTop,
+  }))
+  readScrollRef.current = () =>
+    workspace.readTreeScroll?.() ?? {
+      left: workspace.treeScrollLeft,
+      top: workspace.treeScrollTop,
+    }
+  const restoreRevision = workspace.treeScrollRestoreRevision ?? 0
+  // 仅在挂载、文件树首次就绪或项目切换/磁盘恢复时单向回放滚动位置，绝不跟随实时滚动反写 DOM，避免平滑滚轮或缩放取整引发抽搐死循环。
   useEffect(() => {
-    if (!persistScroll) return
+    if (!persistScroll || !hasEntries) return
     const tree = treeRef.current
     if (tree === null) return
-    tree.scrollLeft = workspace.treeScrollLeft
-    tree.scrollTop = workspace.treeScrollTop
-  }, [persistScroll, root, workspace.treeScrollLeft, workspace.treeScrollTop])
-  const hasEntries = root !== undefined && root.entries.length > 0
+    const saved = readScrollRef.current()
+    if (Math.abs(tree.scrollLeft - saved.left) > 1) {
+      tree.scrollLeft = saved.left
+    }
+    if (Math.abs(tree.scrollTop - saved.top) > 1) {
+      tree.scrollTop = saved.top
+    }
+  }, [persistScroll, hasEntries, restoreRevision])
   return (
     <>
       {root === undefined && (

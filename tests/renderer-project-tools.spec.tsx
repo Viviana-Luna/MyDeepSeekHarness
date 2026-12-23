@@ -668,6 +668,63 @@ describe('项目文件树类型与深层滚动', () => {
     })
   })
 
+  it('文件树滚动或目录热更新期间不会反向覆盖 DOM 滚动位置，仅在恢复版本变化时回放', () => {
+    const updateTreeScroll = vi.fn()
+    const baseWorkspace = {
+      directories: {
+        '': {
+          relativePath: '',
+          truncated: false,
+          entries: [
+            { name: 'README.md', relativePath: 'README.md', kind: 'file' as const, size: 12 },
+          ],
+        },
+      },
+      expandedDirectories: new Set(['']),
+      selectedFile: null,
+      fileIndexStatus: { phase: 'ready', fileCount: 1 },
+      loading: false,
+      error: null,
+      refresh: vi.fn(),
+      toggleDirectory: vi.fn(),
+      buildFileIndex: vi.fn(),
+      queryFiles: vi.fn(),
+      openFile: vi.fn(),
+      pinFile: vi.fn(),
+      openPinnedFile: vi.fn(),
+      treeScrollLeft: 0,
+      treeScrollTop: 28,
+      treeScrollRestoreRevision: 1,
+      updateTreeScroll,
+    }
+    useProjectWorkspaceMock.mockReturnValue(baseWorkspace)
+    const view = render(<FileLeftPanel />)
+    const list = document.querySelector<HTMLUListElement>('.file-tree')!
+    expect(list.scrollTop).toBe(28)
+
+    // 模拟滚轮推进到新位置且上帧旧状态/目录热更新重渲染，不应把 scrollTop 拽回旧值
+    list.scrollTop = 56
+    fireEvent.scroll(list)
+    expect(updateTreeScroll).toHaveBeenCalledWith(0, 56)
+    useProjectWorkspaceMock.mockReturnValue({
+      ...baseWorkspace,
+      directories: { '': { ...baseWorkspace.directories[''] } },
+      treeScrollTop: 28,
+      treeScrollRestoreRevision: 1,
+    })
+    view.rerender(<FileLeftPanel />)
+    expect(list.scrollTop).toBe(56)
+
+    // 显式恢复版本递增（如切换项目或磁盘恢复）时再单向回放
+    useProjectWorkspaceMock.mockReturnValue({
+      ...baseWorkspace,
+      treeScrollTop: 112,
+      treeScrollRestoreRevision: 2,
+    })
+    view.rerender(<FileLeftPanel />)
+    expect(list.scrollTop).toBe(112)
+  })
+
   it('FileViewer 底栏为 HTML 等可预览文件提供在内置浏览器中打开按钮', async () => {
     const openBrowserFile = vi.fn().mockResolvedValue(true)
     window.dshDesktop = { browser: { request: vi.fn(), onChanged: vi.fn(() => () => {}) } } as never
