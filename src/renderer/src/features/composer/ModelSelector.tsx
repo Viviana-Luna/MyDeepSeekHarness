@@ -106,7 +106,6 @@ function ModelRows({
           </h3>
           {provider.models.map(model => {
             const current = isCurrent(directory.current, provider.id, model)
-            const hasEfforts = (model.reasoning?.efforts.length ?? 0) > 0
             const displayEffort =
               (current ? directory.current.reasoningEffort : undefined) ??
               model.reasoning?.defaultEffort
@@ -128,9 +127,6 @@ function ModelRows({
                 }}
               >
                 <span className={styles.modelName}>{model.name}</span>
-                {hasEfforts && (
-                  <span className={styles.rowEffort}>{effortName(model, displayEffort)}</span>
-                )}
                 <Check
                   size={14}
                   aria-hidden="true"
@@ -320,7 +316,7 @@ function ModelTriggerButton({
   )
 }
 
-/** 打开单层模型列表并在底部提供推理等级滑块；点选模型即刻切换，拖动滑块留在菜单内实时调节。 */
+/** 打开单层模型列表并在底部提供推理等级滑块；点选模型与拖动滑块均留在菜单内实时生效，点击外部或按 Escape 关闭。 */
 export function ModelSelector({ disabled = false }: { readonly disabled?: boolean }) {
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
@@ -358,24 +354,22 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
     disabled || snapshot.selectingSessionModel || preparingSession || snapshot.creatingSession
   const effortChoices = useMemo(() => (model ? buildModelEffortChoices(model) : []), [model])
 
-  const choose = async (selection: ModelSelection, closeOnSuccess: boolean) => {
+  const choose = async (selection: ModelSelection) => {
     if (blocked) return
     const unchanged =
       current?.provider === selection.provider &&
       current.model === selection.model &&
       effectiveEffort === selection.reasoningEffort
-    const ok = unchanged || (await store.selectSessionModel(selection, snapshot.selectedSessionId))
-    if (ok && closeOnSuccess) {
-      dismiss()
-      triggerRef.current?.focus()
+    if (!unchanged) {
+      await store.selectSessionModel(selection, snapshot.selectedSessionId)
     }
   }
   const selectModel = (selection: ModelSelection) => {
-    void choose(selection, true)
+    void choose(selection)
   }
   const selectEffort = (choice: ReasoningEffortChoice) => {
     if (!current || !model) return
-    void choose(selectionFor(current.provider, model, choice.id), false)
+    void choose(selectionFor(current.provider, model, choice.id))
   }
   const refresh = () => {
     if (snapshot.selectedSessionId === null) {

@@ -492,15 +492,18 @@ describe('Composer 会话控制', () => {
     expect(mocked.store.loadPermissionCatalog).toHaveBeenCalledWith(true)
   })
 
-  it('单层直选模型并通过底部星云滑块实时调节当前模型的推理等级', async () => {
+  it('单层直选模型时不显示行内思考强度且切换后保持弹窗展开，同步更新底部星云滑块，点击外部或按 Escape 关闭', async () => {
     const view = render(<ModelSelector />)
     const trigger = screen.getByRole('button', { name: /Flash · 高/u })
     fireEvent.click(trigger)
     const root = screen.getByRole('menu', { name: '选择模型' })
     expect(root.dataset.menuMorph).toBe('settled')
     expect(within(root).getByRole('group', { name: '模型提供方' })).toBeTruthy()
+    const flashRow = within(root).getByRole('menuitemradio', { name: 'Flash' })
     const pro = within(root).getByRole('menuitemradio', { name: 'Pro' })
-    expect(pro.textContent).toContain('低')
+    // 列表行仅显示模型名与勾选，不附带思考强度标识
+    expect(flashRow.textContent).toBe('Flash')
+    expect(pro.textContent).toBe('Pro')
 
     // 底部内嵌液态玻璃星芒推理等级滑块留在主菜单内，不再弹出侧拉二级菜单
     const slider = within(root).getByRole('slider', { name: '推理等级' })
@@ -515,7 +518,7 @@ describe('Composer 会话控制', () => {
     // 调整滑块后菜单保持展开便于微调，无侧拉子菜单
     expect(screen.getByRole('menu', { name: '选择模型' })).toBeTruthy()
 
-    // 点选另一模型直接提交切换并关闭菜单
+    // 点选另一模型直接提交切换，但弹窗保持展开以继续调节思考强度
     fireEvent.click(pro)
     await waitFor(() =>
       expect(mocked.store.selectSessionModel).toHaveBeenCalledWith(
@@ -523,9 +526,35 @@ describe('Composer 会话控制', () => {
         '会话-1',
       ),
     )
+    expect(screen.getByRole('menu', { name: '选择模型' })).toBeTruthy()
+
+    // 投影切到 Pro 后，底部滑块在原弹窗内同步更新为 Pro 的推理等级
+    mocked.snapshot.sessionModels.current = {
+      provider: '提供方',
+      model: 'pro',
+      reasoningEffort: 'low',
+    }
+    view.rerender(<ModelSelector />)
+    const syncedSlider = screen.getByRole('slider', { name: '推理等级' })
+    expect(syncedSlider.getAttribute('aria-valuetext')).toBe('低')
+    fireEvent.keyDown(syncedSlider, { key: 'ArrowRight' })
+    await waitFor(() =>
+      expect(mocked.store.selectSessionModel).toHaveBeenCalledWith(
+        { provider: '提供方', model: 'pro', reasoningEffort: 'max' },
+        '会话-1',
+      ),
+    )
+
+    // 点击弹窗外部区域关闭弹窗
+    fireEvent.pointerDown(document.body)
     await waitFor(() => expect(screen.queryByRole('menu', { name: '选择模型' })).toBeNull())
 
-    mocked.snapshot.sessionModels.current.reasoningEffort = 'max'
+    // 再次打开后按 Escape 关闭并将焦点归还触发器
+    mocked.snapshot.sessionModels.current = {
+      provider: '提供方',
+      model: 'flash',
+      reasoningEffort: 'max',
+    }
     view.rerender(<ModelSelector />)
     fireEvent.click(trigger)
     const flash = screen.getByRole('menuitemradio', { name: 'Flash' })

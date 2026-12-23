@@ -61,12 +61,6 @@ function AcpModelRows(props: {
       {models.map(model => {
         const selected = model.id === currentModelId
         const efforts = resolveAcpModelEfforts(model, thoughtLevels)
-        const previewEffort = pickEffortForModel({
-          preferCurrent: selected,
-          currentThoughtLevelId,
-          defaultThoughtLevelId,
-          efforts,
-        })
         const nextEffort = pickEffortForModel({
           preferCurrent: true,
           currentThoughtLevelId,
@@ -92,9 +86,6 @@ function AcpModelRows(props: {
           >
             <span className={styles.modelName}>{model.name}</span>
             {quotaBadge && <span className="acp-model-quota">{quotaBadge}</span>}
-            {previewEffort && (
-              <span className={styles.rowEffort}>{localizeAcpThoughtLevel(previewEffort)}</span>
-            )}
             <Check
               size={14}
               aria-hidden="true"
@@ -167,10 +158,9 @@ export function AcpModelSelector(props: {
     : `模型：${current.name}`
   const titleText = currentQuotaTip ? `${baseTitle} · ${currentQuotaTip}` : baseTitle
 
+  // 切换模型后保持菜单展开，让底部推理等级滑块随目标模型同步刷新，点击外部或按 Escape 时关闭。
   const handleSelectModel = (modelId: string, thoughtLevelId: string | null): void => {
     onSelect(modelId, thoughtLevelId)
-    dismiss()
-    triggerRef.current?.focus()
   }
 
   const handleSelectEffort = (choice: ReasoningEffortChoice): void => {

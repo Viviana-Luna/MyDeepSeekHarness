@@ -324,14 +324,19 @@ describe('内置 ACP 对话栏融合、引擎锁定、Turbo 模式与额度读�
       ).toBe('true')
     })
 
-    // 模型菜单展示服务端上报的剩余额度百分比，单层直选模型并通过底部滑块调节推理等级
+    // 模型菜单展示服务端上报的剩余额度百分比，行内不显示思考强度，切换模型后弹窗保持展开便于继续调节推理等级
     const modelTrigger = screen.getByRole('button', { name: '切换 ACP 模型' })
     fireEvent.click(modelTrigger)
     expect(screen.getByText('82%')).toBeTruthy()
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Gemini Flash' }))
-    fireEvent.click(modelTrigger)
+    const flashOption = screen.getByRole('menuitemradio', { name: 'Gemini Flash' })
+    expect(flashOption.textContent).not.toContain('中')
+    expect(flashOption.textContent).not.toContain('低')
+    expect(flashOption.textContent).not.toContain('高')
+    fireEvent.click(flashOption)
+    expect(screen.getByRole('menu', { name: 'ACP 模型' })).toBeTruthy()
     fireEvent.keyDown(screen.getByRole('slider', { name: '推理等级' }), { key: 'Home' })
     fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: 'ACP 模型' })).toBeNull()
     expect(modelTrigger.textContent).toContain('Gemini Flash')
     expect(modelTrigger.textContent).toContain('低')
 
