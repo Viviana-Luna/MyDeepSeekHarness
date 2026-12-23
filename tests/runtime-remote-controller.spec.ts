@@ -384,3 +384,49 @@ it('扩展订阅在 Runtime 恢复后重新取基线，取消导航保留订阅�
   expect(webContents.listenerCount('render-process-gone')).toBe(0)
   expect(handlers.size).toBe(0)
 })
+
+it('页面重载或崩溃只释放旧订阅与短连接，不中止后台 ACP 会话，窗口关闭时才统一清理', async () => {
+  const ready: RuntimeState = {
+    kind: 'ready',
+    ownership: 'spawned-by-desktop',
+    url: 'mydsh-runtime://local/',
+    identity: { reportedVersion: 'test' },
+    diagnostics: { phase: 'test', attempt: 1, maxAttempts: 1, logs: [] },
+  }
+  const webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
+  const window = { webContents, isDestroyed: () => false } as unknown as BrowserWindow
+  const streamSignals: AbortSignal[] = []
+  const call = vi.fn(async (_endpoint: string, _payload: unknown) => ({ ok: true, value: true }))
+  const runtime = {
+    getState: () => ready,
+    subscribe: () => () => undefined,
+    call,
+    follow: async (_endpoint: string, _payload: unknown, signal: AbortSignal) => {
+      streamSignals.push(signal)
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('stream-aborted')), { once: true })
+      })
+    },
+  } as unknown as MydshRuntimeSupervisor
+  const dispose = installRemoteController(window, runtime, () => undefined)
+  const invoke = (method: string, ...args: unknown[]) =>
+    handlers.get(`mydsh:remote:${method}`)!({} as IpcMainInvokeEvent, ...args)
+  try {
+    await invoke('call', 'mydshSsh/status', {})
+    await invoke('call', 'mydshAcp/status', {})
+    invoke('follow', '1', 'mydshAcp/events', { sessionId: '11111111-1111-1111-1111-111111111111' })
+
+    webContents.emit('did-navigate', {}, 'mydsh://page/')
+    expect(streamSignals[0]?.aborted).toBe(true)
+    expect(call.mock.calls.map(args => args[0])).toContain('mydshSsh/closeAll')
+    expect(call.mock.calls.map(args => args[0])).not.toContain('mydshAcp/closeAll')
+
+    webContents.emit('render-process-gone', {}, {})
+    expect(call.mock.calls.map(args => args[0])).not.toContain('mydshAcp/closeAll')
+  } finally {
+    dispose()
+  }
+  expect(call.mock.calls.map(args => args[0])).toContain('mydshAcp/closeAll')
+  expect(webContents.listenerCount('did-navigate')).toBe(0)
+  expect(webContents.listenerCount('render-process-gone')).toBe(0)
+})

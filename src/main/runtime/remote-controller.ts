@@ -354,21 +354,24 @@ export function installRemoteController(
   // 外链导航可能在 will-navigate 被取消；只有主文档真正切换才释放当前页面。
   contents.on('did-navigate', clearPage)
   contents.on('render-process-gone', clearPage)
-  const closeConnections = (): void => {
+  // 页面重载或崩溃只清理页面级短连接；ACP 会话驻留后台 Runtime，重载后由前端重新订阅接回，仅在窗口关闭时统一释放。
+  const closePageConnections = (): void => {
     if (sshUsed && runtime.getState().kind === 'ready')
       void runtime.call('mydshSsh/closeAll', { args: {} }).catch(() => {})
     if (databaseUsed && runtime.getState().kind === 'ready') {
       void runtime.call('mydshDatabase/closeAll', { args: {} }).catch(() => {})
     }
+    sshUsed = false
+    databaseUsed = false
+  }
+  const closeAcpSessions = (): void => {
     if (acpUsed && runtime.getState().kind === 'ready') {
       void runtime.call('mydshAcp/closeAll', { args: {} }).catch(() => {})
     }
-    sshUsed = false
-    databaseUsed = false
     acpUsed = false
   }
-  contents.on('did-navigate', closeConnections)
-  contents.on('render-process-gone', closeConnections)
+  contents.on('did-navigate', closePageConnections)
+  contents.on('render-process-gone', closePageConnections)
   ipcMain.handle(
     'mydsh:remote:call',
     async (event, endpoint: unknown, args: unknown, id: unknown) => {
@@ -434,11 +437,12 @@ export function installRemoteController(
   return () => {
     unsubscribe()
     clearPage()
-    closeConnections()
+    closePageConnections()
+    closeAcpSessions()
     contents.removeListener('did-navigate', clearPage)
     contents.removeListener('render-process-gone', clearPage)
-    contents.removeListener('did-navigate', closeConnections)
-    contents.removeListener('render-process-gone', closeConnections)
+    contents.removeListener('did-navigate', closePageConnections)
+    contents.removeListener('render-process-gone', closePageConnections)
     for (const method of ['call', 'cancel-call', 'follow', 'cancel'])
       ipcMain.removeHandler(`mydsh:remote:${method}`)
   }
