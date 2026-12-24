@@ -1003,10 +1003,10 @@
   font-size: var(--text-meta);
 }
 .replyText {
-  display: inline-block;
+  display: block;
   min-width: 0;
+  max-width: 100%;
   contain: layout paint;
-  will-change: transform;
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--text) 82%, var(--muted)) 0%,
@@ -1019,9 +1019,7 @@
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
-  animation:
-    reply-quip-enter 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    text-shimmer 2.4s linear infinite;
+  animation: text-shimmer 2.4s linear infinite;
 }
 /* 滚动帧期间暂停背景位置扫光动画，避免每帧主线程重绘与滚动合成竞争；静止后自动恢复。 */
 .view[data-scrolling='true'] :is(.thinkingPreview, .replyText) {
@@ -1029,16 +1027,6 @@
 }
 .assistant[data-message-status='streaming'] .messageBody > .messageText {
   animation: conversation-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes reply-quip-enter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 @keyframes text-shimmer {
   to {

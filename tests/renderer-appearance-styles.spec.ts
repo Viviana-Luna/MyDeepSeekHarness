@@ -98,7 +98,22 @@ describe('renderer 外观样式表契约', () => {
     expect(convCss).toMatch(
       /\.replyActivity\s*\{[^{}]*border:\s*1px solid var\(--canvas-pill-border\);[^{}]*border-radius:\s*999px;[^{}]*background:\s*var\(--canvas-pill-bg\);/,
     )
+    expect(convCss).not.toContain('reply-quip-enter')
     expect(convCss).toContain(":global(:root[data-custom-canvas='true']) .replyActivity")
+
+    const crossfadeCss = readFileSync(
+      'src/renderer/src/features/conversation/CrossfadeText.module.css',
+      'utf8',
+    )
+    expect(crossfadeCss).toContain('@keyframes crossfade-text-exit')
+    expect(crossfadeCss).toContain('@keyframes crossfade-text-enter')
+    expect(crossfadeCss).toMatch(/\.exit\s*\{[^{}]*position:\s*absolute;/)
+    expect(crossfadeCss).toMatch(
+      /\.enter\s*\{[^{}]*crossfade-text-enter\s+\d+ms[^;]*\s+\d+ms\s+both;/,
+    )
+    expect(extractMediaBlocks(crossfadeCss, '@media (prefers-reduced-motion: reduce)')).toContain(
+      'display: none;',
+    )
     expect(convCss).not.toMatch(/\.replyActivity\[data-subtle='true'\]\s*\{[^{}]*opacity:/)
 
     const convContrast = extractMediaBlocks(convCss, '@media (prefers-contrast: more)')

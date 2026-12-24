@@ -366,6 +366,73 @@ function publishChunk(
   })
 }
 
+async function verifyWaitingQuipTransition(win: BrowserWindow) {
+  const transition = await win.webContents.executeJavaScript(`new Promise(resolve => {
+    const row = document.querySelector('[data-message-status="waiting"]')
+    const initialText = row?.querySelector('[data-loading-quip="true"]')?.textContent ?? ''
+    if (!row || !initialText) {
+      resolve({ ok: false, reason: 'missing-waiting-row' })
+      return
+    }
+    let settled = false
+    const finish = payload => {
+      if (settled) return
+      settled = true
+      observer.disconnect()
+      clearTimeout(timeoutId)
+      resolve(payload)
+    }
+    const inspect = () => {
+      const exiting = row.querySelector('[data-crossfade-phase="exiting"]')
+      const entering = row.querySelector('[data-crossfade-phase="entering"]')
+      const quip = row.querySelector('[data-loading-quip="true"]')
+      if (!exiting || !entering || !quip) return
+      observer.disconnect()
+      const exitStyle = getComputedStyle(exiting)
+      const enterStyle = getComputedStyle(entering)
+      const quipStyle = getComputedStyle(quip)
+      const exitAnim = exitStyle.animationName
+      const exitPos = exitStyle.position
+      const enterAnim = enterStyle.animationName
+      const enterDelayMs = parseFloat(enterStyle.animationDelay) * 1000
+      const enterInitialOpacity = parseFloat(enterStyle.opacity)
+      const quipAnim = quipStyle.animationName
+      const nextText = quip.textContent ?? ''
+      setTimeout(() => {
+        const remainingExit = row.querySelector('[data-crossfade-phase="exiting"]')
+        finish({
+          ok: true,
+          initialText,
+          nextText,
+          exitAnim,
+          exitPos,
+          enterAnim,
+          enterDelayMs,
+          enterInitialOpacity,
+          quipAnim,
+          cleanedUp: remainingExit === null,
+        })
+      }, 260)
+    }
+    const observer = new MutationObserver(inspect)
+    observer.observe(row, { childList: true, subtree: true })
+    const timeoutId = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 5000)
+  })`)
+  if (
+    !transition?.ok ||
+    transition.nextText === transition.initialText ||
+    !String(transition.exitAnim).includes('crossfade-text-exit') ||
+    transition.exitPos !== 'absolute' ||
+    !String(transition.enterAnim).includes('crossfade-text-enter') ||
+    !(Number(transition.enterDelayMs) > 0) ||
+    Number(transition.enterInitialOpacity) !== 0 ||
+    !String(transition.quipAnim).includes('text-shimmer') ||
+    !transition.cleanedUp
+  ) {
+    throw new Error(`等待提示切换动效未按预期隔离或清理：${JSON.stringify(transition)}`)
+  }
+}
+
 async function verifyPreStepWaiting(win: BrowserWindow, options: ConversationPolishOptions) {
   const sample = eventsFor({ type: 'text-delta', index: 0, text: '开始' })
   const events = [sample[0]!, { ...sample[2]!, seq: 1 }]
@@ -390,6 +457,7 @@ async function verifyPreStepWaiting(win: BrowserWindow, options: ConversationPol
   if (!waiting.ok) {
     throw new Error(`首个步骤开始前没有显示九点等待状态：${JSON.stringify(waiting)}`)
   }
+  await verifyWaitingQuipTransition(win)
 }
 
 const PAGED_REPLY_ACTIVE_PROBE = `(() => {

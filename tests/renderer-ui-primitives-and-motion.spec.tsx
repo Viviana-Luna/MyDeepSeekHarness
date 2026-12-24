@@ -216,18 +216,116 @@ describe('流式 delta-fade 引擎、尾部语法防抖与交叉淡换', () => {
     }
   })
 
-  it('CrossfadeText 切换文案时短暂保留退场层，计时结束后自动清理', () => {
+  it('CrossfadeText 将外层进退场动画与内层文案样式解耦，复用旧节点退场并在计时后清理', () => {
     vi.useFakeTimers()
-    const view = render(<CrossfadeText text="正在思考" dataLoadingQuip />)
+    const view = render(
+      <CrossfadeText text="正在思考" className="custom-shimmer" dataLoadingQuip />,
+    )
     expect(view.container.textContent).toBe('正在思考')
+    const initialLayer = view.container.querySelector('[data-crossfade-phase="idle"]')
+    const initialText = view.container.querySelector('[data-loading-quip="true"]')
+    expect(initialLayer).not.toBeNull()
+    expect(initialText?.classList.contains('custom-shimmer')).toBe(true)
+    // 调用方 className 只能落在内层文字节点，避免覆盖外层进退场 animation。
+    expect(initialLayer?.classList.contains('custom-shimmer')).toBe(false)
 
-    view.rerender(<CrossfadeText text="正在检索代码" dataLoadingQuip />)
-    expect(view.container.textContent).toContain('正在思考')
-    expect(view.container.textContent).toContain('正在检索代码')
+    view.rerender(<CrossfadeText text="正在检索代码" className="custom-shimmer" dataLoadingQuip />)
+    const exitingLayer = view.container.querySelector('[data-crossfade-phase="exiting"]')
+    const enteringLayer = view.container.querySelector('[data-crossfade-phase="entering"]')
+    expect(exitingLayer).toBe(initialLayer)
+    expect(exitingLayer?.textContent).toBe('正在思考')
+    expect(enteringLayer?.textContent).toBe('正在检索代码')
+    expect(enteringLayer?.classList.contains('custom-shimmer')).toBe(false)
+    expect(view.container.querySelectorAll('[data-loading-quip="true"]')).toHaveLength(1)
 
     act(() => {
-      vi.advanceTimersByTime(300)
+      vi.advanceTimersByTime(220)
     })
+    expect(view.container.querySelector('[data-crossfade-phase="exiting"]')).toBeNull()
+    expect(view.container.querySelector('[data-crossfade-phase="entering"]')).toBe(enteringLayer)
     expect(view.container.textContent).toBe('正在检索代码')
+  })
+
+  it('CrossfadeText 在减少动态模式下直接替换文案，不生成重叠退场层', () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const view = render(<CrossfadeText text="旧提示" dataLoadingQuip />)
+    view.rerender(<CrossfadeText text="新提示" dataLoadingQuip />)
+    expect(view.container.querySelector('[data-crossfade-phase="exiting"]')).toBeNull()
+    expect(view.container.textContent).toBe('新提示')
+  })
+
+  it('CrossfadeText 在宽度变化时平滑过渡容器宽度并在完成与卸载时清理状态', () => {
+    vi.useFakeTimers()
+    let currentWidth = 120
+    const cancel = vi.fn()
+    let finishListeners: Array<() => void> = []
+    const animate = vi.fn(() => {
+      finishListeners = []
+      return {
+        cancel,
+        addEventListener: (event: string, listener: () => void) => {
+          if (event === 'finish') finishListeners.push(listener)
+        },
+      }
+    })
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value: animate,
+    })
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ width: currentWidth }) as DOMRect,
+    })
+
+    try {
+      const view = render(<CrossfadeText text="短提示" dataLoadingQuip />)
+      const stack = view.container.firstElementChild as HTMLElement
+      currentWidth = 260
+      view.rerender(<CrossfadeText text="这是一条明显更长的加载提示文案" dataLoadingQuip />)
+      // 切换前后测量宽度一致（均为 260px）时，跳过无意义的容器宽度动画。
+      expect(animate).not.toHaveBeenCalled()
+
+      Object.defineProperty(stack, 'getBoundingClientRect', {
+        configurable: true,
+        value: vi
+          .fn()
+          .mockReturnValueOnce({ width: 120 } as DOMRect)
+          .mockReturnValueOnce({ width: 260 } as DOMRect),
+      })
+      view.rerender(<CrossfadeText text="第三条不同长度的提示" dataLoadingQuip />)
+      expect(animate).toHaveBeenCalledTimes(1)
+      expect(animate).toHaveBeenCalledWith(
+        [{ width: '120px' }, { width: '260px' }],
+        expect.objectContaining({ fill: 'backwards' }),
+      )
+      expect(stack.dataset.resizing).toBe('true')
+
+      act(() => {
+        for (const listener of finishListeners) listener()
+      })
+      expect(stack.dataset.resizing).toBeUndefined()
+
+      Object.defineProperty(stack, 'getBoundingClientRect', {
+        configurable: true,
+        value: vi
+          .fn()
+          .mockReturnValueOnce({ width: 260 } as DOMRect)
+          .mockReturnValueOnce({ width: 140 } as DOMRect),
+      })
+      view.rerender(<CrossfadeText text="再次变短" dataLoadingQuip />)
+      view.unmount()
+      expect(cancel).toHaveBeenCalled()
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate')
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value: originalRect,
+      })
+    }
   })
 })

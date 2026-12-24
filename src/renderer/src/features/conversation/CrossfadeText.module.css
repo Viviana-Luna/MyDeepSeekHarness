@@ -1,49 +1,90 @@
-/* 原地状态文案交叉淡换：新旧文案叠放在同一网格单元中平滑切换，零布局抖动。 */
+/* 原地状态文案错峰切换：外层承载纵向轻滑与光学淡换，内层承接调用方文字色彩与扫光，互不覆盖。 */
 
 .stack {
+  --crossfade-blur: 1.5px;
+  position: relative;
   display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   align-items: center;
+  overflow: hidden;
+  /* 上下预留 2px 绘制缓冲并以负外边距抵消，避免纵向切入切出与下行笔画贴边被硬裁。 */
+  padding-block: 2px;
+  margin-block: -2px;
   vertical-align: bottom;
 }
 
 .layer {
   grid-area: 1 / 1;
+  display: block;
   min-width: 0;
+  max-width: 100%;
+}
+
+.text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.enter {
-  animation: status-crossfade-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+/* 宽度平滑过渡期间临时取消省略号，避免短切长展开过程中右端闪出瞬态“…”后又消失。 */
+.stack[data-resizing='true'] .text {
+  text-overflow: clip;
 }
 
+/* 退场层脱离网格流，避免长切短期间把父容器撑宽至旧文案尺寸并在卸载瞬间突兀回弹。 */
 .exit {
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  max-width: 100%;
   pointer-events: none;
-  animation: status-crossfade-exit 150ms ease-out both;
+  will-change: transform, opacity;
+  animation: crossfade-text-exit 150ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
-@keyframes status-crossfade-enter {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+/* 进场层错峰 115ms 接力滑入，确保旧文案已上移淡出殆尽后再浮现，杜绝两行重影。 */
+.enter {
+  will-change: transform, opacity;
+  animation: crossfade-text-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) 115ms both;
 }
 
-@keyframes status-crossfade-exit {
+@keyframes crossfade-text-exit {
   from {
     opacity: 1;
-    transform: translateY(0);
+    filter: none;
+    transform: translate3d(0, 0, 0);
   }
   to {
     opacity: 0;
-    transform: translateY(-2px);
+    filter: blur(var(--crossfade-blur));
+    transform: translate3d(0, -0.78em, 0);
+  }
+}
+
+@keyframes crossfade-text-enter {
+  from {
+    opacity: 0;
+    filter: blur(var(--crossfade-blur));
+    transform: translate3d(0, 0.78em, 0);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .stack {
+    --crossfade-blur: 0px;
   }
 }
 
@@ -51,5 +92,11 @@
   .enter,
   .exit {
     animation: none;
+    filter: none;
+    transform: none;
+    will-change: auto;
+  }
+  .exit {
+    display: none;
   }
 }
