@@ -68,6 +68,17 @@ const CHANNELS = Object.freeze({
   orchestrationListRuns: 'dsh-desktop:orchestration:list-runs',
   orchestrationCancelRun: 'dsh-desktop:orchestration:cancel-run',
   orchestrationEvent: 'dsh-desktop:orchestration:event',
+  githubStatus: 'dsh-desktop:github:status',
+  githubSavePat: 'dsh-desktop:github:save-pat',
+  githubClearPat: 'dsh-desktop:github:clear-pat',
+  githubListPrs: 'dsh-desktop:github:list-prs',
+  githubGetPrDetail: 'dsh-desktop:github:get-pr-detail',
+  githubGetPrChecks: 'dsh-desktop:github:get-pr-checks',
+  githubCreatePr: 'dsh-desktop:github:create-pr',
+  githubReviewPr: 'dsh-desktop:github:review-pr',
+  githubListIssues: 'dsh-desktop:github:list-issues',
+  githubGetIssueDetail: 'dsh-desktop:github:get-issue-detail',
+  githubCommentIssue: 'dsh-desktop:github:comment-issue',
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
@@ -276,6 +287,24 @@ contextBridge.exposeInMainWorld(
           : ipcRenderer.invoke(CHANNELS.orchestrationListRuns, parentSessionId),
       cancelRun: runId => ipcRenderer.invoke(CHANNELS.orchestrationCancelRun, runId),
       onEvent: listener => listen(CHANNELS.orchestrationEvent, listener, '多 Agent 编排'),
+    }),
+    github: Object.freeze({
+      status: (projectId, host) => ipcRenderer.invoke(CHANNELS.githubStatus, { projectId, host }),
+      savePat: request => ipcRenderer.invoke(CHANNELS.githubSavePat, request),
+      clearPat: host => ipcRenderer.invoke(CHANNELS.githubClearPat, { host }),
+      listPrs: (projectId, state, query) =>
+        ipcRenderer.invoke(CHANNELS.githubListPrs, { projectId, state, query }),
+      getPrDetail: (projectId, prNumber) =>
+        ipcRenderer.invoke(CHANNELS.githubGetPrDetail, { projectId, prNumber }),
+      getPrChecks: (projectId, prNumber) =>
+        ipcRenderer.invoke(CHANNELS.githubGetPrChecks, { projectId, prNumber }),
+      createPr: request => ipcRenderer.invoke(CHANNELS.githubCreatePr, request),
+      reviewPr: request => ipcRenderer.invoke(CHANNELS.githubReviewPr, request),
+      listIssues: (projectId, state, query) =>
+        ipcRenderer.invoke(CHANNELS.githubListIssues, { projectId, state, query }),
+      getIssueDetail: (projectId, issueNumber) =>
+        ipcRenderer.invoke(CHANNELS.githubGetIssueDetail, { projectId, issueNumber }),
+      commentIssue: request => ipcRenderer.invoke(CHANNELS.githubCommentIssue, request),
     }),
     lifecycle: Object.freeze({
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),

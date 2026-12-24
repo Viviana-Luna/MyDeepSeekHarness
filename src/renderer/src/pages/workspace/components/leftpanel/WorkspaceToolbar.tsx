@@ -24,7 +24,7 @@ import { WorkspaceWindowMenu } from '../WorkspaceWindowMenu.tsx'
 
 type ModeRailGroup = 'project' | 'global'
 
-const PROJECT_BOUND_MODES = new Set(['code', 'work', 'conversation', 'changes', 'files'])
+const PROJECT_BOUND_MODES = new Set(['code', 'work', 'conversation', 'changes', 'github', 'files'])
 
 function modeGroupFor(modeId: string): ModeRailGroup {
   if (PROJECT_BOUND_MODES.has(modeId)) return 'project'

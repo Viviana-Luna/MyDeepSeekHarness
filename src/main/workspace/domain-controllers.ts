@@ -17,6 +17,7 @@ import { installTerminalController } from '../terminal/terminal-controller.ts'
 import type { ProjectIpcController } from './project-ipc-controller.ts'
 import { installWorktreeController } from './worktree-controller.ts'
 import { installOrchestrationController } from '../orchestration/orchestration-controller.ts'
+import { installGitHubController } from '../github/github-controller.ts'
 
 /** 装配项目域控制器所需的宿主依赖。 */
 export interface ProjectDomainControllersOptions {
@@ -28,11 +29,38 @@ export interface ProjectDomainControllersOptions {
   readonly assertSender: (event: IpcMainInvokeEvent) => void
 }
 
+function installCollaborationControllers(
+  options: ProjectDomainControllersOptions,
+): ReadonlyArray<{ dispose(): void }> {
+  const { win, supervisor, runtimeCall, projectController, assertSender } = options
+  const resolveProjectDirectory = projectController.resolveProjectDirectory
+  return [
+    installSessionHandoffController({ window: win, runtime: supervisor, assertSender }),
+    installWorktreeController({
+      window: win,
+      assertSender,
+      resolveProjectDirectory,
+      runtimeCall,
+      onManagedProjectsMutated: async () => {
+        const managed = await runtimeCall('mydshProjects/list', {})
+        await projectController.syncFromManagedProjects(managed)
+      },
+    }),
+    installOrchestrationController({ window: win, runtime: supervisor, assertSender }),
+    installGitHubController({
+      window: win,
+      assertSender,
+      resolveProjectDirectory,
+      runtimeCall,
+    }),
+  ]
+}
+
 /** 安装全部项目与会话域 IPC 控制器，返回统一可释放句柄数组。 */
 export function installProjectDomainControllers(
   options: ProjectDomainControllersOptions,
 ): ReadonlyArray<{ dispose(): void }> {
-  const { win, isVerifyMode, supervisor, runtimeCall, projectController, assertSender } = options
+  const { win, isVerifyMode, supervisor, projectController, assertSender } = options
   const resolveProjectDirectory = projectController.resolveProjectDirectory
   const userData = app.getPath('userData')
   const attachmentController = installAttachmentController({ window: win, assertSender })
@@ -66,26 +94,6 @@ export function installProjectDomainControllers(
     },
     assertSender,
   })
-  const sessionHandoffController = installSessionHandoffController({
-    window: win,
-    runtime: supervisor,
-    assertSender,
-  })
-  const worktreeController = installWorktreeController({
-    window: win,
-    assertSender,
-    resolveProjectDirectory,
-    runtimeCall,
-    onManagedProjectsMutated: async () => {
-      const managed = await runtimeCall('mydshProjects/list', {})
-      await projectController.syncFromManagedProjects(managed)
-    },
-  })
-  const orchestrationController = installOrchestrationController({
-    window: win,
-    runtime: supervisor,
-    assertSender,
-  })
   const projectEventsController = installProjectEventsController({
     window: win,
     runtime: supervisor,
@@ -100,9 +108,7 @@ export function installProjectDomainControllers(
     terminalController,
     jobsController,
     notificationController,
-    sessionHandoffController,
-    worktreeController,
-    orchestrationController,
+    ...installCollaborationControllers(options),
     projectEventsController,
     projectTaskController,
     fileWorkspaceStateController,

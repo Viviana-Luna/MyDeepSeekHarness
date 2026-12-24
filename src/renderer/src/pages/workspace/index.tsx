@@ -41,6 +41,7 @@ import { UnsavedChangesDialog } from '../../features/files/UnsavedChangesDialog.
 import { ProjectTasksProvider } from '../../features/project-tasks/ProjectTasksProvider.tsx'
 import { SourceControlProvider } from '../../features/source-control/SourceControlProvider.tsx'
 import { WorktreesProvider } from '../../features/worktrees/WorktreesProvider.tsx'
+import { GitHubProvider } from '../../features/github/GitHubProvider.tsx'
 import { MainPanel } from './components/mainpanel/index.tsx'
 import { LeftPanel } from './components/leftpanel/index.tsx'
 import {
@@ -513,36 +514,38 @@ export default function WorkspacePage() {
       <ProjectWorkspaceProvider>
         <SourceControlProvider>
           <WorktreesProvider>
-            <ProjectTasksProvider>
-              <WorkspaceTabsProvider>
-                <ConnectionsProvider>
-                  <AcpProvider>
-                    <SessionHandoffProvider>
-                      <OrchestrationProvider>
-                        <DesktopNotificationsProvider>
-                          <CommandWatchProvider>
-                            <PluginWorkspaceProvider>
-                              <AppContextMenuProvider>
-                                <WindowStateSync />
-                                <BrowserAutomationTabSync />
-                                <DesktopWorkspace />
-                                <PluginLoader />
-                                <SettingsDialog />
-                                <WindowCloseConfirmModal />
-                                <UpdateBanner />
-                                <ProjectFolderDropZone />
-                                <ProjectFileDialogs />
-                                <UnsavedChangesDialog />
-                              </AppContextMenuProvider>
-                            </PluginWorkspaceProvider>
-                          </CommandWatchProvider>
-                        </DesktopNotificationsProvider>
-                      </OrchestrationProvider>
-                    </SessionHandoffProvider>
-                  </AcpProvider>
-                </ConnectionsProvider>
-              </WorkspaceTabsProvider>
-            </ProjectTasksProvider>
+            <GitHubProvider>
+              <ProjectTasksProvider>
+                <WorkspaceTabsProvider>
+                  <ConnectionsProvider>
+                    <AcpProvider>
+                      <SessionHandoffProvider>
+                        <OrchestrationProvider>
+                          <DesktopNotificationsProvider>
+                            <CommandWatchProvider>
+                              <PluginWorkspaceProvider>
+                                <AppContextMenuProvider>
+                                  <WindowStateSync />
+                                  <BrowserAutomationTabSync />
+                                  <DesktopWorkspace />
+                                  <PluginLoader />
+                                  <SettingsDialog />
+                                  <WindowCloseConfirmModal />
+                                  <UpdateBanner />
+                                  <ProjectFolderDropZone />
+                                  <ProjectFileDialogs />
+                                  <UnsavedChangesDialog />
+                                </AppContextMenuProvider>
+                              </PluginWorkspaceProvider>
+                            </CommandWatchProvider>
+                          </DesktopNotificationsProvider>
+                        </OrchestrationProvider>
+                      </SessionHandoffProvider>
+                    </AcpProvider>
+                  </ConnectionsProvider>
+                </WorkspaceTabsProvider>
+              </ProjectTasksProvider>
+            </GitHubProvider>
           </WorktreesProvider>
         </SourceControlProvider>
       </ProjectWorkspaceProvider>

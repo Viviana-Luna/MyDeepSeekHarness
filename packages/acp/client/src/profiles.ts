@@ -50,6 +50,7 @@ const VALID_DOMAINS: ReadonlySet<AcpToolDomain> = new Set([
   'computer',
   'sessions',
   'subagents',
+  'github',
 ])
 
 const FORBIDDEN_ARG_FLAGS = new Set([

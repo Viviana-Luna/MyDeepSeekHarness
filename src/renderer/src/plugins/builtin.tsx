@@ -2,6 +2,7 @@ import type { Plugin } from '@deepseek-ai/cordis'
 import { sessionUi } from './builtin/session.tsx'
 import { acpUi } from './builtin/acp.tsx'
 import { sourceControlUi } from './builtin/source-control.tsx'
+import { githubUi } from './builtin/github.tsx'
 import { filesUi } from './builtin/files.tsx'
 import { terminalUi } from './builtin/terminal.tsx'
 import { connectionsUi } from './builtin/connections.tsx'
@@ -27,6 +28,12 @@ export const builtinUiPlugins: readonly { id: string; readonly plugin: Plugin }[
     id: 'mydsh.source-control-ui',
     get plugin() {
       return sourceControlUi
+    },
+  },
+  {
+    id: 'mydsh.github-ui',
+    get plugin() {
+      return githubUi
     },
   },
   {

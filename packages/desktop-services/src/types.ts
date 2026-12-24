@@ -68,3 +68,22 @@ export type {
   OrchestrationSettings,
   OrchestrationSettingsPatch,
 } from '../../../src/shared/multi-agent.ts'
+export type {
+  GitHubAuthSource,
+  GitHubCheckRunItem,
+  GitHubCommentIssueRequest,
+  GitHubCommentItem,
+  GitHubCreatePrRequest,
+  GitHubIssueDetail,
+  GitHubIssueSummary,
+  GitHubPrChecksResult,
+  GitHubProjectStatus,
+  GitHubPullRequestDetail,
+  GitHubPullRequestFile,
+  GitHubPullRequestSummary,
+  GitHubRepoRef,
+  GitHubReviewEvent,
+  GitHubReviewItem,
+  GitHubReviewPrRequest,
+  GitHubSavePatRequest,
+} from '../../../src/shared/github.ts'

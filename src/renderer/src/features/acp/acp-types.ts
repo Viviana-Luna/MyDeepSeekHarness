@@ -4,7 +4,8 @@
  */
 
 /** 允许经 ACP MCP Bridge 向外部引擎按需开放的 MyDSH 工具域。 */
-export type AcpToolDomain = 'database' | 'ssh' | 'browser' | 'computer' | 'sessions' | 'subagents'
+export type AcpToolDomain =
+  'database' | 'ssh' | 'browser' | 'computer' | 'sessions' | 'subagents' | 'github'
 
 /** 外围工具域的界面文案与默认风险提示。 */
 export interface AcpToolDomainMeta {
@@ -44,6 +45,12 @@ export const ACP_TOOL_DOMAINS: readonly AcpToolDomainMeta[] = [
     id: 'subagents',
     label: '允许调用原生子代理',
     description: '开放只读模型/预设查询以及派生、发消息与中止原生子代理的受控编排能力',
+  },
+  {
+    id: 'github',
+    label: 'GitHub / PR 协作',
+    description:
+      '开放受控的 GitHub PR、CI Checks 与 Issue 读写工具（写操作受审批保护，不暴露 Token）',
   },
 ]
 

@@ -36,6 +36,7 @@ import { MydshActivityRemote } from './activity-remote.ts'
 import { MydshSessionHandoffRemote } from './session-handoff-remote.ts'
 import { MydshWorktreeRemote } from './worktree-remote.ts'
 import { MydshOrchestrationRemote } from './orchestration-remote.ts'
+import { MydshGitHubRemote } from './github-remote.ts'
 import type {
   DesktopJobChunk,
   DesktopJobKillResult,
@@ -97,6 +98,7 @@ export {
   MydshSessionHandoffRemote,
   MydshWorktreeRemote,
   MydshOrchestrationRemote,
+  MydshGitHubRemote,
 }
 
 export interface Config {
@@ -256,6 +258,7 @@ declare module '@deepseek-ai/cordis' {
     mydshSessionHandoff: MydshSessionHandoffRemote
     mydshWorktree: MydshWorktreeRemote
     mydshOrchestration: MydshOrchestrationRemote
+    mydshGitHub: MydshGitHubRemote
   }
 }
 
@@ -567,4 +570,5 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(MydshSessionHandoffRemote)
   ctx.plugin(MydshWorktreeRemote)
   ctx.plugin(MydshOrchestrationRemote, config)
+  ctx.plugin(MydshGitHubRemote)
 }

@@ -50,6 +50,7 @@ describe('sandbox preload 能力白名单', () => {
         sessionHandoff: Record<string, (...args: unknown[]) => unknown>
         worktrees: Record<string, (...args: unknown[]) => unknown>
         orchestration: Record<string, (...args: unknown[]) => unknown>
+        github: Record<string, (...args: unknown[]) => unknown>
         lifecycle: Record<string, (...args: unknown[]) => unknown>
         window: Record<string, (...args: unknown[]) => unknown>
         projectTasks: Record<string, (...args: unknown[]) => unknown>
@@ -67,6 +68,7 @@ describe('sandbox preload 能力白名单', () => {
       'commands',
       'fileWorkspace',
       'getFrontendPlugins',
+      'github',
       'host',
       'interactions',
       'jobs',
@@ -123,6 +125,20 @@ describe('sandbox preload 能力白名单', () => {
       'updateSettings',
     ])
     expect(Object.isFrozen(bridge.orchestration)).toBe(true)
+    expect(Object.keys(bridge.github).toSorted()).toEqual([
+      'clearPat',
+      'commentIssue',
+      'createPr',
+      'getIssueDetail',
+      'getPrChecks',
+      'getPrDetail',
+      'listIssues',
+      'listPrs',
+      'reviewPr',
+      'savePat',
+      'status',
+    ])
+    expect(Object.isFrozen(bridge.github)).toBe(true)
     const api = bridge.settings
     expect(Object.keys(api).toSorted()).toEqual([
       'applyBackground',

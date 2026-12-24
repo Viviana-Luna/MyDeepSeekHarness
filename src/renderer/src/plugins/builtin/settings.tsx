@@ -8,6 +8,7 @@ import {
   Bot,
   Database,
   FolderKanban,
+  GitPullRequest,
   Keyboard,
   MonitorSmartphone,
   Network,
@@ -21,6 +22,7 @@ import { AutomationSettings } from '../../features/settings/AutomationSettings.t
 import { GeneralSettings } from '../../features/settings/GeneralSettings.tsx'
 import { ModelsSettings } from '../../features/settings/ModelsSettings.tsx'
 import { OrchestrationSettingsPage } from '../../features/orchestration/OrchestrationSettingsPage.tsx'
+import { GitHubSettingsPage } from '../../features/github/GitHubSettingsPage.tsx'
 import { ProjectsSettings } from '../../features/settings/ProjectsSettings.tsx'
 import { ShortcutsSettings } from '../../features/settings/ShortcutsSettings.tsx'
 import type { SettingsPageProps } from '../registry.ts'
@@ -98,6 +100,13 @@ export const settingsUi: Plugin = {
       icon: Network,
       order: 4.2,
       component: OrchestrationSettingsPage,
+    })
+    ctx.mydshSlots.registerSettings({
+      id: 'github',
+      label: 'GitHub 协作',
+      icon: GitPullRequest,
+      order: 4.4,
+      component: GitHubSettingsPage,
     })
     ctx.mydshSlots.registerSettings({
       id: 'projects',

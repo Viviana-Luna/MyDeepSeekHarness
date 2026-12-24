@@ -338,6 +338,48 @@ export interface DesktopOrchestrationApi {
   ): () => void
 }
 
+export interface DesktopGitHubApi {
+  status(
+    projectId?: string,
+    host?: string,
+  ): Promise<import('../../../shared/github.ts').GitHubProjectStatus>
+  savePat(
+    request: import('../../../shared/github.ts').GitHubSavePatRequest,
+  ): Promise<{ readonly host: string; readonly saved: true; readonly login: string | null }>
+  clearPat(host?: string): Promise<{ readonly host: string; readonly cleared: true }>
+  listPrs(
+    projectId: string,
+    state?: 'open' | 'closed' | 'all',
+    query?: string,
+  ): Promise<readonly import('../../../shared/github.ts').GitHubPullRequestSummary[]>
+  getPrDetail(
+    projectId: string,
+    prNumber: number,
+  ): Promise<import('../../../shared/github.ts').GitHubPullRequestDetail>
+  getPrChecks(
+    projectId: string,
+    prNumber: number,
+  ): Promise<import('../../../shared/github.ts').GitHubPrChecksResult>
+  createPr(
+    request: import('../../../shared/github.ts').GitHubCreatePrRequest,
+  ): Promise<import('../../../shared/github.ts').GitHubPullRequestSummary>
+  reviewPr(
+    request: import('../../../shared/github.ts').GitHubReviewPrRequest,
+  ): Promise<import('../../../shared/github.ts').GitHubReviewItem>
+  listIssues(
+    projectId: string,
+    state?: 'open' | 'closed' | 'all',
+    query?: string,
+  ): Promise<readonly import('../../../shared/github.ts').GitHubIssueSummary[]>
+  getIssueDetail(
+    projectId: string,
+    issueNumber: number,
+  ): Promise<import('../../../shared/github.ts').GitHubIssueDetail>
+  commentIssue(
+    request: import('../../../shared/github.ts').GitHubCommentIssueRequest,
+  ): Promise<import('../../../shared/github.ts').GitHubCommentItem>
+}
+
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
@@ -432,6 +474,7 @@ export interface DesktopBridge {
   sessionHandoff?: DesktopSessionHandoffApi
   worktrees?: DesktopWorktreesApi
   orchestration?: DesktopOrchestrationApi
+  github?: DesktopGitHubApi
   onTabAction?: (
     listener: (event: {
       action:

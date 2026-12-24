@@ -165,6 +165,41 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
     ],
   },
   {
+    domain: 'github',
+    summary:
+      '受控 GitHub 协作：只读查询 PR/Diff/Checks/Issue，写操作经人工审批执行，Token 全程由后台持有',
+    actions: [
+      { action: 'prs', toolName: 'github_list_prs', summary: '列出当前仓库的 Pull Requests' },
+      {
+        action: 'pr',
+        toolName: 'github_get_pr',
+        summary: '读取指定 PR 的详情、文件 Diff 与审阅记录',
+      },
+      {
+        action: 'checks',
+        toolName: 'github_get_checks',
+        summary: '查看指定 PR 的 CI Checks 状态与失败日志',
+      },
+      { action: 'issues', toolName: 'github_list_issues', summary: '列出当前仓库的 Issues' },
+      { action: 'issue', toolName: 'github_get_issue', summary: '读取指定 Issue 详情与评论' },
+      {
+        action: 'create-pr',
+        toolName: 'github_create_pr',
+        summary: '创建 Pull Request（需人工审批）',
+      },
+      {
+        action: 'review-pr',
+        toolName: 'github_review_pr',
+        summary: '发表 PR Review（需人工审批）',
+      },
+      {
+        action: 'comment-issue',
+        toolName: 'github_comment_issue',
+        summary: '在 Issue/PR 下发表评论（需人工审批）',
+      },
+    ],
+  },
+  {
     domain: 'plugin',
     summary: 'MyDSH 原生插件与预设开发：Cordis 接口自省、转换准备、构建验证与安装',
     actions: [
@@ -195,7 +230,7 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
 
 /** 面向外部 ACP 会话按域开放的能力分组标识（明确排除 plugin 与内部自省工具）。 */
 export type ExternalToolDomain =
-  'database' | 'ssh' | 'browser' | 'computer' | 'sessions' | 'subagents'
+  'database' | 'ssh' | 'browser' | 'computer' | 'sessions' | 'subagents' | 'github'
 
 /** 所有可向外部 ACP 会话按需开放的领域列表。 */
 export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
@@ -205,6 +240,7 @@ export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
   'computer',
   'sessions',
   'subagents',
+  'github',
 ]
 
 const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
@@ -214,6 +250,7 @@ const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
   computer: 'computer',
   sessions: 'sessions',
   subagents: 'subagents',
+  github: 'github',
 }
 
 const DOMAIN_MAP = new Map(CLI_DOMAINS.map(item => [item.domain, item]))
