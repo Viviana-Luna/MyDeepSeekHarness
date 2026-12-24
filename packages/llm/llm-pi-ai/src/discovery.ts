@@ -410,11 +410,11 @@ export async function discoverModels(
         for (const [name, value] of Object.entries(request.headers)) {
           try {
             headers.set(name, value)
-          } catch (error: unknown) {
+          } catch {
+            // Do not attach the Fetch TypeError cause: Undici echoes raw header values that may carry secrets.
             throw new LlmError(
-              `draft header "${name}" is not valid for Fetch; use a valid HTTP header name and value`,
+              `draft header "${name.slice(0, 64)}" is not valid for Fetch; use a valid HTTP header name and value`,
               'DISCOVERY_FAILED',
-              { cause: error },
             )
           }
         }

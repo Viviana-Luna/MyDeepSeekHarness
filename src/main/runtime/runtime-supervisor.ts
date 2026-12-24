@@ -22,10 +22,6 @@ const CONNECTION_SYSTEM_METHODS = new Set([
   'database.pick-sqlite',
 ])
 
-function isConnectionOrAutomationMethod(method: string): boolean {
-  return CONNECTION_SYSTEM_METHODS.has(method) || method.startsWith('automation.')
-}
-
 function callSignal(endpoint: string, payload: unknown, signal?: AbortSignal): AbortSignal {
   const isGitAiExecution =
     endpoint === 'mydshWorkspace/call' &&
@@ -35,58 +31,19 @@ function callSignal(endpoint: string, payload: unknown, signal?: AbortSignal): A
   const deadline = AbortSignal.timeout(isGitAiExecution ? GIT_AI_REPLY_TIMEOUT_MS : 300_000)
   return signal ? AbortSignal.any([signal, deadline]) : deadline
 }
+import {
+  type RuntimeDiagnostics,
+  type RuntimeState,
+  type RuntimeSupervisorOptions,
+} from './runtime-supervisor-types.ts'
 
-function boundedJson(value: unknown, limit: number): void {
-  assertBoundedPayload(value, limit)
-}
-/** 状态只描述应用自己拥有的运行进程；没有端口发现或外部 CLI 回退。 */
-export interface RuntimeDiagnostics {
-  phase: string
-  attempt: number
-  maxAttempts: number
-  pid?: number
-  lastError?: string
-  logs: readonly { stream: 'stdout' | 'stderr'; message: string }[]
-}
-export type RuntimeState =
-  | { kind: 'connecting'; phase: string; message: string; diagnostics: RuntimeDiagnostics }
-  | {
-      kind: 'ready'
-      ownership: 'spawned-by-desktop'
-      url: string
-      identity: { reportedVersion: string }
-      diagnostics: RuntimeDiagnostics
-      sessionCookie?: never
-    }
-  | {
-      kind: 'unavailable'
-      reason: 'start-failed' | 'stopped'
-      message: string
-      retryable: boolean
-      diagnostics: RuntimeDiagnostics
-    }
+export type { RuntimeDiagnostics, RuntimeState, RuntimeSupervisorOptions }
+
 interface Pending {
   resolve(value: unknown): void
   reject(reason: unknown): void
   item?: (value: unknown) => Promise<void>
   chain?: Promise<void>
-}
-export interface RuntimeSupervisorOptions {
-  bundleDirectory: string
-  mydshHome?: string
-  onSpawned?: (child: { pid?: number }) => void
-  /** 目录选择属于桌面系统能力；取消或 Runtime 退出时必须关闭其原生对话框。 */
-  pickDirectory?: (signal: AbortSignal) => Promise<string | null>
-  connectionSystem?: (
-    method: string,
-    payload: Record<string, unknown>,
-    signal: AbortSignal,
-  ) => Promise<unknown>
-  automationSystem?: (
-    method: string,
-    payload: Record<string, unknown>,
-    signal: AbortSignal,
-  ) => Promise<unknown>
 }
 interface RuntimeMessage {
   type: string
@@ -303,7 +260,7 @@ export class MydshRuntimeSupervisor {
             return
           }
           try {
-            boundedJson(message, MAX_MESSAGE_BYTES)
+            assertBoundedPayload(message, MAX_MESSAGE_BYTES)
           } catch (error) {
             reject(error)
             void this.terminateChild(child).catch(() => {})
@@ -450,6 +407,10 @@ export class MydshRuntimeSupervisor {
   async call(endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> {
     return this.request('call', endpoint, payload, signal)
   }
+  /** 仅主进程受信任模块可用的内部调用通道，物理隔绝插件 Remote 桥路由。 */
+  async internalCall(endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown> {
+    return this.request('internal-call', endpoint, payload, signal)
+  }
   async follow(
     endpoint: string,
     payload: unknown,
@@ -461,7 +422,7 @@ export class MydshRuntimeSupervisor {
     })
   }
   private async request(
-    type: 'call' | 'open',
+    type: 'call' | 'internal-call' | 'open',
     endpoint: string,
     payload: unknown,
     signal?: AbortSignal,
@@ -482,8 +443,9 @@ export class MydshRuntimeSupervisor {
       if (!isRecord(payload) || !isRecord(payload.args)) throw new Error('连接请求参数无效')
       payload = { ...payload, args: { ...payload.args, windowToken: this.connectionToken } }
     }
-    boundedJson(payload, MAX_MESSAGE_BYTES - 4096)
-    const requestSignal = type === 'call' ? callSignal(endpoint, payload, signal) : signal
+    assertBoundedPayload(payload, MAX_MESSAGE_BYTES - 4096)
+    const requestSignal =
+      type === 'call' || type === 'internal-call' ? callSignal(endpoint, payload, signal) : signal
     requestSignal?.throwIfAborted()
     const id = randomUUID()
     let abort: (() => void) | undefined
@@ -585,7 +547,10 @@ export class MydshRuntimeSupervisor {
         if (!isRecord(message.payload) || Object.keys(message.payload).length)
           throw new Error('桌面连接身份请求无效')
         value = this.connectionToken
-      } else if (message.method && isConnectionOrAutomationMethod(message.method)) {
+      } else if (
+        message.method &&
+        (CONNECTION_SYSTEM_METHODS.has(message.method) || message.method.startsWith('automation.'))
+      ) {
         const isAutomation = message.method.startsWith('automation.')
         const handler = isAutomation ? this.options.automationSystem : this.options.connectionSystem
         const maxBytes = isAutomation ? 2 * 1024 * 1024 : 256 * 1024
@@ -599,7 +564,7 @@ export class MydshRuntimeSupervisor {
             isAutomation ? '桌面自动化服务不可用或并发请求过多' : '连接凭据服务不可用或请求过多',
           )
         }
-        boundedJson(message.payload, maxBytes)
+        assertBoundedPayload(message.payload, maxBytes)
         const controller = new AbortController()
         this.connectionCalls.set(message.id, controller)
         try {

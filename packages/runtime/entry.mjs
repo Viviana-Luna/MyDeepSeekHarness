@@ -209,7 +209,7 @@ parent.on('message', ({ data: message }) => {
     void stop()
     return
   }
-  if (message.type !== 'call' && message.type !== 'open') return
+  if (message.type !== 'call' && message.type !== 'internal-call' && message.type !== 'open') return
   if (
     typeof message.id !== 'string' ||
     message.id.length > 128 ||
@@ -288,7 +288,13 @@ async function dispatch(message) {
       return
     }
     let value
-    if (message.endpoint === 'mydshRuntime/status')
+    if (message.type === 'internal-call') {
+      if (message.endpoint === 'mydshCredentials/read') {
+        value = await readRuntimeCredentialSecret(ctx, message.payload)
+      } else {
+        throw new Error(`运行核心未提供内部接口：${message.endpoint}`)
+      }
+    } else if (message.endpoint === 'mydshRuntime/status')
       value = {
         busy:
           ctx.agents.list().some(agent => agent.status === 'running') ||
@@ -299,8 +305,8 @@ async function dispatch(message) {
         throw new Error('界面资源占用信息无效')
       uiBusyReason = message.payload.reason || undefined
       value = true
-    } else if (message.endpoint === 'mydshCredentials/read')
-      value = await readRuntimeCredentialSecret(ctx, message.payload)
+    } else if (message.endpoint.startsWith('mydshCredentials/'))
+      throw new Error('运行核心拒绝经普通调用通道访问本机凭据接口')
     else if (message.endpoint.startsWith('mydshPlugins/'))
       value = await pluginCall(message.endpoint.slice('mydshPlugins/'.length), message.payload)
     else if (message.endpoint.startsWith('mydshConverter/'))

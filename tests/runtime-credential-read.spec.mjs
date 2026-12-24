@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readRuntimeCredentialSecret } from '../packages/runtime/credential-read.mjs'
 import { discoverModels } from '../packages/llm/llm-pi-ai/lib/discovery.js'
+import { TYPERT_REMOTE } from '../packages/llm/llm/contracts/typert.remote-client.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -12,12 +13,25 @@ afterEach(() => {
 })
 
 describe('Runtime 内部按需读取本机凭据', () => {
-  it('只接受合法环境变量引用，缺失时返回未配置而不暴露异常细节', async () => {
-    const resolve = vi.fn(async ref =>
-      ref === 'OPENAI_API_KEY' ? { value: 'sk-secret-runtime-123', source: 'file' } : undefined,
-    )
+  it('只接受合法环境变量引用，允许读取私有文件层与已声明提供商引用，拒绝任意无关环境变量探测', async () => {
+    const resolve = vi.fn(async ref => {
+      if (ref === 'OPENAI_API_KEY') return { value: 'sk-secret-runtime-123', source: 'file' }
+      if (ref === 'DEEPSEEK_API_KEY') return { value: 'sk-env-declared-456', source: 'env' }
+      if (ref === 'AWS_SECRET_ACCESS_KEY') return { value: 'aws-unrelated-secret', source: 'env' }
+      return undefined
+    })
     const ctx = {
-      get: name => (name === 'credentials' ? { resolve } : undefined),
+      get: name => {
+        if (name === 'credentials') return { resolve }
+        if (name === 'llm') {
+          return {
+            listConfigurableProviders: async () => [
+              { provider: 'deepseek', nativeAuth: { env: ['DEEPSEEK_API_KEY'], oauth: false } },
+            ],
+          }
+        }
+        return undefined
+      },
     }
 
     await expect(readRuntimeCredentialSecret(ctx, { ref: 'OPENAI_API_KEY' })).resolves.toEqual({
@@ -25,6 +39,14 @@ describe('Runtime 内部按需读取本机凭据', () => {
       value: 'sk-secret-runtime-123',
       source: 'file',
     })
+    await expect(readRuntimeCredentialSecret(ctx, { ref: 'DEEPSEEK_API_KEY' })).resolves.toEqual({
+      configured: true,
+      value: 'sk-env-declared-456',
+      source: 'env',
+    })
+    await expect(
+      readRuntimeCredentialSecret(ctx, { ref: 'AWS_SECRET_ACCESS_KEY' }),
+    ).rejects.toThrow('仅允许按需读取本机凭据文件或模型提供商声明的凭据引用')
     await expect(readRuntimeCredentialSecret(ctx, { ref: 'UNSET_API_KEY' })).resolves.toEqual({
       configured: false,
     })
@@ -42,7 +64,7 @@ describe('Runtime 内部按需读取本机凭据', () => {
 })
 
 describe('模型发现支持携带草稿自定义请求头', () => {
-  it('合并并优先使用草稿自定义请求头，同时保留鉴权与归因请求头优先级', async () => {
+  it('合并并优先使用草稿自定义请求头，拒绝非法头值时不通过 cause 泄漏原值，且远端契约严格模式放行 headers', async () => {
     let capturedHeaders
     vi.stubGlobal(
       'fetch',
@@ -76,5 +98,33 @@ describe('模型发现支持携带草稿自定义请求头', () => {
     expect(capturedHeaders?.get('x-extra')).toBe('enabled')
     expect(capturedHeaders?.get('authorization')).toBe('Bearer sk-draft-probe')
     expect(capturedHeaders?.get('accept')).toBe('application/json')
+
+    // 非法请求头值报错不应把含密钥的原始头值经 cause 泄漏。
+    let thrown
+    try {
+      await discoverModels({
+        baseURL: 'https://gateway.example.test/v1',
+        api: 'openai-completions',
+        headers: { 'X-Api-Key': 'sk-secret-do-not-leak\r\nX-Injected: 1' },
+      })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeInstanceOf(Error)
+    expect(thrown.cause).toBeUndefined()
+    expect(String(thrown.message)).not.toContain('sk-secret-do-not-leak')
+
+    // 确认 remote-client 契约与 host 契约同步支持 headers。
+    const strictSchema =
+      TYPERT_REMOTE.methods['llm/discoverModels'].parameters[1].strictCodec.create()
+    expect(
+      strictSchema.parse({
+        baseURL: 'https://gateway.example.test/v1',
+        headers: { 'X-Tenant': 'draft-tenant' },
+      }),
+    ).toEqual({
+      baseURL: 'https://gateway.example.test/v1',
+      headers: { 'X-Tenant': 'draft-tenant' },
+    })
   })
 })

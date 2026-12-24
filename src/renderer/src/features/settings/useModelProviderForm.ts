@@ -128,7 +128,8 @@ function deriveProviderState(options: {
   const declared = custom || provider?.declared === true
   const inputField: 'input' | 'inputModalities' = isDeepSeek ? 'inputModalities' : 'input'
   const protocols = enumStringsAtField(namespace.schema, 'api')
-  const keyRef = providerKeyRef(options.route, effective)
+  const keyRefSource = Object.hasOwn(options.draft, 'apiKeyEnv') ? options.draft : effective
+  const keyRef = providerKeyRef(options.route, keyRefSource)
   const ownsModels = Object.hasOwn(options.draft, 'models')
   const models = resolveCurrentModels({
     ownsModels,
@@ -282,7 +283,10 @@ async function commitProviderSettings(
 ): Promise<void> {
   const { derived, draft, initial, namespace, revision, route, secret } = params
   const next: Record<string, unknown> = { ...draft }
-  if (secret || (!derived.isDeepSeek && Boolean(derived.credential) && !next.apiKeyEnv)) {
+  if (
+    !Object.hasOwn(draft, 'apiKeyEnv') &&
+    (secret.length > 0 || (!derived.isDeepSeek && derived.credential?.configured === true))
+  ) {
     next.apiKeyEnv = derived.keyRef
   }
   if (derived.custom) {

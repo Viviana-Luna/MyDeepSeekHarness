@@ -118,8 +118,8 @@ async function dispatchSpecialHostOperation(
   const { operation, payload } = request
   if (operation === 'readCredentialSecret') {
     const parsed = parseCredentialReadArgument(asRecord(payload) ?? {})
-    // 仅由已复核的本地设置页在用户主动显隐/复制时按需读取，不经 Typert Remote 暴露也不写入普通日志。
-    const result = (await options.supervisor.call('mydshCredentials/read', parsed)) as {
+    // 仅由已复核的本地设置页经主进程内部专用通道按需读取，不经 Typert Remote 或通用 call 暴露，也不写入普通日志。
+    const result = (await options.supervisor.internalCall('mydshCredentials/read', parsed)) as {
       ok: boolean
       value?: unknown
       error?: { message?: string }

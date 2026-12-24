@@ -302,6 +302,34 @@ export const PI_AI_PROFILE_ALLOWED_KEYS = new Set([
   ...PI_AI_EXTRA_OPTIONS.map(option => option.key),
 ])
 
+/** DeepSeek（`llm-deepseek`）提供商配置顶层允许的字段白名单，严格对齐后端 `deepSeekConfigFields`。 */
+export const DEEPSEEK_PROFILE_ALLOWED_KEYS = new Set([
+  'apiKeyEnv',
+  'baseURL',
+  'thinking',
+  'reasoningEffort',
+  'maxTokens',
+  'defaultContextWindow',
+  'models',
+  'streamIdleTimeoutMs',
+  'maxRequestFilesBytes',
+  'maxInlineRequestImageBytes',
+  'maxImagesPerRequest',
+  'imageOffloadByteQuantum',
+  'inlineImageOffloadByteQuantum',
+  'imageOffloadCountQuantum',
+  'fileUploadConcurrency',
+  'fileUploadMaxRetries',
+  'fileUploadRetryDelayMs',
+  'filesApiTimeoutMs',
+  'fileExpiresAfterSeconds',
+  'fileRefreshMarginSeconds',
+  'fileQuotaCleanupBatch',
+  'retryPolicy',
+  'modelsTimeoutMs',
+  'modelsMaxAgeMs',
+])
+
 /** 单个自定义请求头表单行。 */
 export interface CustomHeaderRow {
   readonly id: string

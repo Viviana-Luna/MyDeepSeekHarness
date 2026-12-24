@@ -37,18 +37,20 @@ function headerRowsFromDraft(rawHeaders: unknown): CustomHeaderRow[] {
 }
 
 function CustomHeadersCard({ form }: { readonly form: ModelProviderFormState }) {
+  const { setAdvancedError } = form
   const [rows, setRows] = useState<CustomHeaderRow[]>(() => headerRowsFromDraft(form.draft.headers))
   const [headerError, setHeaderError] = useState<string | null>(null)
   const localSignatureRef = useRef(JSON.stringify(form.draft.headers ?? null))
 
-  // 当上方配置 JSON 编辑更新了 `form.draft.headers` 时，反向同步到键值输入行。
+  // 当上方配置 JSON 编辑更新了 `form.draft.headers` 时，反向同步键值行并清除陈旧请求头校验错误。
   useEffect(() => {
     const incomingSignature = JSON.stringify(form.draft.headers ?? null)
     if (incomingSignature === localSignatureRef.current) return
     localSignatureRef.current = incomingSignature
     setRows(headerRowsFromDraft(form.draft.headers))
     setHeaderError(null)
-  }, [form.draft.headers])
+    setAdvancedError('headers', null)
+  }, [form.draft.headers, setAdvancedError])
 
   const commitRows = (nextRows: CustomHeaderRow[]) => {
     setRows(nextRows)
@@ -333,6 +335,17 @@ function ExtraOptionsCard({ form }: { readonly form: ModelProviderFormState }) {
   const [optionErrors, setOptionErrors] = useState<Readonly<Record<string, string>>>({})
 
   useEffect(() => {
+    const activeSet = new Set(activeKeys)
+    setOptionErrors(current => {
+      const staleKeys = Object.keys(current).filter(key => !activeSet.has(key))
+      if (staleKeys.length === 0) return current
+      const next = { ...current }
+      for (const key of staleKeys) delete next[key]
+      return next
+    })
+  }, [activeKeys])
+
+  useEffect(() => {
     const firstError = Object.values(optionErrors)[0] ?? null
     setAdvancedError('extraOptions', firstError)
   }, [optionErrors, setAdvancedError])
@@ -458,50 +471,75 @@ function ExtraOptionsCard({ form }: { readonly form: ModelProviderFormState }) {
 function ConfigJsonEditorCard({ form }: { readonly form: ModelProviderFormState }) {
   const { setAdvancedError } = form
   const [open, setOpen] = useState(false)
+  const includeKeyRef = form.credential?.configured === true || form.key.trim().length > 0
   const canonicalJson = useMemo(
     () =>
       serializeProviderProfileJson(form.draft, {
         keyRef: form.keyRef,
-        includeKeyRef: form.credential?.configured === true || form.key.trim().length > 0,
+        includeKeyRef,
       }),
-    [form.credential?.configured, form.draft, form.key, form.keyRef],
+    [form.draft, form.keyRef, includeKeyRef],
   )
   const [jsonText, setJsonText] = useState(canonicalJson)
   const [jsonError, setJsonError] = useState<string | null>(null)
   const lastAppliedDraftRef = useRef(JSON.stringify(form.draft))
+  const lastSyncedCanonicalRef = useRef(canonicalJson)
 
-  // 上方表单任意字段更新时，自动把规范配置 JSON 同步到编辑器。
+  // 上方表单任意字段或合成凭据引用更新时，自动把规范配置 JSON 同步到编辑器。
   useEffect(() => {
     const currentSignature = JSON.stringify(form.draft)
-    if (currentSignature === lastAppliedDraftRef.current) return
+    const draftChanged = currentSignature !== lastAppliedDraftRef.current
+    const syntheticChanged = jsonError === null && canonicalJson !== lastSyncedCanonicalRef.current
+    if (!draftChanged && !syntheticChanged) return
     lastAppliedDraftRef.current = currentSignature
+    lastSyncedCanonicalRef.current = canonicalJson
     setJsonText(canonicalJson)
     setJsonError(null)
     setAdvancedError('json', null)
-  }, [canonicalJson, form.draft, setAdvancedError])
+  }, [canonicalJson, form.draft, jsonError, setAdvancedError])
 
-  const handleJsonChange = (nextText: string) => {
+  const applyValidatedJson = (nextText: string, preserveSyntheticKeyRef: boolean) => {
     setJsonText(nextText)
     const result = parseAndValidateProviderProfileJson(nextText, {
       isDeepSeek: form.isDeepSeek,
       protocols: form.protocols,
     })
     setJsonError(result.error)
-    form.setAdvancedError('json', result.error)
-    if (result.error === null && result.draft !== undefined) {
-      lastAppliedDraftRef.current = JSON.stringify(result.draft)
-      form.replaceDraft(result.draft)
+    setAdvancedError('json', result.error)
+    if (result.error !== null || result.draft === undefined) return
+    const nextDraft = { ...result.draft }
+    // 仅点击“格式化”且原本草稿不含 `apiKeyEnv` 时，不把仅用于预览的合成引用写回草稿造成假脏态。
+    if (
+      preserveSyntheticKeyRef &&
+      includeKeyRef &&
+      !Object.hasOwn(form.draft, 'apiKeyEnv') &&
+      nextDraft.apiKeyEnv === form.keyRef
+    ) {
+      delete nextDraft.apiKeyEnv
     }
+    const nextSignature = JSON.stringify(nextDraft)
+    lastSyncedCanonicalRef.current = serializeProviderProfileJson(nextDraft, {
+      keyRef: form.keyRef,
+      includeKeyRef,
+    })
+    if (nextSignature !== JSON.stringify(form.draft)) {
+      lastAppliedDraftRef.current = nextSignature
+      form.replaceDraft(nextDraft)
+    }
+  }
+
+  const handleJsonChange = (nextText: string) => {
+    applyValidatedJson(nextText, false)
   }
 
   const handleFormat = () => {
     const formatted = formatProviderProfileJson(jsonText)
     if (formatted.error !== null || formatted.formatted === undefined) {
       setJsonError(formatted.error)
-      form.setAdvancedError('json', formatted.error)
+      setAdvancedError('json', formatted.error)
       return
     }
-    handleJsonChange(formatted.formatted)
+    applyValidatedJson(formatted.formatted, true)
   }
 
   return (
@@ -570,7 +608,7 @@ function ConfigJsonEditorCard({ form }: { readonly form: ModelProviderFormState 
 export function ProviderAdvancedConfigSection({ form }: ProviderAdvancedConfigSectionProps) {
   return (
     <div className="models-advanced-section">
-      <CustomHeadersCard form={form} />
+      {!form.isDeepSeek && <CustomHeadersCard form={form} />}
       {!form.isDeepSeek && <ExtraOptionsCard form={form} />}
       <ConfigJsonEditorCard form={form} />
     </div>

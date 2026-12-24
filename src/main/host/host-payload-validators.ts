@@ -314,12 +314,26 @@ function parseDiscoveryHeaders(value: unknown): Record<string, string> | undefin
     throw new Error(`模型发现请求头最多包含 ${String(MAX_DISCOVERY_HEADERS)} 项`)
   }
   const parsed: Record<string, string> = {}
+  const seenLower = new Set<string>()
   for (const [name, headerValue] of entries) {
-    if (name.length === 0 || name.length > 128 || !HTTP_HEADER_NAME.test(name)) {
-      throw new Error(`模型发现请求头名称无效：${name}`)
+    const safeName = name.slice(0, 64)
+    if (
+      name.length === 0 ||
+      name.length > 128 ||
+      name === '__proto__' ||
+      name === 'prototype' ||
+      name === 'constructor' ||
+      !HTTP_HEADER_NAME.test(name)
+    ) {
+      throw new Error(`模型发现请求头名称无效：${safeName}`)
     }
+    const lower = name.toLowerCase()
+    if (seenLower.has(lower)) {
+      throw new Error(`模型发现请求头名称重复：${safeName}`)
+    }
+    seenLower.add(lower)
     if (typeof headerValue !== 'string' || !isValidHttpHeaderValue(headerValue)) {
-      throw new Error(`模型发现请求头“${name}”的值包含非法字符或过长`)
+      throw new Error(`模型发现请求头“${safeName}”的值包含非法字符或过长`)
     }
     parsed[name] = headerValue
   }

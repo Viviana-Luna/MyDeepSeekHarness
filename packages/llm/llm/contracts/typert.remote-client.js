@@ -11,6 +11,7 @@ const _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1$schema = () => (_deeps
   'baseURL': z.string().optional().describe('Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one.'),
   'api': z.string().optional().describe('Wire protocol the endpoint speaks, when the draft names one.'),
   'apiKey': z.string().optional().describe('Credential for this interrogation alone; the harness never stores it.'),
+  'headers': z.record(z.string(), z.string()).optional().describe('Draft request headers for this interrogation alone; overrides stored profile headers.'),
 }))
 let _deepseek_ai_dsh_llm_llm_discoverModels_result$schema$value
 const _deepseek_ai_dsh_llm_llm_discoverModels_result$schema = () => (_deepseek_ai_dsh_llm_llm_discoverModels_result$schema$value ??= z.array(z.object({
@@ -48,6 +49,7 @@ const _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1_strict$schema = () => 
   'baseURL': z.string().optional().describe('Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one.'),
   'api': z.string().optional().describe('Wire protocol the endpoint speaks, when the draft names one.'),
   'apiKey': z.string().optional().describe('Credential for this interrogation alone; the harness never stores it.'),
+  'headers': z.record(z.string(), z.string()).optional().describe('Draft request headers for this interrogation alone; overrides stored profile headers.'),
 }))
 
 export const TYPERT_REMOTE = createTypertRemoteInfo({
@@ -84,13 +86,13 @@ export const TYPERT_REMOTE = createTypertRemoteInfo({
             mode: 'strict',
             typeSymbol: '@deepseek-ai/dsh-llm/types#LlmModelDiscoveryRequest',
             create: _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1$schema,
-            jsonSchema: {"type":"object","properties":{"provider":{"type":"string","description":"Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."},"baseURL":{"type":"string","description":"Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."},"api":{"type":"string","description":"Wire protocol the endpoint speaks, when the draft names one."},"apiKey":{"type":"string","description":"Credential for this interrogation alone; the harness never stores it."}},"required":[],"additionalProperties":true},
+            jsonSchema: {"type":"object","properties":{"provider":{"type":"string","description":"Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."},"baseURL":{"type":"string","description":"Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."},"api":{"type":"string","description":"Wire protocol the endpoint speaks, when the draft names one."},"apiKey":{"type":"string","description":"Credential for this interrogation alone; the harness never stores it."},"headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Draft request headers for this interrogation alone; overrides stored profile headers."}},"required":[],"additionalProperties":true},
           },
           strictCodec: {
             mode: 'strict',
             typeSymbol: '@deepseek-ai/dsh-llm/types#LlmModelDiscoveryRequest',
             create: _deepseek_ai_dsh_llm_llm_discoverModels_parameter_1_strict$schema,
-            jsonSchema: {"type":"object","properties":{"provider":{"type":"string","description":"Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."},"baseURL":{"type":"string","description":"Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."},"api":{"type":"string","description":"Wire protocol the endpoint speaks, when the draft names one."},"apiKey":{"type":"string","description":"Credential for this interrogation alone; the harness never stores it."}},"required":[],"additionalProperties":false},
+            jsonSchema: {"type":"object","properties":{"provider":{"type":"string","description":"Route the draft is editing, when it edits an existing one. A route whose adapter already knows its models answers from that knowledge instead of asking the endpoint — the adapter's own registry is the better answer, and it costs no network call."},"baseURL":{"type":"string","description":"Endpoint to interrogate. Optional because a route the adapter already describes needs none; a route it does not must supply one."},"api":{"type":"string","description":"Wire protocol the endpoint speaks, when the draft names one."},"apiKey":{"type":"string","description":"Credential for this interrogation alone; the harness never stores it."},"headers":{"type":"object","additionalProperties":{"type":"string"},"description":"Draft request headers for this interrogation alone; overrides stored profile headers."}},"required":[],"additionalProperties":false},
           },
         },
       ],

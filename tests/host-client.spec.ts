@@ -1719,4 +1719,35 @@ describe('DSH Host 设置请求边界', () => {
     ).rejects.toThrow('包含未知字段 content')
     expect(authoringFetch).not.toHaveBeenCalled()
   })
+
+  it('模型发现请求头拒绝原型链键名与大小写重复键', async () => {
+    await expect(
+      callDshHost(
+        new URL('http://127.0.0.1:3080/'),
+        'discoverProviderModels',
+        {
+          settingsNs: 'llm-pi-ai',
+          baseURL: 'https://gateway.example.test/v1',
+          headers: Object.defineProperty({}, '__proto__', {
+            value: 'polluted',
+            enumerable: true,
+          }) as Record<string, string>,
+        },
+        responseFetch(undefined),
+      ),
+    ).rejects.toThrow('请求头名称无效')
+
+    await expect(
+      callDshHost(
+        new URL('http://127.0.0.1:3080/'),
+        'discoverProviderModels',
+        {
+          settingsNs: 'llm-pi-ai',
+          baseURL: 'https://gateway.example.test/v1',
+          headers: { 'X-Tenant': 'a', 'x-tenant': 'b' },
+        },
+        responseFetch(undefined),
+      ),
+    ).rejects.toThrow('请求头名称重复')
+  })
 })

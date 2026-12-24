@@ -256,7 +256,9 @@ function remoteRequest(
     typeof endpoint !== 'string' ||
     endpoint.length > 256 ||
     !/^[A-Za-z][\w.-]*\/[A-Za-z][\w.-]*$/u.test(endpoint) ||
-    /^mydsh(?:Runtime|Plugins|Converter|Workspace|Terminal|Projects|Sessions)\//u.test(endpoint)
+    /^mydsh(?:Runtime|Plugins|Converter|Workspace|Terminal|Projects|Sessions|Credentials)\//u.test(
+      endpoint,
+    )
   )
     throw new Error('插件 Remote 方法不在公开业务范围内')
   if (!args || typeof args !== 'object' || Array.isArray(args))

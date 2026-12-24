@@ -118,6 +118,37 @@ describe('pi-ai 提供商高级配置纯函数校验', () => {
     expect(parseExtraOptionInput('compat', '{"unknownSwitch": true}').error).toContain(
       '不受支持的开关字段',
     )
+    // retryPolicy 与后端 RetryPolicySchema 对齐：mode 必填，延迟参数嵌套在 backoff 中。
+    expect(
+      parseExtraOptionInput(
+        'retryPolicy',
+        '{"mode":"normal","maxRetries":3,"backoff":{"initialDelayMs":500,"maxDelayMs":5000,"jitterRatio":0.2}}',
+      ).error,
+    ).toBeNull()
+    expect(parseExtraOptionInput('retryPolicy', '{"maxRetries":3}').error).toContain('必填项')
+    expect(
+      parseExtraOptionInput('retryPolicy', '{"mode":"normal","initialDelayMs":500}').error,
+    ).toContain('不受支持的字段')
+    expect(
+      parseExtraOptionInput(
+        'retryPolicy',
+        '{"mode":"normal","backoff":{"initialDelayMs":9000,"maxDelayMs":1000}}',
+      ).error,
+    ).toContain('不能大于 maxDelayMs')
+
+    // DeepSeek 提供商显式拒绝 headers 与 protocol。
+    expect(
+      parseAndValidateProviderProfileJson('{"headers":{"X-A":"1"}}', {
+        isDeepSeek: true,
+        protocols: [],
+      }).error,
+    ).toContain('不支持自定义请求头')
+    expect(
+      parseAndValidateProviderProfileJson('{"protocol":"anthropic"}', {
+        isDeepSeek: true,
+        protocols: [],
+      }).error,
+    ).toContain('protocol')
 
     // 序列化绝不输出明文密钥字段，仅保留 apiKeyEnv。
     const serialized = serializeProviderProfileJson(
@@ -322,5 +353,106 @@ describe('ModelProviderEditor 升级体验：API Key 显隐/复制、请求头�
       )
     })
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('防止异步读取密钥竞态泄漏、卸载后写剪贴板，并在 JSON 修正后清除过期高级校验错误且不误标脏态', async () => {
+    let resolveSecret: ((value: unknown) => void) | undefined
+    storeMock.callHost.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveSecret = resolve
+        }),
+    )
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const { unmount } = render(
+      <ModelProviderEditor
+        provider={PROVIDER}
+        namespace={NAMESPACE}
+        credentials={CREDENTIALS}
+        taken={[]}
+        readOnly={false}
+        removable
+        inheritedModels={[]}
+        onClose={vi.fn()}
+        onRequestRemove={vi.fn()}
+        reload={vi.fn().mockResolvedValue(undefined)}
+        setCredential={vi.fn().mockResolvedValue(true)}
+        unsetCredential={vi.fn().mockResolvedValue(true)}
+      />,
+    )
+
+    // 1. 点击复制发起异步读取，但在返回前卸载组件，不得在卸载后写入剪贴板。
+    fireEvent.click(screen.getByRole('button', { name: '复制密钥' }))
+    expect(storeMock.callHost).toHaveBeenCalledWith('readCredentialSecret', {
+      ref: 'ACME_GATEWAY_API_KEY',
+    })
+    unmount()
+    resolveSecret?.({ configured: true, value: 'sk-should-not-copy', source: 'file' })
+    await Promise.resolve()
+    expect(writeText).not.toHaveBeenCalled()
+
+    // 2. 通过 JSON 修正请求头和删除非法额外选项后，不应残留旧错误阻塞保存，且格式化未改表单不误标脏态。
+    storeMock.callHost.mockResolvedValue({ ...NAMESPACE, revision: 4 })
+    const reload = vi.fn().mockResolvedValue(undefined)
+    const onClose = vi.fn()
+    render(
+      <ModelProviderEditor
+        provider={PROVIDER}
+        namespace={{
+          ...NAMESPACE,
+          user: {
+            providers: {
+              'acme-gateway': {
+                displayName: 'Acme Gateway',
+                api: 'openai-completions',
+                baseURL: 'https://gateway.acme.test/v1',
+                models: [{ id: 'acme-pro', name: 'Acme Pro' }],
+              },
+            },
+          },
+        }}
+        credentials={CREDENTIALS}
+        taken={[]}
+        readOnly={false}
+        removable
+        inheritedModels={[]}
+        onClose={onClose}
+        onRequestRemove={vi.fn()}
+        reload={reload}
+        setCredential={vi.fn().mockResolvedValue(true)}
+        unsetCredential={vi.fn().mockResolvedValue(true)}
+      />,
+    )
+
+    // 先在未修改状态下展开配置 JSON 并点「格式化」，不应误标为“未保存更改”。
+    fireEvent.click(screen.getByRole('button', { name: /配置 JSON/u }))
+    const saveButton = screen.getByRole<HTMLButtonElement>('button', { name: '保存更改' })
+    expect(screen.queryByText('未保存更改')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '格式化配置 JSON' }))
+    expect(screen.queryByText('未保存更改')).toBeNull()
+
+    // 制造请求头非法错误与额外选项非法错误，再全部通过配置 JSON 修正/移除，应顺利保存。
+    fireEvent.click(screen.getByRole('button', { name: '添加请求头' }))
+    fireEvent.change(screen.getByLabelText('第 1 个请求头值'), { target: { value: 'missing-key' } })
+    fireEvent.click(screen.getByRole('button', { name: '+ timeoutMs' }))
+    fireEvent.change(screen.getByLabelText('额外选项 timeoutMs'), { target: { value: '-5' } })
+
+    const jsonArea = screen.getByLabelText<HTMLTextAreaElement>('提供商配置 JSON')
+    fireEvent.change(jsonArea, {
+      target: {
+        value:
+          '{"displayName":"Acme Gateway","api":"openai-completions","baseURL":"https://gateway.acme.test/v1","headers":{"X-Fixed":"ok"},"models":[{"id":"acme-pro","name":"Acme Pro"}]}',
+      },
+    })
+    fireEvent.click(saveButton)
+    await waitFor(() => {
+      expect(storeMock.callHost).toHaveBeenCalledWith('mutateSettings', expect.anything())
+      expect(onClose).toHaveBeenCalledOnce()
+    })
   })
 })

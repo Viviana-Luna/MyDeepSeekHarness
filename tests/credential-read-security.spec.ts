@@ -25,6 +25,7 @@ vi.mock('electron', () => ({
 }))
 
 import { HOST_CHANNELS, installHostIpcController } from '../src/main/host/host-ipc-controller.ts'
+import { installRemoteController } from '../src/main/runtime/remote-controller.ts'
 
 afterEach(() => {
   electronMock.handlers.clear()
@@ -33,8 +34,9 @@ afterEach(() => {
 })
 
 describe('受信任设置页按需读取本机凭据安全边界', () => {
-  it('主进程 IPC 仅允许通过发送方校验的受信任调用方读取明文，拒绝未授权调用与多余字段并正确清理', async () => {
-    const supervisorCall = vi.fn(async () => ({
+  it('主进程 IPC 仅允许通过发送方校验的受信任调用方经内部专用通道读取明文，拒绝未授权调用与多余字段并正确清理', async () => {
+    const supervisorCall = vi.fn()
+    const supervisorInternalCall = vi.fn(async () => ({
       ok: true,
       value: { configured: true, value: 'sk-local-only-999', source: 'file' },
     }))
@@ -49,6 +51,7 @@ describe('受信任设置页按需读取本机凭据安全边界', () => {
       supervisor: {
         getState: () => ({ kind: 'ready', sessionCookie: 'c=1' }),
         call: supervisorCall,
+        internalCall: supervisorInternalCall,
         fetch: vi.fn(),
       } as never,
       runtimeStream: vi.fn() as never,
@@ -66,6 +69,7 @@ describe('受信任设置页按需读取本机凭据安全边界', () => {
     await expect(
       handler({ sender: { id: 2 } }, 'readCredentialSecret', { ref: 'OPENAI_API_KEY' }),
     ).rejects.toThrow('未受信任窗口')
+    expect(supervisorInternalCall).not.toHaveBeenCalled()
     expect(supervisorCall).not.toHaveBeenCalled()
 
     // 非法引用与多余字段在主进程阶段即拦截。
@@ -78,9 +82,9 @@ describe('受信任设置页按需读取本机凭据安全边界', () => {
     await expect(
       handler({ sender: trustedSender }, 'readCredentialSecret', { ref: 'not-valid-ref' }),
     ).rejects.toThrow('环境变量格式的标识符')
-    expect(supervisorCall).not.toHaveBeenCalled()
+    expect(supervisorInternalCall).not.toHaveBeenCalled()
 
-    // 受信任本地设置页按需读取成功，且不会向普通日志输出明文。
+    // 受信任本地设置页按需读取仅走 internalCall，且不会向普通日志输出明文。
     await expect(
       handler({ sender: trustedSender }, 'readCredentialSecret', { ref: 'OPENAI_API_KEY' }),
     ).resolves.toEqual({
@@ -88,12 +92,41 @@ describe('受信任设置页按需读取本机凭据安全边界', () => {
       value: 'sk-local-only-999',
       source: 'file',
     })
-    expect(supervisorCall).toHaveBeenCalledWith('mydshCredentials/read', {
+    expect(supervisorInternalCall).toHaveBeenCalledWith('mydshCredentials/read', {
       ref: 'OPENAI_API_KEY',
     })
+    expect(supervisorCall).not.toHaveBeenCalled()
     expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('sk-local-only-999')
 
     await controller.dispose()
     expect(electronMock.handlers.has(HOST_CHANNELS.call)).toBe(false)
+  })
+
+  it('插件 Remote 网关直接拒绝访问 mydshCredentials/read，绝不透传至后台 Runtime', async () => {
+    const supervisorCall = vi.fn()
+    const dispose = installRemoteController(
+      {
+        isDestroyed: () => false,
+        on: vi.fn(),
+        off: vi.fn(),
+        removeListener: vi.fn(),
+        webContents: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn(), send: vi.fn() },
+      } as never,
+      {
+        getState: () => ({ kind: 'ready' }),
+        subscribe: () => () => undefined,
+        call: supervisorCall,
+        follow: vi.fn(),
+      } as never,
+      () => undefined,
+    )
+
+    const remoteCall = electronMock.handlers.get('mydsh:remote:call')!
+    await expect(
+      remoteCall({}, 'mydshCredentials/read', { ref: 'OPENAI_API_KEY' }),
+    ).rejects.toThrow('不在公开业务范围内')
+    expect(supervisorCall).not.toHaveBeenCalled()
+
+    dispose()
   })
 })

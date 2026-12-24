@@ -9,6 +9,7 @@ import {
   CACHE_RETENTION_VALUES,
   COMPAT_BOOLEAN_KEYS,
   COMPAT_ENUM_FIELDS,
+  DEEPSEEK_PROFILE_ALLOWED_KEYS,
   EXTRA_OPTION_MAP,
   FORBIDDEN_SECRET_FIELDS,
   MODALITIES,
@@ -179,21 +180,53 @@ function validateThinkingBudgets(value: unknown): string | null {
   return null
 }
 
+function validateRetryBackoff(value: unknown): string | null {
+  if (!isRecord(value)) return 'retryPolicy.backoff 必须是 JSON 对象。'
+  const allowed = new Set(['initialDelayMs', 'maxDelayMs', 'jitterRatio'])
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) return `retryPolicy.backoff 包含不受支持的字段：${key}`
+  }
+  const initialDelay = value.initialDelayMs
+  if (
+    initialDelay !== undefined &&
+    (typeof initialDelay !== 'number' ||
+      !Number.isFinite(initialDelay) ||
+      initialDelay <= 0 ||
+      initialDelay > MAX_TIMER_DELAY_MS)
+  ) {
+    return 'retryPolicy.backoff.initialDelayMs 必须是有效正数。'
+  }
+  const maxDelay = value.maxDelayMs
+  if (
+    maxDelay !== undefined &&
+    (typeof maxDelay !== 'number' ||
+      !Number.isFinite(maxDelay) ||
+      maxDelay <= 0 ||
+      maxDelay > MAX_TIMER_DELAY_MS)
+  ) {
+    return 'retryPolicy.backoff.maxDelayMs 必须是有效正数。'
+  }
+  if (typeof initialDelay === 'number' && typeof maxDelay === 'number' && initialDelay > maxDelay) {
+    return 'retryPolicy.backoff.initialDelayMs 不能大于 maxDelayMs。'
+  }
+  const jitter = value.jitterRatio
+  if (
+    jitter !== undefined &&
+    (typeof jitter !== 'number' || !Number.isFinite(jitter) || jitter < 0 || jitter > 1)
+  ) {
+    return 'retryPolicy.backoff.jitterRatio 必须在 0 到 1 之间。'
+  }
+  return null
+}
+
 function validateRetryPolicy(value: unknown): string | null {
   if (!isRecord(value)) return 'retryPolicy 必须是 JSON 对象。'
-  const allowed = new Set([
-    'mode',
-    'maxRetries',
-    'initialDelayMs',
-    'maxDelayMs',
-    'jitterRatio',
-    'retryableCodes',
-  ])
+  const allowed = new Set(['mode', 'maxRetries', 'retryableCodes', 'backoff'])
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) return `retryPolicy 包含不受支持的字段：${key}`
   }
-  if (value.mode !== undefined && value.mode !== 'normal' && value.mode !== 'always') {
-    return 'retryPolicy.mode 仅支持 normal 或 always。'
+  if (value.mode !== 'normal' && value.mode !== 'always') {
+    return 'retryPolicy.mode 为必填项，仅支持 normal 或 always。'
   }
   if (
     value.maxRetries !== undefined &&
@@ -203,6 +236,19 @@ function validateRetryPolicy(value: unknown): string | null {
   ) {
     return 'retryPolicy.maxRetries 必须是非负整数。'
   }
+  if (value.retryableCodes !== undefined) {
+    if (
+      !Array.isArray(value.retryableCodes) ||
+      value.retryableCodes.length === 0 ||
+      value.retryableCodes.some(code => typeof code !== 'string' || code.length === 0)
+    ) {
+      return 'retryPolicy.retryableCodes 必须是非空字符串数组。'
+    }
+    if (new Set(value.retryableCodes).size !== value.retryableCodes.length) {
+      return 'retryPolicy.retryableCodes 不能包含重复项。'
+    }
+  }
+  if (value.backoff !== undefined) return validateRetryBackoff(value.backoff)
   return null
 }
 
@@ -422,7 +468,22 @@ export function parseAndValidateProviderProfileJson(
         error: `配置文件仅保存 apiKeyEnv 凭据引用，请勿在 JSON 中写入明文字段“${key}”；请在上方 API Key 输入框中配置密钥。`,
       }
     }
-    if (!options.isDeepSeek) {
+    if (options.isDeepSeek) {
+      if (key === 'headers') {
+        return { error: 'DeepSeek 官方提供商不支持自定义请求头（headers）。' }
+      }
+      if (key === 'protocol') {
+        return { error: 'DeepSeek 提供商不支持 protocol 字段，请使用兼容的 baseURL。' }
+      }
+      if (!DEEPSEEK_PROFILE_ALLOWED_KEYS.has(key)) {
+        return { error: `DeepSeek 提供商配置不支持字段：${key}` }
+      }
+      if (key === 'retryPolicy') {
+        const retryError = validateRetryPolicy(value)
+        if (retryError !== null) return { error: retryError }
+        continue
+      }
+    } else {
       const removedError = rejectRemovedPiAiKey(key)
       if (removedError !== null) return { error: removedError }
       if (!PI_AI_PROFILE_ALLOWED_KEYS.has(key)) {

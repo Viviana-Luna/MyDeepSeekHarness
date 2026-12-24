@@ -69,24 +69,36 @@ function useApiKeySecretActions(form: ModelProviderFormState) {
   const [copied, setCopied] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  const contextEpochRef = useRef(0)
+  const revealSeqRef = useRef(0)
+  const copySeqRef = useRef(0)
   const copiedTimerRef = useRef<number | null>(null)
+
+  const clearCopiedTimer = () => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = null
+    }
+  }
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      if (copiedTimerRef.current !== null) {
-        window.clearTimeout(copiedTimerRef.current)
-        copiedTimerRef.current = null
-      }
+      contextEpochRef.current += 1
+      clearCopiedTimer()
       setRevealedSavedSecret(null)
     }
   }, [])
 
-  // 切换凭据引用、密钥被移除或保存完成后立即清零已加载的明文并恢复密文态。
+  // 切换凭据引用、密钥被移除或保存完成后立即作废在途读取、清零已加载明文并恢复密文态。
   useEffect(() => {
+    contextEpochRef.current += 1
+    clearCopiedTimer()
     setRevealed(false)
     setRevealedSavedSecret(null)
+    setReadingSecret(false)
+    setCopyingSecret(false)
     setActionError(null)
     setCopied(false)
   }, [form.keyRef, form.credential?.configured])
@@ -96,7 +108,7 @@ function useApiKeySecretActions(form: ModelProviderFormState) {
 
   const markCopied = () => {
     setCopied(true)
-    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+    clearCopiedTimer()
     copiedTimerRef.current = window.setTimeout(() => {
       copiedTimerRef.current = null
       if (mountedRef.current) setCopied(false)
@@ -104,8 +116,18 @@ function useApiKeySecretActions(form: ModelProviderFormState) {
   }
 
   const clearRevealed = () => {
+    contextEpochRef.current += 1
     setRevealed(false)
     setRevealedSavedSecret(null)
+    setReadingSecret(false)
+  }
+
+  const invalidateForEdit = (resetReveal: boolean) => {
+    contextEpochRef.current += 1
+    setActionError(null)
+    setRevealedSavedSecret(null)
+    setReadingSecret(false)
+    if (resetReveal) setRevealed(false)
   }
 
   const handleToggleReveal = async () => {
@@ -118,23 +140,33 @@ function useApiKeySecretActions(form: ModelProviderFormState) {
       setRevealed(true)
       return
     }
+    const epoch = contextEpochRef.current
+    const seq = (revealSeqRef.current += 1)
     setReadingSecret(true)
     try {
       const secret = await fetchStoredSecret(store, form.keyRef)
-      if (!mountedRef.current) return
+      if (
+        !mountedRef.current ||
+        contextEpochRef.current !== epoch ||
+        revealSeqRef.current !== seq
+      ) {
+        return
+      }
       setRevealedSavedSecret(secret)
       setRevealed(true)
     } catch (caught) {
-      if (mountedRef.current) {
+      if (mountedRef.current && contextEpochRef.current === epoch && revealSeqRef.current === seq) {
         setActionError(cleanActionError(caught, '读取本机已保存密钥失败。'))
       }
     } finally {
-      if (mountedRef.current) setReadingSecret(false)
+      if (mountedRef.current && revealSeqRef.current === seq) setReadingSecret(false)
     }
   }
 
   const handleCopy = async () => {
     setActionError(null)
+    const epoch = contextEpochRef.current
+    const seq = (copySeqRef.current += 1)
     setCopyingSecret(true)
     try {
       let secretToCopy: string
@@ -146,14 +178,19 @@ function useApiKeySecretActions(form: ModelProviderFormState) {
         // 复制已保存的密文密钥时仅在局部作用域读取，不将其留在渲染状态中。
         secretToCopy = await fetchStoredSecret(store, form.keyRef)
       }
+      if (!mountedRef.current || contextEpochRef.current !== epoch || copySeqRef.current !== seq) {
+        return
+      }
       await writeTextToClipboard(secretToCopy)
-      if (mountedRef.current) markCopied()
+      if (mountedRef.current && contextEpochRef.current === epoch && copySeqRef.current === seq) {
+        markCopied()
+      }
     } catch (caught) {
-      if (mountedRef.current) {
+      if (mountedRef.current && contextEpochRef.current === epoch && copySeqRef.current === seq) {
         setActionError(cleanActionError(caught, '复制密钥失败，请重试。'))
       }
     } finally {
-      if (mountedRef.current) setCopyingSecret(false)
+      if (mountedRef.current && copySeqRef.current === seq) setCopyingSecret(false)
     }
   }
 
@@ -164,8 +201,7 @@ function useApiKeySecretActions(form: ModelProviderFormState) {
     copyingSecret,
     copied,
     actionError,
-    setActionError,
-    setRevealedSavedSecret,
+    invalidateForEdit,
     clearRevealed,
     handleToggleReveal,
     handleCopy,
@@ -233,11 +269,8 @@ export function ProviderApiKeyField({
           disabled={inputDisabled}
           placeholder={keyPlaceholder}
           onValueChange={next => {
-            secretState.setActionError(null)
-            // 用户在显示已保存密钥时若直接编辑内容，切换为新草稿密钥；否则保持仅查看不脏状态。
-            if (!hasDraftKey && secretState.revealed && secretState.revealedSavedSecret !== null) {
-              secretState.setRevealedSavedSecret(null)
-            }
+            // 任意编辑都立即作废在途读取并清零旧明文；已保存密钥被清空草稿时恢复密文态。
+            secretState.invalidateForEdit(next === '' && isStoredConfigured)
             form.setKey(next)
           }}
         />
@@ -282,7 +315,9 @@ export function ProviderApiKeyField({
         {canRemoveKey && (
           <SettingsButton
             variant="danger"
-            disabled={form.busy || readOnly}
+            disabled={
+              form.busy || readOnly || secretState.readingSecret || secretState.copyingSecret
+            }
             icon={<Trash2 size={14} aria-hidden="true" />}
             onClick={() => {
               secretState.clearRevealed()
