@@ -339,25 +339,16 @@ async function verifyNewTabMenuBehavior(
     `(()=>{const rect=document.querySelector('[data-window-menu-trigger="true"]').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)}})()`,
   )
   win.webContents.sendInputEvent({ type: 'mouseMove', ...triggerCenter })
-  await js('new Promise(resolve => setTimeout(resolve, 350))')
-  if (
-    await js<boolean>(
-      `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.checkVisibility() === true`,
-    )
-  ) {
-    throw new Error('悬浮左上角开关按钮时错误展开了窗口菜单')
-  }
-  await click('[data-window-menu-trigger="true"]')
   await wait(
-    `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.checkVisibility() === true`,
-    '点击左上角开关展开窗口菜单',
+    `document.querySelector('[role="menu"][aria-label="工作台菜单"]')?.checkVisibility() === true`,
+    '悬浮左上角按钮展开工作台菜单',
   )
   const menuText = await js<string>(
-    `document.querySelector('[role="menu"][aria-label="窗口菜单"]')?.innerText ?? ''`,
+    `document.querySelector('[role="menu"][aria-label="工作台菜单"]')?.innerText ?? ''`,
   )
   for (const expectedItem of ['新聊天', '新终端', '新浏览器', '平铺选择标签']) {
     if (!menuText.includes(expectedItem)) {
-      throw new Error(`左上角开关菜单缺少入口：${expectedItem}`)
+      throw new Error(`左上角工作台菜单缺少入口：${expectedItem}`)
     }
   }
   await capture('verify-adjustments-new-tab-menu.png')

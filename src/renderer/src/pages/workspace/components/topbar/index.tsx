@@ -22,6 +22,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
 } from 'react'
 import {
@@ -790,6 +791,11 @@ export function Topbar({
           <div
             ref={frameRef}
             className="session-tabs-frame"
+            style={
+              {
+                '--session-tab-frame-slots': Math.max(1, closeLock.lockedTabCount ?? tabs.length),
+              } as CSSProperties
+            }
             aria-hidden={!visible}
             inert={!visible}
             data-overflow={overflow || undefined}

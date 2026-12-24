@@ -141,10 +141,30 @@ describe('原生窗口缩放生命周期', () => {
       'utf8',
     )
     expect(topbarSource).toContain('className="session-tabs-slot" data-window-drag-strip="true"')
+    expect(topbarSource).toContain("'--session-tab-frame-slots'")
     expect(topbarSource).toContain('<WindowControlsCapsule />')
+
+    const sessionTabsCss = readFileSync(
+      resolve('src/renderer/src/pages/workspace/components/topbar/session-tabs.css'),
+      'utf8',
+    )
+    expect(sessionTabsCss).toContain('padding-right: clamp(48px, 6vw, 96px);')
+    expect(sessionTabsCss).toContain(
+      'max-width: min(100%, calc(var(--session-tab-frame-slots, 99) * 260px + 8px));',
+    )
 
     const layoutCss = readFileSync(resolve('src/renderer/src/styles/layout.css'), 'utf8')
     expect(layoutCss).toContain(":root[data-window-fullscreen='true'] .session-tabs-slot,")
+    expect(layoutCss).toContain(":root[data-window-fullscreen='true'] .browser-toolbar,")
     expect(layoutCss).toContain('grid-template-rows: var(--session-chrome-height) minmax(0, 1fr);')
+
+    const conversationCss = readFileSync(
+      resolve('src/renderer/src/features/conversation/ConversationView.module.css'),
+      'utf8',
+    )
+    expect(conversationCss).toContain('.topWindowDragStrip {')
+    expect(conversationCss).toContain(
+      ":global(:root[data-window-fullscreen='true']) .topWindowDragStrip",
+    )
   })
 })

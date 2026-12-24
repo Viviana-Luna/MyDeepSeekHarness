@@ -220,17 +220,18 @@ function AcpEngineConfigCard(props: {
           {ACP_TOOL_DOMAINS.map(item => {
             const checked = profile.defaultDomains.includes(item.id)
             return (
-              <label key={item.id} className="acp-plugin-domain-item">
+              <div key={item.id} className="acp-plugin-domain-item">
                 <Checkbox
                   checked={checked}
                   disabled={!enabled || busy}
                   onChange={() => onToggleDomain(item.id)}
-                />
-                <span>
-                  <strong>{item.label}</strong>
-                  <small>{item.description}</small>
-                </span>
-              </label>
+                >
+                  <span className="acp-plugin-domain-item__copy">
+                    <strong>{item.label}</strong>
+                    <small>{item.description}</small>
+                  </span>
+                </Checkbox>
+              </div>
             )
           })}
         </div>

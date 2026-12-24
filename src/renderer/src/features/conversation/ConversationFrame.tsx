@@ -167,11 +167,21 @@ export function ConversationFrame({
     >
       {children}
       {overlayComposer && (
-        <div
-          className={styles.topProgressiveBlur}
-          data-top-progressive-blur="true"
-          aria-hidden="true"
-        />
+        <>
+          <div
+            className={styles.topProgressiveBlur}
+            data-top-progressive-blur="true"
+            aria-hidden="true"
+          />
+          <div
+            className={styles.topWindowDragStrip}
+            data-conversation-drag-strip="true"
+            aria-hidden="true"
+            onWheel={event => {
+              forwardHandleWheel(frame.current, event)
+            }}
+          />
+        </>
       )}
       {overlayComposer && <OverlayScrollbar frameRef={frame} />}
       {onWidthChange &&

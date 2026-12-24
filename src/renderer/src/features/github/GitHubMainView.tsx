@@ -11,6 +11,8 @@ import { GitHubPrDetailView } from './GitHubPrDetailView.tsx'
 import { useOptionalGitHub } from './GitHubProvider.tsx'
 import styles from './GitHub.module.css'
 
+const EMPTY_BRANCHES: readonly string[] = []
+
 /** 渲染 GitHub 协作主浮岛工作台。 */
 export function GitHubMainView({ visibility }: IslandPresentationProps) {
   const github = useOptionalGitHub()
@@ -46,7 +48,8 @@ export function GitHubMainView({ visibility }: IslandPresentationProps) {
 
       {!github.detailLoading &&
         github.selectedPrNumber !== null &&
-        github.selectedPrDetail !== null && (
+        github.selectedPrDetail !== null &&
+        github.selectedPrDetail.summary.number === github.selectedPrNumber && (
           <GitHubPrDetailView
             detail={github.selectedPrDetail}
             checks={github.selectedPrChecks}
@@ -68,7 +71,8 @@ export function GitHubMainView({ visibility }: IslandPresentationProps) {
 
       {!github.detailLoading &&
         github.selectedIssueNumber !== null &&
-        github.selectedIssueDetail !== null && (
+        github.selectedIssueDetail !== null &&
+        github.selectedIssueDetail.summary.number === github.selectedIssueNumber && (
           <GitHubIssueDetailView
             detail={github.selectedIssueDetail}
             busy={github.busy}
@@ -82,8 +86,16 @@ export function GitHubMainView({ visibility }: IslandPresentationProps) {
         )}
 
       {!github.detailLoading &&
-        github.selectedPrDetail === null &&
-        github.selectedIssueDetail === null && (
+        !(
+          github.selectedPrNumber !== null &&
+          github.selectedPrDetail !== null &&
+          github.selectedPrDetail.summary.number === github.selectedPrNumber
+        ) &&
+        !(
+          github.selectedIssueNumber !== null &&
+          github.selectedIssueDetail !== null &&
+          github.selectedIssueDetail.summary.number === github.selectedIssueNumber
+        ) && (
           <div className={styles.emptyState}>
             <span className={styles.emptyIcon} aria-hidden="true">
               <GitPullRequest size={22} />
@@ -103,7 +115,7 @@ export function GitHubMainView({ visibility }: IslandPresentationProps) {
       <GitHubCreatePrModal
         open={github.createPrModalOpen}
         currentBranch={github.status?.currentBranch ?? worktrees?.currentBranch ?? null}
-        branches={worktrees?.branches ?? []}
+        branches={worktrees?.branches ?? EMPTY_BRANCHES}
         busy={github.busy}
         onCancel={() => github.setCreatePrModalOpen(false)}
         onSubmit={request => github.createPr(request)}

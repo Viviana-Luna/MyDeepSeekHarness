@@ -192,6 +192,7 @@
 :root[data-window-fullscreen='true'] .right-island-tabs,
 :root[data-window-fullscreen='true'] .file-breadcrumb,
 :root[data-window-fullscreen='true'] .diff-path-bar,
+:root[data-window-fullscreen='true'] .browser-toolbar,
 :root[data-window-fullscreen='true'] .connections-heading,
 :root[data-window-fullscreen='true'] .database-home__header,
 :root[data-window-fullscreen='true'] .plugin-manager--standalone .plugin-manager__header,
@@ -883,6 +884,9 @@ body:not([data-workbench-dragging])
     gap: 6px;
     padding: 8px 0 4px;
     border-bottom: 0;
+  }
+  .sidebar-island > .project-focus > .session-search-trigger {
+    margin-left: 0;
   }
   :root[data-platform='darwin']:not([data-window-fullscreen='true'])
     .sidebar-island

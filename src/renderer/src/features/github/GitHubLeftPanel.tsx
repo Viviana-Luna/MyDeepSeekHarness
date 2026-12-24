@@ -81,6 +81,10 @@ function GitHubDegradedState({
   )
 }
 
+function itemRowClassName(selected: boolean): string {
+  return [styles.listRow, selected ? styles.listRowActive : ''].filter(Boolean).join(' ')
+}
+
 function GitHubItemsList({ github }: { readonly github: GitHubContextValue }) {
   const empty =
     !github.loading &&
@@ -88,53 +92,61 @@ function GitHubItemsList({ github }: { readonly github: GitHubContextValue }) {
       (github.activeTab === 'issues' && github.issues.length === 0))
 
   return (
-    <div className={styles.list} role="list">
+    <div className={styles.list}>
       {github.activeTab === 'prs'
-        ? github.prs.map(pr => (
-            <button
-              key={pr.number}
-              type="button"
-              className={`${styles.listRow ?? ''}${github.selectedPrNumber === pr.number ? ` ${styles.listRowActive ?? ''}` : ''}`}
-              onClick={() => {
-                void github.selectPr(pr.number)
-              }}
-            >
-              <span className={styles.rowTop}>
-                <span className={styles.rowNumber}>#{String(pr.number)}</span>
-                <span>{pr.title}</span>
-              </span>
-              <span className={styles.rowMeta}>
-                <span>@{pr.author}</span>
-                <span>
-                  {pr.headRef} → {pr.baseRef}
+        ? github.prs.map(pr => {
+            const selected = github.selectedPrNumber === pr.number
+            return (
+              <button
+                key={pr.number}
+                type="button"
+                className={itemRowClassName(selected)}
+                aria-current={selected ? 'true' : undefined}
+                onClick={() => {
+                  void github.selectPr(pr.number)
+                }}
+              >
+                <span className={styles.rowTop}>
+                  <span className={styles.rowNumber}>#{String(pr.number)}</span>
+                  <span>{pr.title}</span>
                 </span>
-                {pr.draft && <span className={styles.badge}>Draft</span>}
-              </span>
-            </button>
-          ))
-        : github.issues.map(issue => (
-            <button
-              key={issue.number}
-              type="button"
-              className={`${styles.listRow ?? ''}${github.selectedIssueNumber === issue.number ? ` ${styles.listRowActive ?? ''}` : ''}`}
-              onClick={() => {
-                void github.selectIssue(issue.number)
-              }}
-            >
-              <span className={styles.rowTop}>
-                <span className={styles.rowNumber}>#{String(issue.number)}</span>
-                <span>{issue.title}</span>
-              </span>
-              <span className={styles.rowMeta}>
-                <span>@{issue.author}</span>
-                {issue.labels.slice(0, 3).map(label => (
-                  <span key={label} className={styles.badge}>
-                    {label}
+                <span className={styles.rowMeta}>
+                  <span>@{pr.author}</span>
+                  <span>
+                    {pr.headRef} → {pr.baseRef}
                   </span>
-                ))}
-              </span>
-            </button>
-          ))}
+                  {pr.draft && <span className={styles.badge}>草稿</span>}
+                </span>
+              </button>
+            )
+          })
+        : github.issues.map(issue => {
+            const selected = github.selectedIssueNumber === issue.number
+            return (
+              <button
+                key={issue.number}
+                type="button"
+                className={itemRowClassName(selected)}
+                aria-current={selected ? 'true' : undefined}
+                onClick={() => {
+                  void github.selectIssue(issue.number)
+                }}
+              >
+                <span className={styles.rowTop}>
+                  <span className={styles.rowNumber}>#{String(issue.number)}</span>
+                  <span>{issue.title}</span>
+                </span>
+                <span className={styles.rowMeta}>
+                  <span>@{issue.author}</span>
+                  {issue.labels.slice(0, 3).map(label => (
+                    <span key={label} className={styles.badge}>
+                      {label}
+                    </span>
+                  ))}
+                </span>
+              </button>
+            )
+          })}
       {empty && <p className={styles.emptyState}>当前筛选条件下暂无条目。</p>}
     </div>
   )

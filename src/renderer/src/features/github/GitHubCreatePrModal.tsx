@@ -3,7 +3,7 @@
  * 预填当前活动分支与常用基准分支，支持草稿模式并交由后台代理提交，绝不触碰 Token。
  */
 import { Checkbox, Modal } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { GitHubCreatePrRequest } from '../../../../shared/github.ts'
 import { SettingsInput, SettingsTextarea } from '../settings/SettingsPrimitives.tsx'
 import styles from './GitHub.module.css'
@@ -32,15 +32,24 @@ export function GitHubCreatePrModal({
   const [base, setBase] = useState('main')
   const [body, setBody] = useState('')
   const [draft, setDraft] = useState(false)
+  const wasOpenRef = useRef(false)
+  const branchesRef = useRef(branches)
+  branchesRef.current = branches
+  const currentBranchRef = useRef(currentBranch)
+  currentBranchRef.current = currentBranch
 
   useEffect(() => {
-    if (!open) return
+    const opening = open && !wasOpenRef.current
+    wasOpenRef.current = open
+    if (!opening) return
+    const nextBranches = branchesRef.current
+    const nextCurrent = currentBranchRef.current
     setTitle('')
-    setHead(currentBranch ?? branches[0] ?? '')
-    setBase(branches.includes('main') ? 'main' : (branches[0] ?? 'main'))
+    setHead(nextCurrent ?? nextBranches[0] ?? '')
+    setBase(nextBranches.includes('main') ? 'main' : (nextBranches[0] ?? 'main'))
     setBody('')
     setDraft(false)
-  }, [branches, currentBranch, open])
+  }, [open])
 
   const canSubmit = !busy && title.trim() !== '' && head.trim() !== '' && base.trim() !== ''
 
@@ -57,7 +66,12 @@ export function GitHubCreatePrModal({
       okText={busy ? '正在创建…' : '创建 PR'}
       okButtonProps={{ disabled: !canSubmit }}
       cancelButtonProps={{ disabled: busy }}
-      onCancel={onCancel}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: !busy }}
+      onCancel={() => {
+        if (!busy) onCancel()
+      }}
       onOk={() => {
         void onSubmit({
           title: title.trim(),

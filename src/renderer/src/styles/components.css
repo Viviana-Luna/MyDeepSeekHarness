@@ -33,10 +33,10 @@
 }
 .project-selector {
   display: flex;
-  flex: 1 1 0;
+  flex: 0 1 auto;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  max-width: 100%;
   min-width: 0;
   height: 28px;
   padding: 0 8px;
@@ -67,16 +67,17 @@
 .project-selector[aria-expanded='true'] > svg:last-child {
   rotate: 180deg;
 }
-/* 两个入口共用尺寸与中心线，并与右侧 32px 顶部标签栏对齐。 */
+/* 两个入口共用尺寸与中心线，并与右侧 32px 顶部标签栏对齐；中间富余空间留给 .project-focus 拖拽窗口。 */
 .project-focus > .session-search-trigger {
   width: 28px;
   height: 28px;
+  margin-left: auto;
 }
 .project-focus > button:focus-visible {
   outline-offset: -2px;
 }
 .project-selector__title {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--text);

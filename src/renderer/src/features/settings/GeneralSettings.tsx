@@ -89,8 +89,14 @@ function FullAccessConfirmModal({
       okText="确认使用完全权限"
       cancelText="取消"
       okButtonProps={{ danger: true, disabled: !writable || saving }}
+      cancelButtonProps={{ disabled: saving }}
       confirmLoading={saving}
-      onCancel={onCancel}
+      closable={!saving}
+      keyboard={!saving}
+      mask={{ closable: !saving }}
+      onCancel={() => {
+        if (!saving) onCancel()
+      }}
       onOk={onConfirm}
     >
       <div className="gp-danger-modal-body">
@@ -428,7 +434,8 @@ function useResolvedPermissionSettings(permission: HostSettingsNamespace | undef
   const snapshot = useWorkspaceSnapshot()
   const requestedRef = useRef(false)
   const rawCurrent = extractDefaultPresetValue(permission)
-  const localOptions = resolvePermissionOptions(permission, null, rawCurrent)
+  // 校验本地是否已有可用选项时不得把 rawCurrent 自身计入，否则会永远阻断默认权限目录的按需拉取。
+  const localOptions = resolvePermissionOptions(permission, null, undefined)
 
   useEffect(() => {
     if (

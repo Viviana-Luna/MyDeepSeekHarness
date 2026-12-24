@@ -504,10 +504,17 @@ function ServerWorkspace() {
         title="确认 SSH 主机指纹"
         centered
         classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
+        focusable={{ trap: true, focusTriggerAfterClose: true }}
         okText="指纹一致，信任并继续"
         cancelText="取消"
+        cancelButtonProps={{ disabled: busy }}
         confirmLoading={busy}
-        onCancel={() => setConfirm(null)}
+        closable={!busy}
+        keyboard={!busy}
+        mask={{ closable: !busy }}
+        onCancel={() => {
+          if (!busy) setConfirm(null)
+        }}
         onOk={() => {
           const value = confirm
           if (value)

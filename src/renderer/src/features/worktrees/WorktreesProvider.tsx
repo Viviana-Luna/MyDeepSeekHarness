@@ -24,6 +24,8 @@ import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspa
 import { useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
 import { WorktreeCreateDialog, type WorktreeCreateFormSubmission } from './WorktreeCreateDialog.tsx'
 import { WorktreeRemoveDialog } from './WorktreeRemoveDialog.tsx'
+
+const EMPTY_BRANCHES: readonly string[] = []
 import { formatWorktreeError, useWorktreeActions } from './useWorktreeActions.ts'
 
 /** 单个会话行或草稿展示的 Worktree 分支徽标信息。 */
@@ -313,7 +315,7 @@ export function WorktreesProvider({ children }: { readonly children: ReactNode }
         projectName={project?.name ?? '项目'}
         currentBranch={loader.listResult?.currentBranch ?? null}
         defaultBaseDir={loader.listResult?.defaultBaseDir ?? ''}
-        branches={loader.listResult?.branches ?? []}
+        branches={loader.listResult?.branches ?? EMPTY_BRANCHES}
         busy={busy}
         defaultOpenSession={modals.createDefaultSession}
         onPickDirectory={() => store.pickProjectDirectory()}

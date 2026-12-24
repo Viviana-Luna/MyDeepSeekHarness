@@ -1784,6 +1784,22 @@
   bottom: var(--conversation-dock-space, 180px);
 }
 
+/* 对话与 ACP 主区紧贴标签横栏下方的轻薄拖拽带：与顶栏 8px 缝隙衔接形成更宽裕的抓握热区，右侧避开对话/轨迹胶囊与滚动条。 */
+.topWindowDragStrip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 56px;
+  height: 22px;
+  z-index: 4;
+  -webkit-app-region: drag;
+}
+:global(:root[data-window-fullscreen='true']) .topWindowDragStrip {
+  display: none;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
 /* 对话浮层滚动条：固定绘制在顶部与底部光学渐进模糊之上，悬停与点击拖动时平滑变宽。 */
 .overlayScrollbar {
   position: absolute;

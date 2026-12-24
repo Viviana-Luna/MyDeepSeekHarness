@@ -178,6 +178,7 @@ function buildAcpPreviewItem(
   let quickApproval: QuickApprovalPayload | undefined
   if (meta.firstPendingPermission !== undefined) {
     statusKind = 'approval'
+    phaseSummary = meta.phaseLabel ?? `待审批：${meta.firstPendingPermission.title || '权限请求'}`
     quickApproval = buildAcpQuickApproval(meta.id, meta.firstPendingPermission)
   } else if ((meta.pendingInteractionCount ?? 0) > 0) {
     statusKind = 'question'

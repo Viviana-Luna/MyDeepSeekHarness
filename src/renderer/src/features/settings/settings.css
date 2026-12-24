@@ -1037,7 +1037,7 @@
   ):not(.ant-radio-input):not(.ant-segmented-item-input):not(.font-size-stepper__input):not(
     .settings-glass-input__native
   ),
-.settings-dialog textarea:not(.ant-input) {
+.settings-dialog textarea:not(.ant-input):not(.settings-glass-textarea textarea) {
   min-width: 0;
   min-height: var(--height-input);
   padding: 6px 9px;
@@ -1051,7 +1051,7 @@
   input:not([role='combobox']):not(.ant-input):not(.ant-input-number-input):not(
     .font-size-stepper__input
   ):not(.settings-glass-input__native)::placeholder,
-.settings-dialog textarea:not(.ant-input)::placeholder {
+.settings-dialog textarea:not(.ant-input):not(.settings-glass-textarea textarea)::placeholder {
   color: var(--faint);
 }
 .settings-dialog
@@ -1062,7 +1062,7 @@
   ):not(.ant-radio-input):not(.ant-segmented-item-input):not(.font-size-stepper__input):not(
     .settings-glass-input__native
   ):focus,
-.settings-dialog textarea:not(.ant-input):focus {
+.settings-dialog textarea:not(.ant-input):not(.settings-glass-textarea textarea):focus {
   border-color: var(--accent);
 }
 
@@ -1796,6 +1796,7 @@
   .settings-select,
   [data-glass-field-popup].settings-select-popup,
   .settings-glass-input,
+  .settings-glass-textarea,
   .settings-glass-btn,
   .settings-glass-tabs,
   .settings-switch-host [role='switch'] {
@@ -1820,6 +1821,7 @@
   }
   [data-glass-field-popup].settings-select-popup,
   .settings-glass-input,
+  .settings-glass-textarea,
   .settings-panel {
     background: Canvas;
     color: CanvasText;

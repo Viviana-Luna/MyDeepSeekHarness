@@ -139,6 +139,7 @@ export function WorktreeBranchPickerPill({
         aria-label={`当前分支 ${branch}，点击切换或新建 Worktree`}
         aria-haspopup="menu"
         aria-expanded={open}
+        disabled={worktrees.busy}
         title={
           title
             ? `${title} · 点击切换或新建 Worktree`
@@ -184,13 +185,16 @@ export function WorktreeBranchPickerPill({
                 <strong>
                   <span>{branchLabel}</span>
                   {entry.isMain && <span className={styles.badge}>主仓库</span>}
+                  {entry.dirty && (
+                    <span className={`${styles.badge} ${styles.badgeDirty}`}>脏</span>
+                  )}
                 </strong>
                 <small>{formatProjectDisplayPath(entry.path)}</small>
               </span>
             </button>
           )
         })}
-        <hr />
+        {worktrees.worktrees.length > 0 && <hr />}
         <button
           type="button"
           role="menuitem"

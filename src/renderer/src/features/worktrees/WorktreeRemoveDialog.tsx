@@ -57,7 +57,12 @@ export function WorktreeRemoveDialog({
         disabled: busy || (requiresForce && !confirmForce),
       }}
       cancelButtonProps={{ disabled: busy }}
-      onCancel={onCancel}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: !busy }}
+      onCancel={() => {
+        if (!busy) onCancel()
+      }}
       onOk={() => {
         void onConfirm(requiresForce)
       }}

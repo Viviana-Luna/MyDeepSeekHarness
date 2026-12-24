@@ -5,7 +5,7 @@
  */
 import { Checkbox, Modal } from 'antd'
 import { Bot, Copy, Sparkles } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   DesktopHandoffContextElements,
   DesktopSessionSnapshotRead,
@@ -86,12 +86,17 @@ function formatScanHint(loadingPreview: boolean, totalTurns: number | null): str
   return '按预算自动裁剪防溢出'
 }
 
+function joinClasses(...parts: readonly (string | false | undefined)[]): string {
+  return parts.filter(Boolean).join(' ')
+}
+
 function ContextElementsSection({
   elements,
   hasPlan,
   hasCwd,
   loadingPreview,
   totalTurns,
+  disabled,
   onChange,
 }: {
   readonly elements: DesktopHandoffContextElements
@@ -99,6 +104,7 @@ function ContextElementsSection({
   readonly hasCwd: boolean
   readonly loadingPreview: boolean
   readonly totalTurns: number | null
+  readonly disabled: boolean
   readonly onChange: (next: DesktopHandoffContextElements) => void
 }) {
   return (
@@ -108,11 +114,10 @@ function ContextElementsSection({
         <span className={styles.sectionHint}>{formatScanHint(loadingPreview, totalTurns)}</span>
       </div>
       <div className={styles.optionGrid}>
-        <div
-          className={`${styles.checkCard}${elements.includeSummary ? ` ${styles.isChecked}` : ''}`}
-        >
+        <div className={joinClasses(styles.checkCard, elements.includeSummary && styles.isChecked)}>
           <Checkbox
             checked={elements.includeSummary}
+            disabled={disabled}
             onChange={event => onChange({ ...elements, includeSummary: event.target.checked })}
           >
             <span className={styles.checkBody}>
@@ -123,12 +128,13 @@ function ContextElementsSection({
         </div>
 
         <div
-          className={`${styles.checkCard}${elements.includeRecentTurns ? ` ${styles.isChecked}` : ''}`}
+          className={joinClasses(styles.checkCard, elements.includeRecentTurns && styles.isChecked)}
         >
           <div className={styles.checkBody}>
             <div className={styles.checkLabelRow}>
               <Checkbox
                 checked={elements.includeRecentTurns}
+                disabled={disabled}
                 onChange={event =>
                   onChange({ ...elements, includeRecentTurns: event.target.checked })
                 }
@@ -139,7 +145,7 @@ function ContextElementsSection({
                 className={styles.turnSelect}
                 label="交接轮次数量"
                 value={String(elements.recentTurnCount)}
-                disabled={!elements.includeRecentTurns}
+                disabled={disabled || !elements.includeRecentTurns}
                 options={TURN_COUNT_OPTIONS}
                 onChange={value => onChange({ ...elements, recentTurnCount: Number(value) })}
               />
@@ -149,11 +155,15 @@ function ContextElementsSection({
         </div>
 
         <div
-          className={`${styles.checkCard}${elements.includePlan && hasPlan ? ` ${styles.isChecked}` : ''}${!hasPlan ? ` ${styles.isDisabled}` : ''}`}
+          className={joinClasses(
+            styles.checkCard,
+            elements.includePlan && hasPlan && styles.isChecked,
+            !hasPlan && styles.isDisabled,
+          )}
         >
           <Checkbox
             checked={elements.includePlan && hasPlan}
-            disabled={!hasPlan}
+            disabled={disabled || !hasPlan}
             onChange={event => onChange({ ...elements, includePlan: event.target.checked })}
           >
             <span className={styles.checkBody}>
@@ -166,11 +176,15 @@ function ContextElementsSection({
         </div>
 
         <div
-          className={`${styles.checkCard}${elements.includeGitDiff && hasCwd ? ` ${styles.isChecked}` : ''}${!hasCwd ? ` ${styles.isDisabled}` : ''}`}
+          className={joinClasses(
+            styles.checkCard,
+            elements.includeGitDiff && hasCwd && styles.isChecked,
+            !hasCwd && styles.isDisabled,
+          )}
         >
           <Checkbox
             checked={elements.includeGitDiff && hasCwd}
-            disabled={!hasCwd}
+            disabled={disabled || !hasCwd}
             onChange={event => onChange({ ...elements, includeGitDiff: event.target.checked })}
           >
             <span className={styles.checkBody}>
@@ -183,10 +197,11 @@ function ContextElementsSection({
         </div>
 
         <div
-          className={`${styles.checkCard}${elements.includeSourceRef ? ` ${styles.isChecked}` : ''}`}
+          className={joinClasses(styles.checkCard, elements.includeSourceRef && styles.isChecked)}
         >
           <Checkbox
             checked={elements.includeSourceRef}
+            disabled={disabled}
             onChange={event => onChange({ ...elements, includeSourceRef: event.target.checked })}
           >
             <span className={styles.checkBody}>
@@ -205,6 +220,7 @@ function TargetExecutorsSection({
   selectedIds,
   nativeModels,
   modelByTarget,
+  disabled,
   onToggleTarget,
   onChangeModel,
 }: {
@@ -212,6 +228,7 @@ function TargetExecutorsSection({
   readonly selectedIds: ReadonlySet<string>
   readonly nativeModels: readonly HandoffModelOption[]
   readonly modelByTarget: Readonly<Record<string, string>>
+  readonly disabled: boolean
   readonly onToggleTarget: (id: string) => void
   readonly onChangeModel: (targetId: string, modelKey: string) => void
 }) {
@@ -232,9 +249,13 @@ function TargetExecutorsSection({
           return (
             <div
               key={target.id}
-              className={`${styles.targetRow}${checked ? ` ${styles.isChecked}` : ''}`}
+              className={joinClasses(styles.targetRow, checked && styles.isChecked)}
             >
-              <Checkbox checked={checked} onChange={() => onToggleTarget(target.id)}>
+              <Checkbox
+                checked={checked}
+                disabled={disabled}
+                onChange={() => onToggleTarget(target.id)}
+              >
                 <span className={styles.targetLeft}>
                   {target.kind === 'acp' ? (
                     <Bot size={14} aria-hidden="true" />
@@ -250,6 +271,7 @@ function TargetExecutorsSection({
                   className={styles.modelSelect}
                   label={`${target.label} 模型选择`}
                   value={modelByTarget[target.id] ?? ''}
+                  disabled={disabled}
                   options={modelOptions}
                   onChange={value => onChangeModel(target.id, value)}
                 />
@@ -276,15 +298,28 @@ function useHandoffDialogState(options: {
   const [preview, setPreview] = useState<DesktopSessionSnapshotRead | null>(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
+  const targetsRef = useRef(targets)
+  targetsRef.current = targets
+  const defaultModelKeyRef = useRef(defaultModelKey)
+  defaultModelKeyRef.current = defaultModelKey
+  const userTouchedTargetsRef = useRef(false)
+  const userTouchedModelsRef = useRef(false)
+  const sourceRefId = source?.refId ?? null
 
   useEffect(() => {
-    if (!open || source === null) return
+    if (!open || sourceRefId === null) return
+    userTouchedTargetsRef.current = false
+    userTouchedModelsRef.current = false
     setElements(DEFAULT_ELEMENTS)
     setInstructions('')
     setCopiedId(false)
-    const firstTarget = targets[0]?.id
+    const firstTarget = targetsRef.current[0]?.id
     setSelectedTargetIds(firstTarget ? new Set([firstTarget]) : new Set())
-    setModelByTarget(firstTarget && defaultModelKey ? { [firstTarget]: defaultModelKey } : {})
+    setModelByTarget(
+      firstTarget && defaultModelKeyRef.current
+        ? { [firstTarget]: defaultModelKeyRef.current }
+        : {},
+    )
     const api = window.dshDesktop?.sessionHandoff
     if (!api) {
       setPreview(null)
@@ -293,7 +328,7 @@ function useHandoffDialogState(options: {
     let active = true
     setLoadingPreview(true)
     void api
-      .readSnapshot(source.refId, { maxTurns: 4, includePlan: true })
+      .readSnapshot(sourceRefId, { maxTurns: 4, includePlan: true })
       .then(result => {
         if (!active) return
         setPreview(result)
@@ -308,15 +343,36 @@ function useHandoffDialogState(options: {
     return () => {
       active = false
     }
-  }, [defaultModelKey, open, source, targets])
+  }, [open, sourceRefId])
+
+  // 弹窗打开期间异步补齐目标执行器与默认模型时，仅在用户尚未手动调整时回填，避免冲掉正在编辑的指令与勾选。
+  useEffect(() => {
+    if (!open || sourceRefId === null) return
+    const firstTarget = targets[0]?.id
+    if (!firstTarget) return
+    if (!userTouchedTargetsRef.current) {
+      setSelectedTargetIds(current => (current.size === 0 ? new Set([firstTarget]) : current))
+    }
+    if (!userTouchedModelsRef.current && defaultModelKey) {
+      setModelByTarget(current =>
+        current[firstTarget] ? current : { ...current, [firstTarget]: defaultModelKey },
+      )
+    }
+  }, [defaultModelKey, open, sourceRefId, targets])
 
   const toggleTarget = (id: string) => {
+    userTouchedTargetsRef.current = true
     setSelectedTargetIds(current => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     })
+  }
+
+  const updateModelForTarget = (targetId: string, modelKey: string) => {
+    userTouchedModelsRef.current = true
+    setModelByTarget(current => ({ ...current, [targetId]: modelKey }))
   }
 
   return {
@@ -327,7 +383,7 @@ function useHandoffDialogState(options: {
     selectedTargetIds,
     toggleTarget,
     modelByTarget,
-    setModelByTarget,
+    updateModelForTarget,
     preview,
     loadingPreview,
     copiedId,
@@ -400,7 +456,12 @@ export function SessionHandoffDialog({
       destroyOnHidden
       classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
       focusable={{ trap: true, focusTriggerAfterClose: true }}
-      {...(launching ? {} : { onCancel })}
+      closable={!launching}
+      keyboard={!launching}
+      mask={{ closable: !launching }}
+      onCancel={() => {
+        if (!launching) onCancel()
+      }}
       footer={
         <div className={styles.footerActions}>
           <SettingsButton variant="subtle" disabled={launching} onClick={onCancel}>
@@ -432,7 +493,9 @@ export function SessionHandoffDialog({
               variant="subtle"
               icon={<Copy size={12} aria-hidden="true" />}
               onClick={() => {
-                void writeClipboard(source.refId).then(() => state.setCopiedId(true))
+                void writeClipboard(source.refId).then(copied => {
+                  if (copied) state.setCopiedId(true)
+                })
               }}
             >
               {state.copiedId ? '已复制 ID' : '复制 ID'}
@@ -445,6 +508,7 @@ export function SessionHandoffDialog({
             hasCwd={hasCwd}
             loadingPreview={state.loadingPreview}
             totalTurns={state.preview?.totalTurns ?? null}
+            disabled={launching}
             onChange={state.setElements}
           />
 
@@ -453,10 +517,9 @@ export function SessionHandoffDialog({
             selectedIds={state.selectedTargetIds}
             nativeModels={nativeModels}
             modelByTarget={state.modelByTarget}
+            disabled={launching}
             onToggleTarget={state.toggleTarget}
-            onChangeModel={(targetId, key) =>
-              state.setModelByTarget(current => ({ ...current, [targetId]: key }))
-            }
+            onChangeModel={state.updateModelForTarget}
           />
 
           <section className={styles.section}>

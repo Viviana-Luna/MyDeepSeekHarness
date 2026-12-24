@@ -115,7 +115,7 @@ function NativeToAcpSection({
               <Checkbox
                 key={profile.id}
                 checked={settings.allowedAcpProfileIds.includes(profile.id)}
-                disabled={saving}
+                disabled={saving || !settings.allowNativeToAcp}
                 onChange={event => toggleProfile(profile.id, event.target.checked)}
               >
                 {profile.name}
@@ -322,7 +322,7 @@ export function OrchestrationSettingsPage({ state }: SettingsPageProps) {
       />
       <AcpToNativeSection
         settings={orchestration.settings}
-        presets={state.presetRoster?.presets ?? []}
+        presets={(state.presetRoster?.presets ?? []).filter(item => item.broken === undefined)}
         modelCatalog={state.modelCatalog}
         saving={orchestration.saving}
         onUpdate={onUpdate}

@@ -4,7 +4,7 @@
  * 允许自定义本地目录，并支持勾选「创建后立即在此 Worktree 新建会话」。
  */
 import { Checkbox, Modal } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   slugifyWorktreeSegment,
   validateGitBranchName,
@@ -169,9 +169,11 @@ function WorktreePathField({
               variant="subtle"
               disabled={busy}
               onClick={() => {
-                void onPickDirectory().then(picked => {
-                  if (picked !== null) onCustomPathChange(joinDisplayPath(picked, previewSegment))
-                })
+                void onPickDirectory()
+                  .then(picked => {
+                    if (picked !== null) onCustomPathChange(joinDisplayPath(picked, previewSegment))
+                  })
+                  .catch(() => {})
               }}
             >
               选择目录
@@ -208,18 +210,29 @@ export function WorktreeCreateDialog({
   const [customPath, setCustomPath] = useState('')
   const [openSession, setOpenSession] = useState(defaultOpenSession)
   const [error, setError] = useState<string | null>(null)
+  const wasOpenRef = useRef(false)
+  const branchesRef = useRef(branches)
+  branchesRef.current = branches
+  const currentBranchRef = useRef(currentBranch)
+  currentBranchRef.current = currentBranch
+  const defaultOpenSessionRef = useRef(defaultOpenSession)
+  defaultOpenSessionRef.current = defaultOpenSession
 
   useEffect(() => {
-    if (!open) return
+    const opening = open && !wasOpenRef.current
+    wasOpenRef.current = open
+    if (!opening) return
+    const nextBranches = branchesRef.current
+    const nextCurrent = currentBranchRef.current
     setMode('new-branch')
     setBranchInput('')
-    setExistingBranch(branches[0] ?? currentBranch ?? '')
-    setBaseRef(currentBranch ?? branches[0] ?? '')
+    setExistingBranch(nextBranches[0] ?? nextCurrent ?? '')
+    setBaseRef(nextCurrent ?? nextBranches[0] ?? 'HEAD')
     setUseCustomPath(false)
     setCustomPath('')
-    setOpenSession(defaultOpenSession)
+    setOpenSession(defaultOpenSessionRef.current)
     setError(null)
-  }, [branches, currentBranch, defaultOpenSession, open])
+  }, [open])
 
   const activeBranch = mode === 'new-branch' ? branchInput.trim() : existingBranch.trim()
   const previewSegment = slugifyWorktreeSegment(activeBranch || 'feature-branch', 'worktree')
@@ -259,7 +272,12 @@ export function WorktreeCreateDialog({
       okText={busy ? '正在创建…' : '创建 Worktree'}
       okButtonProps={{ disabled: busy || activeBranch === '' }}
       cancelButtonProps={{ disabled: busy }}
-      onCancel={onCancel}
+      closable={!busy}
+      keyboard={!busy}
+      mask={{ closable: !busy }}
+      onCancel={() => {
+        if (!busy) onCancel()
+      }}
       onOk={() => {
         void handleSubmit()
       }}
