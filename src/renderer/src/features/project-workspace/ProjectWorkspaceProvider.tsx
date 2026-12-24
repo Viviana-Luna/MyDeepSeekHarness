@@ -41,6 +41,17 @@ import {
   type FileDocument,
   type FileNavigationTarget,
 } from './workspace-project.ts'
+import {
+  isSameOrDescendantPath,
+  pushFileHistoryEntry,
+  remapDocumentsOnRename,
+  remapExpandedDirectoriesOnRename,
+  remapOpenTabsOnRename,
+  remapPathWithPrefix,
+  removeDocumentsUnderPath,
+  type FileHistoryEntry,
+} from './workspace-file-mutations.ts'
+import { candidateImportPaths } from '../files/code-navigation.ts'
 import { useFileAutoSave } from './useFileAutoSave.ts'
 import { useProjectFileSync } from './useProjectFileSync.ts'
 
@@ -133,6 +144,12 @@ interface ProjectWorkspaceState {
   queryFiles(query: string): Promise<FileIndexQueryResult>
   searchContent(query: string, caseSensitive: boolean): Promise<ContentSearchResult>
   cancelContentSearch(): void
+  createFile?(relativePath: string, content?: string): Promise<string>
+  createDirectory?(relativePath: string): Promise<string>
+  renamePath?(relativePath: string, targetRelativePath: string): Promise<string>
+  trashPath?(relativePath: string): Promise<void>
+  findSymbolDefinitions?(symbol: string, currentRelativePath?: string): Promise<ContentSearchResult>
+  resolveImportTarget?(fromRelativePath: string, specifier: string): Promise<string | null>
 }
 
 interface PendingUnsavedAction {
@@ -315,7 +332,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const [unsavedChangesReason, setUnsavedChangesReason] = useState<string | null>(null)
   const pendingUnsavedAction = useRef<PendingUnsavedAction | null>(null)
   const [openFiles, setOpenFiles] = useState<FileWorkspaceTab[]>([])
-  const [fileHistory, setFileHistory] = useState<string[]>([])
+  const [fileHistory, setFileHistory] = useState<FileHistoryEntry[]>([])
   useEffect(() => {
     const opened = new Set(openFiles.map(file => file.relativePath))
     setDocuments(current =>
@@ -681,6 +698,11 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         )
           return false
         const target = createNavigationTarget(line)
+        const previousPath = activePathRef.current
+        const previousLine =
+          previousPath === null
+            ? undefined
+            : (documentsRef.current[previousPath]?.cursorLine ?? undefined)
         if (options.keepActivePath !== true) {
           activePathRef.current = file.relativePath
           setActivePath(file.relativePath)
@@ -734,11 +756,24 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
         if (options.historyIndex !== undefined) {
           setFileHistoryIndex(options.historyIndex)
         } else if (options.skipHistory !== true) {
-          const history = fileHistoryRef.current.slice(0, fileHistoryIndexRef.current + 1)
-          if (history.at(-1) !== relativePath) history.push(relativePath)
-          const bounded = history.slice(-MAX_FILE_HISTORY)
-          setFileHistory(bounded)
-          setFileHistoryIndex(bounded.length - 1)
+          const nextHistory = pushFileHistoryEntry({
+            history: fileHistoryRef.current,
+            index: fileHistoryIndexRef.current,
+            currentLocation:
+              previousPath === null
+                ? null
+                : {
+                    relativePath: previousPath,
+                    ...(previousLine === undefined ? {} : { line: previousLine }),
+                  },
+            nextEntry: {
+              relativePath,
+              ...(target === null ? {} : { line: target.line }),
+            },
+            maxSize: MAX_FILE_HISTORY,
+          })
+          setFileHistory(nextHistory.history)
+          setFileHistoryIndex(nextHistory.index)
         }
         setError(null)
         if (options.activateView !== false) store.setView('files')
@@ -915,7 +950,12 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
           activateView: false,
         })
         if (active && opened) {
-          setFileHistory([activeFile])
+          setFileHistory([
+            {
+              relativePath: activeFile,
+              ...(restored.activeLine === undefined ? {} : { line: restored.activeLine }),
+            },
+          ])
           setFileHistoryIndex(0)
         } else if (active) {
           setOpenFiles(current => current.filter(tab => tab.relativePath !== activeFile))
@@ -1230,7 +1270,21 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const revealOutlineLine = useCallback(
     (line: number) => {
       const target = createNavigationTarget(line)
-      if (target === null) return
+      const currentPath = activePathRef.current
+      if (target === null || currentPath === null) return
+      const previousLine = documentsRef.current[currentPath]?.cursorLine ?? undefined
+      const nextHistory = pushFileHistoryEntry({
+        history: fileHistoryRef.current,
+        index: fileHistoryIndexRef.current,
+        currentLocation: {
+          relativePath: currentPath,
+          ...(previousLine === undefined ? {} : { line: previousLine }),
+        },
+        nextEntry: { relativePath: currentPath, line: target.line },
+        maxSize: MAX_FILE_HISTORY,
+      })
+      setFileHistory(nextHistory.history)
+      setFileHistoryIndex(nextHistory.index)
       updateDocument('cursorLine', target.line)
       updateDocument('navigationTarget', target)
     },
@@ -1348,6 +1402,19 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       if (selectedFile?.relativePath === relativePath) {
         const target = createNavigationTarget(line)
         if (target !== null) {
+          const previousLine = documentsRef.current[relativePath]?.cursorLine ?? undefined
+          const nextHistory = pushFileHistoryEntry({
+            history: fileHistoryRef.current,
+            index: fileHistoryIndexRef.current,
+            currentLocation: {
+              relativePath,
+              ...(previousLine === undefined ? {} : { line: previousLine }),
+            },
+            nextEntry: { relativePath, line: target.line },
+            maxSize: MAX_FILE_HISTORY,
+          })
+          setFileHistory(nextHistory.history)
+          setFileHistoryIndex(nextHistory.index)
           updateDocument('cursorLine', target.line, relativePath)
           updateDocument('navigationTarget', target, relativePath)
         }
@@ -1490,12 +1557,39 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
 
   const navigateFileHistory = useCallback(
     (direction: -1 | 1) => {
-      const targetIndex = fileHistoryIndexRef.current + direction
+      const currentIndex = fileHistoryIndexRef.current
+      const targetIndex = currentIndex + direction
       const target = fileHistoryRef.current[targetIndex]
       if (target === undefined) return
-      void performOpenFile(target, undefined, { historyIndex: targetIndex })
+      const currentPath = activePathRef.current
+      const currentLine =
+        currentPath === null
+          ? undefined
+          : (documentsRef.current[currentPath]?.cursorLine ?? undefined)
+      if (
+        currentPath !== null &&
+        currentLine !== undefined &&
+        fileHistoryRef.current[currentIndex]?.relativePath === currentPath
+      ) {
+        setFileHistory(current =>
+          current.map((entry, idx) =>
+            idx === currentIndex ? { relativePath: currentPath, line: currentLine } : entry,
+          ),
+        )
+      }
+      if (currentPath === target.relativePath) {
+        setFileHistoryIndex(targetIndex)
+        const navTarget = createNavigationTarget(target.line)
+        if (navTarget !== null) {
+          updateDocument('cursorLine', navTarget.line, currentPath)
+          updateDocument('navigationTarget', navTarget, currentPath)
+        }
+        store.setView('files')
+        return
+      }
+      void performOpenFile(target.relativePath, target.line, { historyIndex: targetIndex })
     },
-    [performOpenFile],
+    [createNavigationTarget, performOpenFile, store, updateDocument],
   )
 
   const selectProject = useCallback(
@@ -1780,6 +1874,225 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     void store.callProject('cancelContentSearch').catch(() => undefined)
   }, [store])
 
+  const reloadDirectories = useCallback(
+    async (paths: readonly string[]) => {
+      const unique = [...new Set(paths)]
+      const results = await Promise.all(
+        unique.map(async relativePath => {
+          try {
+            const listing = parseDirectoryListing(
+              await store.callProject('listDirectory', { relativePath }),
+            )
+            return [relativePath, listing] as const
+          } catch {
+            return null
+          }
+        }),
+      )
+      setDirectories(current => {
+        const next = { ...current }
+        for (const item of results) {
+          if (item !== null) next[item[0]] = item[1]
+        }
+        return next
+      })
+    },
+    [store],
+  )
+
+  const createFile = useCallback(
+    async (relativePath: string, content = ''): Promise<string> => {
+      const raw = await store.callProject('createFile', { relativePath, content })
+      const createdPath =
+        typeof raw === 'object' &&
+        raw !== null &&
+        'relativePath' in raw &&
+        typeof (raw as { relativePath?: unknown }).relativePath === 'string'
+          ? (raw as { relativePath: string }).relativePath
+          : relativePath
+      const ancestors = directoryAncestors(parentDirectory(createdPath))
+      await reloadDirectories(ancestors)
+      setExpandedDirectories(current => new Set([...current, ...ancestors]))
+      await performOpenFile(createdPath, undefined, { pin: true, reload: true })
+      void buildFileIndexRef.current(true)
+      return createdPath
+    },
+    [performOpenFile, reloadDirectories, store],
+  )
+
+  const createDirectory = useCallback(
+    async (relativePath: string): Promise<string> => {
+      const raw = await store.callProject('createDirectory', { relativePath })
+      const createdPath =
+        typeof raw === 'object' &&
+        raw !== null &&
+        'relativePath' in raw &&
+        typeof (raw as { relativePath?: unknown }).relativePath === 'string'
+          ? (raw as { relativePath: string }).relativePath
+          : relativePath
+      const ancestors = directoryAncestors(createdPath)
+      await reloadDirectories(ancestors)
+      setExpandedDirectories(current => new Set([...current, ...ancestors]))
+      return createdPath
+    },
+    [reloadDirectories, store],
+  )
+
+  const renamePath = useCallback(
+    async (relativePath: string, targetRelativePath: string): Promise<string> => {
+      const raw = await store.callProject('renamePath', { relativePath, targetRelativePath })
+      const nextPath =
+        typeof raw === 'object' &&
+        raw !== null &&
+        'targetRelativePath' in raw &&
+        typeof (raw as { targetRelativePath?: unknown }).targetRelativePath === 'string'
+          ? (raw as { targetRelativePath: string }).targetRelativePath
+          : targetRelativePath
+      setDocuments(current => remapDocumentsOnRename(current, relativePath, nextPath))
+      setOpenFiles(current => remapOpenTabsOnRename(current, relativePath, nextPath))
+      setRecentFiles(current =>
+        current.map(path => remapPathWithPrefix(path, relativePath, nextPath)),
+      )
+      setFileHistory(current =>
+        current.map(entry => ({
+          ...entry,
+          relativePath: remapPathWithPrefix(entry.relativePath, relativePath, nextPath),
+        })),
+      )
+      if (activePathRef.current !== null) {
+        const mappedActive = remapPathWithPrefix(activePathRef.current, relativePath, nextPath)
+        activePathRef.current = mappedActive
+        setActivePath(mappedActive)
+      }
+      const nextExpanded = remapExpandedDirectoriesOnRename(
+        expandedDirectoriesRef.current,
+        relativePath,
+        nextPath,
+      )
+      const refreshDirs = [
+        ...directoryAncestors(parentDirectory(relativePath)),
+        ...directoryAncestors(parentDirectory(nextPath)),
+        ...[...nextExpanded].filter(dir => isSameOrDescendantPath(dir, nextPath)),
+      ]
+      setDirectories(current => {
+        const next: Record<string, DirectoryListing> = {}
+        for (const [dir, listing] of Object.entries(current)) {
+          if (!isSameOrDescendantPath(dir, relativePath)) next[dir] = listing
+        }
+        return next
+      })
+      await reloadDirectories(refreshDirs)
+      setExpandedDirectories(
+        new Set([...nextExpanded, ...directoryAncestors(parentDirectory(nextPath))]),
+      )
+      void buildFileIndexRef.current(true)
+      return nextPath
+    },
+    [reloadDirectories, store],
+  )
+
+  const trashPath = useCallback(
+    async (relativePath: string): Promise<void> => {
+      await store.callProject('trashPath', { relativePath })
+      const affectedActive =
+        activePathRef.current !== null &&
+        isSameOrDescendantPath(activePathRef.current, relativePath)
+      const remainingTabs = openFilesRef.current.filter(
+        tab => !isSameOrDescendantPath(tab.relativePath, relativePath),
+      )
+      setOpenFiles(remainingTabs)
+      setDocuments(current => removeDocumentsUnderPath(current, relativePath))
+      setRecentFiles(current => current.filter(path => !isSameOrDescendantPath(path, relativePath)))
+      const filteredHistory = fileHistoryRef.current.filter(
+        entry => !isSameOrDescendantPath(entry.relativePath, relativePath),
+      )
+      setFileHistory(filteredHistory)
+      setFileHistoryIndex(prev => Math.min(prev, filteredHistory.length - 1))
+      setDirectories(current => {
+        const next: Record<string, DirectoryListing> = {}
+        for (const [dir, listing] of Object.entries(current)) {
+          if (!isSameOrDescendantPath(dir, relativePath)) next[dir] = listing
+        }
+        return next
+      })
+      setExpandedDirectories(current => {
+        const next = new Set<string>()
+        for (const dir of current) {
+          if (!isSameOrDescendantPath(dir, relativePath)) next.add(dir)
+        }
+        return next
+      })
+      await reloadDirectories([parentDirectory(relativePath)])
+      if (affectedActive) {
+        setSelectedFile(null)
+        const replacement = remainingTabs[0]
+        if (replacement !== undefined) {
+          await performOpenFile(replacement.relativePath, undefined, {
+            preserveTabs: true,
+            skipHistory: true,
+          })
+        }
+      }
+      void buildFileIndexRef.current(true)
+    },
+    [performOpenFile, reloadDirectories, setSelectedFile, store],
+  )
+
+  const findSymbolDefinitions = useCallback(
+    async (symbol: string, currentRelativePath?: string): Promise<ContentSearchResult> => {
+      const requestProjectId = projectId
+      const result = parseContentSearchResult(
+        await store.callProject('findSymbolDefinitions', {
+          symbol,
+          ...(currentRelativePath === undefined ? {} : { currentRelativePath }),
+        }),
+      )
+      if (projectIdRef.current !== requestProjectId) {
+        throw new Error('项目已切换，请重新跳转定义')
+      }
+      return result
+    },
+    [projectId, store],
+  )
+
+  const resolveImportTarget = useCallback(
+    async (fromRelativePath: string, specifier: string): Promise<string | null> => {
+      const candidates = candidateImportPaths(fromRelativePath, specifier)
+      if (candidates.length === 0) return null
+      const listings = new Map<string, DirectoryListing | null>()
+      const loadListing = async (dir: string): Promise<DirectoryListing | null> => {
+        if (listings.has(dir)) return listings.get(dir) ?? null
+        const cached = directoriesRef.current[dir]
+        if (cached !== undefined) {
+          listings.set(dir, cached)
+          return cached
+        }
+        try {
+          const fetched = parseDirectoryListing(
+            await store.callProject('listDirectory', { relativePath: dir }),
+          )
+          listings.set(dir, fetched)
+          return fetched
+        } catch {
+          listings.set(dir, null)
+          return null
+        }
+      }
+      /* oxlint-disable no-await-in-loop */
+      for (const candidate of candidates) {
+        const listing = await loadListing(parentDirectory(candidate))
+        if (listing === null) continue
+        const found = listing.entries.find(
+          entry => entry.kind === 'file' && entry.relativePath === candidate,
+        )
+        if (found !== undefined) return found.relativePath
+      }
+      /* oxlint-enable no-await-in-loop */
+      return null
+    },
+    [store],
+  )
+
   const revealPath = useCallback(
     async (relativePath?: string) => {
       try {
@@ -1891,6 +2204,12 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       queryFiles,
       searchContent,
       cancelContentSearch,
+      createFile,
+      createDirectory,
+      renamePath,
+      trashPath,
+      findSymbolDefinitions,
+      resolveImportTarget,
     }),
     [
       projectCwd,
@@ -1964,6 +2283,12 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       queryFiles,
       searchContent,
       cancelContentSearch,
+      createFile,
+      createDirectory,
+      renamePath,
+      trashPath,
+      findSymbolDefinitions,
+      resolveImportTarget,
     ],
   )
   return (

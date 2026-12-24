@@ -80,7 +80,9 @@ export default function CodeEditor({
   const onOutlineChangeRef = useRef(onOutlineChange)
   const onActiveLineChangeRef = useRef(onActiveLineChange)
   const onCursorChangeRef = useRef(onCursorChange)
+  const onGoToDefinitionRef = useRef(onGoToDefinition)
   onCursorChangeRef.current = onCursorChange
+  onGoToDefinitionRef.current = onGoToDefinition
   const syncing = useRef(false)
   const lineSeparatorCompartment = useRef(new Compartment())
   const historyCompartment = useRef(new Compartment())
@@ -142,11 +144,46 @@ export default function CodeEditor({
                 return true
               },
             },
+            {
+              key: 'F12',
+              preventDefault: true,
+              run: editorView => {
+                if (onGoToDefinitionRef.current === undefined) return false
+                const head = editorView.state.selection.main.head
+                const line = editorView.state.doc.lineAt(head)
+                onGoToDefinitionRef.current({
+                  line: line.number,
+                  column: head - line.from + 1,
+                })
+                return true
+              },
+            },
             indentWithTab,
             ...foldKeymap,
             ...defaultKeymap,
             ...historyKeymap,
           ]),
+          EditorView.domEventHandlers({
+            mousedown: (event, editorView) => {
+              if (onGoToDefinitionRef.current === undefined) return false
+              if (event.button !== 0 || event.altKey || event.shiftKey) return false
+              const isMac = /mac/iu.test(navigator.platform || navigator.userAgent)
+              const modPressed = isMac
+                ? event.metaKey && !event.ctrlKey
+                : event.ctrlKey && !event.metaKey
+              if (!modPressed) return false
+              const pos = editorView.posAtCoords({ x: event.clientX, y: event.clientY })
+              if (pos === null) return false
+              event.preventDefault()
+              const line = editorView.state.doc.lineAt(pos)
+              editorView.dispatch({ selection: { anchor: pos } })
+              onGoToDefinitionRef.current({
+                line: line.number,
+                column: pos - line.from + 1,
+              })
+              return true
+            },
+          }),
           EditorView.updateListener.of(update => {
             if (update.docChanged && !syncing.current) {
               const serialized = serializeEditorDocument(update.state)

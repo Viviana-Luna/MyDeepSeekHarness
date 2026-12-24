@@ -33,6 +33,12 @@ import {
 import { isRecord } from '../../shared/validation.ts'
 import { GIT_AI_OPERATIONS } from '../../shared/git-ai.ts'
 import { resolveGitIgnoredPaths } from './git-ignore-resolver.ts'
+import {
+  createProjectDirectory,
+  createProjectFile,
+  renameProjectPath,
+} from './project-file-mutations.ts'
+import { findProjectSymbolDefinitions } from './project-symbol-search.ts'
 
 const execFileAsync = promisify(execFile)
 // Windows 上普通 fs.realpath 不归一盘符和目录大小写，使用 native 变体保持真实磁盘大小写一致。
@@ -50,6 +56,11 @@ export const PROJECT_OPERATIONS = [
   'listDirectory',
   'readFile',
   'writeFile',
+  'createFile',
+  'createDirectory',
+  'renamePath',
+  'trashPath',
+  'findSymbolDefinitions',
   'buildFileIndex',
   'queryFiles',
   'searchContent',
@@ -1405,6 +1416,41 @@ export async function callProjectService(
     }
     case 'writeFile':
       return writeProjectFile(project, payloadInput)
+    case 'createFile': {
+      const created = await createProjectFile(
+        project.realCwd,
+        payloadInput.relativePath,
+        payloadInput.content,
+      )
+      actions.workspaceIndex?.markStale(project.id)
+      return created
+    }
+    case 'createDirectory': {
+      const created = await createProjectDirectory(project.realCwd, payloadInput.relativePath)
+      actions.workspaceIndex?.markStale(project.id)
+      return created
+    }
+    case 'renamePath': {
+      const renamed = await renameProjectPath(
+        project.realCwd,
+        payloadInput.relativePath,
+        payloadInput.targetRelativePath,
+      )
+      actions.workspaceIndex?.markStale(project.id)
+      return renamed
+    }
+    case 'trashPath': {
+      throw new Error('删除操作需通过主进程回收站能力执行')
+    }
+    case 'findSymbolDefinitions': {
+      if (actions.workspaceIndex === undefined) throw new Error('项目符号检索服务尚未初始化')
+      return findProjectSymbolDefinitions(
+        actions.workspaceIndex.ripgrepExecutable,
+        project.realCwd,
+        payloadInput.symbol,
+        payloadInput.currentRelativePath,
+      )
+    }
     case 'buildFileIndex': {
       if (actions.workspaceIndex === undefined) throw new Error('当前运行环境不支持项目文件索引')
       if (payloadInput.force !== undefined && typeof payloadInput.force !== 'boolean') {

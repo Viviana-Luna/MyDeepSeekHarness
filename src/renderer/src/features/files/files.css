@@ -331,6 +331,31 @@
 .file-statusbar {
   container-type: inline-size;
 }
+.file-history-nav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  margin-inline-end: 2px;
+}
+.file-history-nav__button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+.file-nav-notice {
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--accent);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-symbol-trigger {
+  height: 22px;
+  padding: 0 6px;
+  font-size: var(--text-caption);
+}
 .file-statusbar__details,
 .file-statusbar__actions {
   display: flex;
@@ -379,6 +404,7 @@
 @container (max-width: 520px) {
   .file-statusbar__encoding,
   .file-dirty-status,
+  .file-symbol-trigger span,
   .file-preview-browser-button span,
   .file-markdown-mode-button span {
     display: none;
@@ -1408,6 +1434,146 @@
 .file-outline-list button > small {
   color: var(--faint);
   font: var(--text-caption)/1 var(--font-mono);
+}
+
+.file-crud-backdrop {
+  position: fixed;
+  z-index: 114;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-app-region: no-drag;
+}
+.file-crud-dialog {
+  width: min(460px, calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 72px rgb(0 0 0 / 0.42);
+}
+.file-crud-dialog > header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 11px;
+  padding: 16px 18px 14px;
+}
+.file-crud-dialog h2 {
+  margin: 0 0 4px;
+  font-size: var(--text-title);
+}
+.file-crud-dialog > header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.file-crud-dialog__icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.file-crud-dialog__icon.is-danger {
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+.file-crud-dialog > header > button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.file-crud-dialog > header > button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.file-crud-dialog__body {
+  display: grid;
+  gap: 8px;
+  padding: 0 18px 16px;
+}
+.file-crud-dialog__field {
+  display: grid;
+  gap: 6px;
+}
+.file-crud-dialog__field > span {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.file-crud-dialog__field input {
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: var(--text-control)/1.4 var(--font-mono);
+}
+.file-crud-dialog__field input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.file-crud-dialog__error {
+  margin: 0;
+  color: var(--negative);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.file-crud-dialog__error--submit {
+  padding: 0 18px 14px;
+}
+.file-crud-dialog > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+.file-crud-dialog > footer button {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.file-crud-dialog > footer button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.file-crud-dialog > footer button:disabled {
+  opacity: 0.45;
+}
+.file-crud-dialog > footer .file-crud-dialog__primary {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--text);
+}
+.file-crud-dialog > footer .file-crud-dialog__danger {
+  border-color: color-mix(in srgb, var(--negative) 58%, var(--line));
+  background: color-mix(in srgb, var(--negative) 14%, var(--surface));
+  color: var(--negative);
+}
+.file-symbol-results__def {
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 2px !important;
 }
 
 @media (forced-colors: active) {

@@ -3,7 +3,18 @@
  * 统一承载代码编辑器、Markdown 预览/分屏/源码切换与图片查看；路径栏位于底栏左端，
  * 文件历史前后跳转响应鼠标侧键，HTML 文件在底栏提供「浏览器打开」入口。
  */
-import { Code2, Columns2, Eye, FileCode2, Globe, RotateCcw, Save } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Code2,
+  Columns2,
+  Eye,
+  FileCode2,
+  Globe,
+  ListTree,
+  RotateCcw,
+  Save,
+} from 'lucide-react'
 import {
   lazy,
   Suspense,
@@ -30,7 +41,9 @@ import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import type { IslandPresentationProps } from '../../plugins/registry.ts'
 import { FileBreadcrumb } from './FileBreadcrumb.tsx'
+import { FileSymbolDialog } from './FileSymbolDialog.tsx'
 import { MarkdownFilePreview } from './MarkdownFilePreview.tsx'
+import { useFileCodeNavigation } from './useFileCodeNavigation.ts'
 import './files.css'
 
 type MarkdownViewMode = 'preview' | 'split' | 'source'
@@ -117,8 +130,10 @@ function FileStatusBar({
   markdownView,
   markdownShortcutHint,
   canPreviewInBrowser,
+  navigationNotice,
   onChangeMarkdownView,
   onOpenInBrowser,
+  onOpenSymbols,
 }: {
   readonly file: ProjectFile
   readonly cursor: { readonly line: number; readonly column: number }
@@ -126,8 +141,10 @@ function FileStatusBar({
   readonly markdownView: MarkdownViewMode
   readonly markdownShortcutHint: string
   readonly canPreviewInBrowser: boolean
+  readonly navigationNotice: string | null
   onChangeMarkdownView(mode: MarkdownViewMode): void
   onOpenInBrowser(): void
+  onOpenSymbols(): void
 }) {
   const workspace = useProjectWorkspace()
   const showEditorCursor = file.kind === 'text' && (!isMarkdown || markdownView !== 'preview')
@@ -136,10 +153,53 @@ function FileStatusBar({
 
   return (
     <footer className="view-statusbar file-statusbar" aria-label="文件状态与操作">
+      <div className="file-history-nav" role="group" aria-label="文件导航历史">
+        <button
+          type="button"
+          className="view-tool-button file-history-nav__button"
+          aria-label="后退到上一个位置"
+          title="后退（Alt+←）"
+          disabled={!workspace.canNavigateBack}
+          onClick={() => {
+            workspace.navigateFileHistory(-1)
+          }}
+        >
+          <ArrowLeft size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="view-tool-button file-history-nav__button"
+          aria-label="前进到下一个位置"
+          title="前进（Alt+→）"
+          disabled={!workspace.canNavigateForward}
+          onClick={() => {
+            workspace.navigateFileHistory(1)
+          }}
+        >
+          <ArrowRight size={13} aria-hidden="true" />
+        </button>
+      </div>
       <FileBreadcrumb path={file.relativePath} />
+      {navigationNotice !== null && (
+        <span className="file-nav-notice" role="status">
+          {navigationNotice}
+        </span>
+      )}
       <div className="file-statusbar__details">
         {file.kind === 'text' ? (
           <>
+            {showEditorCursor && (
+              <button
+                type="button"
+                className="view-tool-button file-symbol-trigger"
+                aria-label="跳转到当前文件符号"
+                title="跳转到文件内符号（Ctrl/Cmd+Shift+O）"
+                onClick={onOpenSymbols}
+              >
+                <ListTree size={13} aria-hidden="true" />
+                <span>符号</span>
+              </button>
+            )}
             {showEditorCursor && (
               <span>
                 行 {cursor.line}，列 {cursor.column}
@@ -286,6 +346,14 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
     }
   }, [])
 
+  const textContent =
+    file !== null && file.kind === 'text' ? (workspace.fileDraft ?? file.content) : ''
+  const codeNavigation = useFileCodeNavigation({
+    file,
+    textContent,
+    workspace,
+  })
+
   // 搜索命中、大纲或对话带行号跳转打开 Markdown 时，自动切到源码视图以定位目标行。
   useEffect(() => {
     if (file === null || !isMarkdown || navigationToken === null) return
@@ -322,11 +390,29 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (
-      !isMarkdown ||
-      isShortcutRecordingActive() ||
-      !matchKeyboardEvent(event.nativeEvent, toggleMarkdownShortcut, platform)
-    ) {
+    if (isShortcutRecordingActive()) return
+    const modPressed =
+      platform === 'macos' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+    if (modPressed && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
+      if (file.kind === 'text') {
+        event.preventDefault()
+        codeNavigation.openOutlineDialog()
+      }
+      return
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (event.key === 'ArrowLeft' && workspace.canNavigateBack) {
+        event.preventDefault()
+        workspace.navigateFileHistory(-1)
+        return
+      }
+      if (event.key === 'ArrowRight' && workspace.canNavigateForward) {
+        event.preventDefault()
+        workspace.navigateFileHistory(1)
+        return
+      }
+    }
+    if (!isMarkdown || !matchKeyboardEvent(event.nativeEvent, toggleMarkdownShortcut, platform)) {
       return
     }
     event.preventDefault()
@@ -346,7 +432,6 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
       })
   }
 
-  const textContent = file.kind === 'text' ? (workspace.fileDraft ?? file.content) : ''
   const editorElement =
     file.kind === 'text' ? (
       <Suspense
@@ -370,6 +455,9 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
           onOutlineChange={workspace.updateOutline}
           onActiveLineChange={workspace.updateActiveFileLine}
           onCursorChange={setCursor}
+          onGoToDefinition={target => {
+            void codeNavigation.handleGoToDefinition(target)
+          }}
         />
       </Suspense>
     ) : null
@@ -431,8 +519,24 @@ export function FileViewer(_props: Partial<IslandPresentationProps> = {}) {
         markdownView={markdownView}
         markdownShortcutHint={markdownShortcutHint}
         canPreviewInBrowser={canPreviewInBrowser}
+        navigationNotice={codeNavigation.navigationNotice}
         onChangeMarkdownView={updateMarkdownView}
         onOpenInBrowser={openInBrowser}
+        onOpenSymbols={codeNavigation.openOutlineDialog}
+      />
+      <FileSymbolDialog
+        mode={codeNavigation.symbolDialogMode}
+        symbolName={codeNavigation.symbolDialogName}
+        activeFilePath={file.relativePath}
+        outlineItems={workspace.outlineItems ?? []}
+        definitions={codeNavigation.definitionCandidates}
+        onSelectOutline={line => {
+          workspace.revealOutlineLine(line)
+        }}
+        onSelectDefinition={match => {
+          void workspace.openFile(match.relativePath, match.line)
+        }}
+        onClose={codeNavigation.closeSymbolDialog}
       />
     </section>
   )

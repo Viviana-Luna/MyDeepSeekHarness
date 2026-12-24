@@ -137,7 +137,6 @@
     "src/renderer/src/hooks/useWorkspace.ts",
     "src/renderer/src/models/workspace.ts",
     "src/renderer/src/models/workspace/store.ts",
-    "src/renderer/src/pages/workspace/components/leftpanel/file-leftpanel/index.tsx",
     "src/renderer/src/pages/workspace/components/mainpanel/chat-mainpanel/index.tsx",
     "src/renderer/src/pages/workspace/components/mainpanel/index.tsx",
     "src/renderer/src/pages/workspace/components/topbar/useSessionTabGlass.ts",

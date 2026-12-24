@@ -96,6 +96,30 @@ async function resolveRevealTargetPath(
   return realTarget
 }
 
+async function resolveTrashTargetPath(
+  projectRoot: string,
+  relativePath: unknown,
+): Promise<{ readonly relativePath: string; readonly absolutePath: string }> {
+  if (typeof relativePath !== 'string' || relativePath.trim() === '') {
+    throw new Error('必须指定要移入回收站的项目内文件或目录')
+  }
+  const normalized = relativePath.trim().replaceAll('\\', '/').replace(/\/+$/u, '')
+  const segments = normalized.split('/')
+  if (segments.some(segment => segment.toLowerCase() === '.git')) {
+    throw new Error('不支持删除 .git 目录及其内容')
+  }
+  const targetPath = await resolveRevealTargetPath(projectRoot, normalized)
+  const realRoot = await realpath(projectRoot)
+  if (
+    process.platform === 'win32'
+      ? targetPath.toLowerCase() === realRoot.toLowerCase()
+      : targetPath === realRoot
+  ) {
+    throw new Error('不能删除项目根目录本身')
+  }
+  return { relativePath: normalized, absolutePath: targetPath }
+}
+
 async function executeProjectOperation(options: {
   readonly operation: unknown
   readonly payload: unknown
@@ -121,6 +145,12 @@ async function executeProjectOperation(options: {
       const targetPath = await resolveRevealTargetPath(rootDirectory, request.relativePath)
       shell.showItemInFolder(targetPath)
       return { revealed: true }
+    }
+    if (operation === 'trashPath') {
+      const rootDirectory = resolveProjectDirectory(request.projectId)
+      const target = await resolveTrashTargetPath(rootDirectory, request.relativePath)
+      await shell.trashItem(target.absolutePath)
+      return { relativePath: target.relativePath, trashed: true }
     }
     const { projectId, ...argumentsOnly } = request
     if (isGitAiOperation(operation)) return await callGitAi(projectId, operation, argumentsOnly)

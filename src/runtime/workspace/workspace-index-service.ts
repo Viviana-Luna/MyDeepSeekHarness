@@ -161,7 +161,7 @@ export class WorkspaceIndexService {
   private activeContentSearch?: ActiveContentSearch
 
   constructor(
-    private readonly ripgrepPath: string,
+    readonly ripgrepExecutable: string,
     options: WorkspaceIndexOptions = {},
   ) {
     this.maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES
@@ -346,7 +346,7 @@ export class WorkspaceIndexService {
   ): Promise<WorkspaceContentSearchResult> {
     return new Promise((resolve, reject) => {
       const child = spawn(
-        this.ripgrepPath,
+        this.ripgrepExecutable,
         [
           '--json',
           '--line-number',
@@ -507,7 +507,7 @@ export class WorkspaceIndexService {
   }> {
     return new Promise((resolve, reject) => {
       const child = spawn(
-        this.ripgrepPath,
+        this.ripgrepExecutable,
         [
           '--files',
           '--hidden',

@@ -1,5 +1,9 @@
-import { RefreshCw, Search, SearchCode } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+/**
+ * 文件模式左侧导航栏：运行在 renderer。
+ * 提供新建文件/目录、快速打开、项目内容搜索、刷新操作与项目文件树渲染。
+ */
+import { FilePlus, FolderPlus, RefreshCw, Search, SearchCode } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   formatShortcutDisplay,
   isShortcutRecordingActive,
@@ -15,9 +19,103 @@ import { IconButton } from '../../../../../shared/ui/IconButton.tsx'
 import { ProjectPathSwitcher } from '../../../../../shared/ui/ProjectPathSwitcher.tsx'
 import { QuickOpenDialog } from '../../../../../features/files/QuickOpenDialog.tsx'
 import { ProjectSearchDialog } from '../../../../../features/files/ProjectSearchDialog.tsx'
+import {
+  FileCrudDialogs,
+  type FileCrudDialogState,
+} from '../../../../../features/files/FileCrudDialogs.tsx'
 import { ProjectFileTree } from '../../../../../features/files/ProjectFileTree.tsx'
+import type { FileTreeMutationHandlers } from '../../../../../features/files/file-tree-context-menu.tsx'
 import '../../../../../features/files/files.css'
 
+function FileLeftPanelActions({
+  canMutateFiles,
+  hasRoot,
+  loading,
+  quickOpenHint,
+  projectSearchHint,
+  onCreateFile,
+  onCreateDirectory,
+  onQuickOpen,
+  onProjectSearch,
+  onRefresh,
+}: {
+  readonly canMutateFiles: boolean
+  readonly hasRoot: boolean
+  readonly loading: boolean
+  readonly quickOpenHint: string
+  readonly projectSearchHint: string
+  readonly onCreateFile: () => void
+  readonly onCreateDirectory: () => void
+  readonly onQuickOpen: () => void
+  readonly onProjectSearch: () => void
+  readonly onRefresh: () => void
+}) {
+  return (
+    <div className="navigation-mode__actions">
+      <IconButton label="新建文件" disabled={!canMutateFiles} onClick={onCreateFile}>
+        <FilePlus size={15} />
+      </IconButton>
+      <IconButton label="新建文件夹" disabled={!canMutateFiles} onClick={onCreateDirectory}>
+        <FolderPlus size={15} />
+      </IconButton>
+      <IconButton
+        label={quickOpenHint === '' ? '快速打开文件' : `快速打开文件（${quickOpenHint}）`}
+        disabled={!hasRoot}
+        onClick={onQuickOpen}
+      >
+        <Search size={15} />
+      </IconButton>
+      <IconButton
+        label={projectSearchHint === '' ? '搜索项目内容' : `搜索项目内容（${projectSearchHint}）`}
+        disabled={!hasRoot}
+        onClick={onProjectSearch}
+      >
+        <SearchCode size={15} />
+      </IconButton>
+      <IconButton label="刷新项目文件" disabled={loading} onClick={onRefresh}>
+        <RefreshCw className={loading ? 'spin' : ''} size={15} />
+      </IconButton>
+    </div>
+  )
+}
+
+function useFileLeftCrud(workspace: ReturnType<typeof useProjectWorkspace>, hasRoot: boolean) {
+  const [crudDialog, setCrudDialog] = useState<FileCrudDialogState | null>(null)
+  const closeCrudDialog = useCallback(() => {
+    setCrudDialog(null)
+  }, [])
+  const canMutateFiles =
+    hasRoot &&
+    workspace.createFile !== undefined &&
+    workspace.createDirectory !== undefined &&
+    workspace.renamePath !== undefined &&
+    workspace.trashPath !== undefined
+  const treeMutations = useMemo<FileTreeMutationHandlers | undefined>(() => {
+    if (!canMutateFiles) return undefined
+    return {
+      onCreateFile: initialDir => {
+        setCrudDialog({ kind: 'create-file', initialDir })
+      },
+      onCreateDirectory: initialDir => {
+        setCrudDialog({ kind: 'create-directory', initialDir })
+      },
+      onRenameEntry: entry => {
+        if (entry.kind === 'symlink') return
+        setCrudDialog({ kind: 'rename', relativePath: entry.relativePath, entryKind: entry.kind })
+      },
+      onTrashEntry: entry => {
+        if (entry.kind === 'symlink') return
+        setCrudDialog({ kind: 'trash', relativePath: entry.relativePath, entryKind: entry.kind })
+      },
+      onRefresh: () => {
+        void workspace.refresh()
+      },
+    }
+  }, [canMutateFiles, workspace])
+  return { crudDialog, setCrudDialog, closeCrudDialog, canMutateFiles, treeMutations }
+}
+
+/** 渲染文件模式左栏（工具栏、多路径切换、文件树与文件增删改弹窗）。 */
 export function FileLeftPanel() {
   const store = useWorkspaceStore()
   const shortcuts = useOptionalDesktopShortcuts()
@@ -44,6 +142,8 @@ export function FileLeftPanel() {
   const closeProjectSearch = useCallback(() => {
     setLocalProjectSearch(false)
   }, [])
+  const { crudDialog, setCrudDialog, closeCrudDialog, canMutateFiles, treeMutations } =
+    useFileLeftCrud(workspace, root !== undefined)
   const triggerQuickOpen = useCallback(() => {
     if (usesGlobalDialogs) workspace.openQuickOpen()
     else setLocalQuickOpen(true)
@@ -94,39 +194,47 @@ export function FileLeftPanel() {
         <div>
           <strong>项目文件</strong>
         </div>
-        <div className="navigation-mode__actions">
-          <IconButton
-            label={quickOpenHint === '' ? '快速打开文件' : `快速打开文件（${quickOpenHint}）`}
-            disabled={root === undefined}
-            onClick={triggerQuickOpen}
-          >
-            <Search size={15} />
-          </IconButton>
-          <IconButton
-            label={
-              projectSearchHint === '' ? '搜索项目内容' : `搜索项目内容（${projectSearchHint}）`
-            }
-            disabled={root === undefined}
-            onClick={triggerProjectSearch}
-          >
-            <SearchCode size={15} />
-          </IconButton>
-          <IconButton
-            label="刷新项目文件"
-            disabled={workspace.loading}
-            onClick={() => {
-              void workspace.refresh()
-            }}
-          >
-            <RefreshCw className={workspace.loading ? 'spin' : ''} size={15} />
-          </IconButton>
-        </div>
+        <FileLeftPanelActions
+          canMutateFiles={canMutateFiles}
+          hasRoot={root !== undefined}
+          loading={workspace.loading}
+          quickOpenHint={quickOpenHint}
+          projectSearchHint={projectSearchHint}
+          onCreateFile={() => {
+            setCrudDialog({ kind: 'create-file', initialDir: '' })
+          }}
+          onCreateDirectory={() => {
+            setCrudDialog({ kind: 'create-directory', initialDir: '' })
+          }}
+          onQuickOpen={triggerQuickOpen}
+          onProjectSearch={triggerProjectSearch}
+          onRefresh={() => {
+            void workspace.refresh()
+          }}
+        />
       </header>
       <ProjectPathSwitcher variant="panel" />
       <ProjectFileTree
         onOpenFile={workspace.openFile}
         onOpenPinnedFile={workspace.openPinnedFile}
         onOpenInBrowser={canOpenInBrowser ? openInBrowser : undefined}
+        mutations={treeMutations}
+      />
+      <FileCrudDialogs
+        state={crudDialog}
+        onClose={closeCrudDialog}
+        onCreateFile={async relativePath => {
+          await workspace.createFile?.(relativePath)
+        }}
+        onCreateDirectory={async relativePath => {
+          await workspace.createDirectory?.(relativePath)
+        }}
+        onRenamePath={async (relativePath, targetRelativePath) => {
+          await workspace.renamePath?.(relativePath, targetRelativePath)
+        }}
+        onTrashPath={async relativePath => {
+          await workspace.trashPath?.(relativePath)
+        }}
       />
       {!usesGlobalDialogs && (
         <>

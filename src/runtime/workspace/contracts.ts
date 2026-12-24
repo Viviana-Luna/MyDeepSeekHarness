@@ -8,6 +8,11 @@ import type {
   GitCommitFileDiff,
 } from './project-service.ts'
 import type {
+  ProjectPathCreatedResult,
+  ProjectPathRenamedResult,
+  ProjectPathTrashedResult,
+} from './project-file-mutations.ts'
+import type {
   WorkspaceIndexStatus,
   WorkspaceFileQueryResult,
   WorkspaceContentSearchResult,
@@ -28,6 +33,9 @@ export interface WorkspaceSessionBaseline {
 /** 各操作仍执行自己的必填、长度、路径和 revision 校验；此结构约束跨进程可用的字段。 */
 export interface ProjectCallPayload extends GitReviewRequest, GitAiPayload {
   relativePath?: string
+  targetRelativePath?: string
+  symbol?: string
+  currentRelativePath?: string
   trackRecent?: boolean
   content?: string
   expectedRevision?: string
@@ -71,6 +79,9 @@ export type ProjectCallResult =
   | ProjectDirectoryListing
   | ProjectFile
   | ProjectFileWriteResult
+  | ProjectPathCreatedResult
+  | ProjectPathRenamedResult
+  | ProjectPathTrashedResult
   | WorkspaceIndexStatus
   | WorkspaceFileQueryResult
   | WorkspaceContentSearchResult
