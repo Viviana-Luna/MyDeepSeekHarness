@@ -323,6 +323,43 @@ function useAcpLatestButtonSync(refs: AcpScrollRefs) {
   return { showLatestButton, setShowLatestButton, syncLatestButton }
 }
 
+function useAcpScrollNavigation(input: {
+  readonly containerRef: RefObject<HTMLDivElement | null>
+  readonly refs: AcpScrollRefs
+  readonly setIsAtBottom: (value: boolean) => void
+  readonly applyProgrammaticScroll: (el: HTMLElement, targetTop: number) => void
+  readonly syncLatestButton: (el: HTMLElement | null, atBottom: boolean, unread: boolean) => void
+}) {
+  const { containerRef, refs, setIsAtBottom, applyProgrammaticScroll, syncLatestButton } = input
+  const scrollToOffset = useCallback(
+    (targetTop: number) => {
+      const el = containerRef.current
+      if (!el) return
+      const clampedTop = Math.max(
+        0,
+        Math.min(targetTop, Math.max(0, el.scrollHeight - el.clientHeight)),
+      )
+      refs.upwardIntentUntil.current = performance.now() + UPWARD_SCROLL_COOLDOWN_MS
+      refs.atBottom.current = false
+      setIsAtBottom(false)
+      applyProgrammaticScroll(el, clampedTop)
+      syncLatestButton(el, false, refs.hasUnread.current)
+    },
+    [applyProgrammaticScroll, containerRef, refs, setIsAtBottom, syncLatestButton],
+  )
+  const scrollToElement = useCallback(
+    (element: HTMLElement) => {
+      const el = containerRef.current
+      if (!el) return
+      const targetTop =
+        el.scrollTop + (element.getBoundingClientRect().top - el.getBoundingClientRect().top) - 16
+      scrollToOffset(targetTop)
+    },
+    [containerRef, scrollToOffset],
+  )
+  return { scrollToOffset, scrollToElement }
+}
+
 /** 管理 ACP 消息列表的自动吸底、未读提示与滞回「回到最新」按钮状态。 */
 export function useAcpScrollFollow(input: {
   readonly containerRef: RefObject<HTMLDivElement | null>
@@ -375,6 +412,13 @@ export function useAcpScrollFollow(input: {
     applyProgrammaticScroll,
     syncLatestButton,
   })
+  const { scrollToOffset, scrollToElement } = useAcpScrollNavigation({
+    containerRef,
+    refs,
+    setIsAtBottom,
+    applyProgrammaticScroll,
+    syncLatestButton,
+  })
   const pinToBottom = useCallback(
     (el: HTMLElement) => {
       if (!refs.atBottom.current) return
@@ -388,6 +432,8 @@ export function useAcpScrollFollow(input: {
     hasUnread,
     showLatestButton,
     scrollToBottom,
+    scrollToOffset,
+    scrollToElement,
     pinToBottom,
     adjustScroll: applyProgrammaticScroll,
     handleScroll,

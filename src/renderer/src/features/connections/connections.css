@@ -360,10 +360,13 @@
 }
 .database-connection-popover .ant-popover-container {
   padding: 10px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--surface-raised) 94%, var(--surface));
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.28);
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 12px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
 }
 .database-connection-card {
   display: grid;

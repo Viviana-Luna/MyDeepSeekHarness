@@ -64,6 +64,7 @@ vi.mock('../src/renderer/src/features/source-control/SourceControlView.tsx', () 
 
 vi.mock('../src/renderer/src/features/window/WindowControls.tsx', () => ({
   WindowControls: () => null,
+  useSharedWindowState: () => ({ state: null, readError: '' }),
 }))
 
 class StubResizeObserver {

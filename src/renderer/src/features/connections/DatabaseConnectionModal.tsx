@@ -367,8 +367,9 @@ export function DatabaseConnectionModal(props: DatabaseConnectionModalProps) {
       destroyOnHidden
       centered
       classNames={{
-        container: 'database-connection-modal-container',
+        container: 'database-connection-modal-container mydsh-glass-dialog',
         body: 'database-connection-modal-body',
+        mask: 'mydsh-glass-mask',
       }}
       onOk={props.onSave}
       onCancel={props.onCancel}

@@ -1,260 +1,95 @@
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 8px 10px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 2px 2px 4px;
-}
-
-.toolbarMeta {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.toolbarActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--radius-sm, 8px);
-  border: 1px solid transparent;
-  background: transparent;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.row:hover {
-  background: var(--surface-hover, rgba(127, 127, 127, 0.08));
-}
-
-.rowActive {
-  background: var(--surface-selected, rgba(59, 130, 246, 0.12));
-  border-color: var(--border-accent, rgba(59, 130, 246, 0.28));
-}
-
-.rowMain {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rowTitle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.branchName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* Git Worktree 快捷选择器与配置弹窗样式：统一对齐 MyDSH 语义令牌与玻璃层次。 */
 
 .badge {
   flex: 0 0 auto;
   font-size: 10px;
   line-height: 1.3;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 999px;
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.14));
-  color: var(--text-secondary);
-}
-
-.badgeActive {
-  background: var(--accent-soft, rgba(59, 130, 246, 0.18));
-  color: var(--accent, #2563eb);
+  background: color-mix(in srgb, var(--surface-raised) 62%, transparent);
+  color: var(--muted);
 }
 
 .badgeDirty {
-  background: rgba(245, 158, 11, 0.16);
-  color: #d97706;
-}
-
-.badgePrunable {
-  background: rgba(239, 68, 68, 0.14);
-  color: #dc2626;
-}
-
-.rowPath {
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rowActions {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0.72;
-  transition: opacity 140ms ease;
-}
-
-.row:hover .rowActions,
-.row:focus-within .rowActions,
-.rowActive .rowActions {
-  opacity: 1;
-}
-
-.empty {
-  margin: 4px 2px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.notice {
-  margin: 0;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: 11.5px;
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.1));
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
 }
 
 .error {
   margin: 0;
   padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--negative) 40%, var(--line));
   border-radius: 8px;
-  font-size: 11.5px;
-  background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
+  font-size: var(--text-caption);
+  background: color-mix(in srgb, var(--negative) 12%, transparent);
+  color: var(--negative);
 }
 
 .dialogBody {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding-top: 4px;
 }
 
-.modeTabs {
-  display: inline-flex;
-  gap: 6px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.12));
-  width: fit-content;
+.dialogHint {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--muted);
+  line-height: 1.5;
 }
 
-.modeTab {
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  padding: 5px 12px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-
-.modeTabActive {
-  background: var(--surface-elevated, #ffffff);
-  color: var(--text-primary);
-  font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+.dialogLead {
+  margin: 0;
+  font-size: var(--text-control);
+  color: var(--text);
+  line-height: 1.5;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .fieldLabel {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.input,
-.select {
-  width: 100%;
-  box-sizing: border-box;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.25));
-  background: var(--surface-input, rgba(127, 127, 127, 0.06));
-  color: var(--text-primary);
-  font-size: 13px;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  color: var(--text);
 }
 
 .pathRow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.pathRow > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .pathPreview {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--text-muted);
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: var(--surface-subtle, rgba(127, 127, 127, 0.08));
+  color: var(--muted);
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-raised) 42%, transparent);
   word-break: break-all;
 }
 
-.pickButton {
-  flex: 0 0 auto;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.28));
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.checkbox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
 .warningBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: var(--text-primary);
-  font-size: 12.5px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+  color: var(--text);
+  font-size: var(--text-control);
   line-height: 1.5;
 }
 
@@ -272,18 +107,29 @@
 }
 
 .pickerItemCopy strong {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
 .pickerItemCopy small {
-  font-size: 11px;
-  color: var(--text-muted);
+  font-size: var(--text-caption);
+  color: var(--muted);
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .badge,
+  .pathPreview,
+  .warningBox,
+  .error {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
 }

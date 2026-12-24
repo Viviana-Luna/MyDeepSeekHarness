@@ -19,10 +19,8 @@ import {
   useState,
   type CSSProperties,
   type RefObject,
-  type WheelEvent,
 } from 'react'
 import { WORK_PROJECT_ID } from '../../domain/project.ts'
-import { useCompactInformation } from '../../hooks/useCompactInformation.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { AppearanceSystem } from '../../features/appearance/appearance-system.tsx'
@@ -225,24 +223,6 @@ function useWorkspaceViewTransitions(options: {
   useProjectSwitchSettle(shellRef, selectedProjectId, navigationRailView)
 }
 
-function forwardDragStripWheel(
-  shell: HTMLDivElement | null,
-  event: WheelEvent<HTMLDivElement>,
-): void {
-  if (shell === null || (event.deltaX === 0 && event.deltaY === 0)) return
-  const mainIsland = shell.querySelector<HTMLElement>('.main-island')
-  if (mainIsland === null) return
-  const candidates = mainIsland.querySelectorAll<HTMLElement>('*')
-  for (const node of candidates) {
-    if (node.clientHeight <= 0 || node.scrollHeight <= node.clientHeight + 1) continue
-    const overflowY = window.getComputedStyle(node).overflowY
-    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
-      node.scrollBy({ left: event.deltaX, top: event.deltaY })
-      return
-    }
-  }
-}
-
 function useDesktopWorkspaceSnapshot() {
   return useWorkspaceSelector(
     state => ({
@@ -253,9 +233,6 @@ function useDesktopWorkspaceSnapshot() {
       workProject: state.workProject,
       shortcuts: state.settings?.shortcuts,
       selectedProjectId: state.selectedProjectId,
-      selectedSessionId: state.selectedSessionId,
-      activeRightIslandId: state.activeRightIslandId,
-      planPreviewSessionId: state.planPreview?.sessionId ?? null,
       navigationCollapsed: state.navigationCollapsed,
       informationCollapsed: state.informationCollapsed,
       navigationWidth: state.navigationWidth,
@@ -356,7 +333,6 @@ function useLayoutReady(initialized: boolean): boolean {
  */
 function DesktopWorkspace() {
   const snapshot = useDesktopWorkspaceSnapshot()
-  const compactInformation = useCompactInformation()
   const store = useWorkspaceStore()
   const modes = useModes()
   const islands = useIslands()
@@ -369,7 +345,7 @@ function DesktopWorkspace() {
         mode.id === snapshot.navigationView &&
         mode.left !== undefined &&
         mode.collapsePanelsOnEnter !== true &&
-        !['trajectory', 'terminal', 'browser'].includes(mode.id),
+        !['trajectory', 'terminal', 'browser', 'command-watch'].includes(mode.id),
     )
     if (!hasValidNavigation) store.setNavigationView(homeModeId)
   }, [islands, modes, snapshot.activeView, snapshot.navigationView, store])
@@ -419,24 +395,6 @@ function DesktopWorkspace() {
       setHoldSessionTabsVisible(false)
     }
   }, [activeGroupTabs.length, holdSessionTabsVisible])
-  // 窄屏计划预览与插件管理页由各自顶栏空白承接拖拽，避免悬浮拖拽带遮挡返回、刷新与操作按钮。
-  const showingCompactPlan =
-    compactInformation &&
-    snapshot.activeView === 'conversation' &&
-    snapshot.activeRightIslandId === 'plan-preview' &&
-    snapshot.planPreviewSessionId !== null &&
-    snapshot.planPreviewSessionId === snapshot.selectedSessionId &&
-    !snapshot.informationCollapsed
-  // 单标签沉浸态收起顶栏时，在顶部留白模式的主浮岛顶缘挂出透明拖拽条，保证桌面无边框窗口随时可拖动与双击最大化/还原。
-  // 数据库视图由自带顶栏（.connections-heading / .database-home__header）承接拖拽，避免浮层遮挡顶部操作按钮。
-  const showMainDragStrip =
-    !sessionTabsVisible &&
-    displayedSplit === undefined &&
-    !showingCompactPlan &&
-    ['conversation', 'acp'].includes(snapshot.activeView)
-  const handleDragStripWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
-    forwardDragStripWheel(shellRef.current, event)
-  }, [])
 
   const searchTrigger = <SearchTriggerButton open={searchOpen} onOpen={openSearch} />
   const panelWidths = {
@@ -472,15 +430,6 @@ function DesktopWorkspace() {
         <Topbar visible={sessionTabsVisible} onHoldVisibleChange={setHoldSessionTabsVisible} />
         <LeftPanel searchTrigger={snapshot.navigationCollapsed ? null : searchTrigger} />
         <MainPanel />
-        {/* 必须排在 MainPanel 之后：Electron 按 DOM 顺序叠加拖拽区，前置会被 .island 的 no-drag 整块抵消。 */}
-        {showMainDragStrip && (
-          <div
-            className="window-main-drag-strip"
-            data-window-drag-strip="true"
-            aria-hidden="true"
-            onWheel={handleDragStripWheel}
-          />
-        )}
         <PanelDividers />
         <div className="project-workspace-alert">
           <ProjectWorkspaceAlert />

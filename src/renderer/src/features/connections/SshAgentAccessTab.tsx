@@ -2,8 +2,9 @@
  * SSH 连接「Agent 权限」配置标签页：运行在 renderer，提供模型开放开关、三档权限、sudo 策略与路径白名单编辑。
  * 纯受控配置表单组件，不接触凭据密文或网络连接。
  */
-import { Alert, Button, Input, Switch } from 'antd'
+import { Alert, Button, Input } from 'antd'
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react'
+import { SettingsSwitch } from '../settings/SettingsPrimitives.tsx'
 import type {
   SshAgentAccess,
   SshAgentAccessMode,
@@ -152,7 +153,7 @@ export function SshAgentAccessTab({ value, fingerprint, onChange }: SshAgentAcce
             关闭后模型不会发现或访问该主机。开启后，纯只读巡检自动放行，写入文件与变更命令均会弹出确认卡。
           </p>
         </div>
-        <Switch
+        <SettingsSwitch
           aria-label="向模型开放此连接"
           checked={value.enabled}
           onChange={enabled => onChange({ ...value, enabled })}
@@ -211,7 +212,7 @@ export function SshAgentAccessTab({ value, fingerprint, onChange }: SshAgentAcce
                 默认关闭。即使开启，每条包含 sudo 的命令也强制单次人工确认，不会记住会话放行。
               </p>
             </div>
-            <Switch
+            <SettingsSwitch
               aria-label="允许 sudo 提权命令"
               checked={value.allowSudo}
               onChange={allowSudo => onChange({ ...value, allowSudo })}

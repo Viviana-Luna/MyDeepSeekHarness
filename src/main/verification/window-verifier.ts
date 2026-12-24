@@ -1,7 +1,7 @@
 /**
- * 工作台左上角应用菜单式窗口控制验收：
- * 后台验收校验左上角窗口菜单触发按钮的唯一性、展开/收起侧栏时的几何位置、无拖拽遮挡、无冗余浮动胶囊与顶部窗口拖拽条就位；
- * 前台验收通过真实鼠标点击菜单项完成最大化、还原与最小化闭环。
+ * 工作台左上角工作台菜单与跨平台窗口控制验收：
+ * 后台验收校验左上角工作台菜单按钮唯一性、常驻顶行拖拽槽就位、Windows 右上角液态玻璃三键胶囊
+ * 及 macOS 原生红绿灯留白/胶囊占位；前台验收在 Windows 上通过真实点击右上角胶囊完成最大化、还原与最小化闭环。
  */
 import type { BrowserWindow } from 'electron'
 import { clickTrustedElement } from './desktop-verifier.ts'
@@ -25,15 +25,18 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
   const legacyChromes = document.querySelectorAll('.windows-chrome')
   const trigger = triggers[0]
   if (!(shell instanceof HTMLElement) || !(trigger instanceof HTMLButtonElement)) {
-    return { ready: false, reason: '左上角窗口菜单按钮尚未挂载' }
+    return { ready: false, reason: '左上角工作台菜单按钮尚未挂载' }
   }
+  const platform = document.documentElement.dataset.platform ?? ''
+  const fullscreen = document.documentElement.dataset.windowFullscreen === 'true'
   const stateSynced = document.documentElement.dataset.windowMaximized !== undefined
   const collapsed = shell.getAttribute('data-navigation-collapsed') === 'true'
   const tabsVisible = shell.getAttribute('data-session-tabs-visible') === 'true'
+  const windowEdge = Number.parseFloat(getComputedStyle(shell).getPropertyValue('--window-edge'))
   const triggerRect = trigger.getBoundingClientRect()
   const sidebarRect = document.querySelector('.sidebar-island')?.getBoundingClientRect()
-  const mainIsland = document.querySelector('.main-island:not([hidden])')
-  const mainRect = mainIsland?.getBoundingClientRect()
+  const chrome = document.querySelector('.session-chrome')
+  const chromeRect = chrome instanceof HTMLElement ? chrome.getBoundingClientRect() : undefined
   const floatingCapsuleCount = document.querySelectorAll('[data-floating-tab-actions="true"]').length
   const standaloneNewTabCount = document.querySelectorAll('[aria-label="新建工作标签"]').length
   const standaloneOverviewCount = document.querySelectorAll('[aria-label="平铺选择标签"]').length
@@ -42,10 +45,9 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
   const region = getComputedStyle(trigger).getPropertyValue('-webkit-app-region')
   const dragStripRegion =
     dragStrip instanceof HTMLElement ? getComputedStyle(dragStrip).getPropertyValue('-webkit-app-region') : ''
-  const dragStripAfterMain =
-    mainIsland instanceof HTMLElement &&
-    dragStrip instanceof HTMLElement &&
-    (mainIsland.compareDocumentPosition(dragStrip) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  const winCapsule = document.querySelector('[data-window-controls-capsule="true"]')
+  const macCapsule = document.querySelector('[data-mac-traffic-light-capsule="true"]')
+  const narrowViewport = innerWidth <= 780
   let placementReady = false
   if (collapsed) {
     const railRect = document.querySelector('.mode-rail')?.getBoundingClientRect()
@@ -59,11 +61,11 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
       triggerRect.bottom <= viewTabsRect.top + 1
   } else {
     const selectorRect = document.querySelector('.project-selector')?.getBoundingClientRect()
-    const narrowViewport = innerWidth <= 780
+    const maxLeftOffset = platform === 'darwin' && !fullscreen && !narrowViewport ? 92 : 16
     placementReady =
       trigger.closest('.project-focus') !== null &&
       sidebarRect !== undefined &&
-      triggerRect.left - sidebarRect.left <= 16 &&
+      triggerRect.left - sidebarRect.left <= maxLeftOffset &&
       (narrowViewport ||
         (selectorRect !== undefined &&
           triggerRect.right <= selectorRect.left + 1 &&
@@ -72,18 +74,50 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
               (selectorRect.top + selectorRect.bottom) / 2,
           ) <= 1.5))
   }
+  let platformControlsReady = true
+  if (platform === 'win32') {
+    const buttons = winCapsule instanceof HTMLElement
+      ? [...winCapsule.querySelectorAll('button[data-window-action]')]
+      : []
+    const capsuleRect = winCapsule instanceof HTMLElement ? winCapsule.getBoundingClientRect() : undefined
+    platformControlsReady =
+      winCapsule instanceof HTMLElement &&
+      winCapsule.checkVisibility() &&
+      buttons.length === 3 &&
+      capsuleRect !== undefined &&
+      Math.abs(capsuleRect.height - 32) <= 1 &&
+      Math.abs(innerWidth - windowEdge - capsuleRect.right) <= 1.5 &&
+      getComputedStyle(winCapsule).getPropertyValue('-webkit-app-region') === 'no-drag' &&
+      macCapsule === null
+  } else if (platform === 'darwin') {
+    const expectMacCapsule = !fullscreen && (collapsed || narrowViewport)
+    const macRect = macCapsule instanceof HTMLElement ? macCapsule.getBoundingClientRect() : undefined
+    const projectHeader = document.querySelector('.sidebar-island > .project-focus')
+    const headerPaddingLeft =
+      projectHeader instanceof HTMLElement ? Number.parseFloat(getComputedStyle(projectHeader).paddingLeft) : 0
+    platformControlsReady =
+      winCapsule === null &&
+      (fullscreen
+        ? macCapsule === null
+        : expectMacCapsule
+          ? macCapsule instanceof HTMLElement &&
+            macCapsule.checkVisibility() &&
+            macRect !== undefined &&
+            Math.abs(macRect.width - 72) <= 1 &&
+            Math.abs(macRect.height - 32) <= 1 &&
+            Math.abs(macRect.left - windowEdge) <= 1.5
+          : headerPaddingLeft >= 68)
+  }
   const noFloatingCapsule =
     floatingCapsuleCount === 0 && standaloneNewTabCount === 0 && standaloneOverviewCount === 0
   const dragStripReady =
-    tabsVisible ||
-    (dragStripRect !== undefined &&
-      dragStripRegion === 'drag' &&
-      dragStripAfterMain &&
-      dragStripRect.width >= 200 &&
-      dragStripRect.height >= 28 &&
-      mainRect !== undefined &&
-      Math.abs(dragStripRect.top - mainRect.top) <= 1 &&
-      dragStripRect.left - mainRect.left <= 36)
+    chromeRect !== undefined &&
+    Math.abs(chromeRect.height - 32) <= 1 &&
+    dragStripRect !== undefined &&
+    (fullscreen ? dragStripRegion === 'no-drag' : dragStripRegion === 'drag') &&
+    dragStripRect.width >= 120 &&
+    dragStripRect.height >= 28 &&
+    Math.abs(dragStripRect.top - windowEdge) <= 1.5
   const ready =
     stateSynced &&
     legacyChromes.length === 0 &&
@@ -94,14 +128,17 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
     triggerRect.height >= 27 &&
     region === 'no-drag' &&
     placementReady &&
+    platformControlsReady &&
     noFloatingCapsule &&
     dragStripReady
   return {
     ready,
+    platform,
     stateSynced,
     collapsed,
     tabsVisible,
     placementReady,
+    platformControlsReady,
     noFloatingCapsule,
     dragStripReady,
     dragStripRegion,
@@ -114,25 +151,23 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
 })()`
 
 async function runForegroundWindowMenuChecks(win: BrowserWindow): Promise<void> {
+  if (process.platform !== 'win32') return
   const normal = win.getBounds()
-  await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
-  await clickTrustedElement(win, '[data-window-action="toggle-maximize"]')
+  await clickTrustedElement(win, '.window-controls-capsule [data-window-action="toggle-maximize"]')
   await waitFor(() => win.isMaximized())
 
-  await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
   const maximizeLabel = await pollRenderer<string | null>(win, {
-    probe: `document.querySelector('[data-window-action="toggle-maximize"]')?.getAttribute('aria-label') ?? null`,
+    probe: `document.querySelector('.window-controls-capsule [data-window-action="toggle-maximize"]')?.getAttribute('aria-label') ?? null`,
     condition: `state === '还原窗口'`,
     timeoutMs: 2_000,
   })
   if (!maximizeLabel.ok) {
-    throw new Error(`最大化后窗口菜单未呈现还原项：${JSON.stringify(maximizeLabel)}`)
+    throw new Error(`最大化后右上角胶囊未呈现还原态：${JSON.stringify(maximizeLabel)}`)
   }
-  await clickTrustedElement(win, '[data-window-action="toggle-maximize"]')
+  await clickTrustedElement(win, '.window-controls-capsule [data-window-action="toggle-maximize"]')
   await waitFor(() => !win.isMaximized())
 
-  await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
-  await clickTrustedElement(win, '[data-window-action="minimize"]')
+  await clickTrustedElement(win, '.window-controls-capsule [data-window-action="minimize"]')
   await waitFor(() => win.isMinimized())
   win.restore()
   win.show()
@@ -153,7 +188,7 @@ async function runForegroundWindowMenuChecks(win: BrowserWindow): Promise<void> 
   }
 }
 
-/** 前台验收覆盖真正的系统窗口变化；后台验收检查左上角窗口菜单入口与布局对齐，避免抢占用户焦点。 */
+/** 前台验收覆盖真正的系统窗口变化；后台验收检查左上角工作台菜单、顶栏拖拽槽与平台窗口控制胶囊，避免抢占用户焦点。 */
 export async function verifyWindowControls(
   win: BrowserWindow,
   foreground: boolean,
@@ -177,7 +212,7 @@ export async function verifyWindowControls(
       maximizable: win.isMaximizable(),
       minimizable: win.isMinimizable(),
     })
-    throw new Error('左上角窗口菜单按钮的位置、唯一性或交互区域无效')
+    throw new Error('工作台菜单、顶栏拖拽槽或平台窗口控制胶囊位置无效')
   }
   if (foreground) await runForegroundWindowMenuChecks(win)
   return true

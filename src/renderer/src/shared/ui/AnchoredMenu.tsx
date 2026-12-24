@@ -435,7 +435,7 @@ export function AnchoredMenu({
         data-glass-popup=""
         data-anchored-menu={open ? 'true' : undefined}
         data-menu-motion={open && position.visibility === 'visible' ? 'open' : 'closing'}
-        data-menu-morph={isMorph ? 'settled' : undefined}
+        data-menu-motion-mode={isMorph ? 'morph' : undefined}
         onKeyDown={moveFocus}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}

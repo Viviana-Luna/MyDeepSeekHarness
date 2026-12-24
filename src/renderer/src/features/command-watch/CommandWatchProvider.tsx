@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -273,11 +274,11 @@ function usePublishCommandWatchTabs(options: {
     watchTabsRef,
   ])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     publishCommandWatchGroup?.(commandWatchGroup)
   }, [commandWatchGroup, publishCommandWatchGroup])
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       publishCommandWatchGroup?.(null)
     },
@@ -327,7 +328,12 @@ export function CommandWatchProvider({ children }: { readonly children: ReactNod
         findJobForCall(request.sessionId, request.callId)
       const id = buildWatchTabId(request, matchedJob?.id)
       const existing = watchTabsRef.current.find(tab => tab.id === id)
-      const selectedProject = store.selectedProject()
+      const snapshotProjects = store.getSnapshot().projects ?? []
+      const requestedProject =
+        request.projectId && request.projectId !== 'unassigned'
+          ? snapshotProjects.find(item => item.id === request.projectId)
+          : undefined
+      const selectedProject = requestedProject ?? store.selectedProject()
       const nextTab = buildNextWatchTab({
         id,
         request,

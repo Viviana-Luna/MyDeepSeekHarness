@@ -96,10 +96,7 @@
       var(--information-reveal)
   );
   --workspace-row: 2;
-  --workspace-top: calc(
-    var(--window-edge) + (var(--session-chrome-height) + var(--window-gap)) *
-      var(--session-chrome-reveal)
-  );
+  --workspace-top: calc(var(--window-edge) + var(--session-chrome-height) + var(--window-gap));
   /* 输入区读数条：单行高度与卡片间距；存在时占用 --composer-readings-extra。 */
   --composer-readings-gap: 2px;
   --composer-readings-size: 24px;
@@ -124,11 +121,8 @@
   grid-template-columns: var(--sidebar-width) minmax(420px, 1fr) calc(
       var(--information-width) + var(--window-gap) * var(--information-reveal)
     );
-  grid-template-rows: calc(var(--session-chrome-height) * var(--session-chrome-reveal)) minmax(
-      0,
-      1fr
-    );
-  row-gap: calc(var(--window-gap) * var(--session-chrome-reveal));
+  grid-template-rows: var(--session-chrome-height) minmax(0, 1fr);
+  row-gap: var(--window-gap);
   padding: var(--window-edge);
   transition:
     --navigation-reveal var(--panel-motion-duration) var(--panel-motion-ease),
@@ -185,26 +179,10 @@
   -webkit-app-region: drag;
 }
 
-/* 单标签沉浸态下主浮岛顶部留白带承接原生窗口拖动与双击最大化/还原；顶边无缝衔接外缘画布，右侧避开会话工具列。 */
-.window-main-drag-strip {
-  grid-column: 2;
-  grid-row: var(--workspace-row);
-  align-self: start;
-  z-index: 5;
-  height: 28px;
-  margin: 0 56px 0 var(--window-gap);
-  -webkit-app-region: drag;
-}
-
-/* 全屏态彻底移除主区顶部透明拖拽遮罩，避免拦住顶部交互按钮与鼠标滚轮事件。 */
-:root[data-window-fullscreen='true'] .window-main-drag-strip {
-  display: none;
-  pointer-events: none;
-}
-
 /* 全屏期间关闭拖拽热区，避免无厚边框窗口被误拖离屏幕原点或触发系统最大化冲突。 */
 :root[data-window-fullscreen='true'] .window-drag-region,
 :root[data-window-fullscreen='true'] .session-chrome,
+:root[data-window-fullscreen='true'] .session-tabs-slot,
 :root[data-window-fullscreen='true'] .session-tabs,
 :root[data-window-fullscreen='true'] .sidebar-island > .project-focus,
 :root[data-window-fullscreen='true'] .mode-rail,
@@ -262,6 +240,13 @@
   padding: 1px 6px;
   background: var(--glass-sidebar-header-bg);
   -webkit-app-region: drag;
+}
+
+/* macOS 非全屏展开侧栏时，在侧栏顶行左端为原生红绿灯预留与收起态胶囊重合的安全区。 */
+:root[data-platform='darwin']:not([data-window-fullscreen='true'])
+  .sidebar-island
+  > .project-focus {
+  padding-left: 72px;
 }
 
 /* 模式轨以轻沉降玻璃槽区隔功能区，保持非透明底色且不叠第二层 backdrop-filter，满足清晰度与视觉探针契约。 */
@@ -525,7 +510,10 @@ body:not([data-workbench-dragging])
 }
 .composer-dock > .todo-card {
   flex: none;
-  margin: 0 0 4px;
+  margin: 0 0 6px;
+}
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card {
+  margin: 0;
 }
 
 .composer-dock:has(.composer-attachments, .composer-file-attachments) .composer-card {
@@ -868,10 +856,6 @@ body:not([data-workbench-dragging])
     grid-column: 2;
     margin-left: 0;
   }
-  .window-main-drag-strip {
-    margin-left: 0;
-  }
-
   .info-island,
   .app-shell[data-information-collapsed='true'] .info-island {
     display: none;
@@ -881,6 +865,13 @@ body:not([data-workbench-dragging])
 @media (max-width: 780px) {
   .app-shell {
     --navigation-reveal: 0;
+  }
+  :root[data-platform='darwin']:not([data-window-fullscreen='true']) .sidebar-island {
+    grid-row: 2;
+  }
+  :root[data-platform='darwin']:not([data-window-fullscreen='true']) .session-chrome {
+    grid-column: 1 / -1;
+    padding-left: 0;
   }
   .navigation-island,
   .sidebar-island .project-selector {
@@ -892,6 +883,11 @@ body:not([data-workbench-dragging])
     gap: 6px;
     padding: 8px 0 4px;
     border-bottom: 0;
+  }
+  :root[data-platform='darwin']:not([data-window-fullscreen='true'])
+    .sidebar-island
+    > .project-focus {
+    padding-left: 0;
   }
   .panel-divider--navigation {
     cursor: default;

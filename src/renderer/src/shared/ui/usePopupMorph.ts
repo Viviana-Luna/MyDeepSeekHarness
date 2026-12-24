@@ -2,9 +2,20 @@
  * 锚点菜单液态形变控制器：在真实 DOM / SVG 中驱动 FlClash 风格展开与液滴回吸动画。
  * 运行在 renderer；持有 requestAnimationFrame 与 Web Animation 句柄，并在关闭或卸载时清理。
  */
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
 import { prefersReducedMotion } from './elasticPressSession.ts'
+import {
+  clearAnchorMask,
+  disposeMorphBackdrop,
+  hideMorphBackdrop,
+  readMorphSurfaceStyles,
+  resolveMaskElements,
+  syncAnchorMask,
+  syncMorphBackdrop,
+  type MorphMaskElements,
+  type MorphSurfaceStyles,
+} from './popupMorphBackdrop.ts'
 import {
   computeClosingMorphFrame,
   computeOpeningMorphFrame,
@@ -48,7 +59,7 @@ interface MorphGeometry {
   readonly left: number
   readonly top: number
   readonly zIndex: string | null
-  readonly fill: string | null
+  readonly styles: MorphSurfaceStyles
   readonly anchor: MorphRect
   readonly anchorRadius: number
   readonly card: MorphRect
@@ -63,20 +74,6 @@ interface MorphRuntime {
   geometry: MorphGeometry | null
 }
 
-interface MorphMaskElements {
-  readonly id: string
-  readonly mask: SVGMaskElement
-  readonly backdrop: SVGRectElement
-  readonly cutout: SVGRectElement
-}
-
-interface MorphMaskRefs {
-  readonly maskId?: string | undefined
-  readonly maskRef?: RefObject<SVGMaskElement | null> | undefined
-  readonly maskBackdropRef?: RefObject<SVGRectElement | null> | undefined
-  readonly maskCutoutRef?: RefObject<SVGRectElement | null> | undefined
-}
-
 interface MorphNodes {
   readonly anchor: HTMLElement | null
   readonly menu: HTMLElement
@@ -85,20 +82,11 @@ interface MorphNodes {
   readonly mask: MorphMaskElements | null
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
 const DEFAULT_CARD_RADIUS = 10
 const OPEN_OPACITY_MS = 190
 const MAX_FRAME_DELTA_S = 1 / 24
 const FIRST_FRAME_DELTA_S = 1 / 60
 const INITIAL_OPEN_TIME_S = 0.016
-// 预留足以覆盖 32px drop-shadow 扩散、弹簧过冲与液桥的画布边界，防止 userSpaceOnUse 遮罩裁切投影。
-const MASK_BLEED_PX = 160
-
-let autoMaskCounter = 0
-
-function fmtCoord(value: number): string {
-  return String(Math.round(value * 100) / 100)
-}
 
 function parseCssDurationMs(raw: string): number | null {
   const trimmed = raw.trim()
@@ -140,100 +128,6 @@ function resolveBorderRadius(
   return topLeft ?? shorthand ?? Math.min(fallback, maxRadius)
 }
 
-function resolveMaskElements(
-  surface: SVGSVGElement,
-  refs: MorphMaskRefs,
-): MorphMaskElements | null {
-  const declarativeMask = refs.maskRef?.current ?? null
-  const declarativeBackdrop = refs.maskBackdropRef?.current ?? null
-  const declarativeCutout = refs.maskCutoutRef?.current ?? null
-  if (
-    refs.maskId &&
-    declarativeMask !== null &&
-    declarativeBackdrop !== null &&
-    declarativeCutout !== null
-  ) {
-    return {
-      id: refs.maskId,
-      mask: declarativeMask,
-      backdrop: declarativeBackdrop,
-      cutout: declarativeCutout,
-    }
-  }
-  const existingMask = surface.querySelector<SVGMaskElement>('mask[data-morph-anchor-mask="true"]')
-  if (existingMask !== null) {
-    const backdrop = existingMask.querySelector<SVGRectElement>(
-      'rect[data-morph-mask-backdrop="true"]',
-    )
-    const cutout = existingMask.querySelector<SVGRectElement>('rect[data-morph-mask-cutout="true"]')
-    if (existingMask.id && backdrop !== null && cutout !== null) {
-      return { id: existingMask.id, mask: existingMask, backdrop, cutout }
-    }
-  }
-  if (typeof document === 'undefined') return null
-  autoMaskCounter += 1
-  const id = `morph-anchor-mask-auto-${String(autoMaskCounter)}`
-  const defs = document.createElementNS(SVG_NS, 'defs')
-  const mask = document.createElementNS(SVG_NS, 'mask')
-  mask.setAttribute('id', id)
-  mask.setAttribute('data-morph-anchor-mask', 'true')
-  mask.setAttribute('maskUnits', 'userSpaceOnUse')
-  mask.setAttribute('maskContentUnits', 'userSpaceOnUse')
-  const backdrop = document.createElementNS(SVG_NS, 'rect')
-  backdrop.setAttribute('data-morph-mask-backdrop', 'true')
-  backdrop.setAttribute('fill', 'white')
-  const cutout = document.createElementNS(SVG_NS, 'rect')
-  cutout.setAttribute('data-morph-mask-cutout', 'true')
-  cutout.setAttribute('fill', 'black')
-  mask.append(backdrop, cutout)
-  defs.append(mask)
-  surface.prepend(defs)
-  return { id, mask, backdrop, cutout }
-}
-
-function syncAnchorMask(maskElements: MorphMaskElements, geometry: MorphGeometry): void {
-  const { mask, backdrop, cutout } = maskElements
-  const minX = Math.min(0, geometry.anchor.left) - MASK_BLEED_PX
-  const minY = Math.min(0, geometry.anchor.top) - MASK_BLEED_PX
-  const maxX =
-    Math.max(geometry.card.width, geometry.anchor.left + geometry.anchor.width) + MASK_BLEED_PX
-  const maxY =
-    Math.max(geometry.card.height, geometry.anchor.top + geometry.anchor.height) + MASK_BLEED_PX
-  const width = maxX - minX
-  const height = maxY - minY
-
-  mask.setAttribute('maskUnits', 'userSpaceOnUse')
-  mask.setAttribute('maskContentUnits', 'userSpaceOnUse')
-  mask.setAttribute('x', fmtCoord(minX))
-  mask.setAttribute('y', fmtCoord(minY))
-  mask.setAttribute('width', fmtCoord(width))
-  mask.setAttribute('height', fmtCoord(height))
-
-  backdrop.setAttribute('x', fmtCoord(minX))
-  backdrop.setAttribute('y', fmtCoord(minY))
-  backdrop.setAttribute('width', fmtCoord(width))
-  backdrop.setAttribute('height', fmtCoord(height))
-
-  cutout.setAttribute('x', fmtCoord(geometry.anchor.left))
-  cutout.setAttribute('y', fmtCoord(geometry.anchor.top))
-  cutout.setAttribute('width', fmtCoord(geometry.anchor.width))
-  cutout.setAttribute('height', fmtCoord(geometry.anchor.height))
-  cutout.setAttribute('rx', fmtCoord(geometry.anchorRadius))
-  cutout.setAttribute('ry', fmtCoord(geometry.anchorRadius))
-}
-
-function clearAnchorMask(maskElements: MorphMaskElements | null): void {
-  if (maskElements === null) return
-  const { mask, backdrop, cutout } = maskElements
-  for (const attr of ['x', 'y', 'width', 'height']) {
-    mask.removeAttribute(attr)
-    backdrop.removeAttribute(attr)
-    cutout.removeAttribute(attr)
-  }
-  cutout.removeAttribute('rx')
-  cutout.removeAttribute('ry')
-}
-
 function measureMorphGeometry(
   anchor: HTMLElement,
   menu: HTMLElement,
@@ -267,14 +161,12 @@ function measureMorphGeometry(
     : DEFAULT_CARD_RADIUS
   const zIndex =
     menuStyle && menuStyle.zIndex !== '' && menuStyle.zIndex !== 'auto' ? menuStyle.zIndex : null
-  const bg = menuStyle?.backgroundColor
-  const fill =
-    bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)' ? bg : (previous?.fill ?? null)
+  const styles = readMorphSurfaceStyles(menuStyle, previous?.styles)
   return {
     left: menuRect.left,
     top: menuRect.top,
     zIndex,
-    fill,
+    styles,
     anchor: anchorBox,
     anchorRadius: resolveBorderRadius(anchorStyle, anchorBox, 0),
     card: cardBox,
@@ -290,11 +182,16 @@ function syncSurfaceBox(surface: SVGSVGElement, geometry: MorphGeometry): void {
   surface.style.top = `${geometry.top}px`
   surface.style.width = `${geometry.card.width}px`
   surface.style.height = `${geometry.card.height}px`
-  // 让 SVG 融合层跟随弹层自身层级与背景色，保证多处弹层文字不被盖住且收尾无色差。
+  // 让 SVG 融合层跟随弹层自身层级、背景色与描边，保证多处弹层文字不被盖住且收尾无色差。
   if (geometry.zIndex !== null) surface.style.zIndex = geometry.zIndex
   else surface.style.removeProperty('z-index')
-  if (geometry.fill !== null) surface.style.setProperty('--morph-fill', geometry.fill)
+  if (geometry.styles.fill !== null) surface.style.setProperty('--morph-fill', geometry.styles.fill)
   else surface.style.removeProperty('--morph-fill')
+  if (geometry.styles.stroke !== null) {
+    surface.style.setProperty('--morph-stroke', geometry.styles.stroke)
+  } else {
+    surface.style.removeProperty('--morph-stroke')
+  }
 }
 
 function paintMorphFrame(input: {
@@ -309,6 +206,16 @@ function paintMorphFrame(input: {
   menu.style.willChange = 'clip-path, opacity'
   surface.style.display = 'block'
   syncSurfaceBox(surface, geometry)
+  syncMorphBackdrop({
+    surface,
+    left: geometry.left,
+    top: geometry.top,
+    zIndex: geometry.zIndex,
+    styles: geometry.styles,
+    platter: frame.platter,
+    platterRadius: frame.platterRadius,
+    surfaceOpacity: frame.surfaceOpacity,
+  })
   if (mask !== null) {
     syncAnchorMask(mask, geometry)
     path.setAttribute('mask', `url(#${mask.id})`)
@@ -330,6 +237,7 @@ function clearMorphStyles(nodes: MorphNodes, settled: boolean): void {
   menu.style.removeProperty('clip-path')
   menu.style.removeProperty('filter')
   menu.style.removeProperty('will-change')
+  hideMorphBackdrop(surface)
   surface.style.display = 'none'
   path.removeAttribute('d')
   path.removeAttribute('mask')
@@ -491,6 +399,7 @@ function runCloseMorph(
       runtime.phase = 'idle'
       runtime.snapshot = null
       clearMorphStyles(nodes, false)
+      disposeMorphBackdrop(nodes.surface)
       onComplete()
     }
   }
@@ -516,6 +425,7 @@ function clearDisabledMorph(
     delete menu.dataset.menuMorph
   }
   if (surface !== null) {
+    disposeMorphBackdrop(surface)
     surface.style.display = 'none'
     const mask = surface.querySelector<SVGMaskElement>('mask[data-morph-anchor-mask="true"]')
     const backdrop = mask?.querySelector<SVGRectElement>('rect[data-morph-mask-backdrop="true"]')
@@ -605,39 +515,51 @@ export function usePopupMorph(options: UsePopupMorphOptions): void {
   })
   const dismissRef = useRef(onDismissComplete)
   dismissRef.current = onDismissComplete
+  const mountedSurfaceRef = useRef<SVGSVGElement | null>(null)
 
-  useLayoutEffect(
-    () =>
-      syncPopupMorphTransition(
-        runtimeRef.current,
-        {
-          enabled,
-          open,
-          ready,
-          anchorRef,
-          menuRef,
-          surfaceRef,
-          pathRef,
-          maskId,
-          maskRef,
-          maskBackdropRef,
-          maskCutoutRef,
-          onDismissComplete: dismissRef.current,
-        },
-        dismissRef,
-      ),
-    [
-      anchorRef,
-      enabled,
-      maskBackdropRef,
-      maskCutoutRef,
-      maskId,
-      maskRef,
-      menuRef,
-      open,
-      pathRef,
-      ready,
-      surfaceRef,
-    ],
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current
+    if (mountedSurfaceRef.current !== null && mountedSurfaceRef.current !== surface) {
+      disposeMorphBackdrop(mountedSurfaceRef.current)
+    }
+    mountedSurfaceRef.current = surface
+    return syncPopupMorphTransition(
+      runtimeRef.current,
+      {
+        enabled,
+        open,
+        ready,
+        anchorRef,
+        menuRef,
+        surfaceRef,
+        pathRef,
+        maskId,
+        maskRef,
+        maskBackdropRef,
+        maskCutoutRef,
+        onDismissComplete: dismissRef.current,
+      },
+      dismissRef,
+    )
+  }, [
+    anchorRef,
+    enabled,
+    maskBackdropRef,
+    maskCutoutRef,
+    maskId,
+    maskRef,
+    menuRef,
+    open,
+    pathRef,
+    ready,
+    surfaceRef,
+  ])
+
+  useEffect(
+    () => () => {
+      disposeMorphBackdrop(mountedSurfaceRef.current)
+      mountedSurfaceRef.current = null
+    },
+    [],
   )
 }

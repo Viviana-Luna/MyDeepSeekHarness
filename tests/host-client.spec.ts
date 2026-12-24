@@ -441,98 +441,24 @@ describe('DSH Host 会话控制白名单', () => {
     expect(rejectedFetch).not.toHaveBeenCalled()
   })
 
-  it('消息反馈只暴露官方 Remote 的读取、更新和删除，并保留版本冲突', async () => {
-    const feedback = { messageId: 'assistant-message-1', rating: 'positive', version: 'v1' }
-    const listFetch = responseFetch({
-      ok: true,
-      value: { items: [feedback], note: '不应进入桌面' },
-    })
-    await expect(
-      callDshHost(
-        new URL('http://127.0.0.1:3080/'),
-        'listMessageFeedback',
-        { sessionId: '会话-1' },
-        listFetch,
+  it('已下线的消息反馈动作不再暴露于白名单且不发起 RPC 请求', async () => {
+    const rejectedFetch = responseFetch({ ok: true, value: { items: [] } })
+    const removedOperations = ['listMessageFeedback', 'putMessageFeedback', 'deleteMessageFeedback']
+    for (const operation of removedOperations) {
+      expect(DSH_HOST_OPERATIONS).not.toContain(operation)
+    }
+    await Promise.all(
+      removedOperations.map(operation =>
+        expect(
+          callDshHost(
+            new URL('http://127.0.0.1:3080/'),
+            operation,
+            { sessionId: '会话-1' },
+            rejectedFetch,
+          ),
+        ).rejects.toThrow(),
       ),
-    ).resolves.toEqual({ items: [feedback] })
-    expect(requestOf(listFetch)).toMatchObject({
-      url: new URL('http://127.0.0.1:3080/api/messageFeedback/list'),
-      body: {
-        method: 'messageFeedback/list',
-        payload: { args: { request: { sessionId: '会话-1' } } },
-      },
-    })
-
-    const putFetch = responseFetch({ ok: true, value: feedback })
-    await expect(
-      callDshHost(
-        new URL('http://127.0.0.1:3080/'),
-        'putMessageFeedback',
-        {
-          sessionId: '会话-1',
-          messageId: 'assistant-message-1',
-          rating: 'positive',
-          ifVersion: null,
-        },
-        putFetch,
-      ),
-    ).resolves.toEqual({ kind: 'committed', item: feedback })
-    expect(requestOf(putFetch)).toMatchObject({
-      url: new URL('http://127.0.0.1:3080/api/messageFeedback/put'),
-      body: {
-        method: 'messageFeedback/put',
-        payload: {
-          args: {
-            request: {
-              sessionId: '会话-1',
-              messageId: 'assistant-message-1',
-              rating: 'positive',
-              ifVersion: null,
-            },
-          },
-        },
-      },
-    })
-
-    const deleteFetch = responseFetch({
-      ok: false,
-      error: { code: 'version-conflict', current: feedback },
-    })
-    await expect(
-      callDshHost(
-        new URL('http://127.0.0.1:3080/'),
-        'deleteMessageFeedback',
-        { sessionId: '会话-1', messageId: 'assistant-message-1', ifVersion: 'v0' },
-        deleteFetch,
-      ),
-    ).resolves.toEqual({ kind: 'version-conflict', current: feedback })
-    expect(requestOf(deleteFetch)).toMatchObject({
-      url: new URL('http://127.0.0.1:3080/api/messageFeedback/delete'),
-      body: {
-        method: 'messageFeedback/delete',
-        payload: {
-          args: {
-            request: { sessionId: '会话-1', messageId: 'assistant-message-1', ifVersion: 'v0' },
-          },
-        },
-      },
-    })
-
-    const rejectedFetch = responseFetch({ ok: true, value: feedback })
-    await expect(
-      callDshHost(
-        new URL('http://127.0.0.1:3080/'),
-        'putMessageFeedback',
-        {
-          sessionId: '会话-1',
-          messageId: 'assistant-message-1',
-          rating: 'positive',
-          ifVersion: null,
-          note: '不在桌面端提供备注输入',
-        },
-        rejectedFetch,
-      ),
-    ).rejects.toThrow('消息反馈更新请求包含未知字段 note')
+    )
     expect(rejectedFetch).not.toHaveBeenCalled()
   })
 

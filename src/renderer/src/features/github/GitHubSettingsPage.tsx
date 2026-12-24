@@ -3,24 +3,120 @@
  * 支持为 github.com 或 GitHub Enterprise 自定义域名配置 PAT（直存受保护 `credentials.yaml`），
  * 展示本机 `gh` CLI 自动复用状态，绝不在前端回显已保存的明文 Token。
  */
+import { RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { GitHubProjectStatus } from '../../../../shared/github.ts'
+import {
+  CapabilityNotice,
+  SettingRow,
+  SettingsButton,
+  SettingsInput,
+  SettingsPasswordInput,
+  SettingsSection,
+  StatusDot,
+} from '../settings/SettingsPrimitives.tsx'
 import { useOptionalGitHub } from './GitHubProvider.tsx'
 import styles from './GitHub.module.css'
 
-function GitHubAuthStatusBadge({ status }: { readonly status: GitHubProjectStatus | null }) {
+function formatAuthStatusText(status: GitHubProjectStatus | null): string {
+  if (!status?.authenticated) return '未认证'
+  const source = status.authSource === 'pat' ? '本地 PAT' : '本机 gh CLI'
+  return status.login ? `已认证（${source} · @${status.login}）` : `已认证（${source}）`
+}
+
+function GitHubAuthSection({
+  host,
+  token,
+  status,
+  busy,
+  onHostChange,
+  onTokenChange,
+  onRefresh,
+  onClearPat,
+  onSavePat,
+}: {
+  readonly host: string
+  readonly token: string
+  readonly status: GitHubProjectStatus | null
+  readonly busy: boolean
+  readonly onHostChange: (value: string) => void
+  readonly onTokenChange: (value: string) => void
+  readonly onRefresh: () => void
+  readonly onClearPat: () => void
+  readonly onSavePat: () => void
+}) {
   return (
-    <div className={styles.rowMeta}>
-      <span>当前状态：</span>
-      {status?.authenticated ? (
-        <span className={`${styles.badge ?? ''} ${styles.badgeSuccess ?? ''}`}>
-          已认证（{status.authSource === 'pat' ? '本地 PAT' : '本机 gh CLI'}
-          {status.login ? ` · @${status.login}` : ''}）
-        </span>
-      ) : (
-        <span className={`${styles.badge ?? ''} ${styles.badgeWarning ?? ''}`}>未认证</span>
-      )}
-    </div>
+    <SettingsSection
+      title="认证与凭据隔离"
+      description="Personal Access Token 仅写入受保护的本机 credentials.yaml；未配置 PAT 时将自动检测并复用本机已登录的 gh CLI。"
+    >
+      <SettingRow
+        title="当前认证状态"
+        description="展示目标域名当前的 PAT 或本机 gh CLI 认证识别结果。"
+      >
+        <div className={styles.settingsStatus}>
+          <span className={styles.settingsStatusLabel}>
+            <StatusDot state={status?.authenticated ? 'positive' : 'warning'} />
+            <span>{formatAuthStatusText(status)}</span>
+          </span>
+          <SettingsButton
+            variant="subtle"
+            icon={<RefreshCw size={13} aria-hidden="true" />}
+            disabled={busy}
+            onClick={onRefresh}
+          >
+            重新检测认证
+          </SettingsButton>
+        </div>
+      </SettingRow>
+
+      <SettingRow
+        title="GitHub 主机域名"
+        description="默认 github.com，可改为 GitHub Enterprise 自定义域名。"
+      >
+        <SettingsInput
+          aria-label="GitHub 主机域名"
+          value={host}
+          placeholder="github.com"
+          disabled={busy}
+          onValueChange={onHostChange}
+        />
+      </SettingRow>
+
+      <SettingRow
+        title="Personal Access Token"
+        description="留空不改；输入新 Token 并保存后立即覆盖并写入受保护凭据库。"
+      >
+        <SettingsPasswordInput
+          aria-label="GitHub Personal Access Token"
+          autoComplete="off"
+          value={token}
+          disabled={busy}
+          placeholder={
+            status?.patConfigured
+              ? '已保存密文凭据（输入新 Token 可覆盖）'
+              : 'ghp_... 或 github_pat_...'
+          }
+          onValueChange={onTokenChange}
+        />
+      </SettingRow>
+
+      <div className={styles.settingsFooterActions}>
+        {status?.patConfigured && (
+          <SettingsButton variant="danger" disabled={busy} onClick={onClearPat}>
+            移除已存 PAT
+          </SettingsButton>
+        )}
+        <SettingsButton
+          variant="primary"
+          loading={busy}
+          disabled={busy || token.trim().length < 8}
+          onClick={onSavePat}
+        >
+          校验并保存 PAT
+        </SettingsButton>
+      </div>
+    </SettingsSection>
   )
 }
 
@@ -90,93 +186,43 @@ export function GitHubSettingsPage() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-github-settings="true">
-      <section className={styles.card}>
-        <strong style={{ fontSize: 14 }}>GitHub / GitHub Enterprise 认证</strong>
-        <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-          Personal Access Token 仅写入受保护的本机 <code>credentials.yaml</code>，所有 GitHub API
-          请求由后台代理，绝不暴露给 Agent、普通配置文件或日志。未配置 PAT
-          时将自动检测并复用本机已登录的 <code>gh</code> CLI。
+    <div
+      className="settings-page"
+      aria-labelledby="settings-github-title"
+      data-github-settings="true"
+    >
+      <header className="settings-page__heading">
+        <h2 id="settings-github-title">GitHub 协作</h2>
+        <p>
+          配置 GitHub 或 GitHub Enterprise 认证凭据；所有请求由后台隔离代理，绝不向 Agent
+          或普通日志泄露密钥。
         </p>
+      </header>
 
-        <GitHubAuthStatusBadge status={status} />
+      <GitHubAuthSection
+        host={host}
+        token={token}
+        status={status}
+        busy={busy}
+        onHostChange={setHost}
+        onTokenChange={setToken}
+        onRefresh={() => {
+          void refreshHostStatus(host)
+        }}
+        onClearPat={() => {
+          void handleClearPat()
+        }}
+        onSavePat={() => {
+          void handleSavePat()
+        }}
+      />
 
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          <span>GitHub 主机域名（支持 GitHub Enterprise）</span>
-          <input
-            aria-label="GitHub 主机域名"
-            className={styles.searchInput}
-            style={{ height: 34 }}
-            value={host}
-            placeholder="github.com"
-            onChange={event => setHost(event.target.value)}
-          />
-        </label>
-
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          <span>Personal Access Token（留空不改）</span>
-          <input
-            aria-label="GitHub Personal Access Token"
-            type="password"
-            autoComplete="off"
-            className={styles.searchInput}
-            style={{ height: 34 }}
-            value={token}
-            placeholder={
-              status?.patConfigured
-                ? '已保存密文凭据（输入新 Token 可覆盖）'
-                : 'ghp_... 或 github_pat_...'
-            }
-            onChange={event => setToken(event.target.value)}
-          />
-        </label>
-
-        <div className={styles.actionBar}>
-          <button
-            type="button"
-            className={`${styles.actionBtn ?? ''} ${styles.actionBtnPrimary ?? ''}`}
-            disabled={busy || token.trim().length < 8}
-            onClick={() => {
-              void handleSavePat()
-            }}
-          >
-            校验并保存 PAT
-          </button>
-          {status?.patConfigured && (
-            <button
-              type="button"
-              className={styles.actionBtn}
-              disabled={busy}
-              onClick={() => {
-                void handleClearPat()
-              }}
-            >
-              移除已存 PAT
-            </button>
-          )}
-          <button
-            type="button"
-            className={styles.actionBtn}
-            disabled={busy}
-            onClick={() => {
-              void refreshHostStatus(host)
-            }}
-          >
-            重新检测认证
-          </button>
-        </div>
-
-        {message !== null && (
-          <p className={styles.notice} role="status">
-            {message}
-          </p>
-        )}
-        {error !== null && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
-      </section>
+      {message !== null && <CapabilityNotice title="操作已完成">{message}</CapabilityNotice>}
+      {error !== null && (
+        <CapabilityNotice title="操作未完成" tone="error">
+          {error}
+        </CapabilityNotice>
+      )}
     </div>
   )
 }

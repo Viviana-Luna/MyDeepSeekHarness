@@ -2,9 +2,10 @@
  * 创建 GitHub Pull Request 弹窗组件：运行在 renderer。
  * 预填当前活动分支与常用基准分支，支持草稿模式并交由后台代理提交，绝不触碰 Token。
  */
-import { Modal } from 'antd'
+import { Checkbox, Modal } from 'antd'
 import { useEffect, useState } from 'react'
 import type { GitHubCreatePrRequest } from '../../../../shared/github.ts'
+import { SettingsInput, SettingsTextarea } from '../settings/SettingsPrimitives.tsx'
 import styles from './GitHub.module.css'
 
 /** 创建 PR 弹窗属性。 */
@@ -67,59 +68,55 @@ export function GitHubCreatePrModal({
         })
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+      <div className={styles.modalForm}>
+        <label className={styles.modalField}>
           <span>PR 标题</span>
-          <input
+          <SettingsInput
             aria-label="PR 标题"
-            className={styles.searchInput}
-            style={{ height: 34 }}
             placeholder="简述本次改动"
             value={title}
             autoFocus
-            onChange={event => setTitle(event.target.value)}
+            disabled={busy}
+            onValueChange={setTitle}
           />
         </label>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+        <div className={styles.modalGrid}>
+          <label className={styles.modalField}>
             <span>源分支 (head)</span>
-            <input
+            <SettingsInput
               aria-label="源分支"
-              className={styles.searchInput}
-              style={{ height: 34 }}
               value={head}
-              onChange={event => setHead(event.target.value)}
+              disabled={busy}
+              onValueChange={setHead}
             />
           </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          <label className={styles.modalField}>
             <span>目标分支 (base)</span>
-            <input
+            <SettingsInput
               aria-label="目标分支"
-              className={styles.searchInput}
-              style={{ height: 34 }}
               value={base}
-              onChange={event => setBase(event.target.value)}
+              disabled={busy}
+              onValueChange={setBase}
             />
           </label>
         </div>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+        <label className={styles.modalField}>
           <span>变更说明</span>
-          <textarea
+          <SettingsTextarea
             aria-label="变更说明"
-            className={styles.textarea}
             placeholder="描述改动背景与验证步骤"
             value={body}
-            onChange={event => setBody(event.target.value)}
+            disabled={busy}
+            onValueChange={setBody}
           />
         </label>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-          <input
-            type="checkbox"
-            checked={draft}
-            onChange={event => setDraft(event.target.checked)}
-          />
-          <span>创建为草稿（Draft PR）</span>
-        </label>
+        <Checkbox
+          checked={draft}
+          disabled={busy}
+          onChange={event => setDraft(event.target.checked)}
+        >
+          创建为草稿（Draft PR）
+        </Checkbox>
       </div>
     </Modal>
   )

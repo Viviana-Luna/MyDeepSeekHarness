@@ -3,13 +3,19 @@
  * 支持新建分支或检出已有分支，实时预览默认目录 `~/.mydsh/worktrees/<项目>/<分支>`，
  * 允许自定义本地目录，并支持勾选「创建后立即在此 Worktree 新建会话」。
  */
-import { Modal } from 'antd'
+import { Checkbox, Modal } from 'antd'
 import { useEffect, useState } from 'react'
 import {
   slugifyWorktreeSegment,
   validateGitBranchName,
   type GitWorktreeCreateMode,
 } from '../../../../shared/git-worktree.ts'
+import {
+  SettingsButton,
+  SettingsInput,
+  SettingsSelect,
+  SettingsTabs,
+} from '../settings/SettingsPrimitives.tsx'
 import styles from './Worktrees.module.css'
 
 /** 新建 Worktree 弹窗提交的表单结果。 */
@@ -35,6 +41,11 @@ export interface WorktreeCreateDialogProps {
   readonly onSubmit: (submission: WorktreeCreateFormSubmission) => Promise<void>
 }
 
+const MODE_OPTIONS = [
+  { value: 'new-branch', label: '新建分支' },
+  { value: 'existing-branch', label: '已有分支' },
+] as const
+
 function joinDisplayPath(baseDir: string, segment: string): string {
   if (baseDir === '') return segment
   const separator = baseDir.includes('\\') ? '\\' : '/'
@@ -48,6 +59,7 @@ function WorktreeBranchFields({
   baseRef,
   currentBranch,
   branches,
+  busy,
   onBranchInputChange,
   onExistingBranchChange,
   onBaseRefChange,
@@ -58,61 +70,59 @@ function WorktreeBranchFields({
   readonly baseRef: string
   readonly currentBranch: string | null
   readonly branches: readonly string[]
+  readonly busy: boolean
   readonly onBranchInputChange: (value: string) => void
   readonly onExistingBranchChange: (value: string) => void
   readonly onBaseRefChange: (value: string) => void
 }) {
   if (mode === 'existing-branch') {
+    const existingOptions =
+      branches.length === 0
+        ? [{ value: '', label: '暂无可用分支', disabled: true }]
+        : branches.map(branch => ({ value: branch, label: branch }))
     return (
-      <label className={styles.field}>
+      <div className={styles.field}>
         <span className={styles.fieldLabel}>选择已有分支</span>
-        <select
-          className={styles.select}
-          aria-label="选择已有分支"
+        <SettingsSelect
+          label="选择已有分支"
           value={existingBranch}
-          onChange={event => onExistingBranchChange(event.target.value)}
-        >
-          {branches.length === 0 && <option value="">暂无可用分支</option>}
-          {branches.map(branch => (
-            <option key={branch} value={branch}>
-              {branch}
-            </option>
-          ))}
-        </select>
-      </label>
+          disabled={busy || branches.length === 0}
+          placeholder="暂无可用分支"
+          options={existingOptions}
+          onChange={onExistingBranchChange}
+        />
+      </div>
     )
   }
+
+  const baseOptions =
+    branches.length === 0
+      ? [{ value: currentBranch ?? 'HEAD', label: currentBranch ?? '当前 HEAD' }]
+      : branches.map(branch => ({ value: branch, label: branch }))
+
   return (
     <>
       <label className={styles.field}>
         <span className={styles.fieldLabel}>新分支名称</span>
-        <input
-          className={styles.input}
+        <SettingsInput
           aria-label="新分支名称"
           placeholder="例如 feat/worktree-ui"
           value={branchInput}
           autoFocus
-          onChange={event => onBranchInputChange(event.target.value)}
+          disabled={busy}
+          onValueChange={onBranchInputChange}
         />
       </label>
-      <label className={styles.field}>
+      <div className={styles.field}>
         <span className={styles.fieldLabel}>基准分支</span>
-        <select
-          className={styles.select}
-          aria-label="基准分支"
+        <SettingsSelect
+          label="基准分支"
           value={baseRef}
-          onChange={event => onBaseRefChange(event.target.value)}
-        >
-          {branches.length === 0 && (
-            <option value={currentBranch ?? 'HEAD'}>{currentBranch ?? '当前 HEAD'}</option>
-          )}
-          {branches.map(branch => (
-            <option key={branch} value={branch}>
-              {branch}
-            </option>
-          ))}
-        </select>
-      </label>
+          disabled={busy}
+          options={baseOptions}
+          onChange={onBaseRefChange}
+        />
+      </div>
     </>
   )
 }
@@ -122,6 +132,7 @@ function WorktreePathField({
   customPath,
   suggestedPath,
   previewSegment,
+  busy,
   onToggleCustom,
   onCustomPathChange,
   onPickDirectory,
@@ -130,33 +141,33 @@ function WorktreePathField({
   readonly customPath: string
   readonly suggestedPath: string
   readonly previewSegment: string
+  readonly busy: boolean
   readonly onToggleCustom: (checked: boolean) => void
   readonly onCustomPathChange: (value: string) => void
   readonly onPickDirectory?: (() => Promise<string | null>) | undefined
 }) {
   return (
     <div className={styles.field}>
-      <label className={styles.checkbox}>
-        <input
-          type="checkbox"
-          checked={useCustomPath}
-          onChange={event => onToggleCustom(event.target.checked)}
-        />
-        <span>自定义 Worktree 存放路径</span>
-      </label>
+      <Checkbox
+        checked={useCustomPath}
+        disabled={busy}
+        onChange={event => onToggleCustom(event.target.checked)}
+      >
+        自定义 Worktree 存放路径
+      </Checkbox>
       {useCustomPath ? (
         <div className={styles.pathRow}>
-          <input
-            className={styles.input}
+          <SettingsInput
             aria-label="自定义 Worktree 路径"
             placeholder={suggestedPath}
             value={customPath}
-            onChange={event => onCustomPathChange(event.target.value)}
+            disabled={busy}
+            onValueChange={onCustomPathChange}
           />
           {onPickDirectory !== undefined && (
-            <button
-              type="button"
-              className={styles.pickButton}
+            <SettingsButton
+              variant="subtle"
+              disabled={busy}
               onClick={() => {
                 void onPickDirectory().then(picked => {
                   if (picked !== null) onCustomPathChange(joinDisplayPath(picked, previewSegment))
@@ -164,7 +175,7 @@ function WorktreePathField({
               }}
             >
               选择目录
-            </button>
+            </SettingsButton>
           )}
         </div>
       ) : (
@@ -254,23 +265,15 @@ export function WorktreeCreateDialog({
       }}
     >
       <div className={styles.dialogBody}>
-        <div className={styles.modeTabs} role="tablist" aria-label="分支来源">
-          {(['new-branch', 'existing-branch'] as const).map(tab => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={mode === tab}
-              className={`${styles.modeTab}${mode === tab ? ` ${styles.modeTabActive}` : ''}`}
-              onClick={() => {
-                setMode(tab)
-                setError(null)
-              }}
-            >
-              {tab === 'new-branch' ? '新建分支' : '已有分支'}
-            </button>
-          ))}
-        </div>
+        <SettingsTabs
+          aria-label="分支来源"
+          options={MODE_OPTIONS}
+          value={mode}
+          onValueChange={next => {
+            setMode(next)
+            setError(null)
+          }}
+        />
         <WorktreeBranchFields
           mode={mode}
           branchInput={branchInput}
@@ -278,6 +281,7 @@ export function WorktreeCreateDialog({
           baseRef={baseRef}
           currentBranch={currentBranch}
           branches={branches}
+          busy={busy}
           onBranchInputChange={value => {
             setBranchInput(value)
             setError(null)
@@ -293,18 +297,18 @@ export function WorktreeCreateDialog({
           customPath={customPath}
           suggestedPath={suggestedPath}
           previewSegment={previewSegment}
+          busy={busy}
           onToggleCustom={setUseCustomPath}
           onCustomPathChange={setCustomPath}
           onPickDirectory={onPickDirectory}
         />
-        <label className={styles.checkbox}>
-          <input
-            type="checkbox"
-            checked={openSession}
-            onChange={event => setOpenSession(event.target.checked)}
-          />
-          <span>创建后立即在此 Worktree 新建会话</span>
-        </label>
+        <Checkbox
+          checked={openSession}
+          disabled={busy}
+          onChange={event => setOpenSession(event.target.checked)}
+        >
+          创建后立即在此 Worktree 新建会话
+        </Checkbox>
         {error !== null && (
           <p className={styles.error} role="alert">
             {error}

@@ -140,6 +140,8 @@ export function DatabaseSidebar({
       <Modal
         title={editing === 'new' ? '新增分组' : '重命名分组'}
         open={editing !== null}
+        centered
+        classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
         okText="保存分组"
         cancelText="取消"
         onOk={saveGroup}

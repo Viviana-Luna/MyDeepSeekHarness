@@ -443,19 +443,33 @@ async function verifyPreStepWaiting(win: BrowserWindow, options: ConversationPol
     lastSeq: 1,
     hasMore: false,
   })
-  const waiting = await pollRenderer<{ hasRow: boolean; hasText: boolean; dots: number }>(win, {
+  const waiting = await pollRenderer<{
+    hasRow: boolean
+    hasText: boolean
+    hasQuip: boolean
+    opticalLayers: number
+    opticalAnimated: boolean
+    legacyDots: number
+  }>(win, {
     probe: `(() => {
       const row = document.querySelector('[data-message-status="waiting"]')
+      const pulse = row?.querySelector('[data-optical-pulse="true"]')
+      const layers = [...(pulse?.children ?? [])]
+      const haloAnimation = layers[0] ? getComputedStyle(layers[0]).animationName : 'none'
       return {
         hasRow: Boolean(row),
         hasText: row?.textContent.includes('正在构思回复') === true,
-        dots: row?.querySelectorAll('[data-variant="wave"] i').length ?? 0,
+        hasQuip: Boolean(row?.querySelector('[data-loading-quip="true"]')),
+        opticalLayers: layers.length,
+        opticalAnimated: haloAnimation !== 'none' && haloAnimation !== '',
+        legacyDots: row?.querySelectorAll('[data-variant] i').length ?? 0,
       }
     })()`,
-    condition: 'state.hasRow && state.hasText && state.dots === 9',
+    condition:
+      'state.hasRow && state.hasText && state.hasQuip && state.opticalLayers === 3 && state.opticalAnimated && state.legacyDots === 0',
   })
   if (!waiting.ok) {
-    throw new Error(`首个步骤开始前没有显示九点等待状态：${JSON.stringify(waiting)}`)
+    throw new Error(`首个步骤开始前没有显示光学等待状态：${JSON.stringify(waiting)}`)
   }
   await verifyWaitingQuipTransition(win)
 }

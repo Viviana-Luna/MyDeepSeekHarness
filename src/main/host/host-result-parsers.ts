@@ -1,19 +1,13 @@
 /**
  * 主进程对运行核心 Remote RPC 返回值的归一化校验与业务错误翻译。
  *
- * 将底层 envelope、插件投影预算、模型目录和消息反馈结果收敛为可信桌面契约，
+ * 将底层 envelope、插件投影预算和模型目录结果收敛为可信桌面契约，
  * 并将结构化错误码翻译为用户可操作的中文提示。
  */
 
 import { isAbsolute } from 'node:path'
 import { parseDesktopFileReferenceCandidates } from '../../shared/file-references.js'
 import { detectDesktopImageMediaType } from '../../shared/image-attachments.js'
-import {
-  parseDesktopMessageFeedbackItem,
-  parseDesktopMessageFeedbackList,
-  type DesktopMessageFeedbackList,
-  type DesktopMessageFeedbackMutationResult,
-} from '../../shared/message-feedback.js'
 import {
   parseDesktopGoal,
   parseDesktopGoalRef,
@@ -53,13 +47,6 @@ import {
   parseDesktopManagedProjectList,
   parseDesktopProjectDeleteResult,
 } from './host-project-validators.ts'
-
-const MESSAGE_FEEDBACK_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
-  'session-not-found': '当前会话不存在，无法使用消息反馈',
-  'target-not-found': '这条回复尚未写入 DSH，无法使用消息反馈',
-  'note-blank': '消息反馈备注不能为空',
-  'note-too-large': '消息反馈备注超过 Host 限制',
-})
 
 const ATTACHMENT_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   MODEL_DOES_NOT_SUPPORT_IMAGES: '当前模型不支持图片，请切换支持图片的模型',
@@ -106,61 +93,6 @@ function parsePickedWorkspaceDirectory(value: unknown): string | null {
     throw new Error('MyDSH 运行核心 返回了无效的 Workspace 目录')
   }
   return path
-}
-
-function invalidMessageFeedbackResult(): never {
-  throw new Error('MyDSH 运行核心 返回了无效的消息反馈结果')
-}
-
-function messageFeedbackFailure(error: unknown): never {
-  if (!isRecord(error) || typeof error.code !== 'string') return invalidMessageFeedbackResult()
-  const message = MESSAGE_FEEDBACK_ERROR_MESSAGES[error.code]
-  if (message === undefined) return invalidMessageFeedbackResult()
-  throw new Error(message)
-}
-
-function messageFeedbackConflict(
-  error: Record<string, unknown>,
-): DesktopMessageFeedbackMutationResult {
-  if (!Object.hasOwn(error, 'current')) return invalidMessageFeedbackResult()
-  return {
-    kind: 'version-conflict',
-    current: error.current === null ? null : parseDesktopMessageFeedbackItem(error.current),
-  }
-}
-
-function parseMessageFeedbackListResult(value: unknown): DesktopMessageFeedbackList {
-  if (!isRecord(value)) return invalidMessageFeedbackResult()
-  if (value.ok === true) return parseDesktopMessageFeedbackList(value.value)
-  if (value.ok === false) return messageFeedbackFailure(value.error)
-  return invalidMessageFeedbackResult()
-}
-
-function parseMessageFeedbackPutResult(value: unknown): DesktopMessageFeedbackMutationResult {
-  if (!isRecord(value)) return invalidMessageFeedbackResult()
-  if (value.ok === true) {
-    return { kind: 'committed', item: parseDesktopMessageFeedbackItem(value.value) }
-  }
-  if (value.ok === false && isRecord(value.error)) {
-    return value.error.code === 'version-conflict'
-      ? messageFeedbackConflict(value.error)
-      : messageFeedbackFailure(value.error)
-  }
-  return invalidMessageFeedbackResult()
-}
-
-function parseMessageFeedbackDeleteResult(value: unknown): DesktopMessageFeedbackMutationResult {
-  if (!isRecord(value)) return invalidMessageFeedbackResult()
-  if (value.ok === true) {
-    if (!isRecord(value.value) || value.value.absent !== true) return invalidMessageFeedbackResult()
-    return { kind: 'committed', item: null }
-  }
-  if (value.ok === false && isRecord(value.error)) {
-    return value.error.code === 'version-conflict'
-      ? messageFeedbackConflict(value.error)
-      : messageFeedbackFailure(value.error)
-  }
-  return invalidMessageFeedbackResult()
 }
 
 /** 一次性 RPC 与实时流采用同一投影预算，防止初始列表绕过累计限制。 */
@@ -257,9 +189,6 @@ export const OPERATION_RESULT_PARSERS: Partial<
   listFileReferences: parseDesktopFileReferenceCandidates,
   renameSession: parseDesktopSessionRenameResult,
   forkSession: parseDesktopSessionForkResult,
-  listMessageFeedback: parseMessageFeedbackListResult,
-  putMessageFeedback: parseMessageFeedbackPutResult,
-  deleteMessageFeedback: parseMessageFeedbackDeleteResult,
   archiveSession: parseDesktopWorkspaceArchiveSnapshot,
   unarchiveSession: parseDesktopWorkspaceArchiveSnapshot,
   deleteArchivedSession: parseDesktopWorkspaceArchiveSnapshot,

@@ -74,7 +74,7 @@ button.pill:focus-visible {
   flex: none;
 }
 
-/* 读数面板：与设置弹窗同一套表面，向上展开时贴住工具行。 */
+/* 读数面板：采用统一液态玻璃弹层令牌，向上展开时贴住工具行。 */
 .panel {
   z-index: 120;
   display: flex;
@@ -84,10 +84,13 @@ button.pill:focus-visible {
   gap: 10px;
   overflow: hidden auto;
   padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--surface-raised);
-  box-shadow: 0 18px 56px rgb(0 0 0 / 0.34);
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
   color: var(--text);
   font-size: var(--text-control);
   overscroll-behavior: contain;
@@ -231,10 +234,26 @@ button.pill:focus-visible {
   }
 }
 
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .panel {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 18px 56px rgb(0 0 0 / 0.34);
+  }
+}
+
 @media (forced-colors: active) {
   .pill,
   .panel {
     border-color: CanvasText;
+  }
+  .panel {
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
   }
   .contextBar {
     border: 1px solid CanvasText;

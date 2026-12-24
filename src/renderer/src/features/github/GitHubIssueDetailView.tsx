@@ -5,6 +5,7 @@
 import { Bot } from 'lucide-react'
 import { useState } from 'react'
 import type { GitHubIssueDetail } from '../../../../shared/github.ts'
+import { SettingsButton, SettingsTextarea } from '../settings/SettingsPrimitives.tsx'
 import styles from './GitHub.module.css'
 
 /** Issue 详情视图属性。 */
@@ -41,15 +42,14 @@ export function GitHubIssueDetailView({
           ))}
         </div>
         <div className={styles.actionBar}>
-          <button
-            type="button"
-            className={`${styles.actionBtn ?? ''} ${styles.actionBtnPrimary ?? ''}`}
+          <SettingsButton
+            variant="primary"
+            icon={<Bot size={14} aria-hidden="true" />}
             disabled={busy}
             onClick={onDispatchIssue}
           >
-            <Bot size={14} aria-hidden="true" />
             交给 Agent 处理 Issue
-          </button>
+          </SettingsButton>
         </div>
       </header>
 
@@ -62,23 +62,22 @@ export function GitHubIssueDetailView({
           <div className={styles.rowMeta}>
             <strong>@{comment.author}</strong>
           </div>
-          <p style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>{comment.body}</p>
+          <p className={styles.commentText}>{comment.body}</p>
         </div>
       ))}
 
       <div className={styles.card}>
-        <strong style={{ fontSize: 13 }}>发表评论</strong>
-        <textarea
+        <strong className={styles.checkTitle}>发表评论</strong>
+        <SettingsTextarea
           aria-label="Issue 评论内容"
-          className={styles.textarea}
           placeholder="输入评论内容…"
           value={commentBody}
-          onChange={event => setCommentBody(event.target.value)}
+          disabled={busy}
+          onValueChange={setCommentBody}
         />
         <div className={styles.actionBar}>
-          <button
-            type="button"
-            className={`${styles.actionBtn ?? ''} ${styles.actionBtnPrimary ?? ''}`}
+          <SettingsButton
+            variant="primary"
             disabled={busy || commentBody.trim() === ''}
             onClick={() => {
               void onSubmitComment(commentBody.trim()).then(ok => {
@@ -87,7 +86,7 @@ export function GitHubIssueDetailView({
             }}
           >
             发送评论
-          </button>
+          </SettingsButton>
         </div>
       </div>
     </>

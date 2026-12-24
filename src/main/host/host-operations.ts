@@ -18,9 +18,6 @@ import {
   parseFileReferencesArgument,
   parseForkSessionArgument,
   parseGoalArgument,
-  parseMessageFeedbackDeleteArgument,
-  parseMessageFeedbackListArgument,
-  parseMessageFeedbackPutArgument,
   parseModernPageArgument,
   parseModernPromptArgument,
   parsePermissionCommandArgument,
@@ -61,9 +58,6 @@ export const DSH_HOST_OPERATIONS = [
   'createSession',
   'renameSession',
   'forkSession',
-  'listMessageFeedback',
-  'putMessageFeedback',
-  'deleteMessageFeedback',
   'loadSessionPage',
   'getSessionAttachment',
   'getSessionModels',
@@ -191,15 +185,6 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
       endpoint: 'session/fork',
       payload: value => wrapRequestArgument(parseForkSessionArgument(value)),
     },
-  ],
-  listMessageFeedback: [
-    { endpoint: 'messageFeedback/list', payload: parseMessageFeedbackListArgument },
-  ],
-  putMessageFeedback: [
-    { endpoint: 'messageFeedback/put', payload: parseMessageFeedbackPutArgument },
-  ],
-  deleteMessageFeedback: [
-    { endpoint: 'messageFeedback/delete', payload: parseMessageFeedbackDeleteArgument },
   ],
   loadSessionPage: [{ endpoint: 'session/page', payload: parseModernPageArgument }],
   getSessionAttachment: [

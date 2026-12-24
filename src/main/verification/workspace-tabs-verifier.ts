@@ -64,9 +64,9 @@ export async function verifyWorkspaceTabs(
   })
   win.webContents.setBackgroundThrottling(false)
   await wait(`document.querySelector('.app-shell')`)
-  // 启动初始态仅有 0 或 1 个标签且侧栏展开：验证自动隐藏顶栏、无冗余浮动胶囊且保留顶部渐进模糊。
+  // 启动初始态仅有 0 或 1 个标签且侧栏展开：验证自动收起标签胶囊（顶栏常驻承载窗口胶囊）、无冗余浮动胶囊且保留顶部渐进模糊。
   await wait(
-    `document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='false'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='true'&&document.querySelector('.session-chrome')?.inert===true&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0&&document.querySelector('.main-island [data-top-progressive-blur="true"]')!==null`,
+    `document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='false'&&document.querySelector('.session-tabs-frame')?.getAttribute('aria-hidden')==='true'&&document.querySelector('.session-tabs-frame')?.inert===true&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0&&document.querySelector('.main-island [data-top-progressive-blur="true"]')!==null`,
   )
   const sessions = (await js(`(async()=>{
     const {workspace}=await window.dshDesktop.host.call('createWorkspace',{path:${JSON.stringify(process.env.MYDSH_VERIFY_PROJECT)}})
@@ -92,9 +92,9 @@ export async function verifyWorkspaceTabs(
       `document.querySelector('.session-tab[aria-selected="true"]')?.dataset.sessionTab===${JSON.stringify(id)}`,
     )
     if (index === 1) {
-      // 空白「新会话」不占标签栏，打开第 2 个正式会话标签后顶栏平滑展开，不渲染冗余浮动胶囊或顶栏右侧平铺/新建按钮。
+      // 空白「新会话」不占标签栏，打开第 2 个正式会话标签后标签胶囊平滑展开，不渲染冗余浮动胶囊或顶栏右侧平铺/新建按钮。
       await wait(
-        `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-chrome')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-chrome')?.inert===false&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0`,
+        `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-tabs-frame')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-tabs-frame')?.inert===false&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0`,
       )
     }
   }

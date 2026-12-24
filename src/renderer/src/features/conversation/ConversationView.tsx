@@ -13,8 +13,6 @@ import {
   Search,
   Sparkles,
   TerminalSquare,
-  ThumbsDown,
-  ThumbsUp,
   Wrench,
 } from 'lucide-react'
 import {
@@ -41,12 +39,6 @@ import {
   projectConversation,
 } from '../../../../shared/session-projection.js'
 import type {
-  DesktopMessageFeedbackItem,
-  DesktopMessageFeedbackList,
-  DesktopMessageFeedbackMutationResult,
-  DesktopMessageFeedbackRating,
-} from '../../../../shared/message-feedback.js'
-import type {
   ConversationContextItem,
   ConversationCommandItem,
   ConversationProjectionItem,
@@ -62,6 +54,7 @@ import { QueueDock } from './QueueDock.tsx'
 import { SubagentRunCards } from '../orchestration/SubagentRunCards.tsx'
 import { SessionImage } from './SessionImage.tsx'
 import { PixelMatrix } from './PixelMatrix.tsx'
+import { OpticalPulse } from './OpticalPulse.tsx'
 import { useRotatingLoadingQuip } from './loading-quips.ts'
 import { AnimatedSummary } from './AnimatedSummary.tsx'
 import { CrossfadeText } from './CrossfadeText.tsx'
@@ -111,18 +104,6 @@ export interface ConversationViewProps {
   readonly onLoadOlder?: () => Promise<boolean>
   readonly queueUpdatingIds?: readonly string[]
   readonly onUpdateQueue?: (itemId: string, action: DesktopSessionQueueAction) => Promise<boolean>
-  readonly onListMessageFeedback?: (sessionId: string) => Promise<DesktopMessageFeedbackList>
-  readonly onPutMessageFeedback?: (
-    sessionId: string,
-    messageId: string,
-    rating: DesktopMessageFeedbackRating,
-    ifVersion: string | null,
-  ) => Promise<DesktopMessageFeedbackMutationResult>
-  readonly onDeleteMessageFeedback?: (
-    sessionId: string,
-    messageId: string,
-    ifVersion: string,
-  ) => Promise<DesktopMessageFeedbackMutationResult>
   readonly projectCwd?: string | undefined
   readonly onOpenFile?: (relativePath: string, line?: number) => void | Promise<void>
   readonly onOpenFileInMain?: (relativePath: string, line?: number) => void | Promise<void>
@@ -131,13 +112,6 @@ export interface ConversationViewProps {
 }
 
 const OLDER_HISTORY_PRELOAD_THRESHOLD = 160
-
-type MessageFeedbackStatus = 'cold' | 'loading' | 'ready' | 'unavailable'
-
-interface MessageActionNotice {
-  readonly messageKey: string
-  readonly text: string
-}
 
 const TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
@@ -171,7 +145,15 @@ function itemRevision(item: ConversationProjectionItem): number {
     : item.seq
 }
 
-function ReplyActivity({ waiting, retry }: { waiting: boolean; retry?: ConversationRetryState }) {
+function ReplyActivity({
+  waiting,
+  subtle = false,
+  retry,
+}: {
+  waiting: boolean
+  subtle?: boolean
+  retry?: ConversationRetryState
+}) {
   const quip = useRotatingLoadingQuip(retry === undefined)
   if (retry)
     return (
@@ -195,8 +177,13 @@ function ReplyActivity({ waiting, retry }: { waiting: boolean; retry?: Conversat
       </div>
     )
   return (
-    <span className={styles.replyActivity} role="status" aria-live="polite">
-      <PixelMatrix />
+    <span
+      className={styles.replyActivity}
+      data-subtle={subtle ? 'true' : undefined}
+      role="status"
+      aria-live="polite"
+    >
+      {!subtle && <OpticalPulse />}
       <span className="visually-hidden">{waiting ? '正在构思回复…' : '生成中'}</span>
       <CrossfadeText text={quip} className={styles.replyText} dataLoadingQuip />
     </span>
@@ -737,49 +724,16 @@ function MessageActions({
   text,
   time,
   copied,
-  notice,
-  feedback,
-  feedbackStatus,
-  feedbackItem,
-  feedbackUpdating,
   onCopy,
-  onEnsureFeedback,
-  onToggleFeedback,
 }: {
   messageKey: string
   text: string
   time: number
   copied: boolean
-  notice: string | null
-  feedback?: { readonly messageId: string }
-  feedbackStatus: MessageFeedbackStatus
-  feedbackItem: DesktopMessageFeedbackItem | undefined
-  feedbackUpdating: boolean
   onCopy(messageKey: string, text: string): Promise<void>
-  onEnsureFeedback(): Promise<boolean>
-  onToggleFeedback(
-    messageKey: string,
-    messageId: string,
-    rating: DesktopMessageFeedbackRating,
-  ): void
 }) {
-  const feedbackReady = feedback !== undefined && feedbackStatus === 'ready'
-  const likeLabel = feedbackItem?.rating === 'positive' ? '取消标记' : '好的回答'
-  const dislikeLabel = feedbackItem?.rating === 'negative' ? '取消标记' : '有问题的回答'
-  const ensureFeedback =
-    feedback === undefined
-      ? undefined
-      : () => {
-          void onEnsureFeedback()
-        }
   return (
-    <div
-      className={styles.messageActions}
-      aria-label="消息操作"
-      {...(ensureFeedback === undefined
-        ? {}
-        : { onMouseEnter: ensureFeedback, onFocusCapture: ensureFeedback })}
-    >
+    <div className={styles.messageActions} aria-label="消息操作">
       <button
         className={styles.messageAction}
         type="button"
@@ -791,41 +745,6 @@ function MessageActions({
       >
         {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
       </button>
-      {feedbackReady && feedback !== undefined && (
-        <>
-          <button
-            className={styles.messageAction}
-            type="button"
-            aria-label={likeLabel}
-            title={likeLabel}
-            aria-pressed={feedbackItem?.rating === 'positive'}
-            disabled={feedbackUpdating}
-            onClick={() => {
-              onToggleFeedback(messageKey, feedback.messageId, 'positive')
-            }}
-          >
-            <ThumbsUp size={16} aria-hidden="true" />
-          </button>
-          <button
-            className={styles.messageAction}
-            type="button"
-            aria-label={dislikeLabel}
-            title={dislikeLabel}
-            aria-pressed={feedbackItem?.rating === 'negative'}
-            disabled={feedbackUpdating}
-            onClick={() => {
-              onToggleFeedback(messageKey, feedback.messageId, 'negative')
-            }}
-          >
-            <ThumbsDown size={16} aria-hidden="true" />
-          </button>
-        </>
-      )}
-      {notice !== null && (
-        <span className={styles.messageActionNotice} role="status">
-          {notice}
-        </span>
-      )}
       <time className={styles.messageTime} dateTime={isoTime(time)}>
         {formatTime(time)}
       </time>
@@ -850,9 +769,6 @@ export function ConversationView({
   onLoadOlder,
   queueUpdatingIds = [],
   onUpdateQueue = async () => false,
-  onListMessageFeedback,
-  onPutMessageFeedback,
-  onDeleteMessageFeedback,
   projectCwd,
   onOpenFile,
   onOpenFileInMain,
@@ -898,6 +814,23 @@ export function ConversationView({
     () => buildVisibleConversationRows(items, completed, expandedProcesses),
     [completed, expandedProcesses, items],
   )
+  const activeStepTurns = useMemo(() => {
+    const turns = new Set<number | null>()
+    for (const row of visibleRows) {
+      if (row.kind === 'assistant-reasoning' && row.active) {
+        turns.add(row.item.turn)
+        continue
+      }
+      if (
+        row.kind === 'item' &&
+        (row.item.type === 'tool' || row.item.type === 'command') &&
+        row.item.status === 'running'
+      ) {
+        turns.add(row.item.turn)
+      }
+    }
+    return turns
+  }, [visibleRows])
   const virtualDescriptors = useMemo<readonly VirtualItemDescriptor[]>(
     () =>
       visibleRows.map((row, index) => {
@@ -977,60 +910,9 @@ export function ConversationView({
   const loadingOlderRef = useRef(false)
   const paginationGenerationRef = useRef(0)
   const copiedTimeoutRef = useRef<number | null>(null)
-  const messageNoticeTimeoutRef = useRef<number | null>(null)
   const copyEpochRef = useRef(0)
   const copyPendingRef = useRef<Set<string>>(new Set())
-  const feedbackLoadRef = useRef<Promise<boolean> | null>(null)
-  const feedbackLoadedRef = useRef(false)
-  const feedbackUnavailableRef = useRef(false)
-  const feedbackSessionRef = useRef<string | null>(sessionId)
-  const feedbackGenerationRef = useRef(0)
-  const feedbackOperationTailRef = useRef<Promise<void>>(Promise.resolve())
-  const feedbackItemsRef = useRef<ReadonlyMap<string, DesktopMessageFeedbackItem>>(new Map())
   const [copiedMessageKey, setCopiedMessageKey] = useState<string | null>(null)
-  const [messageActionNotice, setMessageActionNotice] = useState<MessageActionNotice | null>(null)
-  const [feedbackStatus, setFeedbackStatus] = useState<MessageFeedbackStatus>('cold')
-  const [feedbackItems, setFeedbackItems] = useState<
-    ReadonlyMap<string, DesktopMessageFeedbackItem>
-  >(() => new Map())
-  const [feedbackUpdating, setFeedbackUpdating] = useState(false)
-  const feedbackConfigured =
-    onListMessageFeedback !== undefined &&
-    onPutMessageFeedback !== undefined &&
-    onDeleteMessageFeedback !== undefined
-  const feedbackBelongsToCurrentSession = feedbackSessionRef.current === sessionId
-
-  const replaceFeedbackItems = useCallback(
-    (feedbackList: readonly DesktopMessageFeedbackItem[]) => {
-      const next = new Map(feedbackList.map(item => [item.messageId, item]))
-      feedbackItemsRef.current = next
-      setFeedbackItems(next)
-    },
-    [],
-  )
-
-  const replaceFeedbackItem = useCallback(
-    (messageId: string, item: DesktopMessageFeedbackItem | null): boolean => {
-      if (item !== null && item.messageId !== messageId) return false
-      const next = new Map(feedbackItemsRef.current)
-      if (item === null) next.delete(messageId)
-      else next.set(messageId, item)
-      feedbackItemsRef.current = next
-      setFeedbackItems(next)
-      return true
-    },
-    [],
-  )
-
-  const showMessageActionNotice = useCallback((messageKey: string, text: string) => {
-    if (messageNoticeTimeoutRef.current !== null)
-      window.clearTimeout(messageNoticeTimeoutRef.current)
-    setMessageActionNotice({ messageKey, text })
-    messageNoticeTimeoutRef.current = window.setTimeout(() => {
-      setMessageActionNotice(current => (current?.messageKey === messageKey ? null : current))
-      messageNoticeTimeoutRef.current = null
-    }, 2_400)
-  }, [])
 
   const copyMessage = useCallback(async (messageKey: string, text: string): Promise<void> => {
     if (copyPendingRef.current.has(messageKey)) return
@@ -1053,178 +935,20 @@ export function ConversationView({
     }, 1_000)
   }, [])
 
-  const ensureFeedback = useCallback(async (): Promise<boolean> => {
-    if (sessionId === null || !feedbackConfigured || onListMessageFeedback === undefined)
-      return false
-    if (feedbackSessionRef.current !== sessionId) {
-      feedbackSessionRef.current = sessionId
-      feedbackGenerationRef.current += 1
-      feedbackLoadRef.current = null
-      feedbackLoadedRef.current = false
-      feedbackUnavailableRef.current = false
-      feedbackOperationTailRef.current = Promise.resolve()
-      replaceFeedbackItems([])
-      setFeedbackStatus('cold')
-      setFeedbackUpdating(false)
-    }
-    if (feedbackLoadedRef.current) return true
-    if (feedbackUnavailableRef.current) return false
-    if (feedbackLoadRef.current !== null) return feedbackLoadRef.current
-
-    const generation = feedbackGenerationRef.current
-    setFeedbackStatus('loading')
-    const request = onListMessageFeedback(sessionId)
-      .then(result => {
-        if (
-          generation !== feedbackGenerationRef.current ||
-          feedbackSessionRef.current !== sessionId
-        )
-          return false
-        replaceFeedbackItems(result.items)
-        feedbackLoadedRef.current = true
-        setFeedbackStatus('ready')
-        return true
-      })
-      .catch(() => {
-        if (
-          generation !== feedbackGenerationRef.current ||
-          feedbackSessionRef.current !== sessionId
-        )
-          return false
-        feedbackUnavailableRef.current = true
-        setFeedbackStatus('unavailable')
-        return false
-      })
-      .finally(() => {
-        if (
-          generation === feedbackGenerationRef.current &&
-          feedbackSessionRef.current === sessionId
-        ) {
-          feedbackLoadRef.current = null
-        }
-      })
-    feedbackLoadRef.current = request
-    return request
-  }, [feedbackConfigured, onListMessageFeedback, replaceFeedbackItems, sessionId])
-
-  const toggleFeedback = useCallback(
-    (messageKey: string, messageId: string, rating: DesktopMessageFeedbackRating) => {
-      const requestedSessionId = sessionId
-      if (
-        requestedSessionId === null ||
-        !feedbackConfigured ||
-        onPutMessageFeedback === undefined ||
-        onDeleteMessageFeedback === undefined
-      )
-        return
-      const generation = feedbackGenerationRef.current
-      const operation = async (): Promise<void> => {
-        const available = await ensureFeedback()
-        if (
-          !available ||
-          generation !== feedbackGenerationRef.current ||
-          feedbackSessionRef.current !== requestedSessionId
-        )
-          return
-        setFeedbackUpdating(true)
-        try {
-          const observed = feedbackItemsRef.current.get(messageId)
-          const result =
-            observed?.rating === rating
-              ? await onDeleteMessageFeedback(requestedSessionId, messageId, observed.version)
-              : await onPutMessageFeedback(
-                  requestedSessionId,
-                  messageId,
-                  rating,
-                  observed?.version ?? null,
-                )
-          if (
-            generation !== feedbackGenerationRef.current ||
-            feedbackSessionRef.current !== requestedSessionId
-          )
-            return
-          if (result.kind === 'committed') {
-            if (!replaceFeedbackItem(messageId, result.item)) {
-              showMessageActionNotice(messageKey, '反馈未保存，请重试')
-              return
-            }
-            showMessageActionNotice(
-              messageKey,
-              result.item === null
-                ? '已取消反馈'
-                : result.item.rating === 'positive'
-                  ? '已标记为好的回答'
-                  : '已标记为有问题的回答',
-            )
-            return
-          }
-          if (!replaceFeedbackItem(messageId, result.current)) {
-            showMessageActionNotice(messageKey, '反馈状态已更新，请重试')
-            return
-          }
-          showMessageActionNotice(messageKey, '反馈状态已更新，请再次选择')
-        } catch {
-          if (
-            generation === feedbackGenerationRef.current &&
-            feedbackSessionRef.current === requestedSessionId
-          ) {
-            showMessageActionNotice(messageKey, '反馈未保存，请重试')
-          }
-        } finally {
-          if (
-            generation === feedbackGenerationRef.current &&
-            feedbackSessionRef.current === requestedSessionId
-          ) {
-            setFeedbackUpdating(false)
-          }
-        }
-      }
-      const scheduled = feedbackOperationTailRef.current.then(operation, operation)
-      feedbackOperationTailRef.current = scheduled.then(
-        () => undefined,
-        () => undefined,
-      )
-    },
-    [
-      ensureFeedback,
-      feedbackConfigured,
-      onDeleteMessageFeedback,
-      onPutMessageFeedback,
-      replaceFeedbackItem,
-      sessionId,
-      showMessageActionNotice,
-    ],
-  )
-
   useEffect(() => {
-    feedbackGenerationRef.current += 1
-    feedbackSessionRef.current = sessionId
-    feedbackLoadRef.current = null
-    feedbackLoadedRef.current = false
-    feedbackUnavailableRef.current = false
-    feedbackOperationTailRef.current = Promise.resolve()
-    replaceFeedbackItems([])
     copyEpochRef.current += 1
     copyPendingRef.current.clear()
     if (copiedTimeoutRef.current !== null) window.clearTimeout(copiedTimeoutRef.current)
-    if (messageNoticeTimeoutRef.current !== null)
-      window.clearTimeout(messageNoticeTimeoutRef.current)
     copiedTimeoutRef.current = null
-    messageNoticeTimeoutRef.current = null
     setCopiedMessageKey(null)
-    setMessageActionNotice(null)
     setExpandedProcesses(new Set())
-    setFeedbackStatus('cold')
-    setFeedbackUpdating(false)
-  }, [replaceFeedbackItems, sessionId])
+  }, [sessionId])
 
   useEffect(
     () => () => {
       copyEpochRef.current += 1
       copyPendingRef.current.clear()
       if (copiedTimeoutRef.current !== null) window.clearTimeout(copiedTimeoutRef.current)
-      if (messageNoticeTimeoutRef.current !== null)
-        window.clearTimeout(messageNoticeTimeoutRef.current)
     },
     [],
   )
@@ -1430,10 +1154,14 @@ export function ConversationView({
 
               if (row.kind === 'assistant-status') {
                 const { item, statusKind } = row
+                const subtle =
+                  statusKind !== 'interrupted' && !item.retry && activeStepTurns.has(item.turn)
                 return (
                   <li
                     key={row.key}
-                    className={styles.eventRow}
+                    className={
+                      subtle ? `${styles.eventRow} ${styles.replyActivityRow}` : styles.eventRow
+                    }
                     data-virtual-key={row.key}
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
@@ -1450,6 +1178,7 @@ export function ConversationView({
                     ) : (
                       <ReplyActivity
                         waiting={statusKind === 'waiting'}
+                        subtle={subtle}
                         {...(item.retry ? { retry: item.retry } : {})}
                       />
                     )}
@@ -1472,13 +1201,6 @@ export function ConversationView({
                   isFinalTextSegment &&
                   item.status === 'settled' &&
                   (item.turn === null ? !running : item.seq === completedTurn?.answerSeq)
-                const feedback =
-                  isFinalTextSegment &&
-                  item.status === 'settled' &&
-                  item.messageId !== undefined &&
-                  feedbackConfigured
-                    ? { messageId: item.messageId }
-                    : undefined
                 return (
                   <li
                     className={`${styles.message} ${styles.assistant}`}
@@ -1522,22 +1244,7 @@ export function ConversationView({
                         text={item.text}
                         time={item.time}
                         copied={copiedMessageKey === messageKey}
-                        notice={
-                          messageActionNotice?.messageKey === messageKey
-                            ? messageActionNotice.text
-                            : null
-                        }
-                        {...(feedback === undefined ? {} : { feedback })}
-                        feedbackStatus={feedbackBelongsToCurrentSession ? feedbackStatus : 'cold'}
-                        feedbackItem={
-                          feedbackBelongsToCurrentSession && item.messageId !== undefined
-                            ? feedbackItems.get(item.messageId)
-                            : undefined
-                        }
-                        feedbackUpdating={feedbackUpdating}
                         onCopy={copyMessage}
-                        onEnsureFeedback={ensureFeedback}
-                        onToggleFeedback={toggleFeedback}
                       />
                     )}
                   </li>
@@ -1604,17 +1311,7 @@ export function ConversationView({
                         text={item.text}
                         time={item.time}
                         copied={copiedMessageKey === messageKey}
-                        notice={
-                          messageActionNotice?.messageKey === messageKey
-                            ? messageActionNotice.text
-                            : null
-                        }
-                        feedbackStatus={feedbackBelongsToCurrentSession ? feedbackStatus : 'cold'}
-                        feedbackItem={undefined}
-                        feedbackUpdating={feedbackUpdating}
                         onCopy={copyMessage}
-                        onEnsureFeedback={ensureFeedback}
-                        onToggleFeedback={toggleFeedback}
                       />
                     )}
                   </li>

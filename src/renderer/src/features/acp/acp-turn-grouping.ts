@@ -5,6 +5,7 @@
  * 2) 在展开的过程或运行中轮次里，将连续 2 条及以上已完成的只读探索操作（读取/搜索）聚合成紧凑摘要行。
  * 运行在 renderer；纯函数无副作用。
  */
+import { isAcpStepOnlyPlan } from './acp-plan-utils.ts'
 import type { AcpTimelineItem } from './acp-types.ts'
 
 type AcpToolItem = Extract<AcpTimelineItem, { kind: 'tool' }>
@@ -166,21 +167,23 @@ export function buildAcpDisplayEntries(
     if (turn.user !== null) {
       output.push({ kind: 'item', key: turn.user.id, item: turn.user })
     }
+    // 纯步骤进度清单固定停靠在输入框上方，不再插入对话流中随消息上滚；Markdown 方案文档照旧留驻消息流。
+    const visibleRest = turn.rest.filter(item => !(item.kind === 'plan' && isAcpStepOnlyPlan(item)))
     const isCompletedTurn = index < turns.length - 1 || !running
-    const last = turn.rest.at(-1)
-    const hasErrorNotice = turn.rest.some(item => item.kind === 'notice' && item.tone === 'error')
+    const last = visibleRest.at(-1)
+    const hasErrorNotice = visibleRest.some(item => item.kind === 'notice' && item.tone === 'error')
     const hasFinalAnswer =
       isCompletedTurn &&
       !hasErrorNotice &&
       last?.kind === 'assistant' &&
       !last.streaming &&
       last.text.trim().length > 0 &&
-      turn.rest.length >= 2
+      visibleRest.length >= 2
     if (!hasFinalAnswer || last === undefined) {
-      output.push(...groupConsecutiveExploreTools(turn.rest))
+      output.push(...groupConsecutiveExploreTools(visibleRest))
       continue
     }
-    const beforeLast = turn.rest.slice(0, -1)
+    const beforeLast = visibleRest.slice(0, -1)
     const planItems = beforeLast.filter(item => item.kind === 'plan')
     const processItems = beforeLast.filter(item => item.kind !== 'plan')
     if (processItems.length > 0) {

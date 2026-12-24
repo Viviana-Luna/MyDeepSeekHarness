@@ -200,7 +200,7 @@ async function waitForPermissionDialogSettled(win: BrowserWindow) {
       const centeredY = Math.abs(rect.top + rect.height / 2 - innerHeight / 2) < 20
       const inViewport = rect.width <= 441 && rect.top > 0 && rect.bottom < innerHeight
       return {
-        ok: !motion && !running && inViewport && centeredX && centeredY && blur === 'none' && solidSurface && menuClosed && focusInside,
+        ok: !motion && !running && inViewport && centeredX && centeredY && blur !== 'none' && solidSurface && menuClosed && focusInside,
         motion, running, rect: rect.toJSON(), innerWidth, innerHeight, blur, solidSurface, menuClosed, focusInside,
       }
     })()`,

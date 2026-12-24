@@ -254,6 +254,7 @@ export function CommandPalette({
         className={styles.palette}
         data-composer-palette="true"
         data-menu-motion={morphEnabled ? (open ? 'open' : 'closing') : undefined}
+        data-menu-motion-mode={morphEnabled ? 'morph' : undefined}
         inert={open ? undefined : true}
         role={open ? (fileReferenceMode ? undefined : 'dialog') : undefined}
         aria-label={open ? (fileReferenceMode ? '文件引用面板' : '命令与 Skill') : undefined}

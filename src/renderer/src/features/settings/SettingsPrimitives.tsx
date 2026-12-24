@@ -12,12 +12,17 @@ export {
   SettingsPasswordInput,
   SettingsSelect,
   SettingsSwitch,
+  SettingsTabs,
+  SettingsTextarea,
   type SettingsButtonProps,
   type SettingsButtonVariant,
   type SettingsInputProps,
   type SettingsSelectOption,
   type SettingsSelectProps,
   type SettingsSwitchProps,
+  type SettingsTabOption,
+  type SettingsTabsProps,
+  type SettingsTextareaProps,
 } from './SettingsFormControls.tsx'
 
 /** 设置中心分组容器属性；支持标准内凹分组卡（`'card'`）与无外框分组（`'bare'`）。 */

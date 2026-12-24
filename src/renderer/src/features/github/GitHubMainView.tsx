@@ -85,7 +85,9 @@ export function GitHubMainView({ visibility }: IslandPresentationProps) {
         github.selectedPrDetail === null &&
         github.selectedIssueDetail === null && (
           <div className={styles.emptyState}>
-            <GitPullRequest size={26} aria-hidden="true" />
+            <span className={styles.emptyIcon} aria-hidden="true">
+              <GitPullRequest size={22} />
+            </span>
             <strong>
               {github.status?.isGitHubRepo
                 ? '在左侧选择一条 Pull Request 或 Issue 查看详情'

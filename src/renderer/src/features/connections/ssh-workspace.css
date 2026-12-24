@@ -94,7 +94,7 @@
   padding: 26px 24px 22px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: color-mix(in srgb, var(--surface-raised) 65%, var(--surface));
+  background: color-mix(in srgb, var(--surface-raised) 44%, transparent);
   box-shadow:
     var(--island-shadow),
     inset 0 1px var(--island-rim);
@@ -256,8 +256,11 @@
   align-items: center;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+  background: color-mix(in srgb, var(--surface-raised) 38%, transparent);
   box-shadow: inset 0 1px var(--island-rim);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 .ssh-host-card:focus-within,
 .ssh-host-card:hover {
@@ -265,12 +268,12 @@
   background: var(--surface-hover);
 }
 .ssh-host-card[data-selected] {
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .ssh-host-card[data-connecting] {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .ssh-host-card[data-connecting] .ssh-host-card__open:disabled {
   opacity: 1;
@@ -375,9 +378,6 @@
   flex-direction: column;
   overflow: hidden;
   padding: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-dialog);
-  background: var(--surface);
 }
 .ant-modal.ssh-connection-modal .ssh-connection-modal__header {
   flex: none;

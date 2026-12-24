@@ -160,11 +160,15 @@ export function MainPanel() {
           const showsSshTab =
             island.id === 'connections' && snapshot.activeView === 'connections' && hasActiveTab
           const showsAcpTab = island.id === 'acp' && snapshot.activeView === 'acp' && hasActiveTab
+          // 只读命令观察标签完全由 WorkTabPanels 宿主呈现，避免激活 terminal 浮岛时顺带自动拉起空交互终端 PTY。
+          const showsCommandWatchTab =
+            island.id === 'terminal' && snapshot.activeView === 'command-watch'
           const main =
             island.id === mainIsland?.id &&
             !(hasActiveTab && resourceHost) &&
             !showsSshTab &&
-            !showsAcpTab
+            !showsAcpTab &&
+            !showsCommandWatchTab
           const right = !main && island.id === activeRight?.id
           const placement: IslandPlacement = main
             ? 'main'

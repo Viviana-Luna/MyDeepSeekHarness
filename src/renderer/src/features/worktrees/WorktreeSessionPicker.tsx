@@ -41,7 +41,7 @@ export function WorktreeNewSessionTrigger() {
         anchorRef={triggerRef}
         side="bottom"
         align="end"
-        className={styles.pickerMenu ?? ''}
+        className={`project-menu ${styles.pickerMenu ?? ''}`}
         label="选择 Worktree 新建会话"
         onDismiss={() => setOpen(false)}
       >
@@ -157,7 +157,7 @@ export function WorktreeBranchPickerPill({
         side="top"
         align="start"
         motion="morph"
-        className={styles.pickerMenu ?? ''}
+        className={`project-menu ${styles.pickerMenu ?? ''}`}
         label="切换或新建 Worktree"
         onDismiss={() => setOpen(false)}
       >

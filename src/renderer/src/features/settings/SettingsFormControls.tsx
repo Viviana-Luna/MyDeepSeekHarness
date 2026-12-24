@@ -7,6 +7,7 @@ import {
   GlassButton,
   GlassInput,
   GlassSelect,
+  GlassTextarea,
   Switch,
   type GlassButtonVariant,
 } from 'my-liquid-glass-ui'
@@ -44,8 +45,8 @@ export interface SettingsSelectProps {
   readonly placeholder?: string
   readonly disabled?: boolean
   readonly allowClear?: boolean
-  readonly clearLabel?: string
-  readonly className?: string
+  readonly clearLabel?: string | undefined
+  readonly className?: string | undefined
   onChange(value: string): void
 }
 
@@ -146,7 +147,7 @@ export interface SettingsSwitchProps {
   readonly 'aria-labelledby'?: string
   readonly checked: boolean
   readonly disabled?: boolean
-  readonly className?: string
+  readonly className?: string | undefined
   onChange(checked: boolean): void
 }
 
@@ -244,8 +245,8 @@ export interface SettingsInputProps {
   readonly spellCheck?: boolean
   readonly start?: ReactNode
   readonly end?: ReactNode
-  readonly className?: string
-  readonly inputClassName?: string
+  readonly className?: string | undefined
+  readonly inputClassName?: string | undefined
   readonly onChange?: ChangeEventHandler<HTMLInputElement>
   readonly onValueChange?: (value: string) => void
   readonly onPressEnter?: () => void
@@ -375,8 +376,8 @@ export interface SettingsButtonProps {
   readonly icon?: ReactNode
   readonly loading?: boolean
   readonly disabled?: boolean
-  readonly className?: string
-  readonly title?: string
+  readonly className?: string | undefined
+  readonly title?: string | undefined
   readonly 'aria-label'?: string
   readonly 'data-vendor-key'?: string
   onClick?: () => void
@@ -428,3 +429,51 @@ export function SettingsButton({
     </GlassButton>
   )
 }
+
+/** 设置与业务弹窗共用的多行文本域属性（封装 my-liquid-glass-ui `GlassTextarea`）。 */
+export interface SettingsTextareaProps {
+  readonly id?: string
+  readonly 'aria-label'?: string
+  readonly value: string
+  readonly placeholder?: string
+  readonly rows?: number
+  readonly disabled?: boolean
+  readonly maxLength?: number
+  readonly autoResize?: boolean
+  readonly className?: string | undefined
+  readonly onValueChange: (value: string) => void
+}
+
+/** 渲染与设置表单同源的多行文本域，统一边框、焦点态与明暗主题对比度。 */
+export function SettingsTextarea({
+  id,
+  'aria-label': ariaLabel,
+  value,
+  placeholder,
+  rows = 3,
+  disabled = false,
+  maxLength,
+  autoResize = true,
+  className,
+  onValueChange,
+}: SettingsTextareaProps) {
+  return (
+    <span className="settings-textarea-host">
+      <GlassTextarea
+        id={id}
+        surface="flat"
+        aria-label={ariaLabel}
+        value={value}
+        placeholder={placeholder}
+        rows={rows}
+        disabled={disabled}
+        maxLength={maxLength}
+        autoResize={autoResize}
+        className={joinSettingClasses('settings-glass-textarea', className)}
+        onValueChange={onValueChange}
+      />
+    </span>
+  )
+}
+
+export { SettingsTabs, type SettingsTabOption, type SettingsTabsProps } from './SettingsTabs.tsx'

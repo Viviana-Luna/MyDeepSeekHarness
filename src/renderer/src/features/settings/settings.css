@@ -32,7 +32,7 @@
   gap: 16px;
   padding: 14px 16px 14px 24px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-raised) 58%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 30%, transparent);
 }
 
 .settings-nav {
@@ -43,7 +43,7 @@
   overflow: auto;
   padding: 14px 12px 16px;
   border-right: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
-  background: color-mix(in srgb, var(--canvas-bg) 26%, transparent);
+  background: color-mix(in srgb, var(--canvas-bg) 16%, transparent);
 }
 
 .settings-dialog__header h1 {
@@ -589,7 +589,7 @@
   padding-inline: 0;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-raised) 65%, var(--surface));
+  background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
   box-shadow: inset 0 1px var(--island-rim);
 }
 .settings-dialog .settings-section__body--card > * + *,
@@ -689,7 +689,7 @@
   padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
   color: var(--text);
   font-size: var(--text-control);
   font-weight: var(--weight-regular);
@@ -716,15 +716,14 @@
 [data-glass-field-popup].settings-select-popup {
   z-index: 1200;
   padding: 5px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--glass-popup-border);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-raised) 92%, var(--surface));
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
   color: var(--text);
-  box-shadow:
-    0 14px 36px rgb(0 0 0 / 0.28),
-    inset 0 1px var(--island-rim);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
 }
 [data-glass-field-popup].settings-select-popup [role='listbox'] {
   border-radius: 10px;
@@ -766,7 +765,7 @@
   padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: 10px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
   color: var(--text);
   font-size: var(--text-control);
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
@@ -781,8 +780,136 @@
 .settings-dialog .settings-glass-input:focus-within,
 .settings-glass-input:focus-within {
   border-color: var(--accent);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.settings-textarea-host {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+}
+.settings-textarea-host > div {
+  width: 100%;
+}
+.settings-glass-textarea {
+  width: 100%;
+  border-color: var(--line-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  color: var(--text);
+  font-size: var(--text-control);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
+}
+.settings-glass-textarea textarea {
+  color: var(--text);
+  font-size: var(--text-control);
+}
+.settings-glass-textarea textarea::placeholder {
+  color: var(--faint);
+}
+
+.settings-glass-tabs {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--mode-track-border);
+  border-radius: 999px;
+  background: var(--mode-track);
+  box-shadow: var(--mode-track-shadow);
+}
+.settings-glass-tabs--full {
+  display: grid;
+  width: 100%;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.settings-glass-tabs__indicator {
+  position: absolute;
+  z-index: 0;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  width: var(--tabs-indicator-w, 0px);
+  border: 1px solid var(--mode-lens-border);
+  border-radius: 999px;
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+  transform: translate3d(var(--tabs-indicator-x, 0px), 0, 0);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, width;
+}
+.settings-glass-tabs[data-indicator-ready='true'] .settings-glass-tabs__indicator {
+  opacity: 1;
+}
+.settings-glass-tabs__indicator[data-animated='true'] {
+  transition:
+    transform var(--motion-snappy-duration, 240ms) var(--motion-ease-apple),
+    width var(--motion-snappy-duration, 240ms) var(--motion-ease-apple);
+}
+.settings-glass-tabs__tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-width: 0;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.settings-glass-tabs[data-size='md'] .settings-glass-tabs__tab {
+  height: 32px;
+  padding: 0 14px;
+  font-size: var(--text-body);
+}
+.settings-glass-tabs__tab:hover:not(:disabled):not([aria-checked='true']) {
+  color: var(--text);
+}
+.settings-glass-tabs__tab[aria-checked='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+/* 首帧几何尚未测量前或无布局环境（如测试）下，由当前选中项直接承载同源光学底面。 */
+.settings-glass-tabs:not([data-indicator-ready='true'])
+  .settings-glass-tabs__tab[aria-checked='true'] {
+  border-color: var(--mode-lens-border);
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+}
+.settings-glass-tabs__tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 82%, white);
+  outline-offset: -2px;
+}
+.settings-glass-tabs__tab:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+  opacity: 0.56;
+}
+.settings-glass-tabs__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.settings-glass-tabs__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings-input-host[data-invalid='true'] .settings-glass-input {
   border-color: var(--negative);
@@ -1577,9 +1704,43 @@
 @media (prefers-reduced-transparency: reduce) {
   .settings-loading,
   [data-glass-field-popup].settings-select-popup {
-    background: var(--surface-raised);
+    background-color: var(--surface-raised);
+    background-image: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+  .settings-dialog .settings-section__body:has(> .settings-row),
+  .settings-dialog .settings-section__body--card,
+  .settings-section__body--card {
+    background: color-mix(in srgb, var(--surface-raised) 65%, var(--surface));
+  }
+  .settings-dialog .settings-select,
+  .settings-select,
+  .settings-dialog .settings-glass-input,
+  .settings-glass-input,
+  .settings-glass-textarea {
+    background: var(--surface);
+  }
+  .settings-glass-tabs {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    box-shadow: none;
+  }
+  .settings-glass-tabs__indicator,
+  .settings-glass-tabs:not([data-indicator-ready='true'])
+    .settings-glass-tabs__tab[aria-checked='true'] {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    box-shadow: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .settings-glass-tabs,
+  .settings-glass-tabs__indicator,
+  .settings-glass-tabs:not([data-indicator-ready='true'])
+    .settings-glass-tabs__tab[aria-checked='true'] {
+    border-color: var(--line-strong);
   }
 }
 
@@ -1592,7 +1753,9 @@
   .settings-row,
   .settings-select,
   .settings-glass-input,
-  .settings-glass-btn {
+  .settings-glass-btn,
+  .settings-glass-tabs__indicator,
+  .settings-glass-tabs__tab {
     transition: none;
   }
 }
@@ -1634,8 +1797,23 @@
   [data-glass-field-popup].settings-select-popup,
   .settings-glass-input,
   .settings-glass-btn,
+  .settings-glass-tabs,
   .settings-switch-host [role='switch'] {
     border: 1px solid CanvasText;
+  }
+  .settings-glass-tabs {
+    background: Canvas;
+    box-shadow: none;
+  }
+  .settings-glass-tabs__indicator,
+  .settings-glass-tabs:not([data-indicator-ready='true'])
+    .settings-glass-tabs__tab[aria-checked='true'] {
+    border-color: Highlight;
+    background: Highlight;
+    box-shadow: none;
+  }
+  .settings-glass-tabs__tab[aria-checked='true'] {
+    color: HighlightText;
   }
   .settings-section__body--card > * + * {
     border-top-color: CanvasText;

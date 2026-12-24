@@ -130,13 +130,6 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       hasMore={snapshot.historyHasMore}
       {...(snapshot.historyError === null ? {} : { error: snapshot.historyError })}
       onLoadOlder={() => store.loadOlderHistory(session.sessionId)}
-      onListMessageFeedback={sessionId => store.listMessageFeedback(sessionId)}
-      onPutMessageFeedback={(sessionId, messageId, rating, ifVersion) =>
-        store.putMessageFeedback(sessionId, messageId, rating, ifVersion)
-      }
-      onDeleteMessageFeedback={(sessionId, messageId, ifVersion) =>
-        store.deleteMessageFeedback(sessionId, messageId, ifVersion)
-      }
       projectCwd={session.cwd}
       onOpenFile={openFileMain}
       onQuoteMessage={quoted => {
@@ -319,6 +312,7 @@ export function ChatComposer({
               trailing={showCompactPreset ? <SessionPresetPicker variant="compact" /> : undefined}
             />
           )}
+          {todos.length > 0 && <ComposerTodos key={session?.sessionId} todos={todos} />}
           {session !== undefined &&
             snapshot.sessionQueue &&
             snapshot.sessionQueue.totalCount > 0 && (
@@ -332,7 +326,6 @@ export function ChatComposer({
                 onRecallToComposer={handleRecallQueuedItem}
               />
             )}
-          {todos.length > 0 && <ComposerTodos key={session?.sessionId} todos={todos} />}
           {pendingInteraction === undefined ? (
             <div className="composer-dock__body">
               <Composer showReadings={showReadings} />

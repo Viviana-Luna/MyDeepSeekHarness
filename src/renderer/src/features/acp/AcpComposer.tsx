@@ -28,6 +28,7 @@ import {
 import { AcpComposerAttachmentsList, AcpComposerFooter } from './AcpComposerParts.tsx'
 import { useAcp } from './AcpProvider.tsx'
 import { resolveAcpCommands } from './acp-commands.ts'
+import type { AcpPlanItem } from './acp-plan-utils.ts'
 import type {
   AcpPermissionRequest,
   AcpQueuedPromptItem,
@@ -117,6 +118,7 @@ interface AcpComposerProps {
   readonly summary?: AcpSessionSummary | undefined
   readonly projectReady?: boolean | undefined
   readonly visible?: boolean | undefined
+  readonly activePlan?: AcpPlanItem | null | undefined
   readonly pendingPermissions?: readonly AcpPermissionRequest[] | undefined
   readonly pendingInteractions?: readonly AcpUserInteractionRequest[] | undefined
   readonly queuedPrompts?: readonly AcpQueuedPromptItem[] | undefined
@@ -567,6 +569,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
         isRunning={isRunning}
         dragging={attachments.dragging}
         alertMessage={attachments.error ?? acp.error}
+        activePlan={props.activePlan ?? null}
         pendingPermissions={pendingPermissions}
         pendingInteractions={pendingInteractions}
         queuedPrompts={queuedPrompts}

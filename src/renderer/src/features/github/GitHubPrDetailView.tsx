@@ -10,6 +10,12 @@ import type {
   GitHubPullRequestDetail,
   GitHubReviewEvent,
 } from '../../../../shared/github.ts'
+import {
+  SettingsButton,
+  SettingsSelect,
+  SettingsTabs,
+  SettingsTextarea,
+} from '../settings/SettingsPrimitives.tsx'
 import styles from './GitHub.module.css'
 
 /** PR 详情主视图属性。 */
@@ -23,12 +29,23 @@ export interface GitHubPrDetailViewProps {
   readonly onSubmitReview: (event: GitHubReviewEvent, body: string) => Promise<boolean>
 }
 
+const REVIEW_EVENT_OPTIONS = [
+  { value: 'COMMENT', label: 'Comment（评论）' },
+  { value: 'APPROVE', label: 'Approve（通过）' },
+  { value: 'REQUEST_CHANGES', label: 'Request Changes（请求修改）' },
+] as const
+
+function parseReviewEvent(value: string): GitHubReviewEvent {
+  if (value === 'APPROVE' || value === 'REQUEST_CHANGES') return value
+  return 'COMMENT'
+}
+
 function PrFilesTab({ detail }: { readonly detail: GitHubPullRequestDetail }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className={styles.cardStack}>
       {detail.files.map(file => (
         <div key={file.filename} className={styles.card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+          <div className={styles.cardHeader}>
             <strong>{file.filename}</strong>
             <span>
               <span className={`${styles.badge ?? ''} ${styles.badgeSuccess ?? ''}`}>
@@ -51,7 +68,7 @@ function PrChecksTab({ checks }: { readonly checks: GitHubPrChecksResult | null 
     return <p className={styles.emptyState}>当前提交暂无 CI Checks 记录。</p>
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className={styles.cardStack}>
       {checks.runs.map(run => {
         const failed = run.conclusion === 'failure' || run.conclusion === 'timed_out'
         const ok = run.conclusion === 'success'
@@ -60,10 +77,8 @@ function PrChecksTab({ checks }: { readonly checks: GitHubPrChecksResult | null 
         else if (failed) tone = styles.badgeDanger ?? ''
         return (
           <div key={run.id} className={styles.card}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <strong
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}
-              >
+            <div className={styles.cardHeader}>
+              <strong className={styles.checkTitle}>
                 {ok && <CheckCircle2 size={14} aria-hidden="true" />}
                 {failed && <XCircle size={14} aria-hidden="true" />}
                 <span>{run.name}</span>
@@ -99,28 +114,25 @@ function PrReviewComposer({
 
   return (
     <div className={styles.card}>
-      <strong style={{ fontSize: 13 }}>发表 PR Review</strong>
-      <textarea
+      <strong className={styles.checkTitle}>发表 PR Review</strong>
+      <SettingsTextarea
         aria-label="Review 意见"
-        className={styles.textarea}
         placeholder="填写审阅意见（Approve 时可留空）"
         value={reviewBody}
-        onChange={event => setReviewBody(event.target.value)}
+        disabled={busy}
+        onValueChange={setReviewBody}
       />
       <div className={styles.actionBar}>
-        <select
-          aria-label="Review 结论"
-          className={styles.selectInput}
+        <SettingsSelect
+          className={styles.reviewSelect}
+          label="Review 结论"
           value={reviewEvent}
-          onChange={event => setReviewEvent(event.target.value as GitHubReviewEvent)}
-        >
-          <option value="COMMENT">Comment（评论）</option>
-          <option value="APPROVE">Approve（通过）</option>
-          <option value="REQUEST_CHANGES">Request Changes（请求修改）</option>
-        </select>
-        <button
-          type="button"
-          className={`${styles.actionBtn ?? ''} ${styles.actionBtnPrimary ?? ''}`}
+          disabled={busy}
+          options={REVIEW_EVENT_OPTIONS}
+          onChange={value => setReviewEvent(parseReviewEvent(value))}
+        />
+        <SettingsButton
+          variant="primary"
           disabled={busy || (reviewEvent !== 'APPROVE' && reviewBody.trim() === '')}
           onClick={() => {
             void onSubmitReview(reviewEvent, reviewBody.trim()).then(ok => {
@@ -129,7 +141,7 @@ function PrReviewComposer({
           }}
         >
           提交 Review
-        </button>
+        </SettingsButton>
       </div>
     </div>
   )
@@ -148,6 +160,11 @@ export function GitHubPrDetailView({
   const [subTab, setSubTab] = useState<'overview' | 'files' | 'checks'>('overview')
   const { summary } = detail
   const hasFailedChecks = checks?.overall === 'failure'
+  const subTabOptions = [
+    { value: 'overview', label: '概览与 Review' },
+    { value: 'files', label: `文件 Diff (${String(detail.files.length)})` },
+    { value: 'checks', label: `CI Checks (${String(checks?.runs.length ?? 0)})` },
+  ] as const
 
   return (
     <>
@@ -167,58 +184,41 @@ export function GitHubPrDetailView({
           </span>
         </div>
         <div className={styles.actionBar}>
-          <button
-            type="button"
-            className={styles.actionBtn}
+          <SettingsButton
+            variant="subtle"
+            icon={<GitBranchPlus size={14} aria-hidden="true" />}
             disabled={busy}
             onClick={onCheckoutWorktree}
           >
-            <GitBranchPlus size={14} aria-hidden="true" />
             拉取 PR 到新 Worktree
-          </button>
-          <button
-            type="button"
-            className={`${styles.actionBtn ?? ''} ${styles.actionBtnPrimary ?? ''}`}
+          </SettingsButton>
+          <SettingsButton
+            variant="primary"
+            icon={<Bot size={14} aria-hidden="true" />}
             disabled={busy}
             onClick={onDispatchReview}
           >
-            <Bot size={14} aria-hidden="true" />
             交给 Agent 审阅
-          </button>
-          <button
-            type="button"
-            className={styles.actionBtn}
+          </SettingsButton>
+          <SettingsButton
+            variant="subtle"
+            icon={<Sparkles size={14} aria-hidden="true" />}
             disabled={busy}
             onClick={onDispatchFixCi}
           >
-            <Sparkles size={14} aria-hidden="true" />
             {hasFailedChecks ? '交给 Agent 修复失败 CI' : '交给 Agent 排查 CI'}
-          </button>
+          </SettingsButton>
         </div>
-        <div className={styles.subTabs} role="tablist" aria-label="PR 详情分页">
-          {(
-            [
-              ['overview', '概览与 Review'],
-              ['files', `文件 Diff (${String(detail.files.length)})`],
-              ['checks', `CI Checks (${String(checks?.runs.length ?? 0)})`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={subTab === id}
-              className={`${styles.tabBtn ?? ''}${subTab === id ? ` ${styles.tabBtnActive ?? ''}` : ''}`}
-              onClick={() => setSubTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <SettingsTabs
+          aria-label="PR 详情分页"
+          options={subTabOptions}
+          value={subTab}
+          onValueChange={setSubTab}
+        />
       </header>
 
       {subTab === 'overview' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className={styles.cardStack}>
           <div className={styles.card}>
             <pre className={styles.codeBlock}>{detail.body.trim() || '（无 PR 描述）'}</pre>
           </div>
@@ -228,7 +228,7 @@ export function GitHubPrDetailView({
                 <strong>@{review.author}</strong>
                 <span className={styles.badge}>{review.state}</span>
               </div>
-              {review.body && <p style={{ margin: 0, fontSize: 13 }}>{review.body}</p>}
+              {review.body && <p className={styles.commentText}>{review.body}</p>}
             </div>
           ))}
           {detail.comments.map(comment => (
@@ -237,7 +237,7 @@ export function GitHubPrDetailView({
                 <strong>@{comment.author}</strong>
                 {comment.path && <code>{comment.path}</code>}
               </div>
-              <p style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>{comment.body}</p>
+              <p className={styles.commentText}>{comment.body}</p>
             </div>
           ))}
           <PrReviewComposer busy={busy} onSubmitReview={onSubmitReview} />

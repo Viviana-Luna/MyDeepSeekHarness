@@ -169,10 +169,11 @@ export function SshConnectionDialog(props: SshConnectionDialogProps) {
       centered
       className="ssh-connection-modal"
       classNames={{
-        container: 'ssh-connection-modal__container',
+        container: 'ssh-connection-modal__container mydsh-glass-dialog',
         header: 'ssh-connection-modal__header',
         body: 'ssh-connection-modal__body',
         footer: 'ssh-connection-modal__footer',
+        mask: 'mydsh-glass-mask',
       }}
       okText={isNew && auth === 'key' ? '保存并选择私钥' : '保存连接'}
       cancelText="取消"

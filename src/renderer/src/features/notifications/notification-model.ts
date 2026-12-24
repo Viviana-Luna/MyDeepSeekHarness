@@ -139,8 +139,6 @@ function buildNativePreviewItem(options: {
   } else if (unread) {
     statusKind = 'unread'
     phaseSummary = activity?.phase === 'idle' ? '刚完成回复' : '有未读回复'
-  } else if (activity?.phase === 'idle' && Date.now() - activity.updatedAt < 180_000) {
-    phaseSummary = '刚刚完成'
   }
 
   return {
@@ -211,14 +209,15 @@ function buildAcpPreviewItem(
 function selectSpacePreviewSessions(
   items: readonly ProjectPreviewSessionItem[],
 ): readonly ProjectPreviewSessionItem[] {
-  const sorted = items.toSorted(
-    (left, right) =>
-      priorityScore(right.statusKind) - priorityScore(left.statusKind) ||
-      right.updatedAt - left.updatedAt,
-  )
-  const important = sorted.filter(item => item.statusKind !== 'idle')
-  if (important.length > 0) return important.slice(0, 5)
-  return sorted.slice(0, 1)
+  // 仅展示需要关注或正在活跃的会话，避免每个静默项目下强行挂出一条空闲历史卡片。
+  return items
+    .filter(item => item.statusKind !== 'idle')
+    .toSorted(
+      (left, right) =>
+        priorityScore(right.statusKind) - priorityScore(left.statusKind) ||
+        right.updatedAt - left.updatedAt,
+    )
+    .slice(0, 5)
 }
 
 /** 聚合 Work 空间与代码项目下的原生与 ACP 会话预览，并输出项目选择器微徽标汇总。 */

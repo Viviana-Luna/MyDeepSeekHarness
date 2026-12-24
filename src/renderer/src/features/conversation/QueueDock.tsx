@@ -109,7 +109,7 @@ export function QueueDock({
   }
 
   return (
-    <section className={styles.dock} aria-label="消息队列">
+    <section className={styles.dock} aria-label="消息队列" data-queue-dock="true">
       <div className={styles.panel}>
         {queue.totalCount > 1 && (
           <button

@@ -39,10 +39,8 @@ async function ensurePanelsComposerReadings(state: LocalVerifyState): Promise<vo
 }
 
 function assertCollapsedSidebarBounds(bounds: Record<string, any>): void {
-  const topClearanceValid = !bounds.sessionTabsVisible
-    ? nearPanelValue(bounds.sidebarTop, bounds.windowEdge) &&
-      nearPanelValue(bounds.mainTop, bounds.windowEdge)
-    : bounds.sidebarTop > bounds.chromeBottom && bounds.mainTop > bounds.chromeBottom
+  const topClearanceValid =
+    bounds.sidebarTop > bounds.chromeBottom && bounds.mainTop > bounds.chromeBottom
   if (
     !topClearanceValid ||
     !bounds.searchHidden ||

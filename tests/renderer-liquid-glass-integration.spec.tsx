@@ -22,6 +22,7 @@ import {
   SettingsInput,
   SettingsSelect,
   SettingsSwitch,
+  SettingsTabs,
 } from '../src/renderer/src/features/settings/SettingsPrimitives.tsx'
 import useWorkspaceModel from '../src/renderer/src/models/workspace.ts'
 import type { DesktopBridge, DesktopSettings } from '../src/renderer/src/platform/contracts.ts'
@@ -261,6 +262,116 @@ describe('my-liquid-glass-ui 宿主底座、设置克制表单与模型推理卡
       <GlassModelReasoningCard choices={[]} selectedId={undefined} onChange={onChange} />,
     )
     expect(document.querySelector('[data-reasoning-slider="true"]')).toBeNull()
+  })
+
+  it('SettingsTabs 使用原生 DOM 滑块渲染分段单选组，不挂载 WebGL 透镜画布并支持键盘切换', () => {
+    const onValueChange = vi.fn()
+    const view = render(
+      <SettingsTabs
+        aria-label="测试分段"
+        fullWidth
+        options={[
+          { value: 'prs', label: '拉取请求' },
+          { value: 'disabled-tab', label: '禁用项', disabled: true },
+          { value: 'issues', label: '议题' },
+        ]}
+        value="prs"
+        onValueChange={onValueChange}
+      />,
+    )
+
+    const group = screen.getByRole('radiogroup', { name: '测试分段' })
+    expect(group.classList.contains('settings-glass-tabs--full')).toBe(true)
+    expect(group.hasAttribute('data-no-elastic-press')).toBe(true)
+    expect(group.hasAttribute('data-glass-host')).toBe(false)
+    expect(group.querySelector('canvas')).toBeNull()
+    expect(group.querySelector('[data-glass-highlight]')).toBeNull()
+
+    const indicator = group.querySelector<HTMLElement>('[data-tabs-indicator]')
+    expect(indicator).toBeTruthy()
+
+    const prsTab = screen.getByRole('radio', { name: '拉取请求' })
+    const issuesTab = screen.getByRole('radio', { name: '议题' })
+    expect(classifyGlobalPressTarget(prsTab)).toBeNull()
+    expect(prsTab.getAttribute('aria-checked')).toBe('true')
+    expect(issuesTab.getAttribute('aria-checked')).toBe('false')
+
+    // 右方向键应跳过禁用项并选中「议题」
+    prsTab.focus()
+    fireEvent.keyDown(prsTab, { key: 'ArrowRight' })
+    expect(onValueChange).toHaveBeenCalledWith('issues')
+    expect(document.activeElement).toBe(issuesTab)
+
+    // 模拟真实几何测量后切换选中项，滑块应同步更新坐标并开启平滑过渡
+    vi.spyOn(group, 'getBoundingClientRect').mockReturnValue({
+      left: 10,
+      top: 0,
+      right: 210,
+      bottom: 34,
+      width: 200,
+      height: 34,
+      x: 10,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    Object.defineProperty(group, 'offsetWidth', { configurable: true, value: 200 })
+    Object.defineProperty(group, 'clientLeft', { configurable: true, value: 1 })
+    vi.spyOn(prsTab, 'getBoundingClientRect').mockReturnValue({
+      left: 14,
+      top: 4,
+      right: 110,
+      bottom: 32,
+      width: 96,
+      height: 28,
+      x: 14,
+      y: 4,
+      toJSON: () => ({}),
+    })
+    vi.spyOn(issuesTab, 'getBoundingClientRect').mockReturnValue({
+      left: 114,
+      top: 4,
+      right: 206,
+      bottom: 32,
+      width: 92,
+      height: 28,
+      x: 114,
+      y: 4,
+      toJSON: () => ({}),
+    })
+
+    view.rerender(
+      <SettingsTabs
+        aria-label="测试分段"
+        fullWidth
+        options={[
+          { value: 'prs', label: '拉取请求' },
+          { value: 'disabled-tab', label: '禁用项', disabled: true },
+          { value: 'issues', label: '议题' },
+        ]}
+        value="prs"
+        onValueChange={onValueChange}
+      />,
+    )
+    expect(group.dataset.indicatorReady).toBe('true')
+    expect(indicator?.style.getPropertyValue('--tabs-indicator-x')).toBe('3.00px')
+    expect(indicator?.style.getPropertyValue('--tabs-indicator-w')).toBe('96.00px')
+
+    view.rerender(
+      <SettingsTabs
+        aria-label="测试分段"
+        fullWidth
+        options={[
+          { value: 'prs', label: '拉取请求' },
+          { value: 'disabled-tab', label: '禁用项', disabled: true },
+          { value: 'issues', label: '议题' },
+        ]}
+        value="issues"
+        onValueChange={onValueChange}
+      />,
+    )
+    expect(indicator?.dataset.animated).toBe('true')
+    expect(indicator?.style.getPropertyValue('--tabs-indicator-x')).toBe('103.00px')
+    expect(indicator?.style.getPropertyValue('--tabs-indicator-w')).toBe('92.00px')
   })
 
   it('AppearanceSystem 挂载 GlassProvider 透传布局盒并同步明暗主题与强调色', async () => {

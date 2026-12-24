@@ -12,6 +12,7 @@ import {
   useDynamicVirtualList,
   type VirtualItemDescriptor,
 } from '../conversation/useDynamicVirtualList.ts'
+import { AcpConversationNavigator } from './AcpConversationNavigator.tsx'
 import {
   AcpTurnActivity,
   estimateAcpRowHeight,
@@ -20,6 +21,7 @@ import {
   type AcpOpenFileHandler,
 } from './AcpMessageRows.tsx'
 import { buildAcpDisplayEntries } from './acp-turn-grouping.ts'
+import { buildAcpTurnNavModel } from './acp-turn-nav.ts'
 import type { AcpTimelineItem } from './acp-types.ts'
 import { useAcpScrollFollow } from './useAcpScrollFollow.ts'
 
@@ -43,9 +45,26 @@ function isCompactEventRow(row: ReturnType<typeof flattenAcpEntries>[number]): b
   )
 }
 
+const ACP_ACTIVE_TOOL_STATUSES = new Set(['in_progress', 'running', 'pending'])
+
+/**
+ * 判断当前最新轮次中是否存在仍在运行的思考或工具步骤（含并发工具与等待权限工具）。
+ * 仅扫描最后一条用户消息之后的条目，避免末尾被收进停靠栏的纯步骤计划掩盖上方运行中动画。
+ */
+export function hasActiveAcpStep(items: readonly AcpTimelineItem[]): boolean {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!
+    if (item.kind === 'user') break
+    if (item.kind === 'thought' && item.streaming === true) return true
+    if (item.kind === 'tool' && ACP_ACTIVE_TOOL_STATUSES.has(item.status)) return true
+  }
+  return false
+}
+
 function hasPendingTool(items: readonly AcpTimelineItem[]): boolean {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!
+    if (item.kind === 'user') break
     if (item.kind === 'tool' && item.status === 'pending') return true
   }
   return false
@@ -79,20 +98,10 @@ function useToggleKeySet() {
   return { keys, toggle }
 }
 
-/** 渲染当前 ACP 会话的时间轴条目（含轮次过程折叠、探索聚合与动态虚拟化），停留在底部时平滑跟随。 */
-export const AcpMessageList = memo(function AcpMessageList({
-  sessionKey = null,
-  profileId = null,
-  items,
-  projectCwd,
-  running,
-  visible = true,
-  onOpenFile,
-  onQuoteMessage,
-  viewportHeightOverride,
-}: {
+interface AcpMessageListProps {
   readonly sessionKey?: string | null | undefined
   readonly profileId?: string | null | undefined
+  readonly projectId?: string | null | undefined
   readonly items: readonly AcpTimelineItem[]
   readonly projectCwd: string
   readonly running: boolean
@@ -100,7 +109,9 @@ export const AcpMessageList = memo(function AcpMessageList({
   readonly onOpenFile?: AcpOpenFileHandler | undefined
   readonly onQuoteMessage?: ((quoted: string) => void) | undefined
   readonly viewportHeightOverride?: number | undefined
-}) {
+}
+
+function useAcpMessageContextMenu(onQuoteMessage: ((quoted: string) => void) | undefined) {
   const { openContextMenu, contextMenuNode } = useContextMenu()
   const handleMessageContextMenu = useCallback(
     (event: MouseEvent<HTMLLIElement>, messageMarkdown: string) => {
@@ -124,6 +135,23 @@ export const AcpMessageList = memo(function AcpMessageList({
     },
     [onQuoteMessage, openContextMenu],
   )
+  return { handleMessageContextMenu, contextMenuNode }
+}
+
+/** 渲染当前 ACP 会话的时间轴条目（含轮次过程折叠、探索聚合与动态虚拟化），停留在底部时平滑跟随。 */
+export const AcpMessageList = memo(function AcpMessageList({
+  sessionKey = null,
+  profileId = null,
+  projectId = null,
+  items,
+  projectCwd,
+  running,
+  visible = true,
+  onOpenFile,
+  onQuoteMessage,
+  viewportHeightOverride,
+}: AcpMessageListProps) {
+  const { handleMessageContextMenu, contextMenuNode } = useAcpMessageContextMenu(onQuoteMessage)
   const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const expandedTurns = useToggleKeySet()
@@ -138,6 +166,7 @@ export const AcpMessageList = memo(function AcpMessageList({
     () => flattenAcpEntries(displayEntries, expandedTurns.keys, expandedExplore.keys),
     [displayEntries, expandedExplore.keys, expandedTurns.keys],
   )
+  const turnNav = useMemo(() => buildAcpTurnNavModel(items, flatRows), [flatRows, items])
   const virtualDescriptors = useMemo<readonly VirtualItemDescriptor[]>(
     () =>
       flatRows.map((row, index) => {
@@ -160,14 +189,21 @@ export const AcpMessageList = memo(function AcpMessageList({
     viewportHeightOverride,
     onPinBottom: scroll.pinToBottom,
     onAdjustScroll: scroll.adjustScroll,
+    onRevealScroll: scroll.scrollToOffset,
   })
+  const revealTurn = useCallback(
+    (turn: number) => {
+      const index = turnNav.firstRowIndexByTurn.get(turn)
+      if (index === undefined) return false
+      virtual.revealIndex(index)
+      return true
+    },
+    [turnNav.firstRowIndexByTurn, virtual],
+  )
 
   const waitingPermission = running && hasPendingTool(items)
   const assistantStreaming = last?.kind === 'assistant' && last.streaming && running
-  const hasActiveStep =
-    running &&
-    ((last?.kind === 'thought' && last.streaming) ||
-      (last?.kind === 'tool' && (last.status === 'running' || last.status === 'pending')))
+  const hasActiveStep = running && hasActiveAcpStep(items)
   const compactingTurn = running && !assistantStreaming && isLatestTurnCompacting(items)
   const visibleRows = virtual.virtualized
     ? flatRows.slice(virtual.startIndex, virtual.endIndex)
@@ -200,8 +236,10 @@ export const AcpMessageList = memo(function AcpMessageList({
           {visibleRows.map(row =>
             renderFlatAcpRow({
               row,
+              turn: turnNav.rowTurns.get(row.key),
               sessionId: sessionKey,
               profileId,
+              projectId,
               projectCwd,
               running: running && visible,
               onToggleTurn: expandedTurns.toggle,
@@ -227,6 +265,15 @@ export const AcpMessageList = memo(function AcpMessageList({
           )}
         </ol>
       </div>
+      <AcpConversationNavigator
+        key={sessionKey ?? 'acp'}
+        marks={turnNav.marks}
+        scrollRef={containerRef}
+        isAtBottom={scroll.isAtBottom}
+        running={running}
+        onJump={scroll.scrollToElement}
+        onRevealTurn={revealTurn}
+      />
       {contextMenuNode}
     </div>
   )

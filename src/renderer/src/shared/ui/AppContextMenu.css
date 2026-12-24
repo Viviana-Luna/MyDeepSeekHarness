@@ -7,17 +7,27 @@
   max-width: min(296px, calc(100vw - 16px));
   padding: 5px;
   overflow: hidden auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--surface-overlay, var(--surface));
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
   color: var(--text);
-  box-shadow:
-    inset 0 1px var(--island-rim),
-    0 14px 32px rgb(0 0 0 / 0.24),
-    0 2px 6px rgb(0 0 0 / 0.12);
-  backdrop-filter: blur(22px) saturate(1.35);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
   outline: none;
   user-select: none;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app-context-menu {
+    border-color: var(--line-strong);
+    background-color: var(--surface);
+    background-image: none;
+    box-shadow: 0 14px 32px rgb(0 0 0 / 0.24);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 .app-context-menu__item {

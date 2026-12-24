@@ -184,8 +184,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
       const windowEdge = Number.parseFloat(shellStyle.getPropertyValue('--window-edge'))
       const modeRailWidth = Number.parseFloat(shellStyle.getPropertyValue('--mode-rail-width'))
       const composerInset = Number.parseFloat(shellStyle.getPropertyValue('--composer-inset'))
-      const expectedIslandTop = windowEdge + (restoredShell.dataset.sessionTabsVisible === 'true'
-        ? Number.parseFloat(shellStyle.getPropertyValue('--session-chrome-height')) + windowGap : 0)
+      const expectedIslandTop = windowEdge + Number.parseFloat(shellStyle.getPropertyValue('--session-chrome-height')) + windowGap
       const expectedInformationTop = expectedIslandTop
       const topIslands = [sidebarIsland, mainIsland, informationIsland]
       const islandTops = topIslands.map(island => island instanceof HTMLElement

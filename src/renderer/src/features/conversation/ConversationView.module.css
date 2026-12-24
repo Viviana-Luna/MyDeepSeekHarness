@@ -118,6 +118,8 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg-hover);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--assistant-card-shadow);
   color: var(--text);
   font-size: var(--text-meta);
@@ -258,6 +260,8 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   color: var(--muted);
 }
@@ -297,37 +301,15 @@
   color: inherit;
 }
 
-.messageAction:hover:not(:disabled) {
+.messageAction:hover {
   background: var(--surface-hover);
   color: var(--text-primary, var(--text, #f4f5f7));
   opacity: 1;
 }
 
-.messageAction[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent, #4d6bfe) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #4d6bfe) 54%, transparent);
-  color: light-dark(var(--accent, #4d6bfe), color-mix(in srgb, var(--accent, #4d6bfe) 74%, white));
-}
-
-.messageAction[aria-pressed='true'] svg {
-  fill: currentcolor;
-}
-
-.messageAction:disabled {
-  cursor: default;
-  opacity: 0.4;
-}
-
 .messageAction:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--accent, #4d6bfe) 78%, white);
   outline-offset: 2px;
-}
-
-.messageActionNotice {
-  margin-left: 4px;
-  color: var(--text-secondary, var(--muted, #989ba4));
-  font-size: var(--text-caption);
-  line-height: 1.4;
 }
 
 .eventRow {
@@ -367,6 +349,8 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   cursor: pointer;
   color: var(--muted);
@@ -522,6 +506,8 @@
   overflow: hidden;
   border-radius: 13px;
   background: var(--canvas-pill-bg);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   outline: 1px solid var(--canvas-pill-border);
   outline-offset: -1px;
@@ -542,7 +528,9 @@
 .thinking[data-active='true'],
 .toolDisclosure[data-state='running'],
 .toolDisclosure[data-error] {
-  background: var(--assistant-card-solid);
+  background: var(--assistant-card-sheen), var(--assistant-card-bg);
+  backdrop-filter: var(--assistant-card-backdrop);
+  -webkit-backdrop-filter: var(--assistant-card-backdrop);
   box-shadow: var(--assistant-card-shadow);
   outline-color: var(--assistant-card-border);
 }
@@ -978,6 +966,9 @@
 }
 
 .replyActivity {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: inline-flex;
   min-height: 28px;
   max-width: 100%;
@@ -987,20 +978,71 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   color: var(--text);
   font-size: var(--text-meta);
   line-height: 1.45;
 }
+.replyActivity > * {
+  position: relative;
+  z-index: 1;
+}
+/* 玻璃切面柔光掠影：单束低对比斜向漫射微光缓缓滑过胶囊表面并留白休止，避免喧宾夺主。 */
+.replyActivity::before {
+  --optical-sheen-opacity: 1;
+  --optical-sheen-peak: light-dark(
+    color-mix(in srgb, var(--accent) 12%, rgb(255 255 255 / 0.44)),
+    color-mix(in srgb, var(--accent) 16%, rgb(255 255 255 / 0.11))
+  );
+  --optical-sheen-edge: light-dark(
+    color-mix(in srgb, var(--accent) 6%, rgb(255 255 255 / 0.16)),
+    color-mix(in srgb, var(--accent) 8%, rgb(255 255 255 / 0.035))
+  );
+  position: absolute;
+  z-index: 0;
+  inset: -1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    110deg,
+    transparent 18%,
+    var(--optical-sheen-edge) 38%,
+    var(--optical-sheen-peak) 50%,
+    var(--optical-sheen-edge) 62%,
+    transparent 82%
+  );
+  pointer-events: none;
+  content: '';
+  will-change: transform, opacity;
+  animation: optical-capsule-sheen 4.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+.replyActivity[data-tone='warning'] {
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--canvas-pill-border));
+}
+.replyActivity[data-tone='warning']::before {
+  --optical-sheen-peak: light-dark(
+    color-mix(in srgb, var(--warning) 20%, rgb(255 255 255 / 0.4)),
+    color-mix(in srgb, var(--warning) 20%, rgb(255 255 255 / 0.08))
+  );
+  --optical-sheen-edge: light-dark(
+    color-mix(in srgb, var(--warning) 10%, rgb(255 255 255 / 0.14)),
+    color-mix(in srgb, var(--warning) 10%, rgb(255 255 255 / 0.025))
+  );
+}
 :global(:root[data-custom-canvas='true']) .replyActivity {
   border-color: var(--line-strong);
-  background: color-mix(in srgb, var(--canvas-pill-bg) 78%, var(--surface-raised));
+  background: var(--assistant-card-sheen), var(--assistant-card-bg);
 }
 .replyActivity[data-subtle='true'] {
   min-height: 26px;
   gap: 6px;
   padding: 3px 11px;
   font-size: var(--text-meta);
+}
+.replyActivity[data-subtle='true']::before {
+  --optical-sheen-opacity: 0.68;
+  animation-duration: 5.4s;
 }
 .replyText {
   display: block;
@@ -1009,28 +1051,59 @@
   contain: layout paint;
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--text) 82%, var(--muted)) 0%,
-    var(--text) 42%,
-    light-dark(color-mix(in srgb, var(--accent) 44%, var(--text)), #ffffff) 50%,
-    var(--text) 58%,
-    color-mix(in srgb, var(--text) 82%, var(--muted)) 100%
+    color-mix(in srgb, var(--text) 84%, var(--muted)) 0%,
+    color-mix(in srgb, var(--text) 94%, var(--muted)) 32%,
+    light-dark(
+        color-mix(in srgb, var(--accent) 34%, var(--text)),
+        color-mix(in srgb, var(--accent) 18%, #ffffff)
+      )
+      50%,
+    color-mix(in srgb, var(--text) 94%, var(--muted)) 68%,
+    color-mix(in srgb, var(--text) 84%, var(--muted)) 100%
   );
-  background-size: 220% 100%;
+  background-size: 240% 100%;
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
-  animation: text-shimmer 2.4s linear infinite;
+  animation: text-shimmer 3.8s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
-/* 滚动帧期间暂停背景位置扫光动画，避免每帧主线程重绘与滚动合成竞争；静止后自动恢复。 */
-.view[data-scrolling='true'] :is(.thinkingPreview, .replyText) {
+/* 上方已有活跃步骤时，下方文案保持温润稳态实色，由玻璃胶囊慢速光学掠影承接呼吸感，避免视觉干扰。 */
+.replyActivity[data-subtle='true'] .replyText {
+  background: none;
+  color: color-mix(in srgb, var(--text) 90%, var(--muted));
+  animation: none;
+}
+/* 滚动帧期间暂停背景位置扫光与光学呼吸动画，避免每帧主线程重绘与滚动合成竞争；静止后自动恢复。 */
+.view[data-scrolling='true'] :is(.thinkingPreview, .replyText, .replyActivity::before),
+.view[data-scrolling='true'] .replyActivity [data-optical-pulse='true'] * {
   animation-play-state: paused;
 }
 .assistant[data-message-status='streaming'] .messageBody > .messageText {
   animation: conversation-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+@keyframes optical-capsule-sheen {
+  0% {
+    opacity: 0;
+    transform: translate3d(-115%, 0, 0);
+  }
+  16% {
+    opacity: var(--optical-sheen-opacity, 1);
+  }
+  56% {
+    opacity: var(--optical-sheen-opacity, 1);
+  }
+  72% {
+    opacity: 0;
+    transform: translate3d(115%, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(115%, 0, 0);
+  }
+}
 @keyframes text-shimmer {
   to {
-    background-position: -220% 0;
+    background-position: -240% 0;
   }
 }
 
@@ -1115,11 +1188,23 @@
   .view {
     --conversation-surface-shadow: none;
   }
+  .assistant > .messageBody::before,
+  .replyActivity::before {
+    display: none;
+  }
   .user .messageBody,
   .assistant > .messageBody,
-  .replyActivity {
+  .replyActivity,
+  .processToggle,
+  .messageActions {
     border-color: var(--line-strong);
+    background: var(--assistant-card-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     box-shadow: none;
+  }
+  .user .messageBody {
+    background: var(--user-bubble-bg);
   }
   .replyText {
     background: none;
@@ -1130,6 +1215,9 @@
   .toolDisclosure,
   .contextDisclosure,
   .commandDisclosure {
+    background: var(--assistant-card-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     outline: 1px solid var(--line-strong);
     outline-offset: -1px;
   }
@@ -1157,7 +1245,7 @@
   margin-inline-start: auto;
 }
 
-/* 助手回复独立卡片：非对称气泡大圆角、柔和悬浮影与顶部微光，短文紧致、长文与代码优雅铺展。 */
+/* 助手回复独立液态玻璃卡片：与侧栏及输入胶囊同源的光学折射层，非对称左下微收圆角，短文紧致、长文与代码优雅铺展。 */
 .assistant {
   display: flex;
   flex-direction: column;
@@ -1167,6 +1255,7 @@
 
 .assistant > .messageBody {
   position: relative;
+  isolation: isolate;
   width: fit-content;
   min-width: min(100%, 220px);
   max-width: 100%;
@@ -1174,11 +1263,29 @@
   padding: 15px 19px;
   border: 1px solid var(--assistant-card-border);
   border-radius: 16px 16px 16px 5px;
-  background: var(--assistant-card-bg);
+  background-color: transparent;
+  background-image: var(--assistant-card-bg);
+  backdrop-filter: var(--assistant-card-backdrop);
+  -webkit-backdrop-filter: var(--assistant-card-backdrop);
   box-shadow: var(--assistant-card-shadow);
   transition:
     border-color 200ms ease,
     box-shadow 200ms ease;
+}
+
+.assistant > .messageBody::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--assistant-card-sheen);
+  pointer-events: none;
+  content: '';
+}
+
+.assistant > .messageBody > * {
+  position: relative;
+  z-index: 1;
 }
 
 .assistant[data-message-status='streaming'] > .messageBody {
@@ -1242,11 +1349,16 @@
   .disclosureIcon,
   .disclosureChevron,
   .thinking[data-active='true'],
+  .replyActivity::before,
   .replyText,
   .messageText[data-streaming-cursor='true'] > :last-child::after,
   .messageText[data-streaming-cursor='true'] > [data-code-block]:last-child pre code::after {
     animation: none;
     transition: none;
+  }
+
+  .replyActivity::before {
+    display: none;
   }
 
   .replyText {
@@ -1309,6 +1421,9 @@
     background: none;
     color: CanvasText;
     animation: none;
+  }
+  .replyActivity::before {
+    display: none;
   }
 }
 .messageText p {
@@ -1472,7 +1587,7 @@
     var(--composer-scrim) 100%
   );
 }
-/* 直出画布模式下采用纯光学渐进模糊（不叠纯白/纯黑底色），横向探入两侧边栏圆角下方并做羽化过渡，消除交界处竖直硬切缝。 */
+/* 直出画布模式下采用纯半透羽化渐隐层（不再叠加 backdrop-filter，避免与上方液态玻璃输入卡片和左侧边栏形成多层模糊，在 Windows Chromium 运行态局部重绘时引发竖直亮带闪烁），横向探入两侧边栏圆角下方并做羽化过渡，消除交界处竖直硬切缝。 */
 :global(.main-island[data-canvas-direct='true']) .frame {
   /* 探入距离覆盖浮岛圆角与模糊核半径，且窄于收起态 52px 模式轨，不会越出窗口或波及外缘采样点。 */
   --progressive-blur-side-bleed: calc(var(--island-radius, 10px) + 28px);
@@ -1532,9 +1647,9 @@
   bottom: calc(-1 * var(--window-edge, 8px) - 1px);
   height: calc(var(--conversation-dock-space, 180px) + var(--window-edge, 8px) + 22px);
   border-radius: 0;
-  background: transparent;
-  backdrop-filter: blur(14px) saturate(1.1);
-  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  background: light-dark(rgb(236 238 244 / 0.44), rgb(16 17 22 / 0.46));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   mask-image:
     linear-gradient(
       to top,
@@ -1564,9 +1679,9 @@
   right: var(--progressive-blur-right-offset);
   height: calc(var(--workspace-top, 8px) + 34px);
   border-radius: 0;
-  background: transparent;
-  backdrop-filter: blur(14px) saturate(1.1);
-  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  background: light-dark(rgb(236 238 244 / 0.42), rgb(16 17 22 / 0.44));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   mask-image:
     linear-gradient(
       to bottom,
@@ -1590,53 +1705,65 @@
     var(--progressive-blur-horizontal-mask);
   -webkit-mask-composite: source-in;
 }
-:global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] .view {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0px,
-    rgb(0 0 0 / 0.52) 10px,
-    black 24px,
-    black calc(100% - var(--conversation-dock-space, 180px) + 24px),
-    rgb(0 0 0 / 0.52) calc(100% - 54px),
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0px,
-    rgb(0 0 0 / 0.52) 10px,
-    black 24px,
-    black calc(100% - var(--conversation-dock-space, 180px) + 24px),
-    rgb(0 0 0 / 0.52) calc(100% - 54px),
-    transparent 100%
-  );
-}
+/* 滚动容器不设 mask-image，避免生成 Backdrop Root 阻断内部助手玻璃卡片对底层画布的 backdrop-filter 采样；上下边缘由上方渐进模糊层承接过渡。 */
 :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur::after {
   display: none;
 }
 
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .assistant > .messageBody::before,
+  .replyActivity::before {
+    display: none;
+  }
   .user .messageBody {
     background: var(--surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .assistant > .messageBody {
-    background: var(--surface);
+    background: var(--assistant-card-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .thinking,
+  .toolDisclosure,
+  .contextDisclosure,
+  .commandDisclosure,
+  .processToggle,
+  .messageActions,
+  .replyActivity {
+    background: var(--surface-raised);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .latestButton {
     background: var(--surface);
     backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .frame[data-composer-overlay]::after {
     background: var(--composer-scrim);
   }
   :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay]::after,
-  :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur,
-  :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] .view {
+  :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur {
+    background: transparent;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     mask-image: none;
     -webkit-mask-image: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .assistant > .messageBody,
+  .thinking,
+  .toolDisclosure,
+  .contextDisclosure,
+  .commandDisclosure,
+  .processToggle,
+  .messageActions,
+  .replyActivity {
+    background: Canvas;
   }
 }
 

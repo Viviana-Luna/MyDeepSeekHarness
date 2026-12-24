@@ -115,7 +115,7 @@ function buildRailItems(options: {
 export function WorkspaceToolbar() {
   const allModes = useModes()
   const modes = allModes.filter(
-    mode => !['trajectory', 'terminal', 'browser', 'acp'].includes(mode.id),
+    mode => !['trajectory', 'terminal', 'browser', 'acp', 'command-watch'].includes(mode.id),
   )
   const store = useWorkspaceStore()
   const workspace = useOptionalProjectWorkspace()

@@ -3,7 +3,7 @@
  * - 支持多选交接上下文要素（会话摘要、最近关键对话轮次、Plan 文档、未提交 Git Diff、源会话 ID 引用与补充指令）；
  * - 支持单选或多选目标执行器（原生 Agent Preset/模型与多个 ACP 代理），确认后并行创建并派发交接会话。
  */
-import { Button, Modal } from 'antd'
+import { Checkbox, Modal } from 'antd'
 import { Bot, Copy, Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type {
@@ -11,6 +11,11 @@ import type {
   DesktopSessionSnapshotRead,
 } from '../../../../shared/session-handoff.ts'
 import { writeClipboard } from '../conversation/clipboard.ts'
+import {
+  SettingsButton,
+  SettingsSelect,
+  SettingsTextarea,
+} from '../settings/SettingsPrimitives.tsx'
 import styles from './SessionHandoffDialog.module.css'
 
 /** 发起「在新会话中继续」时的源会话元数据。 */
@@ -69,6 +74,12 @@ const DEFAULT_ELEMENTS: DesktopHandoffContextElements = {
   includeSourceRef: true,
 }
 
+const TURN_COUNT_OPTIONS = [
+  { value: '4', label: '近 4 条' },
+  { value: '8', label: '近 8 条' },
+  { value: '16', label: '近 16 条' },
+] as const
+
 function formatScanHint(loadingPreview: boolean, totalTurns: number | null): string {
   if (loadingPreview) return '正在扫描源会话…'
   if (totalTurns !== null) return `源会话共 ${String(totalTurns)} 条对话`
@@ -97,93 +108,93 @@ function ContextElementsSection({
         <span className={styles.sectionHint}>{formatScanHint(loadingPreview, totalTurns)}</span>
       </div>
       <div className={styles.optionGrid}>
-        <label
+        <div
           className={`${styles.checkCard}${elements.includeSummary ? ` ${styles.isChecked}` : ''}`}
         >
-          <input
-            type="checkbox"
+          <Checkbox
             checked={elements.includeSummary}
             onChange={event => onChange({ ...elements, includeSummary: event.target.checked })}
-          />
-          <span className={styles.checkBody}>
-            <span className={styles.checkTitle}>会话摘要</span>
-            <span className={styles.checkDesc}>提炼目标、最近指令与最新进展</span>
-          </span>
-        </label>
-        <label
+          >
+            <span className={styles.checkBody}>
+              <span className={styles.checkTitle}>会话摘要</span>
+              <span className={styles.checkDesc}>提炼目标、最近指令与最新进展</span>
+            </span>
+          </Checkbox>
+        </div>
+
+        <div
           className={`${styles.checkCard}${elements.includeRecentTurns ? ` ${styles.isChecked}` : ''}`}
         >
-          <input
-            type="checkbox"
-            checked={elements.includeRecentTurns}
-            onChange={event => onChange({ ...elements, includeRecentTurns: event.target.checked })}
-          />
-          <span className={styles.checkBody}>
-            <span className={styles.checkLabelRow}>
-              <span className={styles.checkTitle}>最近关键轮次</span>
-              <select
-                aria-label="交接轮次数量"
-                className={styles.turnSelect}
-                value={elements.recentTurnCount}
-                disabled={!elements.includeRecentTurns}
-                onClick={event => event.stopPropagation()}
+          <div className={styles.checkBody}>
+            <div className={styles.checkLabelRow}>
+              <Checkbox
+                checked={elements.includeRecentTurns}
                 onChange={event =>
-                  onChange({ ...elements, recentTurnCount: Number(event.target.value) })
+                  onChange({ ...elements, includeRecentTurns: event.target.checked })
                 }
               >
-                <option value={4}>近 4 条</option>
-                <option value={8}>近 8 条</option>
-                <option value={16}>近 16 条</option>
-              </select>
-            </span>
+                <span className={styles.checkTitle}>最近关键轮次</span>
+              </Checkbox>
+              <SettingsSelect
+                className={styles.turnSelect}
+                label="交接轮次数量"
+                value={String(elements.recentTurnCount)}
+                disabled={!elements.includeRecentTurns}
+                options={TURN_COUNT_OPTIONS}
+                onChange={value => onChange({ ...elements, recentTurnCount: Number(value) })}
+              />
+            </div>
             <span className={styles.checkDesc}>附带最近对话与使用的工具记录</span>
-          </span>
-        </label>
-        <label
+          </div>
+        </div>
+
+        <div
           className={`${styles.checkCard}${elements.includePlan && hasPlan ? ` ${styles.isChecked}` : ''}${!hasPlan ? ` ${styles.isDisabled}` : ''}`}
         >
-          <input
-            type="checkbox"
+          <Checkbox
             checked={elements.includePlan && hasPlan}
             disabled={!hasPlan}
             onChange={event => onChange({ ...elements, includePlan: event.target.checked })}
-          />
-          <span className={styles.checkBody}>
-            <span className={styles.checkTitle}>Plan 文档</span>
-            <span className={styles.checkDesc}>
-              {hasPlan ? '携带源会话中的最新实施计划' : '当前源会话未检测到 Plan 文档'}
+          >
+            <span className={styles.checkBody}>
+              <span className={styles.checkTitle}>Plan 文档</span>
+              <span className={styles.checkDesc}>
+                {hasPlan ? '携带源会话中的最新实施计划' : '当前源会话未检测到 Plan 文档'}
+              </span>
             </span>
-          </span>
-        </label>
-        <label
+          </Checkbox>
+        </div>
+
+        <div
           className={`${styles.checkCard}${elements.includeGitDiff && hasCwd ? ` ${styles.isChecked}` : ''}${!hasCwd ? ` ${styles.isDisabled}` : ''}`}
         >
-          <input
-            type="checkbox"
+          <Checkbox
             checked={elements.includeGitDiff && hasCwd}
             disabled={!hasCwd}
             onChange={event => onChange({ ...elements, includeGitDiff: event.target.checked })}
-          />
-          <span className={styles.checkBody}>
-            <span className={styles.checkTitle}>当前未提交 Git Diff</span>
-            <span className={styles.checkDesc}>
-              {hasCwd ? '附加工作区相对 HEAD 的受限改动' : '无绑定代码目录时不可用'}
+          >
+            <span className={styles.checkBody}>
+              <span className={styles.checkTitle}>当前未提交 Git Diff</span>
+              <span className={styles.checkDesc}>
+                {hasCwd ? '附加工作区相对 HEAD 的受限改动' : '无绑定代码目录时不可用'}
+              </span>
             </span>
-          </span>
-        </label>
-        <label
+          </Checkbox>
+        </div>
+
+        <div
           className={`${styles.checkCard}${elements.includeSourceRef ? ` ${styles.isChecked}` : ''}`}
         >
-          <input
-            type="checkbox"
+          <Checkbox
             checked={elements.includeSourceRef}
             onChange={event => onChange({ ...elements, includeSourceRef: event.target.checked })}
-          />
-          <span className={styles.checkBody}>
-            <span className={styles.checkTitle}>源会话 ID 引用</span>
-            <span className={styles.checkDesc}>新会话可随时用 read_session 按需补读</span>
-          </span>
-        </label>
+          >
+            <span className={styles.checkBody}>
+              <span className={styles.checkTitle}>源会话 ID 引用</span>
+              <span className={styles.checkDesc}>新会话可随时用 read_session 按需补读</span>
+            </span>
+          </Checkbox>
+        </div>
       </div>
     </section>
   )
@@ -204,6 +215,11 @@ function TargetExecutorsSection({
   readonly onToggleTarget: (id: string) => void
   readonly onChangeModel: (targetId: string, modelKey: string) => void
 }) {
+  const modelOptions = [
+    { value: '', label: '跟随默认模型' },
+    ...nativeModels.map(option => ({ value: option.key, label: option.label })),
+  ]
+
   return (
     <section className={styles.section} aria-label="选择目标执行器">
       <div className={styles.sectionHeader}>
@@ -214,41 +230,31 @@ function TargetExecutorsSection({
         {targets.map(target => {
           const checked = selectedIds.has(target.id)
           return (
-            <label
+            <div
               key={target.id}
               className={`${styles.targetRow}${checked ? ` ${styles.isChecked}` : ''}`}
             >
-              <span className={styles.targetLeft}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => onToggleTarget(target.id)}
-                />
-                {target.kind === 'acp' ? (
-                  <Bot size={14} aria-hidden="true" />
-                ) : (
-                  <Sparkles size={14} aria-hidden="true" />
-                )}
-                <span className={styles.targetName}>{target.label}</span>
-                <span className={styles.targetBadge}>{target.badge}</span>
-              </span>
+              <Checkbox checked={checked} onChange={() => onToggleTarget(target.id)}>
+                <span className={styles.targetLeft}>
+                  {target.kind === 'acp' ? (
+                    <Bot size={14} aria-hidden="true" />
+                  ) : (
+                    <Sparkles size={14} aria-hidden="true" />
+                  )}
+                  <span className={styles.targetName}>{target.label}</span>
+                  <span className={styles.targetBadge}>{target.badge}</span>
+                </span>
+              </Checkbox>
               {target.kind === 'native' && nativeModels.length > 0 && (
-                <select
-                  aria-label={`${target.label} 模型选择`}
+                <SettingsSelect
                   className={styles.modelSelect}
+                  label={`${target.label} 模型选择`}
                   value={modelByTarget[target.id] ?? ''}
-                  onClick={event => event.stopPropagation()}
-                  onChange={event => onChangeModel(target.id, event.target.value)}
-                >
-                  <option value="">跟随默认模型</option>
-                  {nativeModels.map(option => (
-                    <option key={option.key} value={option.key}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  options={modelOptions}
+                  onChange={value => onChangeModel(target.id, value)}
+                />
               )}
-            </label>
+            </div>
           )
         })}
       </div>
@@ -392,23 +398,26 @@ export function SessionHandoffDialog({
       width={620}
       centered
       destroyOnHidden
+      classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
+      focusable={{ trap: true, focusTriggerAfterClose: true }}
       {...(launching ? {} : { onCancel })}
-      footer={[
-        <Button key="cancel" disabled={launching} onClick={onCancel}>
-          取消
-        </Button>,
-        <Button
-          key="submit"
-          type="primary"
-          loading={launching}
-          disabled={!canSubmit}
-          onClick={() => void handleConfirm()}
-        >
-          {selectedTargets.length > 1
-            ? `并行启动 ${String(selectedTargets.length)} 个新会话`
-            : '启动交接会话'}
-        </Button>,
-      ]}
+      footer={
+        <div className={styles.footerActions}>
+          <SettingsButton variant="subtle" disabled={launching} onClick={onCancel}>
+            取消
+          </SettingsButton>
+          <SettingsButton
+            variant="primary"
+            loading={launching}
+            disabled={!canSubmit}
+            onClick={() => void handleConfirm()}
+          >
+            {selectedTargets.length > 1
+              ? `并行启动 ${String(selectedTargets.length)} 个新会话`
+              : '启动交接会话'}
+          </SettingsButton>
+        </div>
+      }
     >
       {source !== null && (
         <div className={styles.body}>
@@ -419,15 +428,15 @@ export function SessionHandoffDialog({
                 {source.refId}
               </span>
             </div>
-            <Button
-              size="small"
+            <SettingsButton
+              variant="subtle"
               icon={<Copy size={12} aria-hidden="true" />}
               onClick={() => {
                 void writeClipboard(source.refId).then(() => state.setCopiedId(true))
               }}
             >
               {state.copiedId ? '已复制 ID' : '复制 ID'}
-            </Button>
+            </SettingsButton>
           </div>
 
           <ContextElementsSection
@@ -454,12 +463,14 @@ export function SessionHandoffDialog({
             <label className={styles.sectionTitle} htmlFor="handoff-extra-instructions">
               补充交接指令（可选）
             </label>
-            <textarea
+            <SettingsTextarea
               id="handoff-extra-instructions"
-              className={styles.instructions}
+              aria-label="补充交接指令（可选）"
+              rows={2}
               placeholder="例如：请基于已有进度继续实现第 2 步，并补齐单元测试…"
               value={state.instructions}
-              onChange={event => state.setInstructions(event.target.value)}
+              disabled={launching}
+              onValueChange={state.setInstructions}
             />
           </section>
 

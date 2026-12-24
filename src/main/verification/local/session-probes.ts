@@ -347,15 +347,16 @@ export const TAB_LENS_PRESS_PROBE = `(async () => {
 /** 校验多标签展开态下顶部会话栏几何、拖拽区与 1px 描边连续性。 */
 export const EXPANDED_SESSION_CHROME_PROBE = `(() => {
   const chrome = document.querySelector('.session-chrome')
+  const frame = document.querySelector('.session-tabs-frame')
   const lens = document.querySelector('.session-tab-lens')
   const bar = document.querySelector('.session-tabs')
   const active = document.querySelector('.session-tab[aria-selected="true"]')
   const items = document.querySelector('.session-tab-items')
   const search = document.querySelector('.session-search-trigger')
-  if (!(chrome instanceof HTMLElement) || !(lens instanceof HTMLElement) || !(bar instanceof HTMLElement) || !(items instanceof HTMLElement)) return false
+  if (!(chrome instanceof HTMLElement) || !(frame instanceof HTMLElement) || !(lens instanceof HTMLElement) || !(bar instanceof HTMLElement) || !(items instanceof HTMLElement)) return false
   const rect = lens.getBoundingClientRect(), barRect = bar.getBoundingClientRect(), chromeRect = chrome.getBoundingClientRect()
   const border = getComputedStyle(lens)
-  return chrome.getAttribute('aria-hidden') === 'false' && !chrome.inert && chrome.offsetHeight === 32
+  return chrome.dataset.tabsVisible === 'true' && frame.getAttribute('aria-hidden') === 'false' && !frame.inert && chrome.offsetHeight === 32
     && search instanceof HTMLButtonElement && document.querySelector('.project-focus').contains(search)
     && document.querySelectorAll('.session-search-trigger').length === 1
     && search.getBoundingClientRect().right < barRect.left
@@ -478,7 +479,7 @@ export const RESET_TAB_STRIP_FLEX_PROBE = `(async () => {
   ])
 })()`
 
-/** 构造关闭第二个标签后验证单标签沉浸态（顶栏隐藏、无冗余浮动胶囊且拖拽条就位）的探测脚本。 */
+/** 构造关闭第二个标签后验证单标签态（仅标签页胶囊隐藏、常驻顶栏拖拽槽与窗口胶囊保留）的探测脚本。 */
 export function buildSingleTabImmersionProbe(
   originalSessionId: string,
   closedTabSelector: string,
@@ -487,6 +488,7 @@ export function buildSingleTabImmersionProbe(
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const active = document.querySelector('.session-tab[aria-selected="true"]')
       const chrome = document.querySelector('.session-chrome')
+      const frame = document.querySelector('.session-tabs-frame')
       const shell = document.querySelector('.app-shell')
       const main = document.querySelector('.main-island')
       const floating = document.querySelector('[data-floating-tab-actions="true"]')
@@ -494,21 +496,28 @@ export function buildSingleTabImmersionProbe(
       const newTabButtons = document.querySelectorAll('[aria-label="新建工作标签"]')
       const dragStrip = document.querySelector('[data-window-drag-strip="true"]')
       const blur = main?.querySelector('[data-top-progressive-blur="true"]')
-      const windowEdge = Number.parseFloat(getComputedStyle(shell).getPropertyValue('--window-edge'))
+      const shellStyle = getComputedStyle(shell)
+      const windowEdge = Number.parseFloat(shellStyle.getPropertyValue('--window-edge'))
+      const windowGap = Number.parseFloat(shellStyle.getPropertyValue('--window-gap'))
+      const chromeHeight = Number.parseFloat(shellStyle.getPropertyValue('--session-chrome-height'))
       const dragStripReady = dragStrip instanceof HTMLElement
         && getComputedStyle(dragStrip).getPropertyValue('-webkit-app-region') === 'drag'
+      const winCapsuleReady = document.documentElement.dataset.platform !== 'win32'
+        || (document.querySelector('[data-window-controls-capsule="true"]')?.checkVisibility() === true)
       const ready = active?.getAttribute('data-session-tab') === ${JSON.stringify(originalSessionId)}
         && document.querySelector(${JSON.stringify(closedTabSelector)}) === null
         && document.querySelectorAll('.session-tab').length === 1
         && shell?.dataset.sessionTabsVisible === 'false'
-        && chrome instanceof HTMLElement && chrome.getAttribute('aria-hidden') === 'true' && chrome.inert
-        && getComputedStyle(chrome).visibility === 'hidden'
+        && chrome instanceof HTMLElement && chrome.offsetHeight === 32
+        && frame instanceof HTMLElement && frame.getAttribute('aria-hidden') === 'true' && frame.inert
+        && getComputedStyle(frame).visibility === 'hidden'
         && document.querySelectorAll('.session-search-trigger').length === 1
         && document.querySelector('.project-focus .session-search-trigger') instanceof HTMLButtonElement
-        && Math.abs(main.getBoundingClientRect().top - windowEdge) <= 1
+        && Math.abs(main.getBoundingClientRect().top - (windowEdge + chromeHeight + windowGap)) <= 1
         && floating === null
         && overviewButtons.length === 0 && newTabButtons.length === 0
         && dragStripReady
+        && winCapsuleReady
         && blur instanceof HTMLElement && getComputedStyle(blur).pointerEvents === 'none'
         && (document.activeElement === document.querySelector('.session-search-trigger')
           || document.activeElement === document.querySelector('[data-window-menu-trigger="true"]'))

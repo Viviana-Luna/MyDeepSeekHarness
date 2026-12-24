@@ -475,6 +475,7 @@ export function PluginManager({
         centered
         width={520}
         destroyOnHidden
+        classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
         okText="安装并启用"
         cancelText="取消"
         confirmLoading={runtime.busy === 'install'}
@@ -526,6 +527,7 @@ export function PluginManager({
         title={`卸载 ${removing?.name ?? '插件'}`}
         open={removing !== null}
         centered
+        classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
         okText="卸载"
         cancelText="取消"
         okButtonProps={{ danger: true }}

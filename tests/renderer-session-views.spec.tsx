@@ -256,17 +256,9 @@ describe('对话视图', () => {
     })
   })
 
-  it('在用户与助手消息下方复制正文，并在官方反馈可用时写入或撤销评分', async () => {
+  it('在用户与助手消息下方只保留复制正文与时间戳，不显示点赞或点踩按钮', async () => {
     const writeText = vi.fn(async () => undefined)
     setClipboard(writeText)
-    const feedback = {
-      messageId: 'assistant-message-1',
-      rating: 'positive' as const,
-      version: 'v1',
-    }
-    const listFeedback = vi.fn(async () => ({ items: [] }))
-    const putFeedback = vi.fn(async () => ({ kind: 'committed' as const, item: feedback }))
-    const deleteFeedback = vi.fn(async () => ({ kind: 'committed' as const, item: null }))
     const history = [
       event('user/message', 1, 100, {
         source: { kind: 'user' },
@@ -283,15 +275,7 @@ describe('对话视图', () => {
       }),
     ]
 
-    render(
-      <ConversationView
-        history={history}
-        sessionId="会话-1"
-        onListMessageFeedback={listFeedback}
-        onPutMessageFeedback={putFeedback}
-        onDeleteMessageFeedback={deleteFeedback}
-      />,
-    )
+    render(<ConversationView history={history} sessionId="会话-1" />)
 
     const userRow = screen.getByText('用户提问').closest('li')
     const assistantRow = screen.getByText('可以复制的最终回答').closest('li')
@@ -306,31 +290,13 @@ describe('对话视图', () => {
       expect(writeText).toHaveBeenNthCalledWith(2, '可以复制的最终回答')
     })
 
-    expect(within(userRow).queryByRole('button', { name: '好的回答' })).toBeNull()
+    const userActions = userRow.querySelector('[aria-label="消息操作"]')
     const assistantActions = assistantRow.querySelector('[aria-label="消息操作"]')
-    if (assistantActions === null) throw new Error('测试消息操作缺失')
-    fireEvent.mouseEnter(assistantActions)
-
-    await waitFor(() => expect(listFeedback).toHaveBeenCalledWith('会话-1'))
-    const helpful = within(assistantRow).getByRole('button', { name: '好的回答' })
-    fireEvent.click(helpful)
-    await waitFor(() =>
-      expect(putFeedback).toHaveBeenCalledWith('会话-1', 'assistant-message-1', 'positive', null),
-    )
-    await waitFor(() =>
-      expect(
-        within(assistantRow).getByRole('button', { name: '取消标记' }).getAttribute('aria-pressed'),
-      ).toBe('true'),
-    )
-    expect(within(assistantRow).getByRole('status').textContent).toBe('已标记为好的回答')
-
-    fireEvent.click(within(assistantRow).getByRole('button', { name: '取消标记' }))
-    await waitFor(() =>
-      expect(deleteFeedback).toHaveBeenCalledWith('会话-1', 'assistant-message-1', 'v1'),
-    )
-    await waitFor(() =>
-      expect(within(assistantRow).getByRole('status').textContent).toBe('已取消反馈'),
-    )
+    if (userActions === null || assistantActions === null) throw new Error('测试消息操作缺失')
+    expect(within(userActions as HTMLElement).getAllByRole('button')).toHaveLength(1)
+    expect(within(assistantActions as HTMLElement).getAllByRole('button')).toHaveLength(1)
+    expect(within(assistantRow).queryByRole('button', { name: '好的回答' })).toBeNull()
+    expect(within(assistantRow).queryByRole('button', { name: '有问题的回答' })).toBeNull()
   })
 
   it('网页 Clipboard 写入失败时使用 DSH Web 同款同步回退且不显示错误文案', async () => {
@@ -360,42 +326,10 @@ describe('对话视图', () => {
     expect(document.querySelector('textarea[readonly]')).toBeNull()
   })
 
-  it('不支持官方消息反馈时仍保留复制按钮', async () => {
-    const listFeedback = vi.fn(async () => {
-      throw new Error('当前 DSH Host 不支持所需能力')
-    })
-    render(
-      <ConversationView
-        history={[
-          event('assistant/message', 1, 100, {
-            message: {
-              id: 'assistant-message-1',
-              content: [{ type: 'text', text: '旧 Host 的回答' }],
-            },
-          }),
-        ]}
-        sessionId="会话-1"
-        onListMessageFeedback={listFeedback}
-        onPutMessageFeedback={vi.fn()}
-        onDeleteMessageFeedback={vi.fn()}
-      />,
-    )
-
-    const row = screen.getByText('旧 Host 的回答').closest('li')
-    if (row === null) throw new Error('测试助手消息行缺失')
-    const actions = row.querySelector('[aria-label="消息操作"]')
-    if (actions === null) throw new Error('测试消息操作缺失')
-    fireEvent.mouseEnter(actions)
-
-    await waitFor(() => expect(listFeedback).toHaveBeenCalledWith('会话-1'))
-    await waitFor(() => expect(within(row).queryByRole('button', { name: '好的回答' })).toBeNull())
-    expect(within(row).getByRole('button', { name: '复制' })).toBeTruthy()
-  })
-
   it('发送瞬间显示等待并在真实事件接管后不重复', () => {
     const view = render(<ConversationView history={[]} pendingSend loading />)
     expect(screen.getByRole('status').textContent).toContain('正在构思回复')
-    expect(document.querySelectorAll('[data-variant="wave"] i')).toHaveLength(9)
+    expect(document.querySelectorAll('[data-optical-pulse="true"]')).toHaveLength(1)
     view.rerender(<ConversationView history={[]} running />)
     expect(screen.getByRole('status').textContent).toContain('正在构思回复')
     const history = [
@@ -407,7 +341,7 @@ describe('对话视图', () => {
     ]
     view.rerender(<ConversationView history={history} running />)
     expect(screen.getAllByRole('status')).toHaveLength(1)
-    expect(document.querySelectorAll('[data-variant="wave"] i')).toHaveLength(9)
+    expect(document.querySelectorAll('[data-optical-pulse="true"]')).toHaveLength(1)
     view.rerender(<ConversationView history={history} />)
     expect(screen.queryByRole('status')).toBeNull()
   })

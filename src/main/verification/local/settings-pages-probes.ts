@@ -2,7 +2,7 @@
  * 设置中心各分类页面、会话归档恢复与永久删除、内置插件配置与编辑器旧字段兼容的探测脚本。
  */
 
-/** 验证设置对话框顶栏标题与关闭按钮垂直居中对齐、无毛玻璃模糊且不溢出。 */
+/** 验证设置对话框顶栏标题与关闭按钮垂直居中对齐、具备液态玻璃表面且不溢出。 */
 export const SETTINGS_HEADER_ALIGNMENT_PROBE = `(async () => {
   const inMotion = node =>
     typeof node.className === 'string'
@@ -25,7 +25,7 @@ export const SETTINGS_HEADER_ALIGNMENT_PROBE = `(async () => {
       if (header instanceof HTMLElement && title instanceof HTMLElement
         && close instanceof HTMLButtonElement && content instanceof HTMLElement
         && surface && current
-        && getComputedStyle(surface).backdropFilter === 'none'
+        && getComputedStyle(surface).backdropFilter !== 'none'
         && getComputedStyle(surface).backgroundColor !== 'rgba(0, 0, 0, 0)'
         && getComputedStyle(current).backgroundImage !== 'none') {
         const frame = header.getBoundingClientRect()

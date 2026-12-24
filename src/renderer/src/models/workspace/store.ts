@@ -33,13 +33,6 @@ import {
   type DesktopFileReferenceCandidate,
 } from '../../../../shared/file-references.ts'
 import {
-  parseDesktopMessageFeedbackList,
-  parseDesktopMessageFeedbackMutationResult,
-  type DesktopMessageFeedbackList,
-  type DesktopMessageFeedbackMutationResult,
-  type DesktopMessageFeedbackRating,
-} from '../../../../shared/message-feedback.ts'
-import {
   parseDesktopSlashCommandLine,
   parseDesktopSlashInvocation,
   parseDesktopSessionForkResult,
@@ -5359,7 +5352,7 @@ export class WorkspaceStore {
           mode =>
             mode.left !== undefined &&
             mode.collapsePanelsOnEnter !== true &&
-            !['trajectory', 'terminal', 'browser'].includes(mode.id),
+            !['trajectory', 'terminal', 'browser', 'command-watch'].includes(mode.id),
         )
         .map(mode => mode.id),
     )
@@ -5532,42 +5525,6 @@ export class WorkspaceStore {
 
   async callHost(operation: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     return this.bridge.host.call(operation, payload)
-  }
-
-  async listMessageFeedback(sessionId: string): Promise<DesktopMessageFeedbackList> {
-    return parseDesktopMessageFeedbackList(
-      await this.bridge.host.call('listMessageFeedback', { sessionId }),
-    )
-  }
-
-  async putMessageFeedback(
-    sessionId: string,
-    messageId: string,
-    rating: DesktopMessageFeedbackRating,
-    ifVersion: string | null,
-  ): Promise<DesktopMessageFeedbackMutationResult> {
-    return parseDesktopMessageFeedbackMutationResult(
-      await this.bridge.host.call('putMessageFeedback', {
-        sessionId,
-        messageId,
-        rating,
-        ifVersion,
-      }),
-    )
-  }
-
-  async deleteMessageFeedback(
-    sessionId: string,
-    messageId: string,
-    ifVersion: string,
-  ): Promise<DesktopMessageFeedbackMutationResult> {
-    return parseDesktopMessageFeedbackMutationResult(
-      await this.bridge.host.call('deleteMessageFeedback', {
-        sessionId,
-        messageId,
-        ifVersion,
-      }),
-    )
   }
 
   async listFileReferences(

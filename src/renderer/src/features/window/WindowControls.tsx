@@ -1,19 +1,15 @@
 /**
- * 工作台左上角应用菜单式窗口控制与窗口几何状态同步：
- * 提供常驻窗口状态订阅器、macOS 与 Windows 共用的左上角毛玻璃窗口菜单按钮，以及 Windows 启动画面沿用的传统三键组件。
+ * 工作台左上角工作台快捷菜单与窗口几何状态同步：
+ * 提供常驻窗口状态订阅器、macOS 与 Windows 共用的工作台菜单入口，以及 Windows 启动画面沿用的传统三键组件。
  * 运行在 renderer；持有模块级受限 `window.dshDesktop.window` 监听，在所有订阅方卸载后自动释放。
  */
 import {
-  Copy,
   Globe,
   LayoutGrid,
   Maximize2,
   MessageSquare,
   Minimize2,
-  Minus,
-  Power,
   Settings,
-  Square,
   TerminalSquare,
 } from 'lucide-react'
 import {
@@ -41,9 +37,11 @@ import type {
 } from '../workspace-tabs/useTabCreateActions.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { ElasticPress } from '../../shared/ui/ElasticPress.tsx'
+import { BrandMarkIcon } from './BrandMarkIcon.tsx'
 import '../../styles/window-controls.css'
 
-interface SharedWindowSnapshot {
+/** 共享窗口能力与几何状态快照；供窗口菜单与顶栏三键胶囊订阅。 */
+export interface SharedWindowSnapshot {
   readonly state: DesktopWindowState | null
   readonly readError: string
 }
@@ -121,7 +119,8 @@ function startSharedWindowSubscription(): void {
   }
 }
 
-function useSharedWindowState(): SharedWindowSnapshot {
+/** 订阅窗口能力、最大化与全屏状态的共享 Hook；仅在存在订阅方时持有 IPC 监听。 */
+export function useSharedWindowState(): SharedWindowSnapshot {
   const [snapshot, setSnapshot] = useState<SharedWindowSnapshot>(sharedSnapshot)
   useEffect(() => {
     snapshotListeners.add(setSnapshot)
@@ -262,13 +261,10 @@ function WindowMenuSystemSection({
   readonly onOpenSettings?: (() => void) | undefined
   readonly onDismiss: () => void
 }) {
-  const isMaximized = state?.maximized === true
   const isFullscreen = state?.fullscreen === true
-  const maximizeLabel = isMaximized ? '还原窗口' : '最大化窗口'
   const fullscreenLabel = isFullscreen ? '退出全屏' : '进入全屏'
   const fullscreenShortcut = shortcutLabel('toggleFullscreen', shortcuts, platform)
   const settingsShortcut = shortcutLabel('openSettings', shortcuts, platform)
-  const closeShortcut = shortcutLabel('closeWindow', shortcuts, platform)
   return (
     <>
       <button
@@ -289,36 +285,6 @@ function WindowMenuSystemSection({
         {fullscreenShortcut !== '' && (
           <kbd className="window-app-menu__shortcut">{fullscreenShortcut}</kbd>
         )}
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        data-window-action="toggle-maximize"
-        aria-label={maximizeLabel}
-        disabled={state?.maximizable !== true}
-        onClick={() => {
-          onRunAction('toggle-maximize')
-        }}
-      >
-        {isMaximized ? (
-          <Copy size={14} aria-hidden="true" />
-        ) : (
-          <Square size={14} aria-hidden="true" />
-        )}
-        <span>{maximizeLabel}</span>
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        data-window-action="minimize"
-        aria-label="最小化窗口"
-        disabled={state?.minimizable !== true}
-        onClick={() => {
-          onRunAction('minimize')
-        }}
-      >
-        <Minus size={15} aria-hidden="true" />
-        <span>最小化窗口</span>
       </button>
       {onOpenSettings !== undefined && (
         <>
@@ -341,21 +307,6 @@ function WindowMenuSystemSection({
           </button>
         </>
       )}
-      <hr />
-      <button
-        type="button"
-        role="menuitem"
-        data-window-action="close"
-        aria-label="关闭窗口"
-        className="window-app-menu__danger"
-        onClick={() => {
-          onRunAction('close')
-        }}
-      >
-        <Power size={15} aria-hidden="true" />
-        <span>关闭窗口</span>
-        {closeShortcut !== '' && <kbd className="window-app-menu__shortcut">{closeShortcut}</kbd>}
-      </button>
     </>
   )
 }
@@ -453,8 +404,9 @@ function useWindowMenuHover(params: {
 }
 
 /**
- * macOS 与 Windows 共用的工作台左上角开关式应用与窗口控制入口：
- * 支持悬停 1 秒自动展开或点击立即切换圆角毛玻璃面板，集中提供新建工作标签、平铺选择标签、进入/退出全屏、最大化/还原、最小化、应用设置与关闭窗口。
+ * macOS 与 Windows 共用的工作台左上角快捷菜单入口：
+ * 支持悬停 1 秒自动展开或点击立即切换圆角毛玻璃面板，提供新建工作标签、平铺选择标签、进入/退出全屏与应用设置。
+ * 窗口最小化、最大化与关闭已分别交还给 macOS 原生红绿灯与 Windows 右上角液态玻璃胶囊。
  */
 export function WindowMenuButton({
   className,
@@ -505,8 +457,8 @@ export function WindowMenuButton({
           type="button"
           data-window-menu-trigger="true"
           className={triggerClassName}
-          aria-label="窗口菜单"
-          title={open ? undefined : '窗口开关菜单'}
+          aria-label="工作台菜单"
+          title={open ? undefined : '工作台菜单'}
           aria-haspopup="menu"
           aria-expanded={open}
           onPointerEnter={hover.handleTriggerPointerEnter}
@@ -521,12 +473,7 @@ export function WindowMenuButton({
             setOpen(true)
           }}
         >
-          <Power
-            size={14}
-            strokeWidth={2.3}
-            aria-hidden="true"
-            className="window-menu-trigger__glyph"
-          />
+          <BrandMarkIcon className="window-menu-trigger__glyph" />
         </button>
       </ElasticPress>
       <AnchoredMenu
@@ -537,7 +484,7 @@ export function WindowMenuButton({
         motion="morph"
         focusOnOpen={focusOnOpen}
         className="window-app-menu"
-        label="窗口菜单"
+        label="工作台菜单"
         onPointerEnter={hover.handleMenuPointerEnter}
         onPointerLeave={hover.handleMenuPointerLeave}
         onDismiss={dismiss}

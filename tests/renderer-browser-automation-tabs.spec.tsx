@@ -82,6 +82,7 @@ vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider
 
 vi.mock('../src/renderer/src/features/window/WindowControls.tsx', () => ({
   WindowControls: () => null,
+  useSharedWindowState: () => ({ state: null, readError: '' }),
 }))
 
 vi.mock('../src/renderer/src/pages/workspace/components/topbar/useSessionTabGlass.ts', () => ({

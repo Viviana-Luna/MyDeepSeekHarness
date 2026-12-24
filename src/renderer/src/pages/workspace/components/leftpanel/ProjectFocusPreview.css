@@ -5,32 +5,39 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .project-selector__badge-count {
   display: inline-flex;
-  min-width: 17px;
-  height: 17px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 5px;
   align-items: center;
   justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--warning) 44%, transparent);
   border-radius: 999px;
-  background: var(--warning);
-  color: #16171a;
-  font: 700 10.5px/1 var(--font-mono);
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: color-mix(in srgb, var(--warning) 86%, var(--text));
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
 .project-selector__badge-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 52%, transparent);
 }
 
 .project-selector__badge-dot[data-kind='unread'] {
   background: var(--positive);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--positive) 48%, transparent);
 }
 
 .project-selector__badge-dot[data-kind='running'] {
@@ -146,7 +153,7 @@
   padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-raised) 52%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 36%, transparent);
 }
 
 .project-preview-session:hover {
@@ -156,7 +163,7 @@
 
 .project-preview-session[data-status='approval'] {
   border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
-  background: color-mix(in srgb, var(--warning) 8%, var(--surface-raised));
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
 }
 
 .project-preview-session__main {

@@ -6,7 +6,9 @@ import { useCallback, useMemo, useRef, useState } from 'react'
 import { QueueDock } from '../conversation/QueueDock.tsx'
 import { AcpComposerReadings } from './AcpComposerControls.tsx'
 import { AcpApprovalStack, AcpComposerDockAlerts } from './AcpComposerParts.tsx'
+import { AcpPlanDock } from './AcpPlanDock.tsx'
 import { useAcp } from './AcpProvider.tsx'
+import type { AcpPlanItem } from './acp-plan-utils.ts'
 import { buildAcpDesktopQueueSnapshot, toAcpQueueActionPayload } from './acp-queue-adapter.ts'
 import type {
   AcpImageAttachment,
@@ -145,13 +147,14 @@ function AcpComposerQueueSection(props: {
   )
 }
 
-/** 渲染 ACP 输入区上方的拖入提示、错误条、待发消息队列与审批/提问卡片栈。 */
+/** 渲染 ACP 输入区上方的拖入提示、错误条、待发消息队列、执行计划停靠条与审批/提问卡片栈。 */
 export function AcpComposerDockHeader(props: {
   readonly sessionId: string | null
   readonly profileId: string
   readonly isRunning: boolean
   readonly dragging: boolean
   readonly alertMessage: string | null
+  readonly activePlan?: AcpPlanItem | null | undefined
   readonly pendingPermissions: readonly AcpPermissionRequest[]
   readonly pendingInteractions: readonly AcpUserInteractionRequest[]
   readonly queuedPrompts: readonly AcpQueuedPromptItem[]
@@ -164,6 +167,7 @@ export function AcpComposerDockHeader(props: {
     isRunning,
     dragging,
     alertMessage,
+    activePlan = null,
     pendingPermissions,
     pendingInteractions,
     queuedPrompts,
@@ -179,6 +183,13 @@ export function AcpComposerDockHeader(props: {
         sessionId={sessionId}
         onDismiss={onDismissAlert}
       />
+      {activePlan !== null && activePlan.entries.length > 0 && (
+        <AcpPlanDock
+          key={`${sessionId ?? 'draft'}:${activePlan.id}`}
+          plan={activePlan}
+          running={isRunning}
+        />
+      )}
       <AcpComposerQueueSection
         sessionId={sessionId}
         running={isRunning}

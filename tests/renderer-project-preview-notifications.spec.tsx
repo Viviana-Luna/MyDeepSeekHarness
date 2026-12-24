@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 describe('会话预览聚合模型与双通道通知路由纯函数', () => {
-  it('按待审批 > 待确认 > 运行中 > 未读 > 空闲汇总原生与 ACP 会话，并生成全局徽标', () => {
+  it('按待审批 > 待确认 > 运行中 > 出错 > 未读汇总原生与 ACP 会话，并生成全局徽标', () => {
     const workProject: ProjectSummary = {
       id: 'project:work',
       isWork: true,
@@ -143,8 +143,8 @@ describe('会话预览聚合模型与双通道通知路由纯函数', () => {
 
     expect(model.badge).toEqual({ pendingCount: 2, runningCount: 1, unreadCount: 0 })
     expect(model.groups).toHaveLength(2)
-    expect(model.groups[0]?.sessions).toHaveLength(1)
-    expect(model.groups[0]?.sessions[0]?.statusKind).toBe('idle')
+    // 无活跃/待处理/出错/未读会话的空间保持紧凑，不强行捞出空闲历史会话占位。
+    expect(model.groups[0]?.sessions).toEqual([])
 
     const alphaSessions = model.groups[1]!.sessions
     expect(alphaSessions.map(item => item.key)).toEqual([
@@ -158,6 +158,72 @@ describe('会话预览聚合模型与双通道通知路由纯函数', () => {
       rejectOptionId: 'opt-reject',
     })
     expect(alphaSessions[2]?.phaseSummary).toBe('执行 edit_file')
+  })
+
+  it('仅保留待审批、待确认、运行中、出错与未读会话，空闲会话不会出现在项目预览中', () => {
+    const project: ProjectSummary = {
+      id: 'proj-quiet',
+      name: 'Quiet',
+      source: 'legacy',
+      cwd: 'E:/Projects/Quiet',
+      displayPath: 'E:/Projects/Quiet',
+      sessionCount: 2,
+      lastActivity: 2000,
+    }
+    const sessions: SessionSummary[] = [
+      {
+        sessionId: 'sess-blank',
+        title: '新会话',
+        cwd: 'E:/Projects/Quiet',
+        running: false,
+        blank: true,
+        updatedAt: 2000,
+      },
+      {
+        sessionId: 'sess-done-unread',
+        title: '后台已答复',
+        cwd: 'E:/Projects/Quiet',
+        running: false,
+        blank: false,
+        updatedAt: 1500,
+      },
+    ]
+
+    const quietModel = buildProjectPreviewModel({
+      workProject: null,
+      projects: [project],
+      selectedProjectId: 'proj-quiet',
+      sessions: [sessions[0]!],
+      unreadSessionIds: [],
+      awaitingResponseSessionIds: [],
+      pendingInteractionsBySession: {},
+      nativeActivities: {},
+      acpLiveSessions: [],
+    })
+    expect(quietModel.badge).toEqual({ pendingCount: 0, runningCount: 0, unreadCount: 0 })
+    expect(quietModel.groups[0]?.sessions).toEqual([])
+
+    const unreadModel = buildProjectPreviewModel({
+      workProject: null,
+      projects: [project],
+      selectedProjectId: 'proj-quiet',
+      sessions,
+      unreadSessionIds: ['sess-done-unread'],
+      awaitingResponseSessionIds: [],
+      pendingInteractionsBySession: {},
+      nativeActivities: {
+        'sess-done-unread': {
+          sessionId: 'sess-done-unread',
+          phase: 'idle',
+          updatedAt: 1800,
+        },
+      },
+      acpLiveSessions: [],
+    })
+    expect(unreadModel.badge).toEqual({ pendingCount: 0, runningCount: 0, unreadCount: 1 })
+    expect(
+      unreadModel.groups[0]?.sessions.map(item => [item.sessionId, item.phaseSummary]),
+    ).toEqual([['sess-done-unread', '刚完成回复']])
   })
 
   it('正确判定前台免打扰、ACP 快捷审批选项与系统原生通知策略', () => {

@@ -502,6 +502,8 @@ function ServerWorkspace() {
       <Modal
         open={confirm !== null}
         title="确认 SSH 主机指纹"
+        centered
+        classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
         okText="指纹一致，信任并继续"
         cancelText="取消"
         confirmLoading={busy}

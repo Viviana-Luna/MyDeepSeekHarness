@@ -67,14 +67,18 @@ function resolveToolState(isRunning: boolean, isFailed: boolean): 'running' | 'e
 /** 渲染单个 ACP 工具调用的可折叠语义卡片。 */
 export const AcpToolDisclosure = memo(function AcpToolDisclosure({
   virtualKey,
+  turn,
   item,
   sessionId,
+  projectId,
   projectCwd,
   onOpenFile,
 }: {
   readonly virtualKey: string
+  readonly turn?: number | undefined
   readonly item: AcpToolItem
   readonly sessionId?: string | null | undefined
+  readonly projectId?: string | null | undefined
   readonly projectCwd: string
   readonly onOpenFile?: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
 }) {
@@ -99,6 +103,7 @@ export const AcpToolDisclosure = memo(function AcpToolDisclosure({
           else if (fullModel.isError) fallbackStatus = 'failed'
           commandWatch.openWatchTab({
             source: 'acp',
+            projectId: projectId && projectId !== 'unassigned' ? projectId : undefined,
             acpSessionId: sessionId ?? undefined,
             callId: item.toolCallId,
             command: fullModel.command ?? fullModel.summary,
@@ -115,6 +120,7 @@ export const AcpToolDisclosure = memo(function AcpToolDisclosure({
     <li
       className={convStyles.eventRow}
       data-virtual-key={virtualKey}
+      data-conversation-turn={turn}
       data-row-status={model.isRunning ? 'active' : 'settled'}
     >
       <details

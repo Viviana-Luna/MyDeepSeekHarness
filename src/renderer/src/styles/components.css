@@ -32,10 +32,10 @@
   border-bottom: 1px solid var(--glass-sidebar-divider, var(--line));
 }
 .project-selector {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex: 1 1 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   height: 28px;
@@ -58,6 +58,9 @@
 .project-selector:active {
   background: var(--surface-active);
 }
+.project-selector > svg {
+  flex: none;
+}
 .project-selector > svg:last-child {
   transition: rotate var(--menu-enter) var(--menu-ease);
 }
@@ -73,6 +76,7 @@
   outline-offset: -2px;
 }
 .project-selector__title {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--text);
@@ -317,10 +321,32 @@
   width: min(270px, calc(100vw - 16px));
   padding: 5px;
   overflow: auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: 0 16px 44px rgb(0 0 0 / 0.28);
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .project-menu,
+  .project-focus-menu {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 16px 44px rgb(0 0 0 / 0.28);
+  }
+}
+@media (forced-colors: active) {
+  .project-menu,
+  .project-focus-menu {
+    border-color: CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
 }
 .project-menu > button,
 .project-focus-menu > button {
@@ -429,35 +455,107 @@
   border-bottom: 1px solid var(--line);
 }
 
-/* 关键弹层采用实色分层表面与内高光描边，避免大面积双层 backdrop-filter 在悬停时反复触发整窗高斯模糊重算。 */
+/* 关键弹层与主界面共享液态玻璃表面令牌，减少透明、高对比度与强制色彩模式自动回退为清晰实色。 */
 .ant-modal .mydsh-glass-dialog.ant-modal-container {
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--glass-popup-border);
   border-radius: var(--radius-dialog);
-  background: var(--surface);
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
   color: var(--text);
-  box-shadow:
-    inset 0 1px var(--island-rim),
-    var(--island-shadow),
-    0 18px 48px rgb(0 0 0 / 0.22);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+.ant-modal .mydsh-glass-dialog .ant-modal-header,
+.ant-modal .mydsh-glass-dialog .ant-modal-footer {
+  background: transparent;
 }
 
 .ant-modal-root .mydsh-glass-mask.ant-modal-mask {
-  background: rgb(6 8 12 / 0.56);
+  background: rgb(6 8 12 / 0.48);
+}
+
+/* Ant Design 下拉菜单与浮层统一收口到液态玻璃浮层令牌，避免 SSH / 数据库等入口退化为旧版不透明深底菜单。 */
+.ant-dropdown .ant-dropdown-menu,
+.ant-dropdown-menu-submenu .ant-dropdown-menu {
+  padding: 5px;
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  color: var(--text);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item,
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-submenu-title {
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: var(--text-control);
+  transition: background-color 110ms ease;
+}
+
+.ant-dropdown
+  .ant-dropdown-menu
+  .ant-dropdown-menu-item:hover:not(.ant-dropdown-menu-item-disabled),
+.ant-dropdown
+  .ant-dropdown-menu
+  .ant-dropdown-menu-submenu-title:hover:not(.ant-dropdown-menu-submenu-disabled) {
+  background: var(--surface-hover);
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-danger {
+  color: var(--negative);
+}
+
+.ant-dropdown
+  .ant-dropdown-menu
+  .ant-dropdown-menu-item-danger:hover:not(.ant-dropdown-menu-item-disabled) {
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-divider {
+  margin: 4px 6px;
+  background: var(--line);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .ant-modal .mydsh-glass-dialog.ant-modal-container {
-    background: var(--surface);
+    border-color: var(--line-strong);
+    background-color: var(--surface);
+    background-image: none;
+    box-shadow:
+      inset 0 1px var(--island-rim),
+      var(--island-shadow),
+      0 18px 48px rgb(0 0 0 / 0.22);
     backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .ant-modal-root .mydsh-glass-mask.ant-modal-mask {
     background: rgb(6 8 12 / 0.68);
     backdrop-filter: none;
   }
+  .ant-dropdown .ant-dropdown-menu,
+  .ant-dropdown-menu-submenu .ant-dropdown-menu {
+    border-color: var(--line-strong);
+    background-color: var(--surface);
+    background-image: none;
+    box-shadow: 0 14px 36px rgb(0 0 0 / 0.26);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 @media (forced-colors: active) {
-  .ant-modal .mydsh-glass-dialog.ant-modal-container {
+  .ant-modal .mydsh-glass-dialog.ant-modal-container,
+  .ant-dropdown .ant-dropdown-menu,
+  .ant-dropdown-menu-submenu .ant-dropdown-menu {
     border-color: CanvasText;
     background: Canvas;
     color: CanvasText;
@@ -1543,11 +1641,58 @@
 .project-workspace-alert > .app-alert {
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--radius-dialog);
-  box-shadow:
-    0 2px 6px rgb(0 0 0 / 0.08),
-    0 12px 32px rgb(0 0 0 / 0.18);
+  padding: 11px 14px;
+  border-color: var(--glass-popup-border);
+  border-radius: 14px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+.app-alert--floating.app-alert--error,
+.project-workspace-alert > .app-alert.app-alert--error {
+  border-color: color-mix(in srgb, var(--negative) 44%, var(--glass-popup-border));
+  background-image: linear-gradient(
+    170deg,
+    color-mix(in srgb, var(--negative) 14%, rgb(42 44 54 / 0.72)),
+    color-mix(in srgb, var(--negative) 10%, rgb(22 23 30 / 0.8))
+  );
+}
+.app-alert--floating.app-alert--success,
+.project-workspace-alert > .app-alert.app-alert--success {
+  border-color: color-mix(in srgb, var(--positive) 42%, var(--glass-popup-border));
+}
+.app-alert--floating.app-alert--warning,
+.project-workspace-alert > .app-alert.app-alert--warning {
+  border-color: color-mix(in srgb, var(--warning) 44%, var(--glass-popup-border));
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-color-scheme='dark']) .app-alert--floating.app-alert--error,
+  :root:not([data-color-scheme='dark']) .project-workspace-alert > .app-alert.app-alert--error {
+    background-image: linear-gradient(
+      170deg,
+      color-mix(in srgb, var(--negative) 12%, rgb(255 255 255 / 0.86)),
+      color-mix(in srgb, var(--negative) 8%, rgb(245 247 252 / 0.84))
+    );
+  }
+}
+:root[data-color-scheme='light'] .app-alert--floating.app-alert--error,
+:root[data-color-scheme='light'] .project-workspace-alert > .app-alert.app-alert--error {
+  background-image: linear-gradient(
+    170deg,
+    color-mix(in srgb, var(--negative) 12%, rgb(255 255 255 / 0.86)),
+    color-mix(in srgb, var(--negative) 8%, rgb(245 247 252 / 0.84))
+  );
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app-alert--floating,
+  .project-workspace-alert > .app-alert {
+    background-color: var(--surface-raised);
+    background-image: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 .app-alert--floating > button,
 .project-workspace-alert > .app-alert > button {
@@ -1931,46 +2076,55 @@
   max-width: 100%;
   margin-inline: auto;
   border-radius: 999px;
-  border-color: var(--mode-lens-border);
-  background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
-  box-shadow:
-    inset 0 1px var(--island-rim),
-    0 4px 14px rgb(0 0 0 / 0.16);
-  backdrop-filter: blur(16px);
+  border-color: var(--glass-popup-border);
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
 }
 .todo-card__body:has(.todo-card__list) {
   width: 100%;
-  border-color: var(--line-strong);
+  border-color: var(--glass-popup-border);
   border-radius: 18px;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--surface-raised) 94%, transparent),
-    color-mix(in srgb, var(--surface) 96%, transparent)
-  );
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+/* 与下方待发消息队列共存时，待办/执行计划自动铺满等宽并与队列合成一体双层停靠卡。 */
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__body {
+  width: 100%;
+  margin-inline: 0;
+  border-radius: 14px 14px 0 0;
+  border-bottom: 0;
   box-shadow:
-    inset 0 1px var(--island-rim),
-    0 12px 32px rgb(0 0 0 / 0.22);
-  backdrop-filter: blur(20px);
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.2)),
+    0 0 0 0.5px light-dark(rgb(15 23 42 / 0.1), transparent);
 }
-/* Windows 下输入区上方常驻待办卡片的 backdrop-filter 会关闭同层对话正文的 ClearType 亚像素渲染。 */
-:root[data-platform='win32'] .todo-card__body:not(:has(.todo-card__list)),
-:root[data-platform='win32'] .todo-card__body:has(.todo-card__list) {
-  background: light-dark(
-    color-mix(in srgb, var(--surface-raised) 96%, var(--surface)),
-    color-mix(in srgb, var(--surface-raised) 94%, var(--surface))
-  );
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__toggle {
+  min-height: 34px;
+  padding: 4px 10px 4px 12px;
+  gap: 8px;
+  border-radius: 0;
 }
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__list {
+  margin: 0;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   .composer-drop-target {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   .todo-card__body:not(:has(.todo-card__list)),
-  .todo-card__body:has(.todo-card__list) {
+  .todo-card__body:has(.todo-card__list),
+  .composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__body {
+    border-color: var(--line-strong);
     background: var(--surface);
+    box-shadow: none;
     backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 .todo-card__body:not(:has(.todo-card__list)) .todo-card__toggle {

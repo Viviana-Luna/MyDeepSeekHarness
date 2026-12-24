@@ -2,7 +2,7 @@
   --window-controls-height: 0px;
 }
 
-/* 工作台左上角的开关式窗口控制按钮与系统菜单风格圆角毛玻璃弹层。 */
+/* 工作台左上角的轻透液态玻璃圆形菜单入口：位于玻璃侧栏内，采用纯光学渐变与高光切边而不叠加二次 backdrop-filter。 */
 .window-menu-trigger {
   position: relative;
   display: grid;
@@ -13,53 +13,75 @@
   padding: 0;
   border: 1px solid
     light-dark(
-      color-mix(in srgb, var(--accent) 44%, var(--line-strong)),
-      color-mix(in srgb, var(--accent) 58%, rgb(255 255 255 / 0.24))
+      rgb(255 255 255 / 0.84),
+      color-mix(in srgb, var(--accent) 26%, rgb(255 255 255 / 0.18))
     );
   border-radius: 50%;
   background: light-dark(
     linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--accent) 16%, #ffffff) 0%,
-      color-mix(in srgb, var(--accent) 26%, #e9effa) 100%
+      155deg,
+      rgb(255 255 255 / 0.82) 0%,
+      color-mix(in srgb, var(--accent) 8%, rgb(244 247 254 / 0.62)) 58%,
+      color-mix(in srgb, var(--accent) 13%, rgb(236 242 252 / 0.72)) 100%
     ),
     linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--accent) 36%, #272f40) 0%,
-      color-mix(in srgb, var(--accent) 24%, #1a202d) 100%
+      155deg,
+      color-mix(in srgb, var(--accent) 18%, rgb(255 255 255 / 0.14)) 0%,
+      color-mix(in srgb, var(--accent) 12%, rgb(255 255 255 / 0.06)) 56%,
+      color-mix(in srgb, var(--accent) 16%, rgb(20 24 34 / 0.24)) 100%
     )
   );
   color: light-dark(
-    color-mix(in srgb, var(--accent) 88%, #111827),
-    color-mix(in srgb, var(--accent) 18%, #ffffff)
+    color-mix(in srgb, var(--accent) 76%, #1e293b),
+    color-mix(in srgb, var(--accent) 28%, #f2f6ff)
   );
   box-shadow:
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.26)),
-    0 1px 4px
-      light-dark(color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.14)), rgb(0 0 0 / 0.44));
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.26)),
+    inset 0 -1px 0 light-dark(rgb(15 23 42 / 0.05), rgb(255 255 255 / 0.05)),
+    0 0 0 0.5px light-dark(rgb(15 23 42 / 0.1), rgb(0 0 0 / 0.22)),
+    0 2px 6px light-dark(rgb(15 23 42 / 0.08), rgb(0 0 0 / 0.26));
   cursor: pointer;
   transition:
-    background 140ms ease,
-    border-color 140ms ease,
-    box-shadow 140ms ease,
-    color 140ms ease;
+    background 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    color 150ms ease;
   -webkit-app-region: no-drag;
 }
 
 .window-menu-trigger:is(:hover, [aria-expanded='true']) {
-  border-color: color-mix(in srgb, var(--accent) 76%, white);
-  background: var(--accent);
-  color: var(--accent-contrast, #ffffff);
+  border-color: light-dark(
+    color-mix(in srgb, var(--accent) 44%, rgb(255 255 255 / 0.9)),
+    color-mix(in srgb, var(--accent) 56%, rgb(255 255 255 / 0.34))
+  );
+  background: light-dark(
+    linear-gradient(
+      155deg,
+      rgb(255 255 255 / 0.94) 0%,
+      color-mix(in srgb, var(--accent) 16%, rgb(246 249 255 / 0.84)) 100%
+    ),
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, var(--accent) 34%, rgb(255 255 255 / 0.18)) 0%,
+      color-mix(in srgb, var(--accent) 24%, rgb(28 34 48 / 0.42)) 100%
+    )
+  );
+  color: light-dark(
+    color-mix(in srgb, var(--accent) 92%, #0f172a),
+    color-mix(in srgb, var(--accent) 12%, #ffffff)
+  );
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.34),
-    0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent),
-    0 2px 10px color-mix(in srgb, var(--accent) 36%, transparent);
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 1), rgb(255 255 255 / 0.36)),
+    inset 0 -1px 0 light-dark(rgb(15 23 42 / 0.06), rgb(255 255 255 / 0.08)),
+    0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 3px 10px
+      light-dark(color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.1)), rgb(0 0 0 / 0.32));
 }
 
 .window-menu-trigger:active {
   box-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 0.3),
-    0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+    inset 0 1px 2px light-dark(rgb(15 23 42 / 0.16), rgb(0 0 0 / 0.34)),
+    0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .window-menu-trigger:focus-visible {
@@ -68,11 +90,16 @@
 }
 
 .window-menu-trigger__glyph {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
+  transition: transform 160ms var(--motion-ease-apple, ease);
 }
 
-/* 左侧栏收起后，开关式窗口菜单按钮置顶于窄模式栏顶部，保持醒目的圆形开关轮廓并对齐模式按钮。 */
+.window-menu-trigger:is(:hover, [aria-expanded='true']) .window-menu-trigger__glyph {
+  transform: scale(1.05);
+}
+
+/* 左侧栏收起后，开关式窗口菜单按钮置顶于窄模式栏顶部，保持轻透圆形玻璃轮廓并对齐模式按钮。 */
 .window-menu-trigger.mode-window-menu {
   width: 34px;
   height: 34px;
@@ -81,8 +108,8 @@
 }
 
 .window-menu-trigger.mode-window-menu .window-menu-trigger__glyph {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
 }
 
 .window-app-menu {
@@ -331,6 +358,120 @@
   outline-offset: -3px;
 }
 
+/* Windows 工作台顶行右上角液态玻璃三键胶囊，与顶部标签栏共用光学令牌与 32px / 16px 同心圆角。 */
+.window-controls-capsule {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--glass-tabbar-border);
+  border-radius: 16px;
+  background: var(--glass-tabbar-sheen), var(--glass-tabbar-bg);
+  backdrop-filter: var(--glass-tabbar-backdrop);
+  -webkit-backdrop-filter: var(--glass-tabbar-backdrop);
+  box-shadow: var(--glass-tabbar-shadow);
+  color: var(--text);
+  -webkit-app-region: no-drag;
+}
+
+.window-controls-capsule__button {
+  display: grid;
+  width: 30px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  transition:
+    background-color 130ms ease,
+    color 130ms ease,
+    transform 110ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.window-controls-capsule__button svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.window-controls-capsule__button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.window-controls-capsule__button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  transform: scale(0.94);
+}
+
+.window-controls-capsule__button[data-window-action='close']:hover:not(:disabled) {
+  background: light-dark(#e5484d, #d93f36);
+  color: #ffffff;
+}
+
+.window-controls-capsule__button[data-window-action='close']:active:not(:disabled) {
+  background: light-dark(#cc383e, #b83028);
+  color: #ffffff;
+}
+
+.window-controls-capsule__button:disabled {
+  opacity: 0.34;
+}
+
+.window-controls-capsule__button:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: -2px;
+}
+
+/* macOS 收起侧栏或超窄视口下，在顶行最左端为原生红绿灯提供同款 72×32px 液态玻璃底托胶囊（四边对称留白 10px）。 */
+.mac-traffic-light-capsule {
+  display: none;
+  flex: none;
+  width: 72px;
+  height: 32px;
+  border: 1px solid var(--glass-tabbar-border);
+  border-radius: 16px;
+  background: var(--glass-tabbar-sheen), var(--glass-tabbar-bg);
+  backdrop-filter: var(--glass-tabbar-backdrop);
+  -webkit-backdrop-filter: var(--glass-tabbar-backdrop);
+  box-shadow: var(--glass-tabbar-shadow);
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+.mac-traffic-light-capsule[data-navigation-collapsed='true'] {
+  display: block;
+}
+
+@media (max-width: 780px) {
+  :root[data-platform='darwin']:not([data-window-fullscreen='true']) .mac-traffic-light-capsule {
+    display: block;
+  }
+}
+
+:root[data-window-fullscreen='true'] .mac-traffic-light-capsule {
+  display: none !important;
+}
+
+.window-control-error--capsule {
+  top: 44px;
+  right: 12px;
+  left: auto;
+}
+
 .window-control-error {
   position: fixed;
   top: 42px;
@@ -360,10 +501,16 @@
 
 @media (prefers-reduced-motion: reduce) {
   .window-menu-trigger,
+  .window-menu-trigger__glyph,
+  .window-controls-capsule__button,
   .window-app-menu > button,
   .window-app-menu > button > svg,
   .window-app-menu__shortcut {
     transition: none;
+  }
+  .window-menu-trigger:is(:hover, [aria-expanded='true']) .window-menu-trigger__glyph,
+  .window-controls-capsule__button:active:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -373,6 +520,20 @@
     background: var(--surface-raised);
     color: var(--accent);
     box-shadow: none;
+  }
+  .window-menu-trigger:is(:hover, [aria-expanded='true']) {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-contrast, #ffffff);
+    box-shadow: none;
+  }
+  .window-controls-capsule,
+  .mac-traffic-light-capsule {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.24));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .window-app-menu {
     border-color: var(--line-strong);
@@ -389,7 +550,7 @@
     color: ButtonText;
     box-shadow: none;
   }
-  .window-menu-trigger:hover {
+  .window-menu-trigger:is(:hover, [aria-expanded='true']) {
     background: Highlight;
     color: HighlightText;
   }
@@ -420,17 +581,27 @@
   .window-app-menu > hr {
     background: CanvasText;
   }
-  .window-controls {
+  .window-controls,
+  .window-controls-capsule,
+  .mac-traffic-light-capsule {
+    border-color: ButtonText;
     background: ButtonFace;
     color: ButtonText;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .window-controls {
     outline: 1px solid ButtonText;
     outline-offset: -1px;
   }
-  .window-controls button:hover {
+  .window-controls button:hover,
+  .window-controls-capsule__button:hover:not(:disabled) {
     background: Highlight;
     color: HighlightText;
   }
-  .window-controls button:focus-visible {
+  .window-controls button:focus-visible,
+  .window-controls-capsule__button:focus-visible {
     outline-color: Highlight;
   }
 }

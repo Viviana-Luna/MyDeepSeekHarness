@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 
-/** 验证等待模型回复时的中文加载小笑话清单、洗牌防撞车算法及 ConversationView 轮换与降级行为。 */
+/** 验证等待模型回复时的中文加载小笑话清单、洗牌防撞车算法、光学微珠动效及原生/ACP 去重降级行为。 */
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  AcpMessageList,
+  hasActiveAcpStep,
+} from '../src/renderer/src/features/acp/AcpMessageList.tsx'
+import { AcpTurnActivity } from '../src/renderer/src/features/acp/AcpTurnActivity.tsx'
+import type { AcpTimelineItem } from '../src/renderer/src/features/acp/acp-types.ts'
 import { ConversationView } from '../src/renderer/src/features/conversation/ConversationView.tsx'
 import {
   createQuipOrder,
@@ -17,6 +23,26 @@ function createSessionEvent(
   data: unknown,
 ): Record<string, unknown> {
   return { type, seq, time, data }
+}
+
+function createAcpToolItem(
+  id: string,
+  status: string,
+  title = 'Remove-Item Env:NODE_PATH',
+): AcpTimelineItem {
+  return {
+    kind: 'tool',
+    id,
+    toolCallId: id,
+    toolName: 'run_command',
+    title,
+    toolKind: 'execute',
+    status,
+    inputPreview: '{"command":"pnpm run build"}',
+    outputText: null,
+    diffs: [],
+    updatedAt: 200,
+  }
 }
 
 interface MockMediaQueryList extends MediaQueryList {
@@ -138,6 +164,8 @@ describe('对话加载小笑话', () => {
     const view = render(<ConversationView pendingSend history={[]} />)
     const status = screen.getByRole('status')
     expect(status.textContent).toContain('正在构思回复…')
+    expect(status.querySelector('[data-optical-pulse="true"]')).not.toBeNull()
+    expect(status.querySelector('[data-variant]')).toBeNull()
 
     const readQuip = () => {
       const node = view.container.querySelector<HTMLElement>('[data-loading-quip="true"]')
@@ -234,5 +262,144 @@ describe('对话加载小笑话', () => {
     view.rerender(<ConversationView history={retryHistory} running />)
     expect(view.container.querySelector('[data-loading-quip="true"]')).toBeNull()
     expect(screen.getByRole('status').textContent).toContain('正在重试请求（2 / 4）')
+  })
+
+  it('原生对话上方存在运行中工具时不重复渲染动画，交错生成态自动收敛为静默光学样式', () => {
+    // 常规工具运行期间：原生投影只展示工具行，不额外渲染底部加载 tips。
+    const runningToolHistory = [
+      createSessionEvent('turn/start', 1, 100, { turn: 1 }),
+      createSessionEvent('user/message', 2, 110, {
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: '跑一下构建脚本' }],
+      }),
+      createSessionEvent('step/start', 3, 120, { turn: 1, step: 1 }),
+      createSessionEvent('tool/call', 4, 130, {
+        turn: 1,
+        step: 1,
+        callId: 'call-build',
+        name: 'bash',
+        arguments: '{"command":"pnpm run build"}',
+      }),
+    ]
+    const view = render(<ConversationView history={runningToolHistory} running />)
+    const toolDisclosure = view.container.querySelector('[data-tool-disclosure="true"]')
+    expect(toolDisclosure?.querySelector('[data-variant]')).not.toBeNull()
+    expect(view.container.querySelector('[data-loading-quip="true"]')).toBeNull()
+
+    // 交错并发场景：同轮既有运行中工具又有已收尾思考块等待正文时，底部 tips 自动收敛为 subtle 且不叠第二个指示器。
+    const interleavedHistory = [
+      ...runningToolHistory,
+      createSessionEvent('step/start', 5, 140, { turn: 1, step: 2 }),
+      createSessionEvent('assistant/chunk', 6, 150, {
+        turn: 1,
+        step: 2,
+        chunk: { type: 'reasoning-delta', index: 0, text: '等待并行命令输出' },
+      }),
+      createSessionEvent('assistant/chunk', 7, 160, {
+        turn: 1,
+        step: 2,
+        chunk: {
+          type: 'block-end',
+          index: 0,
+          block: { type: 'reasoning', text: '等待并行命令输出' },
+        },
+      }),
+    ]
+    view.rerender(<ConversationView history={interleavedHistory} running />)
+    const quipNode = view.container.querySelector('[data-loading-quip="true"]')
+    const activityPill = quipNode?.closest('[role="status"]')
+    expect(activityPill?.getAttribute('data-subtle')).toBe('true')
+    expect(activityPill?.querySelector('[data-optical-pulse="true"]')).toBeNull()
+    expect(activityPill?.querySelector('[data-variant]')).toBeNull()
+  })
+
+  it('ACP 上方工具处于 in_progress、并发运行、末尾带计划或等待权限时消除底部双动画，纯等待态展示光学微珠', () => {
+    // 1) 上方终端工具为 ACP 真实的 in_progress 状态：顶部工具行保留点阵，底部 tips 进入 subtle 且无任何左侧重复动画。
+    const inProgressItems: AcpTimelineItem[] = [
+      { kind: 'user', id: 'u-1', text: '优化加载动效', createdAt: 100 },
+      createAcpToolItem('tool-1', 'in_progress'),
+    ]
+    expect(hasActiveAcpStep(inProgressItems)).toBe(true)
+    const view = render(
+      <AcpMessageList
+        sessionKey="acp-optical-1"
+        items={inProgressItems}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running
+        visible
+      />,
+    )
+    const toolCard = view.container.querySelector('[data-tool-disclosure="true"]')
+    expect(toolCard?.querySelector('[data-variant]')).not.toBeNull()
+    const statusPill = screen.getByRole('status')
+    expect(statusPill.getAttribute('data-subtle')).toBe('true')
+    expect(statusPill.querySelector('[data-variant]')).toBeNull()
+    expect(statusPill.querySelector('[data-optical-pulse="true"]')).toBeNull()
+
+    // 2) 并发工具中后者已完成、前者仍在运行，或末尾跟随纯步骤计划时，依旧判定存在活跃步骤。
+    const concurrentAndPlanItems: AcpTimelineItem[] = [
+      { kind: 'user', id: 'u-1', text: '并发排查', createdAt: 100 },
+      createAcpToolItem('tool-1', 'in_progress'),
+      createAcpToolItem('tool-2', 'completed', '读取样式文件'),
+      {
+        kind: 'plan',
+        id: 'plan-1',
+        entries: [{ content: '调整光学微珠', status: 'in_progress', priority: null }],
+        updatedAt: 210,
+      },
+    ]
+    expect(hasActiveAcpStep(concurrentAndPlanItems)).toBe(true)
+
+    // 3) 工具处于 pending 等待权限确认时，底部以暖琥珀语气胶囊提示且不与上方工具点阵重复。
+    const pendingItems: AcpTimelineItem[] = [
+      { kind: 'user', id: 'u-1', text: '执行命令', createdAt: 100 },
+      createAcpToolItem('tool-pending', 'pending'),
+    ]
+    view.rerender(
+      <AcpMessageList
+        sessionKey="acp-optical-1"
+        items={pendingItems}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running
+        visible
+      />,
+    )
+    const pendingPill = screen.getByRole('status')
+    expect(pendingPill.textContent).toContain('等待权限确认…')
+    expect(pendingPill.getAttribute('data-subtle')).toBe('true')
+    expect(pendingPill.getAttribute('data-tone')).toBe('warning')
+    expect(pendingPill.querySelector('[data-optical-pulse="true"]')).toBeNull()
+    expect(pendingPill.querySelector('[data-variant]')).toBeNull()
+
+    // 4) 工具全部结束、或开启新一轮后纯等待回复（即便旧轮次遗留异常未收口工具），底部展示温和光学微珠且无像素点阵。
+    const pureWaitingItems: AcpTimelineItem[] = [
+      { kind: 'user', id: 'u-1', text: '旧轮次', createdAt: 100 },
+      createAcpToolItem('tool-stale', 'in_progress'),
+      { kind: 'user', id: 'u-2', text: '新一轮纯等待', createdAt: 300 },
+      createAcpToolItem('tool-done', 'completed'),
+    ]
+    expect(hasActiveAcpStep(pureWaitingItems)).toBe(false)
+    view.rerender(
+      <AcpMessageList
+        sessionKey="acp-optical-1"
+        items={pureWaitingItems}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running
+        visible
+      />,
+    )
+    const waitingPill = screen.getByRole('status')
+    expect(waitingPill.getAttribute('data-subtle')).toBeNull()
+    expect(waitingPill.querySelector('[data-optical-pulse="true"]')).not.toBeNull()
+    expect(waitingPill.querySelector('[data-variant]')).toBeNull()
+
+    // 5) 独立无活跃步骤且处于等待权限态时，OpticalPulse 呈现暖琥珀语气。
+    cleanup()
+    render(<AcpTurnActivity running waitingPermission hasActiveStep={false} visible />)
+    const standaloneWarning = screen.getByRole('status')
+    expect(standaloneWarning.getAttribute('data-tone')).toBe('warning')
+    expect(
+      standaloneWarning.querySelector('[data-optical-pulse="true"]')?.getAttribute('data-tone'),
+    ).toBe('warning')
   })
 })

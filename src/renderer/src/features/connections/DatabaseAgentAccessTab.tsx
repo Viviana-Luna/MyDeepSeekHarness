@@ -1,7 +1,8 @@
 /** 数据库连接「Agent 权限」配置标签页：选择访问档位，并用可选表规则进一步收窄权限。 */
-import { Button, Checkbox, Input, Switch } from 'antd'
+import { Button, Checkbox, Input } from 'antd'
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { useId } from 'react'
+import { SettingsSwitch } from '../settings/SettingsPrimitives.tsx'
 import type {
   DatabaseAgentAccess,
   DatabaseAgentAccessMode,
@@ -274,7 +275,7 @@ export function DatabaseAgentAccessTab({
             关闭后模型工具不会发现或访问该连接。开启后选择最高权限档位，写入和 DDL 仍会单独确认。
           </p>
         </div>
-        <Switch
+        <SettingsSwitch
           aria-label="向模型开放此连接"
           checked={value.enabled}
           onChange={enabled => onChange({ ...value, enabled })}

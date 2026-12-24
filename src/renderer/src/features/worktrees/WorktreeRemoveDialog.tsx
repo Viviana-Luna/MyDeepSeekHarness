@@ -2,7 +2,7 @@
  * 安全移除 Git Worktree 确认弹窗组件：运行在 renderer。
  * 当目标 Worktree 存在未提交改动时展示醒目警示并要求显式勾选强制确认，防止误丢工作区更改。
  */
-import { Modal } from 'antd'
+import { Checkbox, Modal } from 'antd'
 import { useEffect, useState } from 'react'
 import type { GitWorktreeEntry } from '../../../../shared/git-worktree.ts'
 import styles from './Worktrees.module.css'
@@ -64,11 +64,11 @@ export function WorktreeRemoveDialog({
     >
       {target !== null && (
         <div className={styles.dialogBody}>
-          <p style={{ margin: 0, fontSize: 13 }}>
+          <p className={styles.dialogLead}>
             即将移除分支 <strong>{target.branch ?? target.head}</strong> 对应的 Worktree 目录：
           </p>
           <div className={styles.pathPreview}>{target.path}</div>
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)' }}>
+          <p className={styles.dialogHint}>
             仅删除该 Worktree 工作目录，Git
             提交记录和分支不会丢失；关联的历史对话会自动保留在当前主项目下。
           </p>
@@ -78,14 +78,13 @@ export function WorktreeRemoveDialog({
                 {dirtyWarning?.message ??
                   `检测到该 Worktree 仍有 ${String(effectiveDirtyCount)} 项未提交改动。`}
               </div>
-              <label className={styles.checkbox} style={{ marginTop: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={confirmForce}
-                  onChange={event => setConfirmForce(event.target.checked)}
-                />
-                <span>我已确认丢弃该 Worktree 中的未提交改动并强制移除</span>
-              </label>
+              <Checkbox
+                checked={confirmForce}
+                disabled={busy}
+                onChange={event => setConfirmForce(event.target.checked)}
+              >
+                我已确认丢弃该 Worktree 中的未提交改动并强制移除
+              </Checkbox>
             </div>
           )}
           {error !== null && (

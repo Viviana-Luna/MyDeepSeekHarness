@@ -109,12 +109,14 @@ export function flattenAcpEntries(
 
 const AcpThinkingDisclosure = memo(function AcpThinkingDisclosure({
   virtualKey,
+  turn,
   item,
   active,
   projectCwd,
   onOpenFile,
 }: {
   readonly virtualKey: string
+  readonly turn?: number | undefined
   readonly item: AcpThoughtItem
   readonly active: boolean
   readonly projectCwd: string
@@ -127,6 +129,7 @@ const AcpThinkingDisclosure = memo(function AcpThinkingDisclosure({
     <li
       className={convStyles.eventRow}
       data-virtual-key={virtualKey}
+      data-conversation-turn={turn}
       data-row-status={active ? undefined : 'settled'}
     >
       <details
@@ -167,10 +170,12 @@ export { AcpTurnActivity } from './AcpTurnActivity.tsx'
 
 const AcpUserRow = memo(function AcpUserRow({
   virtualKey,
+  turn,
   item,
   onContextMenu,
 }: {
   readonly virtualKey: string
+  readonly turn?: number | undefined
   readonly item: AcpUserItem
   readonly onContextMenu?:
     ((event: MouseEvent<HTMLLIElement>, markdown: string) => void) | undefined
@@ -193,6 +198,7 @@ const AcpUserRow = memo(function AcpUserRow({
     <li
       className={`${convStyles.message} ${convStyles.user}`}
       data-virtual-key={virtualKey}
+      data-conversation-turn={turn}
       onContextMenu={onContextMenu ? event => onContextMenu(event, item.text) : undefined}
     >
       <div className={convStyles.messageBody} data-glass-host="">
@@ -235,6 +241,7 @@ const AcpUserRow = memo(function AcpUserRow({
 
 const AcpAssistantRow = memo(function AcpAssistantRow({
   virtualKey,
+  turn,
   item,
   streaming,
   projectCwd,
@@ -242,6 +249,7 @@ const AcpAssistantRow = memo(function AcpAssistantRow({
   onContextMenu,
 }: {
   readonly virtualKey: string
+  readonly turn?: number | undefined
   readonly item: AcpAssistantItem
   readonly streaming: boolean
   readonly projectCwd: string
@@ -253,6 +261,7 @@ const AcpAssistantRow = memo(function AcpAssistantRow({
     <li
       className={`${convStyles.message} ${convStyles.assistant}`}
       data-virtual-key={virtualKey}
+      data-conversation-turn={turn}
       data-message-status={streaming ? 'streaming' : 'settled'}
       onContextMenu={onContextMenu ? event => onContextMenu(event, item.text) : undefined}
     >
@@ -271,11 +280,13 @@ const AcpAssistantRow = memo(function AcpAssistantRow({
 
 const AcpNoticeRow = memo(function AcpNoticeRow({
   virtualKey,
+  turn,
   item,
   sessionId,
   profileId,
 }: {
   readonly virtualKey: string
+  readonly turn?: number | undefined
   readonly item: AcpNoticeItem
   readonly sessionId?: string | null | undefined
   readonly profileId?: string | null | undefined
@@ -284,7 +295,12 @@ const AcpNoticeRow = memo(function AcpNoticeRow({
     item.authRequired === true || (item.tone === 'error' && isAcpAuthErrorMessage(item.text))
   if (needsAuth) {
     return (
-      <li className={convStyles.eventRow} data-virtual-key={virtualKey} data-row-status="settled">
+      <li
+        className={convStyles.eventRow}
+        data-virtual-key={virtualKey}
+        data-conversation-turn={turn}
+        data-row-status="settled"
+      >
         <AcpAuthNoticeCard
           text={item.text}
           createdAt={item.createdAt}
@@ -295,7 +311,12 @@ const AcpNoticeRow = memo(function AcpNoticeRow({
     )
   }
   return (
-    <li className={convStyles.eventRow} data-virtual-key={virtualKey} data-row-status="settled">
+    <li
+      className={convStyles.eventRow}
+      data-virtual-key={virtualKey}
+      data-conversation-turn={turn}
+      data-row-status="settled"
+    >
       <div
         className={
           item.tone === 'error' ? 'acp-notice acp-notice--error' : 'acp-notice acp-notice--info'
@@ -307,40 +328,20 @@ const AcpNoticeRow = memo(function AcpNoticeRow({
   )
 })
 
-/** 渲染单条展平后的 ACP 列表行。 */
-export function renderFlatAcpRow(input: {
-  readonly row: FlatAcpRow
-  readonly sessionId?: string | null | undefined
-  readonly profileId?: string | null | undefined
-  readonly projectCwd: string
-  readonly running: boolean
+function renderAcpToggleRow(input: {
+  readonly row: Extract<FlatAcpRow, { kind: 'turn-toggle' | 'explore-toggle' }>
+  readonly turn?: number | undefined
   readonly onToggleTurn: (turnKey: string) => void
   readonly onToggleExplore: (groupKey: string) => void
-  readonly collapsedPlanIds?: ReadonlySet<string> | undefined
-  readonly onTogglePlan?: ((planId: string) => void) | undefined
-  readonly onOpenFile?: AcpOpenFileHandler | undefined
-  readonly onMessageContextMenu?:
-    ((event: MouseEvent<HTMLLIElement>, markdown: string) => void) | undefined
 }): ReactNode {
-  const {
-    row,
-    sessionId,
-    profileId,
-    projectCwd,
-    running,
-    onToggleTurn,
-    onToggleExplore,
-    collapsedPlanIds,
-    onTogglePlan,
-    onOpenFile,
-    onMessageContextMenu,
-  } = input
+  const { row, turn, onToggleTurn, onToggleExplore } = input
   if (row.kind === 'turn-toggle') {
     return (
       <li
         key={row.key}
         className={convStyles.eventRow}
         data-virtual-key={row.key}
+        data-conversation-turn={turn}
         data-row-status="settled"
       >
         <button
@@ -356,27 +357,63 @@ export function renderFlatAcpRow(input: {
       </li>
     )
   }
-  if (row.kind === 'explore-toggle') {
-    return (
-      <li
-        key={row.key}
-        className={convStyles.eventRow}
-        data-virtual-key={row.key}
-        data-row-status="settled"
+  return (
+    <li
+      key={row.key}
+      className={convStyles.eventRow}
+      data-virtual-key={row.key}
+      data-conversation-turn={turn}
+      data-row-status="settled"
+    >
+      <button
+        type="button"
+        className={convStyles.processToggle}
+        aria-expanded={row.expanded}
+        data-explore-group="true"
+        onClick={() => onToggleExplore(row.groupKey)}
       >
-        <button
-          type="button"
-          className={convStyles.processToggle}
-          aria-expanded={row.expanded}
-          data-explore-group="true"
-          onClick={() => onToggleExplore(row.groupKey)}
-        >
-          <Search size={13} aria-hidden="true" />
-          <span>{row.label}</span>
-          <ChevronRight size={14} aria-hidden="true" />
-        </button>
-      </li>
-    )
+        <Search size={13} aria-hidden="true" />
+        <span>{row.label}</span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </li>
+  )
+}
+
+/** 渲染单条展平后的 ACP 列表行。 */
+export function renderFlatAcpRow(input: {
+  readonly row: FlatAcpRow
+  readonly turn?: number | undefined
+  readonly sessionId?: string | null | undefined
+  readonly profileId?: string | null | undefined
+  readonly projectId?: string | null | undefined
+  readonly projectCwd: string
+  readonly running: boolean
+  readonly onToggleTurn: (turnKey: string) => void
+  readonly onToggleExplore: (groupKey: string) => void
+  readonly collapsedPlanIds?: ReadonlySet<string> | undefined
+  readonly onTogglePlan?: ((planId: string) => void) | undefined
+  readonly onOpenFile?: AcpOpenFileHandler | undefined
+  readonly onMessageContextMenu?:
+    ((event: MouseEvent<HTMLLIElement>, markdown: string) => void) | undefined
+}): ReactNode {
+  const {
+    row,
+    turn,
+    sessionId,
+    profileId,
+    projectId,
+    projectCwd,
+    running,
+    onToggleTurn,
+    onToggleExplore,
+    collapsedPlanIds,
+    onTogglePlan,
+    onOpenFile,
+    onMessageContextMenu,
+  } = input
+  if (row.kind !== 'item') {
+    return renderAcpToggleRow({ row, turn, onToggleTurn, onToggleExplore })
   }
   const { item } = row
   if (item.kind === 'user') {
@@ -384,6 +421,7 @@ export function renderFlatAcpRow(input: {
       <AcpUserRow
         key={row.key}
         virtualKey={row.key}
+        turn={turn}
         item={item}
         onContextMenu={onMessageContextMenu}
       />
@@ -394,6 +432,7 @@ export function renderFlatAcpRow(input: {
       <AcpThinkingDisclosure
         key={row.key}
         virtualKey={row.key}
+        turn={turn}
         item={item}
         active={item.streaming === true && running}
         projectCwd={projectCwd}
@@ -406,6 +445,7 @@ export function renderFlatAcpRow(input: {
       <AcpAssistantRow
         key={row.key}
         virtualKey={row.key}
+        turn={turn}
         item={item}
         streaming={item.streaming && running}
         projectCwd={projectCwd}
@@ -419,8 +459,10 @@ export function renderFlatAcpRow(input: {
       <AcpToolDisclosure
         key={row.key}
         virtualKey={row.key}
+        turn={turn}
         item={item}
         sessionId={sessionId}
+        projectId={projectId}
         projectCwd={projectCwd}
         onOpenFile={onOpenFile}
       />
@@ -431,6 +473,7 @@ export function renderFlatAcpRow(input: {
       <AcpPlanRow
         key={row.key}
         virtualKey={row.key}
+        turn={turn}
         item={item}
         projectCwd={projectCwd}
         collapsed={collapsedPlanIds ? collapsedPlanIds.has(item.id) : undefined}
@@ -443,6 +486,7 @@ export function renderFlatAcpRow(input: {
     <AcpNoticeRow
       key={row.key}
       virtualKey={row.key}
+      turn={turn}
       item={item}
       sessionId={sessionId}
       profileId={profileId}

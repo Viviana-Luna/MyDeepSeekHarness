@@ -6,8 +6,25 @@
 import { GitPullRequest, KeyRound, Plus, RefreshCw } from 'lucide-react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { IconButton } from '../../shared/ui/IconButton.tsx'
+import {
+  SettingsButton,
+  SettingsInput,
+  SettingsSelect,
+  SettingsTabs,
+} from '../settings/SettingsPrimitives.tsx'
 import { useOptionalGitHub, type GitHubContextValue } from './GitHubProvider.tsx'
 import styles from './GitHub.module.css'
+
+const TAB_OPTIONS = [
+  { value: 'prs', label: 'Pull Requests' },
+  { value: 'issues', label: 'Issues' },
+] as const
+
+const STATE_OPTIONS = [
+  { value: 'open', label: '开放' },
+  { value: 'closed', label: '已关闭' },
+  { value: 'all', label: '全部' },
+] as const
 
 function GitHubDegradedState({
   github,
@@ -20,47 +37,45 @@ function GitHubDegradedState({
   if (status === null || !status.isGitHubRepo || status.repo === null) {
     return (
       <div className={styles.emptyState} data-github-degraded="non-github">
-        <GitPullRequest size={22} aria-hidden="true" />
+        <span className={styles.emptyIcon} aria-hidden="true">
+          <GitPullRequest size={20} />
+        </span>
         <strong>当前项目不是 GitHub 仓库</strong>
         <span>{status?.message ?? '未检测到指向 GitHub 或 GitHub Enterprise 的 Git 远端。'}</span>
-        <button
-          type="button"
-          className={styles.actionBtn}
+        <SettingsButton
+          variant="subtle"
+          icon={<RefreshCw size={13} aria-hidden="true" />}
           onClick={() => {
             void github.refreshStatus()
           }}
         >
-          <RefreshCw size={13} aria-hidden="true" />
           重新检测远端
-        </button>
+        </SettingsButton>
       </div>
     )
   }
   return (
     <div className={styles.emptyState} data-github-degraded="unauthenticated">
-      <KeyRound size={22} aria-hidden="true" />
+      <span className={styles.emptyIcon} aria-hidden="true">
+        <KeyRound size={20} />
+      </span>
       <strong>尚未完成 GitHub 认证</strong>
       <span>
         请在设置页配置 {status.repo.host} 的 Personal Access Token，或在本机运行{' '}
         <code>gh auth login</code> 后刷新。
       </span>
       <div className={styles.actionBar}>
-        <button
-          type="button"
-          className={`${styles.actionBtn ?? ''} ${styles.actionBtnPrimary ?? ''}`}
-          onClick={onOpenSettings}
-        >
+        <SettingsButton variant="primary" onClick={onOpenSettings}>
           配置 GitHub PAT
-        </button>
-        <button
-          type="button"
-          className={styles.actionBtn}
+        </SettingsButton>
+        <SettingsButton
+          variant="subtle"
           onClick={() => {
             void github.refreshStatus()
           }}
         >
           重新检测 gh CLI
-        </button>
+        </SettingsButton>
       </div>
     </div>
   )
@@ -133,7 +148,9 @@ export function GitHubLeftPanel() {
   if (github === null || github.project === undefined) {
     return (
       <div className={styles.emptyState}>
-        <GitPullRequest size={22} aria-hidden="true" />
+        <span className={styles.emptyIcon} aria-hidden="true">
+          <GitPullRequest size={20} />
+        </span>
         <span>请先选择一个项目以使用 GitHub 协作面板。</span>
       </div>
     )
@@ -179,44 +196,33 @@ export function GitHubLeftPanel() {
         </div>
       </div>
 
-      <div className={styles.tabs} role="tablist" aria-label="GitHub 列表分类">
-        {(
-          [
-            ['prs', 'Pull Requests'],
-            ['issues', 'Issues'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={github.activeTab === id}
-            className={`${styles.tabBtn ?? ''}${github.activeTab === id ? ` ${styles.tabBtnActive ?? ''}` : ''}`}
-            onClick={() => github.setActiveTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <SettingsTabs
+        aria-label="GitHub 列表分类"
+        fullWidth
+        options={TAB_OPTIONS}
+        value={github.activeTab}
+        onValueChange={github.setActiveTab}
+      />
 
       <div className={styles.filterRow}>
-        <input
-          className={styles.searchInput}
+        <SettingsInput
           aria-label="筛选 PR 或 Issue"
           placeholder="搜索标题、编号或作者…"
+          clearable
           value={github.searchQuery}
-          onChange={event => github.setSearchQuery(event.target.value)}
+          onValueChange={github.setSearchQuery}
         />
-        <select
-          className={styles.selectInput}
-          aria-label="状态筛选"
+        <SettingsSelect
+          className={styles.stateSelect}
+          label="状态筛选"
           value={github.stateFilter}
-          onChange={event => github.setStateFilter(event.target.value as 'open' | 'closed' | 'all')}
-        >
-          <option value="open">开放</option>
-          <option value="closed">已关闭</option>
-          <option value="all">全部</option>
-        </select>
+          options={STATE_OPTIONS}
+          onChange={value => {
+            if (value === 'open' || value === 'closed' || value === 'all') {
+              github.setStateFilter(value)
+            }
+          }}
+        />
       </div>
 
       {github.error !== null && (

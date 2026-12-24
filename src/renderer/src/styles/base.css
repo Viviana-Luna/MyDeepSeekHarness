@@ -127,7 +127,7 @@ dialog,
 }
 
 /* 裁切只改变绘制，定位与键盘滚动仍使用菜单的完整尺寸。 */
-[data-menu-motion]:not([data-menu-morph]) {
+[data-menu-motion]:not([data-menu-morph]):not([data-menu-motion-mode='morph']) {
   --menu-fold: -64px -64px 58% -64px;
   opacity: 1;
   clip-path: inset(-64px);
@@ -138,14 +138,14 @@ dialog,
 [data-menu-motion='closing'] {
   pointer-events: none;
 }
-[data-menu-motion='closing']:not([data-menu-morph]) {
+[data-menu-motion='closing']:not([data-menu-morph]):not([data-menu-motion-mode='morph']) {
   opacity: 0;
   clip-path: inset(var(--menu-fold));
   transition-duration: var(--menu-exit);
   transition-timing-function: ease-in;
 }
 @starting-style {
-  [data-menu-motion='open']:not([data-menu-morph]) {
+  [data-menu-motion='open']:not([data-menu-morph]):not([data-menu-motion-mode='morph']) {
     opacity: 0;
     clip-path: inset(var(--menu-fold));
   }
@@ -156,6 +156,14 @@ dialog,
   border-color: transparent !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.anchored-menu-morph-backdrop {
+  position: fixed;
+  z-index: 168;
+  display: none;
+  pointer-events: none;
 }
 
 .anchored-menu-morph-svg {
@@ -170,14 +178,29 @@ dialog,
   fill: var(--morph-fill, var(--surface));
   stroke: color-mix(
     in srgb,
-    var(--line-strong) calc(var(--morph-stroke-opacity, 1) * 100%),
+    var(--morph-stroke, var(--line-strong)) calc(var(--morph-stroke-opacity, 1) * 100%),
     transparent
   );
   stroke-width: 1px;
   filter: drop-shadow(0 12px 24px rgb(0 0 0 / calc(var(--morph-stroke-opacity, 1) * 0.22)));
 }
 
+/* 毛玻璃弹层由兄弟 backdrop 层承载真实 backdrop-filter 与渐变填充，SVG 路径只负责描边与柔和落影，避免重复叠色。 */
+.anchored-menu-morph-svg[data-morph-glass='true'] path {
+  fill: transparent;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .anchored-menu-morph-backdrop {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
 @media (forced-colors: active) {
+  .anchored-menu-morph-backdrop {
+    display: none !important;
+  }
   .anchored-menu-morph-svg mask {
     forced-color-adjust: none;
   }

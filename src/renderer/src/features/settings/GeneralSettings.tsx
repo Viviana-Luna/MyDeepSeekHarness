@@ -3,8 +3,8 @@
  * 运行在 renderer；主机设置通过 `mutate` 写入后台，外观配色直接同步至桌面设置 Store，不持有外部资源。
  */
 import { Modal } from 'antd'
-import { AlertTriangle, Monitor, Moon, Sun } from 'lucide-react'
-import { useState } from 'react'
+import { AlertTriangle } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 
 import type {
   DesktopCloseBehavior,
@@ -32,6 +32,7 @@ import {
   SettingsSwitch,
 } from './SettingsPrimitives.tsx'
 import { AppUpdatesSettingsSection } from '../updates/AppUpdatesSettingsSection.tsx'
+import { ColorSchemeSelector } from './ColorSchemeSelector.tsx'
 import './general-presets.css'
 
 interface GeneralSettingsProps {
@@ -45,16 +46,6 @@ interface GeneralSettingsProps {
   ): Promise<boolean>
 }
 
-const COLOR_SCHEMES: readonly {
-  readonly id: DesktopColorScheme
-  readonly label: string
-  readonly icon: typeof Sun
-}[] = [
-  { id: 'light', label: '浅色', icon: Sun },
-  { id: 'dark', label: '深色', icon: Moon },
-  { id: 'system', label: '跟随系统', icon: Monitor },
-]
-
 function permissionLabel(value: string): string {
   return permissionPresetLabel(value, value)
 }
@@ -63,52 +54,6 @@ function parseCloseBehaviorValue(value: string): DesktopCloseBehavior {
   if (value === 'tray') return 'tray'
   if (value === 'quit') return 'quit'
   return 'ask'
-}
-
-function ColorSchemeSelector({
-  current,
-  onSelect,
-}: {
-  readonly current: DesktopColorScheme | undefined
-  onSelect(scheme: DesktopColorScheme): void
-}) {
-  return (
-    <div
-      className="color-scheme-options gp-color-scheme-options"
-      role="radiogroup"
-      aria-label="外观配色"
-    >
-      {COLOR_SCHEMES.map(({ id, label, icon: Icon }) => {
-        const selected = current === id
-        const cardClassName = selected ? 'gp-scheme-card is-selected' : 'gp-scheme-card'
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            className={cardClassName}
-            onClick={() => {
-              onSelect(id)
-            }}
-          >
-            <span className="gp-scheme-preview" data-scheme={id} aria-hidden="true">
-              <span className="gp-scheme-preview__sidebar" />
-              <span className="gp-scheme-preview__canvas">
-                <span className="gp-scheme-preview__bar" />
-                <span className="gp-scheme-preview__line" />
-                <span className="gp-scheme-preview__line gp-scheme-preview__line--short" />
-              </span>
-            </span>
-            <span className="gp-scheme-card__label">
-              <Icon size={14} aria-hidden="true" />
-              <span>{label}</span>
-            </span>
-          </button>
-        )
-      })}
-    </div>
-  )
 }
 
 function FullAccessConfirmModal({
@@ -438,6 +383,81 @@ function InterfaceInputSection({
   )
 }
 
+function extractPresetMapKeys(source: unknown): readonly string[] {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return []
+  return Object.keys(source).filter(key => key !== 'custom')
+}
+
+function resolvePermissionOptions(
+  permission: HostSettingsNamespace | undefined,
+  catalog: readonly { readonly value: string; readonly selectable: boolean }[] | null,
+  current: string | undefined,
+): readonly string[] {
+  if (permission === undefined) return []
+  const fromSchema = enumStringsAtField(permission.schema, 'defaultPreset')
+  const fromPresets = [
+    ...extractPresetMapKeys(permission.value.presets),
+    ...extractPresetMapKeys(permission.base?.presets),
+  ]
+  const fromCatalog =
+    catalog === null
+      ? []
+      : catalog
+          .filter(item => item.selectable && item.value !== 'auto' && item.value !== 'auto-review')
+          .map(item => item.value)
+  return [
+    ...new Set([
+      ...fromSchema,
+      ...fromPresets,
+      ...fromCatalog,
+      ...(current === undefined ? [] : [current]),
+    ]),
+  ]
+}
+
+function extractDefaultPresetValue(
+  permission: HostSettingsNamespace | undefined,
+): string | undefined {
+  if (typeof permission?.value.defaultPreset === 'string') return permission.value.defaultPreset
+  if (typeof permission?.base?.defaultPreset === 'string') return permission.base.defaultPreset
+  return undefined
+}
+
+function useResolvedPermissionSettings(permission: HostSettingsNamespace | undefined) {
+  const store = useWorkspaceStore()
+  const snapshot = useWorkspaceSnapshot()
+  const requestedRef = useRef(false)
+  const rawCurrent = extractDefaultPresetValue(permission)
+  const localOptions = resolvePermissionOptions(permission, null, rawCurrent)
+
+  useEffect(() => {
+    if (
+      permission === undefined ||
+      requestedRef.current ||
+      (localOptions.length > 0 && rawCurrent !== undefined) ||
+      snapshot.permissionCatalog !== null ||
+      snapshot.permissionCatalogError !== null ||
+      snapshot.loadingPermissionCatalog
+    ) {
+      return
+    }
+    requestedRef.current = true
+    void store.loadPermissionCatalog()
+  }, [
+    localOptions.length,
+    permission,
+    rawCurrent,
+    snapshot.loadingPermissionCatalog,
+    snapshot.permissionCatalog,
+    snapshot.permissionCatalogError,
+    store,
+  ])
+
+  const options = resolvePermissionOptions(permission, snapshot.permissionCatalog, rawCurrent)
+  const fallback = options.includes('workspace-write') ? 'workspace-write' : options[0]
+  return { current: rawCurrent ?? fallback, options }
+}
+
 /** 渲染「通用设置」页，分为「新会话默认」与「界面与输入」两个分组卡片。 */
 export function GeneralSettings({ document, presetRoster, saving, mutate }: GeneralSettingsProps) {
   const store = useWorkspaceStore()
@@ -446,17 +466,8 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
   const writable = document?.writable === true
   const hostDisabled = !writable || saving !== null
   const permission = namespaceOf(document, 'permission', 'permissionPresets')
-  const permissionCurrent =
-    typeof permission?.value.defaultPreset === 'string' ? permission.value.defaultPreset : undefined
-  const permissionOptions =
-    permission === undefined
-      ? []
-      : [
-          ...new Set([
-            ...enumStringsAtField(permission.schema, 'defaultPreset'),
-            ...(permissionCurrent === undefined ? [] : [permissionCurrent]),
-          ]),
-        ]
+  const { current: permissionCurrent, options: permissionOptions } =
+    useResolvedPermissionSettings(permission)
   const presetNamespace = namespaceOf(document, 'agent-presets')
   const configuredPreset = presetNamespace?.value.selectedDefault ?? presetNamespace?.value.default
   const presetCurrent =

@@ -3,12 +3,22 @@
  * 验证 PR 文件 Diff、CI Checks 失败日志展示、Review 表单提交，以及一键拉取到新 Worktree 与交给 Agent 审阅/修复 CI。
  */
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubPrDetailView } from '../src/renderer/src/features/github/GitHubPrDetailView.tsx'
+import { GitHubSettingsPage } from '../src/renderer/src/features/github/GitHubSettingsPage.tsx'
+
+beforeEach(() => {
+  // jsdom 未实现原生 Popover Top Layer，显式展开 [popover][data-open] 供 GlassSelect 角色查询命中。
+  const style = document.createElement('style')
+  style.dataset.testPopover = 'true'
+  style.textContent = '[popover][data-open]{display:block!important;}'
+  document.head.appendChild(style)
+})
 
 afterEach(() => {
   cleanup()
+  document.head.querySelector('style[data-test-popover="true"]')?.remove()
 })
 
 describe('GitHubPrDetailView 审阅与工作流联动', () => {
@@ -82,19 +92,31 @@ describe('GitHubPrDetailView 审阅与工作流联动', () => {
     fireEvent.click(screen.getByRole('button', { name: /交给 Agent 修复失败 CI/u }))
     expect(onDispatchFixCi).toHaveBeenCalledOnce()
 
-    // 提交 Review 评论
+    // 提交 Review 评论（使用 my-liquid-glass-ui GlassSelect 组合框）
     fireEvent.change(screen.getByLabelText('Review 意见'), { target: { value: '实现很干净' } })
-    fireEvent.change(screen.getByLabelText('Review 结论'), { target: { value: 'APPROVE' } })
+    const reviewSelect = screen.getByRole('combobox', { name: 'Review 结论' })
+    reviewSelect.focus()
+    fireEvent.keyDown(reviewSelect, { key: 'ArrowDown', keyCode: 40 })
+    const reviewListbox = await screen.findByRole('listbox')
+    fireEvent.click(within(reviewListbox).getByRole('option', { name: 'Approve（通过）' }))
     fireEvent.click(screen.getByRole('button', { name: '提交 Review' }))
     await waitFor(() => {
       expect(onSubmitReview).toHaveBeenCalledWith('APPROVE', '实现很干净')
     })
 
-    // 切换至文件 Diff 与 CI Checks 查看失败日志
-    fireEvent.click(screen.getByRole('tab', { name: /文件 Diff/u }))
+    // 切换至文件 Diff 与 CI Checks 查看失败日志（SettingsTabs 渲染分段单选按钮）
+    fireEvent.click(screen.getByRole('radio', { name: /文件 Diff/u }))
     expect(screen.getByText(/DESKTOP_GITHUB_CHANNELS/u)).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('tab', { name: /CI Checks/u }))
+    fireEvent.click(screen.getByRole('radio', { name: /CI Checks/u }))
     expect(screen.getByText(/FAIL tests\/demo\.spec\.ts/u)).toBeTruthy()
+  })
+
+  it('GitHub 设置页使用统一设置中心表单组件，不渲染原生 select', () => {
+    const { container } = render(<GitHubSettingsPage />)
+    expect(screen.getByRole('heading', { name: 'GitHub 协作' })).toBeTruthy()
+    expect(screen.getByLabelText('GitHub 主机域名')).toBeTruthy()
+    expect(screen.getByLabelText('GitHub Personal Access Token')).toBeTruthy()
+    expect(container.querySelector('select')).toBeNull()
   })
 })

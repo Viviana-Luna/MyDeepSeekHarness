@@ -326,8 +326,14 @@ export async function verifyHostRecoveryAndUnsavedGuards(state: LocalVerifyState
       await new Promise(resolve => {
         setTimeout(resolve, 100)
       })
-      await clickTrustedElement(state.bridge.win, '[data-window-menu-trigger="true"]')
-      await clickTrustedElement(state.bridge.win, '[data-window-action="close"]')
+      if (process.platform === 'win32') {
+        await clickTrustedElement(
+          state.bridge.win,
+          '.window-controls-capsule [data-window-action="close"]',
+        )
+      } else {
+        state.bridge.win.close()
+      }
     }
     const closeGuardReady =
       navigationGuardReady &&

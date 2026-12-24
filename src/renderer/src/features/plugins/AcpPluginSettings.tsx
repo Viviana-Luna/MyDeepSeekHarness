@@ -2,8 +2,9 @@
  * 插件管理面板中的内置「ACP 外部代理」卡片与详情页。
  * 运行在 renderer；集中管理全局启停开关、引擎新增/编辑/探测与受控 MCP 外围能力开关。
  */
-import { Button, Checkbox, Switch } from 'antd'
+import { Button, Checkbox } from 'antd'
 import { Bot, Download, LoaderCircle, Plus, RefreshCw, Settings2 } from 'lucide-react'
+import { SettingsSwitch } from '../settings/SettingsPrimitives.tsx'
 import { AcpAuthActions } from '../acp/AcpAuthActions.tsx'
 import { canAcpProfileLogin, canAcpProfileLogout } from '../acp/acp-auth.ts'
 import { useOptionalAcp } from '../acp/AcpProvider.tsx'
@@ -48,11 +49,10 @@ export function AcpBuiltinPluginRow({ onOpen }: { readonly onOpen: () => void })
           {!enabled && <small data-status="disabled">已停用</small>}
         </span>
       </button>
-      <Switch
+      <SettingsSwitch
         checked={enabled}
         aria-label={`启用 ${ACP_BUILTIN_PLUGIN.title}`}
         disabled={acp === null || toggling}
-        loading={toggling}
         onChange={next => {
           void acp?.setEnabled(next)
         }}
@@ -277,11 +277,10 @@ export function AcpPluginSettings() {
               : '已停用 · 新对话的「ACP 智能体」入口已隐藏'}
           </p>
         </div>
-        <Switch
+        <SettingsSwitch
           checked={acp.enabled}
           aria-label={`启用 ${ACP_BUILTIN_PLUGIN.title}`}
           disabled={acp.togglingEnabled}
-          loading={acp.togglingEnabled}
           onChange={next => {
             void acp.setEnabled(next)
           }}

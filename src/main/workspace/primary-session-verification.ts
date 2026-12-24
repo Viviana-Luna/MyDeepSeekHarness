@@ -93,11 +93,15 @@ export function bindDidFinishLoadHandler(options: {
     }
     win.webContents.navigationHistory.clear()
     if (process.platform === 'darwin') {
-      win.setWindowButtonVisibility(false)
+      // 工作台加载后恢复 macOS 原生红绿灯并校准到顶行胶囊中线，退出全屏后同步复位。
+      const syncTrafficLights = () => {
+        if (win.isDestroyed()) return
+        win.setWindowButtonVisibility(true)
+        win.setWindowButtonPosition?.({ x: 18, y: 18 })
+      }
+      syncTrafficLights()
       if (!state.workspaceOpened) {
-        win.on('leave-full-screen', () => {
-          if (!win.isDestroyed()) win.setWindowButtonVisibility(false)
-        })
+        win.on('leave-full-screen', syncTrafficLights)
       }
     }
     const firstWorkspaceOpen = !state.workspaceOpened

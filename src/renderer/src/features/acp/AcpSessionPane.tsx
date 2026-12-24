@@ -3,7 +3,7 @@
  * 移除冗余顶部路径栏以避免与 Windows 右上角悬浮胶囊冲突。
  * 运行在 renderer；可独立占据主区，也可作为 `WorkTabPanels` 双栏分屏的任意一侧窗格。
  */
-import { memo, useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { ConversationFrame } from '../conversation/ConversationFrame.tsx'
@@ -13,6 +13,7 @@ import { PixelMatrix } from '../conversation/PixelMatrix.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { AcpComposer } from './AcpComposer.tsx'
 import { AcpMessageList } from './AcpMessageList.tsx'
+import { findActiveDockPlan } from './acp-plan-utils.ts'
 import { SubagentRunCards } from '../orchestration/SubagentRunCards.tsx'
 import { useAcpSession } from './AcpProvider.tsx'
 import './acp.css'
@@ -58,6 +59,12 @@ export const AcpSessionPane = memo(function AcpSessionPane({
     [openFile, targetProjectId],
   )
 
+  const liveTimeline = live?.timeline
+  const activePlan = useMemo(
+    () => (liveTimeline ? findActiveDockPlan(liveTimeline) : null),
+    [liveTimeline],
+  )
+
   if (!live) {
     return (
       <section className="acp-pane acp-pane--empty" hidden={!visible}>
@@ -73,6 +80,7 @@ export const AcpSessionPane = memo(function AcpSessionPane({
     <AcpMessageList
       sessionKey={sessionId}
       profileId={summary.profileId}
+      projectId={summary.projectId}
       items={timeline}
       projectCwd={summary.cwd}
       running={isRunning}
@@ -114,6 +122,7 @@ export const AcpSessionPane = memo(function AcpSessionPane({
           sessionId={sessionId}
           summary={summary}
           visible={visible}
+          activePlan={activePlan}
           pendingPermissions={pendingPermissions}
           pendingInteractions={pendingInteractions}
           queuedPrompts={queuedPrompts}

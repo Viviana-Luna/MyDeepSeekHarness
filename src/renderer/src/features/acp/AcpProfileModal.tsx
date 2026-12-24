@@ -1,9 +1,10 @@
 /**
  * ACP 引擎配置弹窗：支持编辑内置 Antigravity 的路径/沙箱/默认工具域，或新增/删除自定义 ACP CLI。
- * 运行在 renderer；复用 Ant Design Modal 管理焦点限制与 Escape 关闭。
+ * 运行在 renderer；复用 Ant Design Modal 管理焦点限制与 Escape 关闭，表单控件统一复用设置中心组件库。
  */
-import { Modal } from 'antd'
+import { Checkbox, Modal } from 'antd'
 import { memo, useEffect, useState } from 'react'
+import { SettingsButton, SettingsInput, SettingsTextarea } from '../settings/SettingsPrimitives.tsx'
 import { useAcp } from './AcpProvider.tsx'
 import { ACP_TOOL_DOMAINS, type AcpToolDomain } from './acp-types.ts'
 
@@ -33,64 +34,60 @@ function AcpProfileFormBody(props: {
     <>
       <label className="acp-field">
         <span>显示名称</span>
-        <input
-          type="text"
+        <SettingsInput
+          aria-label="显示名称"
           value={props.name}
           disabled={props.isBuiltin}
           placeholder="例如：Claude Code ACP"
-          onChange={event => props.onNameChange(event.target.value)}
+          onValueChange={props.onNameChange}
         />
       </label>
       <label className="acp-field">
         <span>可执行命令或路径（默认留逻辑命令名以跨机器自动探测）</span>
-        <input
-          type="text"
+        <SettingsInput
+          aria-label="可执行命令或路径"
           value={props.command}
           placeholder="例如：agy 或 /opt/homebrew/bin/agy"
-          onChange={event => props.onCommandChange(event.target.value)}
+          onValueChange={props.onCommandChange}
         />
       </label>
       <label className="acp-field">
         <span>启动参数（每行一个参数；禁止写入跳过权限参数）</span>
-        <textarea
+        <SettingsTextarea
+          aria-label="启动参数"
           rows={3}
           value={props.argsText}
           placeholder="acp"
-          onChange={event => props.onArgsChange(event.target.value)}
+          onValueChange={props.onArgsChange}
         />
       </label>
       <div className="acp-field-checks">
         {props.isBuiltin && (
-          <label className="acp-inline-check">
-            <input
-              type="checkbox"
-              checked={props.sandbox}
-              onChange={event => props.onSandboxChange(event.target.checked)}
-            />
-            <span>启用 Antigravity 沙箱模式（附加 --sandbox）</span>
-          </label>
+          <Checkbox
+            checked={props.sandbox}
+            onChange={event => props.onSandboxChange(event.target.checked)}
+          >
+            启用 Antigravity 沙箱模式（附加 --sandbox）
+          </Checkbox>
         )}
-        <label className="acp-inline-check">
-          <input
-            type="checkbox"
-            checked={props.disabled}
-            onChange={event => props.onDisabledChange(event.target.checked)}
-          />
-          <span>停用该引擎</span>
-        </label>
+        <Checkbox
+          checked={props.disabled}
+          onChange={event => props.onDisabledChange(event.target.checked)}
+        >
+          停用该引擎
+        </Checkbox>
       </div>
       <div className="acp-field">
         <span>默认经 MCP 开放的 MyDSH 外围能力</span>
         <div className="acp-domain-grid acp-domain-grid--compact">
           {ACP_TOOL_DOMAINS.map(item => (
-            <label key={item.id} className="acp-inline-check">
-              <input
-                type="checkbox"
-                checked={props.defaultDomains.includes(item.id)}
-                onChange={() => props.onToggleDomain(item.id)}
-              />
-              <span>{item.label}</span>
-            </label>
+            <Checkbox
+              key={item.id}
+              checked={props.defaultDomains.includes(item.id)}
+              onChange={() => props.onToggleDomain(item.id)}
+            >
+              {item.label}
+            </Checkbox>
           ))}
         </div>
       </div>
@@ -164,7 +161,10 @@ export const AcpProfileModal = memo(function AcpProfileModal() {
       title={editing ? `配置 ACP 引擎：${editing.name}` : '添加自定义 ACP 引擎'}
       onCancel={acp.closeProfileModal}
       footer={null}
+      centered
       destroyOnHidden
+      classNames={{ container: 'mydsh-glass-dialog', mask: 'mydsh-glass-mask' }}
+      focusable={{ trap: true, focusTriggerAfterClose: true }}
       width={520}
     >
       <div className="acp-modal-form">
@@ -185,31 +185,29 @@ export const AcpProfileModal = memo(function AcpProfileModal() {
         />
         <div className="acp-modal-footer">
           {editing && !isBuiltin && (
-            <button
-              type="button"
-              className="acp-btn acp-btn--danger"
+            <SettingsButton
+              variant="danger"
               disabled={acp.busy}
               onClick={() => {
                 void handleRemove()
               }}
             >
               删除引擎
-            </button>
+            </SettingsButton>
           )}
           <div className="acp-modal-footer__right">
-            <button type="button" className="acp-btn" onClick={acp.closeProfileModal}>
+            <SettingsButton variant="subtle" onClick={acp.closeProfileModal}>
               取消
-            </button>
-            <button
-              type="button"
-              className="acp-btn acp-btn--primary"
+            </SettingsButton>
+            <SettingsButton
+              variant="primary"
               disabled={acp.busy || !name.trim() || !command.trim()}
               onClick={() => {
                 void handleSave()
               }}
             >
               保存并探测
-            </button>
+            </SettingsButton>
           </div>
         </div>
       </div>

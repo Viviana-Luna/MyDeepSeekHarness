@@ -139,7 +139,7 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
     store.setView('conversation')
   }
   const visibleModes = modes.filter(
-    item => !['trajectory', 'terminal', 'browser', 'acp'].includes(item.id),
+    item => !['trajectory', 'terminal', 'browser', 'acp', 'command-watch'].includes(item.id),
   )
   // 对话模式在最左竖条拆分为 Code 与 Work 两个独立按钮，计数与按钮数量保持一致。
   const railTabCount =

@@ -74,6 +74,7 @@ vi.mock('../src/renderer/src/features/project-workspace/ProjectWorkspaceProvider
 }))
 vi.mock('../src/renderer/src/features/window/WindowControls.tsx', () => ({
   WindowControls: () => null,
+  useSharedWindowState: () => ({ state: null, readError: '' }),
 }))
 vi.mock('../src/renderer/src/pages/workspace/components/topbar/useSessionTabGlass.ts', () => ({
   useSessionTabGlass: (
@@ -427,8 +428,10 @@ describe('统一工作标签导航', () => {
   it('单标签与多标签状态下均不渲染浮动操作胶囊或顶栏右侧平铺与新建按钮，并支持快捷键唤起总览', () => {
     const view = render(<Topbar visible={false} />)
     const header = document.querySelector<HTMLElement>('.session-chrome')
+    const frame = document.querySelector<HTMLElement>('.session-tabs-frame')
     expect(document.querySelector('[data-floating-tab-actions="true"]')).toBeNull()
-    expect(header?.getAttribute('aria-hidden')).toBe('true')
+    expect(header?.dataset.tabsVisible).toBe('false')
+    expect(frame?.getAttribute('aria-hidden')).toBe('true')
     expect(screen.queryByRole('button', { name: '平铺选择标签' })).toBeNull()
     expect(screen.queryByRole('button', { name: '新建工作标签' })).toBeNull()
 
@@ -458,7 +461,8 @@ describe('统一工作标签导航', () => {
 
     view.rerender(<Topbar visible />)
     expect(document.querySelector('[data-floating-tab-actions="true"]')).toBeNull()
-    expect(header?.getAttribute('aria-hidden')).toBe('false')
+    expect(header?.dataset.tabsVisible).toBe('true')
+    expect(frame?.getAttribute('aria-hidden')).toBe('false')
     expect(screen.queryByRole('button', { name: '平铺选择标签' })).toBeNull()
     expect(screen.queryByRole('button', { name: '新建工作标签' })).toBeNull()
   })

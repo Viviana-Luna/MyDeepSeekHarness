@@ -8,34 +8,15 @@ import { memo, useState } from 'react'
 import convStyles from '../conversation/ConversationView.module.css'
 import { MessageMarkdown } from '../conversation/MessageMarkdown.tsx'
 import type { AcpOpenFileHandler } from './AcpMessageRows.tsx'
-import type { AcpPlanEntry, AcpTimelineItem } from './acp-types.ts'
-
-type AcpPlanItem = Extract<AcpTimelineItem, { kind: 'plan' }>
-
-function normalizePlanStatus(status: string): 'done' | 'active' | 'failed' | 'skipped' | 'pending' {
-  const normalized = status.trim().toLowerCase()
-  if (normalized === 'completed' || normalized === 'done') return 'done'
-  if (normalized === 'in_progress' || normalized === 'running' || normalized === 'active') {
-    return 'active'
-  }
-  if (normalized === 'failed' || normalized === 'error') return 'failed'
-  if (normalized === 'skipped' || normalized === 'cancelled' || normalized === 'canceled') {
-    return 'skipped'
-  }
-  return 'pending'
-}
-
-function planStatusLabel(status: string): string {
-  const kind = normalizePlanStatus(status)
-  if (kind === 'done') return '已完成'
-  if (kind === 'active') return '进行中'
-  if (kind === 'failed') return '失败'
-  if (kind === 'skipped') return '已跳过'
-  return '待办'
-}
+import {
+  acpPlanStatusLabel,
+  countAcpPlanProgress,
+  normalizeAcpPlanStatus,
+  type AcpPlanItem,
+} from './acp-plan-utils.ts'
 
 function PlanEntryStatusIcon({ status }: { readonly status: string }) {
-  const kind = normalizePlanStatus(status)
+  const kind = normalizeAcpPlanStatus(status)
   if (kind === 'done') return <CheckCircle2 size={14} aria-hidden="true" />
   if (kind === 'active') return <CircleDot size={14} aria-hidden="true" />
   return <Circle size={13} aria-hidden="true" />
@@ -45,14 +26,6 @@ function extractFileName(filePath: string): string {
   const normalized = filePath.replaceAll('\\', '/')
   const lastSlash = normalized.lastIndexOf('/')
   return lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized
-}
-
-function countCompletedEntries(entries: readonly AcpPlanEntry[]): number {
-  let done = 0
-  for (const entry of entries) {
-    if (normalizePlanStatus(entry.status) === 'done') done += 1
-  }
-  return done
 }
 
 /** 估算单张 ACP 计划卡片在虚拟列表中的初始像素高度，覆盖 Markdown 正文与步骤条目。 */
@@ -68,6 +41,7 @@ export function estimateAcpPlanHeight(item: AcpPlanItem): number {
 /** 渲染单条 ACP 执行计划卡片，清晰展示标题、摘要、Markdown 方案全文与步骤进度列表。 */
 export const AcpPlanRow = memo(function AcpPlanRow({
   virtualKey,
+  turn,
   item,
   projectCwd,
   collapsed: controlledCollapsed,
@@ -75,6 +49,7 @@ export const AcpPlanRow = memo(function AcpPlanRow({
   onOpenFile,
 }: {
   readonly virtualKey: string
+  readonly turn?: number | undefined
   readonly item: AcpPlanItem
   readonly projectCwd: string
   readonly collapsed?: boolean | undefined
@@ -92,12 +67,13 @@ export const AcpPlanRow = memo(function AcpPlanRow({
   const hasMarkdown = typeof item.markdown === 'string' && item.markdown.trim().length > 0
   const hasEntries = item.entries.length > 0
   const hasBody = Boolean(item.summary) || hasMarkdown || hasEntries
-  const completedCount = hasEntries ? countCompletedEntries(item.entries) : 0
+  const completedCount = hasEntries ? countAcpPlanProgress(item.entries).done : 0
 
   return (
     <li
       className={convStyles.eventRow}
       data-virtual-key={virtualKey}
+      data-conversation-turn={turn}
       data-row-status="settled"
       data-acp-plan-row="true"
     >
@@ -151,7 +127,7 @@ export const AcpPlanRow = memo(function AcpPlanRow({
             {hasEntries && (
               <ul className="acp-plan-card__list">
                 {item.entries.map((entry, index) => {
-                  const statusKind = normalizePlanStatus(entry.status)
+                  const statusKind = normalizeAcpPlanStatus(entry.status)
                   return (
                     <li
                       key={`${entry.content}:${String(index)}`}
@@ -163,7 +139,7 @@ export const AcpPlanRow = memo(function AcpPlanRow({
                       </span>
                       <span className="acp-plan-card__entry-text">{entry.content}</span>
                       <small className="acp-plan-card__entry-status">
-                        {planStatusLabel(entry.status)}
+                        {acpPlanStatusLabel(entry.status)}
                       </small>
                     </li>
                   )

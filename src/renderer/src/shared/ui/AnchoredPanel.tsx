@@ -266,7 +266,7 @@ export function AnchoredPanel({
         data-menu-motion={
           isMorph ? (open && position.visibility === 'visible' ? 'open' : 'closing') : undefined
         }
-        data-menu-morph={isMorph ? 'settled' : undefined}
+        data-menu-motion-mode={isMorph ? 'morph' : undefined}
       >
         {activeChildren}
       </div>

@@ -107,14 +107,12 @@ button.pill[aria-expanded='true'] > svg {
   max-height: min(320px, calc(100vh - 80px));
   padding: 5px;
   overflow: hidden auto;
-  border: 1px solid light-dark(rgb(15 23 42 / 0.1), rgb(255 255 255 / 0.15));
+  border: 1px solid var(--glass-popup-border);
   border-radius: 16px;
-  background: light-dark(rgb(255 255 255 / 0.86), rgb(26 27 32 / 0.84));
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
-  box-shadow:
-    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.1)),
-    0 18px 48px light-dark(rgb(15 23 42 / 0.14), rgb(0 0 0 / 0.42));
+  background: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
   color: var(--text);
 }
 

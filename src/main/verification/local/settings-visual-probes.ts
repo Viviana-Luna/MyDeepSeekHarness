@@ -225,9 +225,8 @@ export const LARGE_WINDOW_LAYOUT_PROBE = `(async () => {
     const searchTrigger = document.querySelector('.session-search-trigger')
     const shellStyle = shell instanceof HTMLElement ? getComputedStyle(shell) : null
     const expectedTop = Number.parseFloat(shellStyle?.getPropertyValue('--window-edge') ?? '')
-      + (shell?.getAttribute('data-session-tabs-visible') === 'true'
-        ? Number.parseFloat(shellStyle?.getPropertyValue('--session-chrome-height') ?? '')
-          + Number.parseFloat(shellStyle?.getPropertyValue('--window-gap') ?? '') : 0)
+      + Number.parseFloat(shellStyle?.getPropertyValue('--session-chrome-height') ?? '')
+      + Number.parseFloat(shellStyle?.getPropertyValue('--window-gap') ?? '')
     if (shell instanceof HTMLElement
       && Math.abs(shell.getBoundingClientRect().width - innerWidth) <= 1
       && document.querySelectorAll('.app-shell > .island:not([hidden])').length === 3
@@ -347,9 +346,9 @@ export const NARROW_RIGHT_PANEL_HIDDEN_PROBE = `(async () => {
       && main instanceof HTMLElement) {
       const style = getComputedStyle(shell)
       const edge = Number.parseFloat(style.getPropertyValue('--window-edge'))
-      const expectedTop = edge + (shell.dataset.sessionTabsVisible === 'true'
-        ? Number.parseFloat(style.getPropertyValue('--session-chrome-height'))
-          + Number.parseFloat(style.getPropertyValue('--window-gap')) : 0)
+      const expectedTop = edge
+        + Number.parseFloat(style.getPropertyValue('--session-chrome-height'))
+        + Number.parseFloat(style.getPropertyValue('--window-gap'))
       const mainRect = main.getBoundingClientRect()
       const conversationRect = main.querySelector('.workspace-view:not([hidden])')?.getBoundingClientRect()
       const composerRect = document.querySelector('.composer-card')?.getBoundingClientRect()
@@ -416,9 +415,8 @@ export const NARROW_SETTINGS_DIALOG_FITS_PROBE = `(async () => {
   const searchTrigger = document.querySelector('.session-search-trigger')
   const shellStyle = shell instanceof HTMLElement ? getComputedStyle(shell) : null
   const expectedTop = Number.parseFloat(shellStyle?.getPropertyValue('--window-edge') ?? '')
-    + (shell?.getAttribute('data-session-tabs-visible') === 'true'
-      ? Number.parseFloat(shellStyle?.getPropertyValue('--session-chrome-height') ?? '')
-        + Number.parseFloat(shellStyle?.getPropertyValue('--window-gap') ?? '') : 0)
+    + Number.parseFloat(shellStyle?.getPropertyValue('--session-chrome-height') ?? '')
+    + Number.parseFloat(shellStyle?.getPropertyValue('--window-gap') ?? '')
   const shellFits = shell instanceof HTMLElement
     && document.documentElement.scrollWidth === innerWidth
     && document.documentElement.scrollHeight === innerHeight
