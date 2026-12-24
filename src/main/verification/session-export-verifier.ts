@@ -7,10 +7,9 @@ import { dialog, type BrowserWindow } from 'electron'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { crc32, createZstdDecompress } from 'node:zlib'
+import { crc32, zstdDecompressSync } from 'node:zlib'
 import { previewDshImport, type SessionImportCatalog } from '../../runtime/import/dsh-import.ts'
 import type { DesktopSessionFrame } from '../../shared/session-live.ts'
 import { collectSessionLogsForExport } from '../session-exports/session-log-discovery.ts'
@@ -168,16 +167,57 @@ async function verifyEmptyTrajectoryAndSeedRecords(
   if (!exportReady.ok) throw new Error('有轨迹记录后未出现导出日志按钮')
 }
 
+const ZSTD_FRAME_MAGIC = 0xfd2fb528
+
+function nextZstdFrameEnd(buffer: Buffer, start: number): number | null {
+  let offset = start
+  if (buffer.length - offset < 5) return null
+  if (buffer.readUInt32LE(offset) !== ZSTD_FRAME_MAGIC) {
+    throw new Error(`会话日志 Zstandard 帧魔数无效（偏移 ${String(offset)}）`)
+  }
+  const descriptor = buffer.readUInt8(offset + 4)
+  offset += 5
+  const contentSizeFlag = descriptor >>> 6
+  const singleSegment = (descriptor & 0x20) !== 0
+  const checksum = (descriptor & 0x04) !== 0
+  const dictionaryFlag = descriptor & 0x03
+  const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag
+  let contentSizeBytes = 1 << contentSizeFlag
+  if (contentSizeFlag === 0) contentSizeBytes = singleSegment ? 1 : 0
+  const headerRest = (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes
+  if (buffer.length - offset < headerRest) return null
+  offset += headerRest
+  for (;;) {
+    if (buffer.length - offset < 3) return null
+    const blockHeader = buffer.readUIntLE(offset, 3)
+    offset += 3
+    const lastBlock = (blockHeader & 1) !== 0
+    const blockType = (blockHeader >>> 1) & 0x03
+    const blockSize = blockHeader >>> 3
+    const payloadBytes = blockType === 0x01 ? 1 : blockSize
+    if (buffer.length - offset < payloadBytes) return null
+    offset += payloadBytes
+    if (lastBlock) break
+  }
+  if (checksum) {
+    if (buffer.length - offset < 4) return null
+    offset += 4
+  }
+  return offset
+}
+
 async function decodeSessionLogText(sourcePath: string): Promise<string> {
   const raw = await readFile(sourcePath)
   if (!sourcePath.endsWith('.zstd')) return raw.toString('utf8')
-  const decoder = createZstdDecompress()
-  const chunks: Buffer[] = []
-  const source = Readable.from([raw]).pipe(decoder)
-  for await (const chunk of source as AsyncIterable<Buffer>) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  const parts: Buffer[] = []
+  let offset = 0
+  while (offset < raw.length) {
+    const end = nextZstdFrameEnd(raw, offset)
+    if (end === null) break
+    parts.push(zstdDecompressSync(raw.subarray(offset, end)))
+    offset = end
   }
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(parts).toString('utf8')
 }
 
 function isTransientLogAbsenceError(error: unknown): boolean {
