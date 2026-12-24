@@ -259,11 +259,19 @@ async function spawnNativeChildRun(input: SpawnNativeChildInput): Promise<LiveNa
   }
 }
 
+const JSON_TOOL_OUTPUT = {
+  schema: {},
+  render(_args: unknown, value: unknown) {
+    return [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }]
+  },
+}
+
 function createNativeListOptionsTool(deps: AcpToNativeChannelDeps) {
   return {
     name: 'native_subagent_list_options',
     description: '只读列出可用的原生 Agent 预设、已配置模型及当前嵌套深度与并发配额。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: JSON_TOOL_OUTPUT,
     async execute(_args: unknown, exec: McpToolExecContext) {
       const settings = await deps.settingsStore.read()
       const options = await listNativeOptions(deps.ctx)
@@ -307,6 +315,7 @@ function createNativeSpawnTool(
       required: ['prompt'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: McpToolExecContext) {
       const args = rawArgs as {
         label?: string
@@ -347,6 +356,7 @@ function createNativeStatusTool(
       required: ['runId'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: McpToolExecContext) {
       const { runId, wait, timeoutMs } = rawArgs as {
         runId: string
@@ -392,6 +402,7 @@ function createNativeMessageTool(liveChildren: Map<string, LiveNativeChildEntry>
       required: ['runId', 'message'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: McpToolExecContext) {
       const { runId, message } = rawArgs as { runId: string; message: string }
       const live = liveChildren.get(runId)
@@ -419,6 +430,7 @@ function createNativeCancelTool(tracker: OrchestrationRunTracker) {
       required: ['runId'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: McpToolExecContext) {
       const { runId } = rawArgs as { runId: string }
       const run = tracker.getRun(runId)

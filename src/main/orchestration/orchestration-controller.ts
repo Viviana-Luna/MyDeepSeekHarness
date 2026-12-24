@@ -18,12 +18,74 @@ export interface OrchestrationController {
   dispose(): void
 }
 
+async function callRuntime<T>(
+  runtime: MydshRuntimeSupervisor,
+  endpoint: string,
+  args: Record<string, unknown>,
+  fallbackError: string,
+): Promise<T> {
+  const result = (await runtime.call(endpoint, { args })) as {
+    ok: boolean
+    value?: T
+    error?: { message?: string }
+  }
+  if (!result.ok) throw new Error(result.error?.message ?? fallbackError)
+  return result.value as T
+}
+
 function readOptionalSessionId(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined
   if (typeof value !== 'string' || value.length > 512 || value.includes('\0')) {
     throw new Error('父会话标识无效')
   }
   return value
+}
+
+function registerOrchestrationHandlers(
+  runtime: MydshRuntimeSupervisor,
+  assertSender: (event: IpcMainInvokeEvent) => void,
+): void {
+  ipcMain.handle(DESKTOP_ORCHESTRATION_CHANNELS.readSettings, async event => {
+    assertSender(event)
+    return callRuntime(runtime, 'mydshOrchestration/readSettings', {}, '读取多 Agent 编排配置失败')
+  })
+  ipcMain.handle(DESKTOP_ORCHESTRATION_CHANNELS.updateSettings, async (event, patch: unknown) => {
+    assertSender(event)
+    if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+      throw new Error('编排配置更新参数无效')
+    }
+    return callRuntime(
+      runtime,
+      'mydshOrchestration/updateSettings',
+      { patch },
+      '保存多 Agent 编排配置失败',
+    )
+  })
+  ipcMain.handle(
+    DESKTOP_ORCHESTRATION_CHANNELS.listRuns,
+    async (event, parentSessionId?: unknown) => {
+      assertSender(event)
+      const parsed = readOptionalSessionId(parentSessionId)
+      return callRuntime(
+        runtime,
+        'mydshOrchestration/listRuns',
+        parsed === undefined ? {} : { parentSessionId: parsed },
+        '读取子代理运行列表失败',
+      )
+    },
+  )
+  ipcMain.handle(DESKTOP_ORCHESTRATION_CHANNELS.cancelRun, async (event, runId: unknown) => {
+    assertSender(event)
+    if (typeof runId !== 'string' || runId.trim() === '' || runId.length > 256) {
+      throw new Error('子代理运行标识无效')
+    }
+    return callRuntime(
+      runtime,
+      'mydshOrchestration/cancelRun',
+      { runId: runId.trim() },
+      '中止子代理任务失败',
+    )
+  })
 }
 
 /** 安装跨引擎多 Agent 编排私有 IPC 通道与实时事件流转发。 */
@@ -61,35 +123,7 @@ export function installOrchestrationController(
     else stopStream()
   })
   if (runtime.getState().kind === 'ready') startStream()
-
-  ipcMain.handle(DESKTOP_ORCHESTRATION_CHANNELS.readSettings, async event => {
-    assertSender(event)
-    return runtime.call('mydshOrchestration/readSettings', { args: {} })
-  })
-  ipcMain.handle(DESKTOP_ORCHESTRATION_CHANNELS.updateSettings, async (event, patch: unknown) => {
-    assertSender(event)
-    if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
-      throw new Error('编排配置更新参数无效')
-    }
-    return runtime.call('mydshOrchestration/updateSettings', { args: { patch } })
-  })
-  ipcMain.handle(
-    DESKTOP_ORCHESTRATION_CHANNELS.listRuns,
-    async (event, parentSessionId?: unknown) => {
-      assertSender(event)
-      const parsed = readOptionalSessionId(parentSessionId)
-      return runtime.call('mydshOrchestration/listRuns', {
-        args: parsed === undefined ? {} : { parentSessionId: parsed },
-      })
-    },
-  )
-  ipcMain.handle(DESKTOP_ORCHESTRATION_CHANNELS.cancelRun, async (event, runId: unknown) => {
-    assertSender(event)
-    if (typeof runId !== 'string' || runId.trim() === '' || runId.length > 256) {
-      throw new Error('子代理运行标识无效')
-    }
-    return runtime.call('mydshOrchestration/cancelRun', { args: { runId: runId.trim() } })
-  })
+  registerOrchestrationHandlers(runtime, assertSender)
 
   const dispose = () => {
     if (disposed) return

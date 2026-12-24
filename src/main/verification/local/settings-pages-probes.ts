@@ -46,11 +46,11 @@ export const SETTINGS_HEADER_ALIGNMENT_PROBE = `(async () => {
   return false
 })()`
 
-/** 验证外观设置页左侧 8 项导航顺序、控件精简与焦点锁定。 */
+/** 验证外观设置页左侧 10 项导航顺序、控件精简与焦点锁定。 */
 export const APPEARANCE_SETTINGS_PAGE_PROBE = `(() => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
   return (async () => {
-    const expectedNav = ['通用设置', '外观', '快捷键', '模型', 'Agent 预设', '项目管理', '已归档会话', '浏览器与桌面操控']
+    const expectedNav = ['通用设置', '外观', '快捷键', '模型', 'Agent 预设', '多 Agent 编排', 'GitHub 协作', '项目管理', '已归档会话', '浏览器与桌面操控']
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const dialog = document.querySelector('.settings-dialog[role="dialog"]')
       const navigation = dialog?.querySelector('.settings-nav')

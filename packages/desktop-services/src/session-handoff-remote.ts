@@ -180,15 +180,11 @@ function createReadSessionToolDefinition(
         },
         maxTurns: {
           type: 'integer',
-          minimum: 1,
-          maximum: 40,
-          description: '最多返回的最近对话条数，默认 12',
+          description: '最多返回的最近对话条数（1-40），默认 12',
         },
         maxChars: {
           type: 'integer',
-          minimum: 1000,
-          maximum: 60000,
-          description: '正文最大字符预算，默认 18000',
+          description: '正文最大字符预算（1000-60000），默认 18000',
         },
         includePlan: {
           type: 'boolean',
@@ -211,6 +207,7 @@ function createReadSessionToolDefinition(
       })
     },
     output: {
+      schema: {},
       render(_args: unknown, result: DesktopSessionSnapshotRead) {
         return [{ type: 'text', text: renderBoundedSessionContextMarkdown([result]) }]
       },
@@ -241,7 +238,7 @@ export class MydshSessionHandoffRemote extends TypertRemoteService {
     const disposePreStep = ctx.on(
       'agent/pre-step' as never,
       (async (
-        payload: { readonly messages?: readonly UserMessage[] },
+        _payload: { readonly messages?: readonly UserMessage[] },
         next: () => Promise<{ readonly kind: string; readonly messages?: readonly UserMessage[] }>,
       ) => {
         const decision = await next()

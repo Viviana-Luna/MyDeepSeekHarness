@@ -7,21 +7,71 @@ import type {
   AcpEngineProfile,
   AcpLogoutResult,
   AcpProbeResult,
+  AcpReadableSessionData,
+  AcpReadableSessionSummary,
+  AcpReadableSessionTarget,
   AcpStatusSnapshot,
-  AcpTimelineItem,
   SaveAcpProfileRequest,
 } from '../types.d.ts'
+export type { AcpReadableSessionData, AcpReadableSessionSummary, AcpReadableSessionTarget }
 import type { AcpAuthCoordinator } from './auth-ops.ts'
 import type { LiveAcpSessionClient } from './client.ts'
 import type { AcpEnginePool } from './engine-pool.ts'
+import { probeAcpProfile } from './probe.ts'
 import {
   assertProfileId,
   BUILTIN_ANTIGRAVITY_ID,
+  catalogFromProbeResult,
+  catalogFromSessionSummary,
   hasLaunchConfigChanged,
   type AcpStorage,
 } from './profiles.ts'
 import type { AcpAccountQuotaCache } from './quota.ts'
+import { buildAcpCatalogSignature, type AcpHistoryDebouncer } from './session-events.ts'
 import type { AcpSnapshotStore } from './session-snapshots.ts'
+import type { AcpSessionSummary } from '../types.d.ts'
+
+/** 探测指定 ACP 引擎配置并刷新探测与能力目录缓存。 */
+export async function probeAndCacheAcpProfile(options: {
+  readonly profile: AcpEngineProfile
+  readonly cwd: string
+  readonly signal: AbortSignal
+  readonly enginePool: AcpEnginePool
+  readonly probeCache: Map<string, AcpProbeResult>
+  readonly storage: AcpStorage
+}): Promise<AcpProbeResult> {
+  const result = await probeAcpProfile(
+    options.profile,
+    options.cwd,
+    options.signal,
+    options.enginePool,
+  )
+  options.probeCache.set(options.profile.id, result)
+  const catalog = catalogFromProbeResult(result)
+  if (catalog) await options.storage.saveCatalog(catalog).catch(() => undefined)
+  return result
+}
+
+/** 同步会话摘要变更对应的能力目录缓存与本地历史索引写入计划。 */
+export function syncAcpSessionSummaryPersistence(options: {
+  readonly summary: AcpSessionSummary
+  readonly hasUserActivity: boolean
+  readonly lastCatalogSignature: Map<string, string>
+  readonly storage: AcpStorage
+  readonly historyDebouncer: AcpHistoryDebouncer
+}): void {
+  const catalog = catalogFromSessionSummary(options.summary)
+  if (catalog) {
+    const signature = buildAcpCatalogSignature(catalog)
+    if (options.lastCatalogSignature.get(catalog.profileId) !== signature) {
+      options.lastCatalogSignature.set(catalog.profileId, signature)
+      void options.storage.saveCatalog(catalog).catch(() => undefined)
+    }
+  }
+  if (options.summary.remoteSessionId && options.hasUserActivity) {
+    options.historyDebouncer.schedule(options.summary)
+  }
+}
 
 /** 保存 ACP 引擎配置并在启动参数变动或停用时回收缓存与关联会话。 */
 export async function saveOwnedAcpProfile(options: {
@@ -189,28 +239,6 @@ export async function disposeOwnedAcpResources(options: {
   await Promise.allSettled(active.map(client => client.close()))
   await Promise.allSettled([options.flushHistory(), options.flushSnapshots()])
   await options.disposeEnginePool()
-}
-
-/** 跨引擎会话选择器所需的单条 ACP 会话只读摘要。 */
-export interface AcpReadableSessionSummary {
-  readonly refId: string
-  readonly liveId?: string
-  readonly profileId: string
-  readonly profileName: string
-  readonly remoteSessionId: string | null
-  readonly title: string
-  readonly cwd: string
-  readonly updatedAt: number
-}
-
-/** 按引用标识读取出的单条 ACP 会话时间轴与基础元数据。 */
-export interface AcpReadableSessionData {
-  readonly refId: string
-  readonly title: string
-  readonly cwd: string
-  readonly profileName: string
-  readonly updatedAt: number
-  readonly timeline: readonly AcpTimelineItem[]
 }
 
 /** 汇总所有内存活动 ACP 会话与本地落盘历史条目，按最近活跃时间倒序去重返回。 */

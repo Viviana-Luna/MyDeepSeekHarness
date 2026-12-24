@@ -8,8 +8,15 @@ import {
   isAcpProfileAllowedForSubagent,
   type OrchestrationSettings,
 } from '../../../src/shared/multi-agent.ts'
-import type { AcpEngineProfile } from '../../acp/client/types.d.ts'
 import type { OrchestrationRunTracker, OrchestrationSettingsStore } from './orchestration-store.ts'
+
+/** 跨包结构化 ACP 引擎配置视图（避免 desktop-services 隔离编译越界引用 `@mydsh/acp` 源码）。 */
+export interface AcpEngineProfileLike {
+  readonly id: string
+  readonly name: string
+  readonly builtin?: string | boolean | null | undefined
+  readonly sandbox?: boolean | string | undefined
+}
 
 /** 宿主上下文最小只读查询接口（避免单测引入 Cordis/Typert 声明污染）。 */
 export interface RuntimeServiceLookupLike {
@@ -18,7 +25,7 @@ export interface RuntimeServiceLookupLike {
 
 /** 后台 `mydshAcp` 服务向编排通道暴露的最小接口。 */
 export interface AcpSubagentBridgeHost {
-  listEnabledProfiles(): Promise<{ enabled: boolean; profiles: AcpEngineProfile[] }>
+  listEnabledProfiles(): Promise<{ enabled: boolean; profiles: AcpEngineProfileLike[] }>
   runSubagentTask(input: {
     readonly profileId: string
     readonly cwd: string
@@ -123,7 +130,7 @@ async function resolveTargetAcpProfile(
   acpHost: AcpSubagentBridgeHost,
   settings: OrchestrationSettings,
   requestedProfileId?: string,
-): Promise<AcpEngineProfile> {
+): Promise<AcpEngineProfileLike> {
   if (!settings.allowNativeToAcp) {
     throw new Error('已在设置中关闭「允许原生主代理调用 ACP 子代理」')
   }
@@ -150,7 +157,7 @@ async function resolveTargetAcpProfile(
 function executeAcpProviderRun(input: {
   readonly deps: NativeToAcpChannelDeps
   readonly acpHost: AcpSubagentBridgeHost
-  readonly profile: AcpEngineProfile
+  readonly profile: AcpEngineProfileLike
   readonly parentSessionId: string
   readonly parentDepth: number
   readonly cwd: string
@@ -256,11 +263,19 @@ export function createAcpSubagentProvider(
   }
 }
 
+const JSON_TOOL_OUTPUT = {
+  schema: {},
+  render(_args: unknown, value: unknown) {
+    return [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }]
+  },
+}
+
 function createListAcpSubagentsTool(deps: NativeToAcpChannelDeps) {
   return {
     name: 'list_acp_subagents',
     description: '只读列出当前允许原生主代理调用的外部 ACP 引擎配置、默认兜底项与并发/深度余量。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: JSON_TOOL_OUTPUT,
     async execute(_args: unknown, exec: NativeToolExecContext) {
       const settings = await deps.settingsStore.read()
       const acpHost = deps.getAcpHost()
@@ -310,6 +325,7 @@ function createDelegateAcpSubagentTool(deps: NativeToAcpChannelDeps) {
       required: ['prompt'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: NativeToolExecContext) {
       const args = rawArgs as { label?: string; prompt: string; profileId?: string }
       const acpHost = deps.getAcpHost()
@@ -354,6 +370,7 @@ function createCancelSubagentTool(tracker: OrchestrationRunTracker) {
       required: ['runId'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: NativeToolExecContext) {
       const { runId } = rawArgs as { runId: string }
       const target = tracker.getRun(runId)

@@ -364,7 +364,12 @@ async function measurePresetMetrics(ctx, presetId, legacyAppPeripheralBytes) {
 
 async function assertCatalogParity(hiddenSchemas) {
   const { CLI_DOMAINS } = await import('../../packages/cli/cli-bridge/lib/catalog.js')
-  const catalogNames = new Set(CLI_DOMAINS.flatMap(domain => domain.actions.map(a => a.toolName)))
+  // 离线评测仅挂载 roster.json 核心域，排除由 @mydsh/desktop-services 运行时动态注册的桌面扩展域。
+  const catalogNames = new Set(
+    CLI_DOMAINS.filter(domain => !domain.dynamicDesktopService).flatMap(domain =>
+      domain.actions.map(a => a.toolName),
+    ),
+  )
   const registeredNames = new Set(hiddenSchemas.map(item => item.name))
   const ghosts = [...catalogNames].filter(name => !registeredNames.has(name))
   const unmapped = [...registeredNames].filter(name => !catalogNames.has(name))

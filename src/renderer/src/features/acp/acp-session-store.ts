@@ -8,7 +8,6 @@ import type {
   AcpPermissionRequest,
   AcpSessionStatus,
   AcpSessionSummary,
-  AcpTimelineItem,
 } from './acp-types.ts'
 
 /** 侧栏、顶栏工作标签与项目选择器预览所需的轻量 ACP 活动会话元数据（不含高频时间轴与用量读数）。 */
@@ -38,16 +37,8 @@ function deriveAcpPhaseLabel(entry: AcpLiveSessionState): string | null {
   if (entry.pendingInteractions.length > 0) return '等待人工确认…'
   if (entry.summary.status === 'error') return '运行出错'
   if (entry.summary.status === 'starting') return '正在连接引擎…'
-  const running = entry.summary.status === 'running'
-  const last = entry.timeline.at(-1) as AcpTimelineItem | undefined
-  if (running) {
-    if (last?.kind === 'tool' && (last.status === 'running' || last.status === 'pending')) {
-      return `执行 ${last.title || last.toolName || '工具'}…`
-    }
-    if (last?.kind === 'thought') return '正在思考…'
-    if (last?.kind === 'assistant' && last.streaming) return '正在生成回复…'
-    return '处理中…'
-  }
+  // 仅依据低频会话状态派生阶段标签，不读取高频流式 timeline，确保流式输出期间侧栏元数据零重渲染。
+  if (entry.summary.status === 'running') return '处理中…'
   if (entry.unread) return '有新回复'
   return null
 }

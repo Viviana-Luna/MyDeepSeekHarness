@@ -5,17 +5,18 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AcpEngineProfile, AcpSessionEvent, AcpToolDomain } from '../types.d.ts'
+import type {
+  AcpEngineProfile,
+  AcpSessionEvent,
+  AcpSubagentProgressStep,
+  AcpToolDomain,
+  RunAcpSubagentTaskRequest,
+  RunHeadlessAcpSubagentResult,
+} from '../types.d.ts'
+export type { AcpSubagentProgressStep, RunAcpSubagentTaskRequest, RunHeadlessAcpSubagentResult }
 import { LiveAcpSessionClient } from './client.ts'
 import type { AcpEnginePool } from './engine-pool.ts'
 import { prepareAcpMcpInjection } from './mcp-injection.ts'
-
-/** 无头 ACP 子代理执行过程中的轻量进度步骤。 */
-export interface AcpSubagentProgressStep {
-  readonly kind: 'status' | 'tool' | 'assistant' | 'error'
-  readonly title: string
-  readonly detail?: string | undefined
-}
 
 /** 启动一次无头 ACP 子代理任务的输入参数。 */
 export interface RunHeadlessAcpSubagentInput {
@@ -30,13 +31,6 @@ export interface RunHeadlessAcpSubagentInput {
   readonly onStep?: ((step: AcpSubagentProgressStep) => void) | undefined
   readonly signal: AbortSignal
   readonly timeoutMs?: number | undefined
-}
-
-/** 无头 ACP 子代理任务的最终结算结果。 */
-export interface RunHeadlessAcpSubagentResult {
-  readonly stopReason: 'completed' | 'aborted' | 'error'
-  readonly outputText: string
-  readonly diagnostic?: string | undefined
 }
 
 function extractFinalOutputFromTimeline(client: LiveAcpSessionClient): string {
@@ -99,16 +93,6 @@ export async function listEnabledAcpProfiles(
 ): Promise<{ enabled: boolean; profiles: AcpEngineProfile[] }> {
   const config = await storage.loadProfilesSnapshot()
   return { enabled: config.enabled, profiles: config.profiles.filter(item => !item.disabled) }
-}
-
-/** 外部调用 `AcpService.runSubagentTask` 的请求参数。 */
-export interface RunAcpSubagentTaskRequest {
-  readonly profileId: string
-  readonly cwd: string
-  readonly prompt: string
-  readonly signal: AbortSignal
-  readonly timeoutMs?: number | undefined
-  readonly onStep?: ((step: AcpSubagentProgressStep) => void) | undefined
 }
 
 /** 校验 ACP 总开关与目标 Profile 后执行隔离无头子代理任务。 */

@@ -24,6 +24,7 @@ export async function buildDesktopServices(toolchain, destination) {
         'src/runtime/terminal',
         'src/shared',
         'src/runtime/filesystem',
+        'src/runtime/github',
       ].map(path => cp(join(root, path), join(source, 'src', path), { recursive: true })),
     )
     const manifest = JSON.parse(await readFile(join(import.meta.dirname, 'package.json'), 'utf8'))

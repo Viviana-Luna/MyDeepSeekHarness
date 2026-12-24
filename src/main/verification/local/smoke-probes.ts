@@ -267,7 +267,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && getComputedStyle(toolbar).getPropertyValue('-webkit-app-region') === 'drag'
         && getComputedStyle(document.querySelector('.workspace-toolbar-content')).getPropertyValue('-webkit-app-region') === 'drag'
         && toolbar.scrollWidth <= toolbar.clientWidth + 1
-        && tabs.length === 7 && ['conversation', 'work', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
+        && tabs.length === 8 && ['conversation', 'work', 'changes', 'github', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
         && viewDividers.length === 1
         && tabs.every((tab, index) => {
           const rect = tab.getBoundingClientRect()
@@ -342,7 +342,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
       const projectGroupingReady = Object.values(projectGroupingAudit).every(value => value === true || typeof value === 'number')
       const densityReady = bodyStyle.fontSize === '12px'
         && (bodyStyle.fontWeight === '400' || bodyStyle.fontWeight === 'normal')
-        && tabs.length === 7 && ['conversation', 'work', 'changes', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
+        && tabs.length === 8 && ['conversation', 'work', 'changes', 'github', 'files', 'connections', 'database', 'plugins'].every(id => tabs.some(tab => tab.dataset.view === id))
         && viewDividers.length === 1
         && tabs.every(tab => tab.getAttribute('aria-label') && tab.querySelector('svg') !== null
           && tab.querySelector('span:not(.count-badge)') === null)

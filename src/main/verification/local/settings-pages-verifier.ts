@@ -186,7 +186,7 @@ export async function verifyArchivedSessionsAndDeletion(state: LocalVerifyState)
     )) as boolean)
   await clickTrustedElement(
     state.bridge.win,
-    '.settings-nav__items > [role="menuitem"]:nth-child(8)',
+    '.settings-nav__items > [role="menuitem"]:nth-child(10)',
   )
 }
 

@@ -61,6 +61,8 @@ export function installProjectDomainControllers(
   options: ProjectDomainControllersOptions,
 ): ReadonlyArray<{ dispose(): void }> {
   const { win, isVerifyMode, supervisor, projectController, assertSender } = options
+  // 主窗口挂载的独立领域控制器较多，每个控制器都在窗口关闭时独立登记一次性清理，需提高监听器阈值。
+  if (win.getMaxListeners() < 24) win.setMaxListeners(24)
   const resolveProjectDirectory = projectController.resolveProjectDirectory
   const userData = app.getPath('userData')
   const attachmentController = installAttachmentController({ window: win, assertSender })

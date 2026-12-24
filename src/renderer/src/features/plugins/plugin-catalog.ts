@@ -32,6 +32,8 @@ export const BUILTIN_SETTINGS_IDS: ReadonlySet<string> = new Set([
   'shortcuts',
   'models',
   'presets',
+  'orchestration',
+  'github',
   'projects',
   'archived-sessions',
   'automation',

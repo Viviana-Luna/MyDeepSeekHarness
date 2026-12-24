@@ -20,6 +20,8 @@ export interface CliActionEntry {
 export interface CliDomainSpec {
   readonly domain: string
   readonly summary: string
+  /** 是否由 `@mydsh/desktop-services` 在核心 `roster.json` 之后动态注册（离线纯核心评测不含此集合）。 */
+  readonly dynamicDesktopService?: boolean
   readonly actions: readonly CliActionEntry[]
 }
 
@@ -125,6 +127,7 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
   {
     domain: 'sessions',
     summary: '跨引擎只读会话查询：按 Session ID 读取原生或 ACP 会话的受限摘要与近期对话',
+    dynamicDesktopService: true,
     actions: [
       {
         action: 'read',
@@ -136,6 +139,7 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
   {
     domain: 'subagents',
     summary: '受控原生子代理编排：列出可用预设/模型、派生原生子代理、查询状态/等待结果、追问与中止',
+    dynamicDesktopService: true,
     actions: [
       {
         action: 'list-options',
@@ -168,6 +172,7 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
     domain: 'github',
     summary:
       '受控 GitHub 协作：只读查询 PR/Diff/Checks/Issue，写操作经人工审批执行，Token 全程由后台持有',
+    dynamicDesktopService: true,
     actions: [
       { action: 'prs', toolName: 'github_list_prs', summary: '列出当前仓库的 Pull Requests' },
       {

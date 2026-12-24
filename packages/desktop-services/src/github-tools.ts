@@ -60,7 +60,14 @@ function resolveAgentCwd(exec: ToolExecContextLike): string {
   return cwd
 }
 
-function createReadOnlyGitHubTools(service: GitHubService) {
+const JSON_TOOL_OUTPUT = {
+  schema: {},
+  render(_args: unknown, value: unknown) {
+    return [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }]
+  },
+}
+
+function createPrReadOnlyTools(service: GitHubService) {
   return [
     {
       name: 'github_list_prs',
@@ -73,6 +80,7 @@ function createReadOnlyGitHubTools(service: GitHubService) {
         },
         additionalProperties: false,
       },
+      output: JSON_TOOL_OUTPUT,
       async execute(rawArgs: unknown, exec: ToolExecContextLike) {
         const args = (rawArgs ?? {}) as { state?: 'open' | 'closed' | 'all'; query?: string }
         return service.listPullRequests(resolveAgentCwd(exec), args)
@@ -83,10 +91,11 @@ function createReadOnlyGitHubTools(service: GitHubService) {
       description: '只读读取当前仓库指定编号 PR 的完整详情、文件 Diff、Review 历史与评论。',
       parameters: {
         type: 'object',
-        properties: { prNumber: { type: 'integer', minimum: 1 } },
+        properties: { prNumber: { type: 'integer', description: '正整数 PR 编号' } },
         required: ['prNumber'],
         additionalProperties: false,
       },
+      output: JSON_TOOL_OUTPUT,
       async execute(rawArgs: unknown, exec: ToolExecContextLike) {
         const { prNumber } = rawArgs as { prNumber: number }
         return service.getPullRequestDetail(resolveAgentCwd(exec), prNumber)
@@ -97,15 +106,21 @@ function createReadOnlyGitHubTools(service: GitHubService) {
       description: '只读读取指定 PR 最新提交的 CI Checks 状态与失败日志尾部摘要。',
       parameters: {
         type: 'object',
-        properties: { prNumber: { type: 'integer', minimum: 1 } },
+        properties: { prNumber: { type: 'integer', description: '正整数 PR 编号' } },
         required: ['prNumber'],
         additionalProperties: false,
       },
+      output: JSON_TOOL_OUTPUT,
       async execute(rawArgs: unknown, exec: ToolExecContextLike) {
         const { prNumber } = rawArgs as { prNumber: number }
         return service.getPullRequestChecks(resolveAgentCwd(exec), prNumber)
       },
     },
+  ]
+}
+
+function createIssueReadOnlyTools(service: GitHubService) {
+  return [
     {
       name: 'github_list_issues',
       description: '只读列出当前项目 GitHub 仓库的 Issues。',
@@ -117,6 +132,7 @@ function createReadOnlyGitHubTools(service: GitHubService) {
         },
         additionalProperties: false,
       },
+      output: JSON_TOOL_OUTPUT,
       async execute(rawArgs: unknown, exec: ToolExecContextLike) {
         const args = (rawArgs ?? {}) as { state?: 'open' | 'closed' | 'all'; query?: string }
         return service.listIssues(resolveAgentCwd(exec), args)
@@ -127,16 +143,21 @@ function createReadOnlyGitHubTools(service: GitHubService) {
       description: '只读读取指定编号 Issue 的正文与全部评论。',
       parameters: {
         type: 'object',
-        properties: { issueNumber: { type: 'integer', minimum: 1 } },
+        properties: { issueNumber: { type: 'integer', description: '正整数 Issue 编号' } },
         required: ['issueNumber'],
         additionalProperties: false,
       },
+      output: JSON_TOOL_OUTPUT,
       async execute(rawArgs: unknown, exec: ToolExecContextLike) {
         const { issueNumber } = rawArgs as { issueNumber: number }
         return service.getIssueDetail(resolveAgentCwd(exec), issueNumber)
       },
     },
   ]
+}
+
+function createReadOnlyGitHubTools(service: GitHubService) {
+  return [...createPrReadOnlyTools(service), ...createIssueReadOnlyTools(service)]
 }
 
 function createCreatePrTool(ctx: GitHubToolContextLike, service: GitHubService) {
@@ -155,6 +176,7 @@ function createCreatePrTool(ctx: GitHubToolContextLike, service: GitHubService) 
       required: ['title', 'head', 'base'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: ToolExecContextLike) {
       const args = rawArgs as {
         title: string
@@ -187,13 +209,14 @@ function createReviewPrTool(ctx: GitHubToolContextLike, service: GitHubService) 
     parameters: {
       type: 'object',
       properties: {
-        prNumber: { type: 'integer', minimum: 1 },
+        prNumber: { type: 'integer', description: '正整数 PR 编号' },
         event: { type: 'string', enum: ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] },
         body: { type: 'string' },
       },
       required: ['prNumber', 'event'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: ToolExecContextLike) {
       const args = rawArgs as { prNumber: number; event: GitHubReviewEvent; body?: string }
       await requireGitHubWriteApproval({
@@ -218,12 +241,13 @@ function createCommentIssueTool(ctx: GitHubToolContextLike, service: GitHubServi
     parameters: {
       type: 'object',
       properties: {
-        issueNumber: { type: 'integer', minimum: 1 },
+        issueNumber: { type: 'integer', description: '正整数 Issue 或 PR 编号' },
         body: { type: 'string' },
       },
       required: ['issueNumber', 'body'],
       additionalProperties: false,
     },
+    output: JSON_TOOL_OUTPUT,
     async execute(rawArgs: unknown, exec: ToolExecContextLike) {
       const args = rawArgs as { issueNumber: number; body: string }
       await requireGitHubWriteApproval({

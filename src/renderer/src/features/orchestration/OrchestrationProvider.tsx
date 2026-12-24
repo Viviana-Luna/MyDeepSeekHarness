@@ -55,8 +55,8 @@ export function OrchestrationProvider({ children }: { readonly children: ReactNo
     if (api === undefined) return
     try {
       const [loadedSettings, loadedRuns] = await Promise.all([api.readSettings(), api.listRuns()])
-      setSettings(loadedSettings)
-      setRuns(loadedRuns)
+      if (loadedSettings && typeof loadedSettings === 'object') setSettings(loadedSettings)
+      setRuns(Array.isArray(loadedRuns) ? loadedRuns : [])
       setError(null)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '读取多 Agent 编排状态失败')
@@ -107,7 +107,7 @@ export function OrchestrationProvider({ children }: { readonly children: ReactNo
 
   const runsForParent = useCallback(
     (parentSessionId: string | null | undefined): readonly OrchestratedSubagentRun[] => {
-      if (!parentSessionId) return []
+      if (!parentSessionId || !Array.isArray(runs)) return []
       return runs.filter(item => item.parentSessionId === parentSessionId)
     },
     [runs],

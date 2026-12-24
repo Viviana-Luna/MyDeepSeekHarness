@@ -143,7 +143,7 @@ function assignWorkspaceAndWindowFields(report: VerifyReport, state: LocalVerify
     zoomFactor: bridge.win.webContents.getZoomFactor(),
     nativeSettingsTrigger: state.settingsDialog,
     nativeSettingsDialog: state.settingsDialog,
-    nativeSettingsSidebarRaised: state.settingsAudit.navCount === 8,
+    nativeSettingsSidebarRaised: state.settingsAudit.navCount === 10,
     nativeSettingsTopmost: state.settingsAudit.modal,
     nativeAppearanceEntry: state.settingsAudit.appearanceIndex >= 0,
     nativeAppearanceEntryPlaced: state.settingsAudit.appearanceIndex === 1,
@@ -266,7 +266,7 @@ function areProjectAndVisualChecksOk(state: LocalVerifyState): boolean {
     state.settingsFocusRestored &&
     state.settingsAudit.panelFits &&
     state.settingsAudit.layerCount === 0 &&
-    state.settingsAudit.navCount === 8 &&
+    state.settingsAudit.navCount === 10 &&
     state.settingsAudit.appearanceIndex === 1 &&
     state.settingsAudit.modal &&
     state.darkSettingsReadable &&

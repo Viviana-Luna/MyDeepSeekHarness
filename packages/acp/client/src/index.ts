@@ -36,12 +36,9 @@ import { assertAcpPromptPayload } from './image-attachments.ts'
 import { AcpBuiltinInstallCoordinator } from './installer.ts'
 import { assertAcpQueueReadRequest, assertAcpQueueUpdateRequest } from './prompt-queue.ts'
 import { getOptionalRuntimeService } from './mcp-injection.ts'
-import { probeAcpProfile } from './probe.ts'
 import {
   AcpStorage,
   assertProfileId,
-  catalogFromProbeResult,
-  catalogFromSessionSummary,
   normalizeAcpDomains,
   resolveAcpStoragePaths,
 } from './profiles.ts'
@@ -49,7 +46,6 @@ import { clearExecutableProbeCache } from './process-runner.ts'
 import { AcpAccountQuotaCache } from './quota.ts'
 import {
   AcpHistoryDebouncer,
-  buildAcpCatalogSignature,
   closeAcpSessionsForProfile,
   closeOwnedAcpSession,
   deleteOwnedAcpSession,
@@ -69,11 +65,14 @@ import {
   listReadableAcpSessions,
   loadAcpStatusSnapshot,
   logoutOwnedAcpProfile,
+  probeAndCacheAcpProfile,
   readReadableAcpSession,
   removeOwnedAcpProfile,
   saveOwnedAcpProfile,
+  syncAcpSessionSummaryPersistence,
   type AcpReadableSessionData,
   type AcpReadableSessionSummary,
+  type AcpReadableSessionTarget,
 } from './session-readable.ts'
 import {
   listEnabledAcpProfiles,
@@ -166,15 +165,13 @@ export class AcpService extends TypertRemoteService {
   }
 
   private handleSessionSummaryChanged(summary: AcpSessionSummary, hasUserActivity: boolean): void {
-    const catalog = catalogFromSessionSummary(summary)
-    if (catalog) {
-      const signature = buildAcpCatalogSignature(catalog)
-      if (this.lastCatalogSignature.get(catalog.profileId) !== signature) {
-        this.lastCatalogSignature.set(catalog.profileId, signature)
-        void this.storage.saveCatalog(catalog).catch(() => undefined)
-      }
-    }
-    if (summary.remoteSessionId && hasUserActivity) this.historyDebouncer.schedule(summary)
+    syncAcpSessionSummaryPersistence({
+      summary,
+      hasUserActivity,
+      lastCatalogSignature: this.lastCatalogSignature,
+      storage: this.storage,
+      historyDebouncer: this.historyDebouncer,
+    })
   }
 
   private scheduleSnapshotSave(client: LiveAcpSessionClient): void {
@@ -261,16 +258,22 @@ export class AcpService extends TypertRemoteService {
     })
   }
 
-  private async probeAndCache(
-    profile: AcpEngineProfile,
-    signal: AbortSignal,
-  ): Promise<AcpProbeResult> {
-    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
-    const result = await probeAcpProfile(profile, cwd, signal, this.enginePool)
-    this.probeCache.set(profile.id, result)
-    const catalog = catalogFromProbeResult(result)
-    if (catalog) await this.storage.saveCatalog(catalog).catch(() => undefined)
-    return result
+  private probeAndCache(profile: AcpEngineProfile, signal: AbortSignal): Promise<AcpProbeResult> {
+    return probeAndCacheAcpProfile({
+      profile,
+      cwd: this.ctx.workspaceRegistry.list()[0]?.path ?? homedir(),
+      signal,
+      enginePool: this.enginePool,
+      probeCache: this.probeCache,
+      storage: this.storage,
+    })
+  }
+
+  private async findAnyProfile(profileId: string): Promise<AcpEngineProfile> {
+    assertProfileId(profileId)
+    const profile = (await this.storage.loadProfiles()).find(item => item.id === profileId)
+    if (!profile) throw new Error('指定的 ACP 引擎配置不存在')
+    return profile
   }
 
   /** 查询或强制刷新指定 ACP 引擎的账号级剩余额度与重置时间。 */
@@ -300,11 +303,11 @@ export class AcpService extends TypertRemoteService {
   ): Promise<AcpProbeResult> {
     this.authorize(windowToken)
     await this.assertEnabled()
-    assertProfileId(profileId)
     clearExecutableProbeCache()
-    const profile = (await this.storage.loadProfiles()).find(item => item.id === profileId)
-    if (!profile) throw new Error('指定的 ACP 引擎配置不存在')
-    return this.probeAndCache(profile, AbortSignal.any([signal, this.lifetime.signal]))
+    return this.probeAndCache(
+      await this.findAnyProfile(profileId),
+      AbortSignal.any([signal, this.lifetime.signal]),
+    )
   }
 
   /** 为内置 Antigravity 引擎自动安装官方 `agy` CLI（同配置单飞去重），完成后立即探测并刷新缓存。 */
@@ -316,15 +319,27 @@ export class AcpService extends TypertRemoteService {
   ): Promise<AcpInstallBuiltinResult> {
     this.authorize(windowToken)
     await this.assertEnabled()
-    assertProfileId(profileId)
-    const profile = (await this.storage.loadProfiles()).find(item => item.id === profileId)
-    if (!profile) throw new Error('指定的 ACP 引擎配置不存在')
+    const profile = await this.findAnyProfile(profileId)
     return this.installer.run({
       profile,
       lifetimeSignal: this.lifetime.signal,
       callerSignal: signal,
       probeAfterInstall: probeSignal => this.probeAndCache(profile, probeSignal),
     })
+  }
+
+  private authDeps(profile: AcpEngineProfile, callerSignal: AbortSignal) {
+    return {
+      auth: this.auth,
+      profile,
+      cwd: this.ctx.workspaceRegistry.list()[0]?.path ?? homedir(),
+      enginePool: this.enginePool,
+      lifetimeSignal: this.lifetime.signal,
+      callerSignal,
+      quotaCache: this.quotaCache,
+      probeAndCache: (target: AcpEngineProfile, probeSignal: AbortSignal) =>
+        this.probeAndCache(target, probeSignal),
+    }
   }
 
   /** 触发指定 ACP 引擎的协议登录（`authenticate`），成功后刷新探测缓存并通知活动会话恢复。 */
@@ -337,18 +352,10 @@ export class AcpService extends TypertRemoteService {
   ): Promise<AcpAuthResult> {
     this.authorize(windowToken)
     await this.assertEnabled()
-    const profile = await this.findProfile(profileId)
     return authenticateOwnedAcpProfile({
-      auth: this.auth,
-      profile,
+      ...this.authDeps(await this.findProfile(profileId), signal),
       methodId,
-      cwd: this.ctx.workspaceRegistry.list()[0]?.path ?? homedir(),
-      enginePool: this.enginePool,
-      lifetimeSignal: this.lifetime.signal,
-      callerSignal: signal,
-      quotaCache: this.quotaCache,
       sessions: this.sessions,
-      probeAndCache: (target, probeSignal) => this.probeAndCache(target, probeSignal),
     })
   }
 
@@ -363,16 +370,9 @@ export class AcpService extends TypertRemoteService {
     await this.assertEnabled()
     const profile = await this.findProfile(profileId)
     return logoutOwnedAcpProfile({
-      auth: this.auth,
-      profile,
-      cwd: this.ctx.workspaceRegistry.list()[0]?.path ?? homedir(),
-      enginePool: this.enginePool,
-      lifetimeSignal: this.lifetime.signal,
-      callerSignal: signal,
+      ...this.authDeps(profile, signal),
       probeCache: this.probeCache,
-      quotaCache: this.quotaCache,
       closeProfileSessions: () => closeAcpSessionsForProfile(this.sessions, profile.id),
-      probeAndCache: (target, probeSignal) => this.probeAndCache(target, probeSignal),
     })
   }
 
@@ -429,17 +429,13 @@ export class AcpService extends TypertRemoteService {
   ): Promise<AcpSessionSummary> {
     this.authorize(windowToken)
     await this.assertEnabled()
-    const profile = await this.findProfile(request.profileId)
-    const cwd = await resolveTrustedAcpCwd(this.ctx, request.projectId, request.workspaceId)
-    const enabledDomains = normalizeAcpDomains(request.enabledDomains)
-    const combined = AbortSignal.any([signal, this.lifetime.signal])
     return this.startSessionInternal({
-      profile,
+      profile: await this.findProfile(request.profileId),
       projectId: request.projectId,
       workspaceId: request.workspaceId,
-      cwd,
-      enabledDomains,
-      signal: combined,
+      cwd: await resolveTrustedAcpCwd(this.ctx, request.projectId, request.workspaceId),
+      enabledDomains: normalizeAcpDomains(request.enabledDomains),
+      signal: AbortSignal.any([signal, this.lifetime.signal]),
     })
   }
 
@@ -470,11 +466,7 @@ export class AcpService extends TypertRemoteService {
   private dispatchPrompt(
     windowToken: string,
     sessionId: string,
-    payload: {
-      readonly text: string
-      readonly images?: AcpImageAttachment[] | undefined
-      readonly steer: boolean
-    },
+    payload: { text: string; images: AcpImageAttachment[] | undefined; steer: boolean },
   ): boolean {
     this.authorize(windowToken)
     const normalizedImages = assertAcpPromptPayload(payload.text, payload.images)
@@ -487,13 +479,23 @@ export class AcpService extends TypertRemoteService {
 
   /** 向指定活动 ACP 会话发送或排队用户文本提示与可选图片附件。 */
   @Remote
-  prompt(windowToken: string, sessionId: string, text: string, images?: AcpImageAttachment[]) {
+  prompt(
+    windowToken: string,
+    sessionId: string,
+    text: string,
+    images?: AcpImageAttachment[],
+  ): boolean {
     return this.dispatchPrompt(windowToken, sessionId, { text, images, steer: false })
   }
 
   /** 插队发送用户提示词：中止当前正在运行的轮次并立即执行本条消息。 */
   @Remote
-  steerPrompt(windowToken: string, sessionId: string, text: string, images?: AcpImageAttachment[]) {
+  steerPrompt(
+    windowToken: string,
+    sessionId: string,
+    text: string,
+    images?: AcpImageAttachment[],
+  ): boolean {
     return this.dispatchPrompt(windowToken, sessionId, { text, images, steer: true })
   }
 
@@ -641,9 +643,7 @@ export class AcpService extends TypertRemoteService {
 
   /** 按活动 ID 或稳定 `(profileId, remoteSessionId)` 读取本地 ACP 时间轴快照。 */
   readSessionTimelineByRef(
-    target:
-      | { readonly kind: 'acp-live'; readonly liveSessionId: string }
-      | { readonly kind: 'acp'; readonly profileId: string; readonly remoteSessionId: string },
+    target: AcpReadableSessionTarget,
   ): Promise<AcpReadableSessionData | null> {
     return readReadableAcpSession(
       { sessions: this.sessions, storage: this.storage, snapshotStore: this.snapshotStore },
@@ -652,7 +652,7 @@ export class AcpService extends TypertRemoteService {
   }
 
   /** 返回当前已启用且未被禁用的 ACP 引擎 Profile 列表（供跨引擎子代理编排发现）。 */
-  listEnabledProfiles() {
+  listEnabledProfiles(): Promise<{ enabled: boolean; profiles: AcpEngineProfile[] }> {
     return listEnabledAcpProfiles(this.storage)
   }
 

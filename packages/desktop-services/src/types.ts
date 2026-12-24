@@ -68,6 +68,7 @@ export type {
   OrchestrationSettings,
   OrchestrationSettingsPatch,
 } from '../../../src/shared/multi-agent.ts'
+export type { OrchestrationRemoteConfig } from './orchestration-remote.ts'
 export type {
   GitHubAuthSource,
   GitHubCheckRunItem,

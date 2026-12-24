@@ -7,26 +7,20 @@ import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useOptionalGitHub } from './GitHubProvider.tsx'
 import styles from './GitHub.module.css'
 
-/** 在变更（Git）左栏顶部渲染 GitHub 协作快捷跳转条。 */
-export function GitHubQuickLink() {
+function GitHubQuickLinkButton(props: { readonly owner: string; readonly repo: string }) {
   const store = useWorkspaceStore()
-  const github = useOptionalGitHub()
-  if (github === null || !github.status?.isGitHubRepo || github.status.repo === null) {
-    return null
-  }
-  const { owner, repo } = github.status.repo
   return (
     <button
       type="button"
       className={styles.quickLink}
       data-github-quick-link="true"
-      title={`在 GitHub 模式查看 ${owner}/${repo} 的 PR、CI 与 Issue`}
+      title={`在 GitHub 模式查看 ${props.owner}/${props.repo} 的 PR、CI 与 Issue`}
       onClick={() => store.setView('github')}
     >
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
         <GitPullRequest size={13} aria-hidden="true" />
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {owner}/{repo}
+          {props.owner}/{props.repo}
         </span>
       </span>
       <span
@@ -37,4 +31,13 @@ export function GitHubQuickLink() {
       </span>
     </button>
   )
+}
+
+/** 在变更（Git）左栏顶部渲染 GitHub 协作快捷跳转条。 */
+export function GitHubQuickLink() {
+  const github = useOptionalGitHub()
+  if (github === null || !github.status?.isGitHubRepo || github.status.repo === null) {
+    return null
+  }
+  return <GitHubQuickLinkButton owner={github.status.repo.owner} repo={github.status.repo.repo} />
 }

@@ -279,7 +279,7 @@ const SUITE_CHECKERS: Record<LocalSuiteName, (state: LocalVerifyState) => Record
       settingsFocusRestored: Boolean(state.settingsFocusRestored),
       settingsPanelFits: Boolean(state.settingsAudit?.panelFits),
       settingsLayerCountZero: state.settingsAudit?.layerCount === 0,
-      settingsNavCountEight: state.settingsAudit?.navCount === 8,
+      settingsNavCountTen: state.settingsAudit?.navCount === 10,
       settingsAppearanceIndexOne: state.settingsAudit?.appearanceIndex === 1,
       settingsModal: Boolean(state.settingsAudit?.modal),
       darkSettingsReadable: Boolean(state.darkSettingsReadable),

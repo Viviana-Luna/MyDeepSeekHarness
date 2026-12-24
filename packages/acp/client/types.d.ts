@@ -490,3 +490,54 @@ export type AcpSessionEvent =
       type: 'queue-updated'
       queue: AcpQueuedPromptItem[]
     }
+
+/** 跨引擎会话选择器所需的单条 ACP 会话只读摘要。 */
+export interface AcpReadableSessionSummary {
+  readonly refId: string
+  readonly liveId?: string
+  readonly profileId: string
+  readonly profileName: string
+  readonly remoteSessionId: string | null
+  readonly title: string
+  readonly cwd: string
+  readonly updatedAt: number
+}
+
+/** 按引用标识读取出的单条 ACP 会话时间轴与基础元数据。 */
+export interface AcpReadableSessionData {
+  readonly refId: string
+  readonly title: string
+  readonly cwd: string
+  readonly profileName: string
+  readonly updatedAt: number
+  readonly timeline: readonly AcpTimelineItem[]
+}
+
+/** 读取 ACP 会话时间轴的联合定位目标。 */
+export type AcpReadableSessionTarget =
+  | { readonly kind: 'acp-live'; readonly liveSessionId: string }
+  | { readonly kind: 'acp'; readonly profileId: string; readonly remoteSessionId: string }
+
+/** 无头 ACP 子代理执行过程中的轻量进度步骤。 */
+export interface AcpSubagentProgressStep {
+  readonly kind: 'status' | 'tool' | 'assistant' | 'error'
+  readonly title: string
+  readonly detail?: string | undefined
+}
+
+/** 外部调用 `AcpService.runSubagentTask` 的请求参数。 */
+export interface RunAcpSubagentTaskRequest {
+  readonly profileId: string
+  readonly cwd: string
+  readonly prompt: string
+  readonly signal: AbortSignal
+  readonly timeoutMs?: number | undefined
+  readonly onStep?: ((step: AcpSubagentProgressStep) => void) | undefined
+}
+
+/** 无头 ACP 子代理任务的最终结算结果。 */
+export interface RunHeadlessAcpSubagentResult {
+  readonly stopReason: 'completed' | 'aborted' | 'error'
+  readonly outputText: string
+  readonly diagnostic?: string | undefined
+}
