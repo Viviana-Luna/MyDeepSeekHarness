@@ -114,6 +114,13 @@ import {
   togglePinnedSessionId,
 } from '../../domain/session-pins.ts'
 import {
+  persistSessionTabsRaw,
+  readPersistedSessionTabs,
+  resolveRestoredSessionTabs,
+  serializePersistedSessionTabs,
+  type PersistedSessionTabsState,
+} from '../../domain/session-tabs.ts'
+import {
   isUntitledBlankSession,
   parseSessionList,
   type SessionSummary,
@@ -609,6 +616,9 @@ export class WorkspaceStore {
   private projectSelectionRestored = false
   private managedProjectsSupported = false
   private sessionTabsInitialized = false
+  private sessionTabsRestored = false
+  private persistedSessionTabs: PersistedSessionTabsState | null = null
+  private lastPersistedSessionTabsRaw: string | null = null
   private lastWorkSessionId: string | null = null
   private lastCodeProjectId: string | null = null
   private lastChatView: WorkspaceView = 'conversation'
@@ -653,6 +663,11 @@ export class WorkspaceStore {
     private readonly storage: PanelLayoutStorage,
   ) {
     const panelLayout = readPanelLayout(storage)
+    const storedSessionTabs = readPersistedSessionTabs(storage)
+    if (storedSessionTabs !== null) {
+      this.persistedSessionTabs = storedSessionTabs.state
+      this.lastPersistedSessionTabsRaw = storedSessionTabs.raw
+    }
     this.snapshot = {
       initialized: false,
       hostStatus: null,
@@ -766,47 +781,65 @@ export class WorkspaceStore {
       next.loadingOlderHistory = false
       next.historyError = null
     }
-    const validSessionIds = new Set(next.sessions.map(session => session.sessionId))
-    const reconciledOpenedSessionIds = (patch.openedSessionIds ?? previous.openedSessionIds).filter(
-      sessionId => validSessionIds.has(sessionId),
-    )
-    if (
-      next.selectedSessionId !== null &&
-      next.selectedSessionId !== previous.selectedSessionId &&
-      validSessionIds.has(next.selectedSessionId)
-    ) {
-      this.sessionTabsInitialized = true
-      if (!reconciledOpenedSessionIds.includes(next.selectedSessionId)) {
-        reconciledOpenedSessionIds.push(next.selectedSessionId)
+    const needsOpenedReconcile =
+      patch.sessions !== undefined ||
+      patch.openedSessionIds !== undefined ||
+      next.selectedSessionId !== previous.selectedSessionId
+    let openedSessionIds = previous.openedSessionIds
+    if (needsOpenedReconcile) {
+      const validSessionIds = new Set(next.sessions.map(session => session.sessionId))
+      const reconciledOpenedSessionIds = (
+        patch.openedSessionIds ?? previous.openedSessionIds
+      ).filter(sessionId => validSessionIds.has(sessionId))
+      if (
+        next.selectedSessionId !== null &&
+        next.selectedSessionId !== previous.selectedSessionId &&
+        validSessionIds.has(next.selectedSessionId)
+      ) {
+        this.sessionTabsInitialized = true
+        if (!reconciledOpenedSessionIds.includes(next.selectedSessionId)) {
+          reconciledOpenedSessionIds.push(next.selectedSessionId)
+        }
+      }
+      openedSessionIds =
+        reconciledOpenedSessionIds.length === previous.openedSessionIds.length &&
+        reconciledOpenedSessionIds.every(
+          (sessionId, index) => sessionId === previous.openedSessionIds[index],
+        )
+          ? previous.openedSessionIds
+          : reconciledOpenedSessionIds
+      if (patch.sessions !== undefined) {
+        if (this.lastWorkSessionId !== null && !validSessionIds.has(this.lastWorkSessionId)) {
+          this.lastWorkSessionId = null
+        }
+        for (const [projectId, rememberedId] of this.lastProjectSessionIds) {
+          if (!validSessionIds.has(rememberedId)) this.lastProjectSessionIds.delete(projectId)
+        }
+        for (const sessionId of this.sessionRightSelections.keys()) {
+          if (!validSessionIds.has(sessionId)) this.sessionRightSelections.delete(sessionId)
+        }
+        for (const sessionId of this.sessionRightSelectionRevisions.keys()) {
+          if (!validSessionIds.has(sessionId)) {
+            this.sessionRightSelectionRevisions.delete(sessionId)
+          }
+        }
+        for (const sessionId of this.sessionIslandCollaborations.keys()) {
+          if (!validSessionIds.has(sessionId)) this.sessionIslandCollaborations.delete(sessionId)
+        }
       }
     }
-    const openedSessionIds =
-      reconciledOpenedSessionIds.length === previous.openedSessionIds.length &&
-      reconciledOpenedSessionIds.every(
-        (sessionId, index) => sessionId === previous.openedSessionIds[index],
-      )
-        ? previous.openedSessionIds
-        : reconciledOpenedSessionIds
-    if (patch.sessions !== undefined) {
-      if (this.lastWorkSessionId !== null && !validSessionIds.has(this.lastWorkSessionId)) {
-        this.lastWorkSessionId = null
-      }
-      for (const [projectId, rememberedId] of this.lastProjectSessionIds) {
-        if (!validSessionIds.has(rememberedId)) this.lastProjectSessionIds.delete(projectId)
-      }
-      for (const sessionId of this.sessionRightSelections.keys()) {
-        if (!validSessionIds.has(sessionId)) this.sessionRightSelections.delete(sessionId)
-      }
-      for (const sessionId of this.sessionRightSelectionRevisions.keys()) {
-        if (!validSessionIds.has(sessionId)) this.sessionRightSelectionRevisions.delete(sessionId)
-      }
-      for (const sessionId of this.sessionIslandCollaborations.keys()) {
-        if (!validSessionIds.has(sessionId)) this.sessionIslandCollaborations.delete(sessionId)
-      }
-    }
-    const unreadSessionIds = next.unreadSessionIds.filter(
-      id => openedSessionIds.includes(id) && id !== next.selectedSessionId,
-    )
+    const openedSet =
+      openedSessionIds !== previous.openedSessionIds ||
+      next.unreadSessionIds.length > 0 ||
+      next.selectedSessionId !== previous.selectedSessionId
+        ? new Set(openedSessionIds)
+        : null
+    const unreadSessionIds =
+      next.unreadSessionIds.length === 0
+        ? next.unreadSessionIds
+        : next.unreadSessionIds.filter(
+            id => (openedSet?.has(id) ?? false) && id !== next.selectedSessionId,
+          )
     this.snapshot = { ...next, openedSessionIds, unreadSessionIds }
     if (next.selectedSessionId !== null && next.history !== null && !next.loadingHistory) {
       this.sessionHistories.set(next.selectedSessionId, {
@@ -815,23 +848,44 @@ export class WorkspaceStore {
         historyHasMore: next.historyHasMore,
       })
     }
-    for (const id of this.sessionHistories.keys()) {
-      if (!openedSessionIds.includes(id)) {
-        this.sessionHistories.delete(id)
-        this.sessionViews.delete(id)
-        this.sessionModelsRequests.delete(id)
-        this.clearPendingEffortState(id)
-        this.scopedSnapshots.delete(id)
-        this.conversationScrollPositions.delete(id)
+    if (openedSessionIds !== previous.openedSessionIds && openedSet !== null) {
+      for (const id of this.sessionHistories.keys()) {
+        if (!openedSet.has(id)) {
+          this.sessionHistories.delete(id)
+          this.sessionViews.delete(id)
+          this.sessionModelsRequests.delete(id)
+          this.clearPendingEffortState(id)
+          this.scopedSnapshots.delete(id)
+          this.conversationScrollPositions.delete(id)
+        }
+      }
+      for (const id of this.sessionViews.keys()) {
+        if (!openedSet.has(id)) {
+          this.sessionViews.delete(id)
+          this.sessionModelsRequests.delete(id)
+          this.clearPendingEffortState(id)
+          this.scopedSnapshots.delete(id)
+        }
       }
     }
-    for (const id of this.sessionViews.keys()) {
-      if (!openedSessionIds.includes(id)) {
-        this.sessionViews.delete(id)
-        this.sessionModelsRequests.delete(id)
-        this.clearPendingEffortState(id)
-        this.scopedSnapshots.delete(id)
-      }
+    // 仅在首轮恢复完成后、非流式路径且标签/选中/会话摘要发生变化时才尝试写回，由写前比对拦截无效 I/O。
+    if (
+      this.sessionTabsRestored &&
+      !streaming &&
+      (openedSessionIds !== previous.openedSessionIds ||
+        next.selectedSessionId !== previous.selectedSessionId ||
+        patch.sessions !== undefined)
+    ) {
+      const serialized = serializePersistedSessionTabs({
+        openedSessionIds,
+        selectedSessionId: next.selectedSessionId,
+        sessions: next.sessions,
+      })
+      this.lastPersistedSessionTabsRaw = persistSessionTabsRaw(
+        this.storage,
+        serialized,
+        this.lastPersistedSessionTabsRaw,
+      )
     }
     // 分片逐条写入快照，界面每帧至多通知一次；用户操作与最终消息立即发布最新状态。
     if (streaming && typeof requestAnimationFrame === 'function') {
@@ -1397,29 +1451,58 @@ export class WorkspaceStore {
         ? workProject
         : (projects.find(item => item.id === selectedProjectId) ?? undefined)
       const focusedSessions = sessionsForProject(sessions, project)
-      const newSessionProjectId =
+      let newSessionProjectId =
         this.snapshot.newSessionProjectId !== null &&
         this.snapshot.newSessionProjectId === selectedProjectId
           ? this.snapshot.newSessionProjectId
           : null
-      const selectedSessionStillExists = focusedSessions.some(
-        session => session.sessionId === this.snapshot.selectedSessionId,
-      )
-      const orphanSelected =
-        this.snapshot.selectedSessionId !== null &&
-        orphanSessions.some(session => session.sessionId === this.snapshot.selectedSessionId)
-      const selectedSessionId =
-        newSessionProjectId !== null
-          ? null
-          : selectedSessionStillExists || orphanSelected
-            ? this.snapshot.selectedSessionId
-            : this.snapshot.selectedSessionId !== null || !this.sessionTabsInitialized
-              ? (focusedSessions[0]?.sessionId ?? null)
-              : null
+      let selectedSessionId: string | null
+      let restoredOpenedSessionIds: readonly string[] | undefined
+      const hadSessionTabsInitialized = this.sessionTabsInitialized
+      if (!this.sessionTabsRestored) {
+        const restored = resolveRestoredSessionTabs({
+          persisted: this.persistedSessionTabs,
+          sessions,
+          focusedSessions,
+          orphanSessions,
+          selectedProjectId,
+          currentSelectedSessionId: this.snapshot.selectedSessionId,
+          currentOpenedSessionIds: this.snapshot.openedSessionIds,
+          newSessionProjectId,
+          sessionTabsInitialized: hadSessionTabsInitialized,
+        })
+        this.sessionTabsRestored = true
+        this.persistedSessionTabs = null
+        selectedSessionId = restored.selectedSessionId
+        newSessionProjectId = restored.newSessionProjectId
+        restoredOpenedSessionIds = restored.openedSessionIds
+        if (
+          selectedSessionId !== null ||
+          restoredOpenedSessionIds.length > 0 ||
+          newSessionProjectId !== null
+        ) {
+          this.sessionTabsInitialized = true
+        }
+      } else {
+        const selectedSessionStillExists = focusedSessions.some(
+          session => session.sessionId === this.snapshot.selectedSessionId,
+        )
+        const orphanSelected =
+          this.snapshot.selectedSessionId !== null &&
+          orphanSessions.some(session => session.sessionId === this.snapshot.selectedSessionId)
+        selectedSessionId =
+          newSessionProjectId !== null
+            ? null
+            : selectedSessionStillExists || orphanSelected
+              ? this.snapshot.selectedSessionId
+              : this.snapshot.selectedSessionId !== null || !hadSessionTabsInitialized
+                ? (focusedSessions[0]?.sessionId ?? null)
+                : null
+      }
       const sessionChanged = selectedSessionId !== this.snapshot.selectedSessionId
       const targetHomeMode = this.sessionHomeModeId
       const preserveCurrentView =
-        this.sessionTabsInitialized &&
+        hadSessionTabsInitialized &&
         this.snapshot.activeView !== targetHomeMode &&
         this.snapshot.activeView !== 'trajectory'
       this.set({
@@ -1442,6 +1525,9 @@ export class WorkspaceStore {
               : 'unavailable',
         selectedProjectId,
         selectedSessionId,
+        ...(restoredOpenedSessionIds === undefined
+          ? {}
+          : { openedSessionIds: restoredOpenedSessionIds }),
         newSessionProjectId,
         newSessionDraft: newSessionProjectId === null ? '' : this.snapshot.newSessionDraft,
         sendingMessage:

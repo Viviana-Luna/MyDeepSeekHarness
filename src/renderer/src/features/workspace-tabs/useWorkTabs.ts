@@ -2,6 +2,7 @@
  * 统一工作标签聚合 Hook：汇总会话、文件、终端、SSH、浏览器与 Git 差异标签，并暴露共享分组计算函数。
  * 运行在 renderer；仅读取既有业务 Provider 快照，不持有额外副作用资源。
  */
+import { useMemo } from 'react'
 import {
   normalizeSessionEvents,
   type CanonicalSessionEvent,
@@ -10,7 +11,7 @@ import { isRecord } from '../../../../shared/validation.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { isUntitledBlankSession, sessionTitle, type SessionSummary } from '../../domain/session.ts'
 import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
-import { projectPathsOf, sessionsForProject } from '../../domain/project.ts'
+import { projectContainsPath, projectPathsOf, type ProjectSummary } from '../../domain/project.ts'
 import {
   useOptionalProjectWorkspace,
   useProjectWorkspace,
@@ -69,6 +70,46 @@ function resolveActiveTerminalAccessId(
   )
 }
 
+function buildSessionOwnerIndex(projects: readonly ProjectSummary[]): {
+  readonly projectIdBySessionId: ReadonlyMap<string, string>
+  readonly hasLegacyWithoutSessionIds: boolean
+} {
+  const projectIdBySessionId = new Map<string, string>()
+  let hasLegacyWithoutSessionIds = false
+  for (const item of projects) {
+    if (item.sessionIds === undefined) {
+      hasLegacyWithoutSessionIds = true
+      continue
+    }
+    for (const sessionId of item.sessionIds) {
+      if (!projectIdBySessionId.has(sessionId)) {
+        projectIdBySessionId.set(sessionId, item.id)
+      }
+    }
+  }
+  return { projectIdBySessionId, hasLegacyWithoutSessionIds }
+}
+
+function resolveSessionOwnerId(
+  session: SessionSummary,
+  projects: readonly ProjectSummary[],
+  ownerIndex: ReturnType<typeof buildSessionOwnerIndex>,
+): string {
+  if (!ownerIndex.hasLegacyWithoutSessionIds) {
+    return ownerIndex.projectIdBySessionId.get(session.sessionId) ?? 'unassigned'
+  }
+  for (const item of projects) {
+    if (item.sessionIds !== undefined) {
+      if (item.sessionIds.includes(session.sessionId)) return item.id
+      continue
+    }
+    const matched =
+      item.cwd === undefined ? session.cwd === undefined : projectContainsPath(item, session.cwd)
+    if (matched) return item.id
+  }
+  return 'unassigned'
+}
+
 function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWorkspace>): WorkTab[] {
   const snapshot = useWorkspaceSnapshot()
   const store = useWorkspaceStore()
@@ -76,13 +117,23 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
   const source = useOptionalSourceControlTabs()
   const project = store.selectedProject?.()
   const baseProjects = snapshot.projects ?? []
-  const projects =
-    snapshot.workProject != null ? [snapshot.workProject, ...baseProjects] : baseProjects
+  const workProject = snapshot.workProject
+  const projects = useMemo(
+    () => (workProject != null ? [workProject, ...baseProjects] : baseProjects),
+    [baseProjects, workProject],
+  )
   const sessions = snapshot.sessions ?? []
+  const sessionsById = useMemo(() => {
+    const map = new Map<string, SessionSummary>()
+    for (const item of sessions) map.set(item.sessionId, item)
+    return map
+  }, [sessions])
+  const ownerIndex = useMemo(() => buildSessionOwnerIndex(projects), [projects])
   const openedSessionIds = snapshot.openedSessionIds ?? []
   const unreadSessionIds = snapshot.unreadSessionIds ?? []
+  const unreadSet = useMemo(() => new Set(unreadSessionIds), [unreadSessionIds])
   const resources: WorkTab[] = openedSessionIds.flatMap(id => {
-    const session = sessions.find(item => item.sessionId === id)
+    const session = sessionsById.get(id)
     if (session === undefined) return []
     // 未发首条消息且无对话内容的空白「新会话」仅作为起草态呈现，发出消息或加载内容后再作为正式标签入栏。
     if (
@@ -91,19 +142,19 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
     ) {
       return []
     }
-    const owner = projects.find(item => sessionsForProject([session], item).length > 0)
+    const ownerProjectId = resolveSessionOwnerId(session, projects, ownerIndex)
     return [
       {
         id,
         kind: 'session',
-        projectId: owner?.id ?? 'unassigned',
+        projectId: ownerProjectId,
         title: sessionTitle(session),
         description: sessionTitle(session),
         active:
           id === snapshot.selectedSessionId &&
           ['conversation', 'trajectory'].includes(snapshot.activeView),
         running: session.running,
-        unread: unreadSessionIds.includes(id),
+        unread: unreadSet.has(id),
         select: () => {
           if (workspace !== null) workspace.selectSessionTab(id)
           else store.selectSessionTab?.(id)
