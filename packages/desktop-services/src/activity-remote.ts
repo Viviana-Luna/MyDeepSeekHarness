@@ -32,10 +32,7 @@ function friendlyToolName(name: string): string {
   return `调用 ${name}`
 }
 
-function classifySessionEvent(event: {
-  readonly type?: string
-  readonly data?: unknown
-}): {
+function classifySessionEvent(event: { readonly type?: string; readonly data?: unknown }): {
   readonly phase: DesktopSessionPhase
   readonly toolName?: string
   readonly detail: string

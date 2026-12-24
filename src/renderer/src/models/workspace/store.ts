@@ -75,6 +75,7 @@ import {
   parseDesktopProjects,
   projectContainsPath,
   projectIdForCwd,
+  projectPathsOf,
   resolveDraftProject,
   sessionsForProject,
   type ProjectSummary,
@@ -3188,6 +3189,7 @@ export class WorkspaceStore {
   private async createBackendSessionForSpace(
     space: ProjectSummary | undefined,
     agentPreset?: string,
+    explicitCwd?: string,
   ): Promise<unknown> {
     if (space !== undefined && isWorkProject(space)) {
       let workspaceId = space.source === 'workspace' ? space.workspaceId : undefined
@@ -3210,19 +3212,33 @@ export class WorkspaceStore {
         ...(agentPreset ? { agentPreset } : {}),
       })
     }
+    const targetCwd = explicitCwd ?? space?.cwd
     if (space?.source === 'workspace') {
-      return this.bridge.host.call('createSessionForWorkspace', {
-        workspaceId: space.workspaceId,
-        ...(agentPreset ? { agentPreset } : {}),
-      })
+      const matchedEntry =
+        targetCwd === undefined
+          ? undefined
+          : projectPathsOf(space).find(
+              entry => normalizeProjectPath(entry.cwd) === normalizeProjectPath(targetCwd),
+            )
+      const targetWorkspaceId = matchedEntry?.workspaceId ?? space.workspaceId
+      if (matchedEntry !== undefined || explicitCwd === undefined) {
+        return this.bridge.host.call('createSessionForWorkspace', {
+          workspaceId: targetWorkspaceId,
+          ...(agentPreset ? { agentPreset } : {}),
+        })
+      }
     }
     return this.bridge.host.call('createSession', {
-      ...(space?.cwd ? { cwd: space.cwd } : {}),
+      ...(targetCwd ? { cwd: targetCwd } : {}),
       ...(agentPreset ? { agentPreset } : {}),
     })
   }
 
-  async createSession(projectId?: string, agentPreset?: string): Promise<boolean> {
+  async createSession(
+    projectId?: string,
+    agentPreset?: string,
+    options?: { readonly cwd?: string | undefined; readonly forceNew?: boolean | undefined },
+  ): Promise<boolean> {
     if (this.snapshot.creatingSession) return false
     const selectedSessionId = this.snapshot.selectedSessionId
     const selectedProjectId = this.snapshot.selectedProjectId
@@ -3236,10 +3252,14 @@ export class WorkspaceStore {
           })
     const targetingWork = isWorkProject(project)
     const targetMode = this.sessionHomeModeId
+    const desiredCwd = options?.cwd ?? project?.cwd
+    const desiredCwdKey = normalizeProjectPath(desiredCwd)
     const blankSession =
-      agentPreset === undefined && project?.source === 'workspace'
-        ? sessionsForProject(this.snapshot.sessions, project).find(session =>
-            isUntitledBlankSession(session),
+      !options?.forceNew && agentPreset === undefined && project?.source === 'workspace'
+        ? sessionsForProject(this.snapshot.sessions, project).find(
+            session =>
+              isUntitledBlankSession(session) &&
+              (desiredCwdKey === '' || normalizeProjectPath(session.cwd) === desiredCwdKey),
           )
         : undefined
     const nextProjectId = targetingWork
@@ -3251,7 +3271,7 @@ export class WorkspaceStore {
     }
     this.set({ creatingSession: true, error: null })
     try {
-      const value = await this.createBackendSessionForSpace(project, agentPreset)
+      const value = await this.createBackendSessionForSpace(project, agentPreset, options?.cwd)
       const sessionId = createdSessionId(value)
       if (sessionId === undefined) throw new Error('运行核心创建新会话后没有返回有效标识')
       await this.refreshSessions()

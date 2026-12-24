@@ -301,6 +301,29 @@ export interface DesktopSessionHandoffApi {
   ): Promise<import('../../../shared/session-handoff.ts').DesktopHandoffBuildResult>
 }
 
+export interface DesktopWorktreesApi {
+  list(
+    projectId: string,
+    managedProjectId?: string,
+  ): Promise<import('../../../shared/git-worktree.ts').GitWorktreeListResult>
+  suggestPath(
+    request: import('../../../shared/git-worktree.ts').GitWorktreeSuggestPathRequest,
+  ): Promise<{ readonly path: string }>
+  create(
+    request: import('../../../shared/git-worktree.ts').GitWorktreeCreateRequest,
+  ): Promise<import('../../../shared/git-worktree.ts').GitWorktreeCreateResult>
+  remove(
+    request: import('../../../shared/git-worktree.ts').GitWorktreeRemoveRequest,
+  ): Promise<import('../../../shared/git-worktree.ts').GitWorktreeRemoveResult>
+  prune(
+    projectId: string,
+  ): Promise<import('../../../shared/git-worktree.ts').GitWorktreePruneResult>
+  attach(
+    request: import('../../../shared/git-worktree.ts').GitWorktreeAttachRequest,
+  ): Promise<{ readonly path: string; readonly managedProjectUpdated: boolean }>
+  reveal(projectId: string, worktreePath: string): Promise<{ readonly revealed: true }>
+}
+
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
@@ -393,6 +416,7 @@ export interface DesktopBridge {
   jobs?: DesktopJobsApi
   notifications?: DesktopNotificationsApi
   sessionHandoff?: DesktopSessionHandoffApi
+  worktrees?: DesktopWorktreesApi
   onTabAction?: (
     listener: (event: {
       action:

@@ -6,17 +6,15 @@
  */
 
 import { existsSync, realpathSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { app, nativeTheme, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { installApplicationMenu, sendWorkspaceTabAction } from '../app-menu.ts'
-import { installAttachmentController } from '../attachments/attachment-controller.ts'
 import type { createAutomationSystem } from '../automation/automation-system.ts'
 import { createComputerUseDriver } from '../automation/computer-use-driver.ts'
 import { createEmbeddedBrowserDriver } from '../automation/embedded-browser-driver.ts'
 import { createExternalBrowserDriver } from '../automation/external-browser-driver.ts'
 import { scaleImageWithNativeImage } from '../automation/image-scaler.ts'
 import { installBrowserController } from '../browser/browser-controller.ts'
-import { installFileWorkspaceStateController } from '../files/file-workspace-state-controller.ts'
 import {
   HOST_CHANNELS,
   installHostIpcController,
@@ -34,7 +32,6 @@ import { installMacHoldToQuit, type MacHoldToQuitController } from '../lifecycle
 import { installWindowCloseGuard } from '../lifecycle/window-close-guard.ts'
 import { shutdownImportController } from '../runtime/import-controller.ts'
 import { installPluginController } from '../runtime/plugin-controller.ts'
-import { installProjectEventsController } from '../runtime/project-events-controller.ts'
 import { installRemoteController } from '../runtime/remote-controller.ts'
 import type { createRuntimeStreamCarrier } from '../runtime/runtime-stream.ts'
 import type {
@@ -44,17 +41,13 @@ import type {
 import { installWindowNavigationGuards } from '../security/window-navigation.ts'
 import { installDesktopSettingsController } from '../settings/controller.ts'
 import type { DesktopSettingsStore } from '../settings/desktop-settings.ts'
-import { installProjectTaskController } from '../tasks/project-task-controller.ts'
-import { installTerminalController } from '../terminal/terminal-controller.ts'
-import { installJobsController } from '../jobs/jobs-controller.ts'
-import { installNotificationController } from '../notifications/notification-controller.ts'
-import { installSessionHandoffController } from '../sessions/session-handoff-controller.ts'
 import {
   installUpdateController,
   type DesktopUpdateController,
 } from '../updates/update-controller.ts'
 import type { VerifyEnvironment } from '../verification/verify-environment.ts'
 import { installWindowController } from '../window-controller.ts'
+import { installProjectDomainControllers } from './domain-controllers.ts'
 import { installProjectIpcController, type ProjectIpcController } from './project-ipc-controller.ts'
 
 export {
@@ -136,77 +129,9 @@ function registerAutomationDrivers(options: {
   return automationSystem.attachWindow({ window: win, assertSender })
 }
 
-function installProjectDomainControllers(
-  options: PrimarySessionOptions,
-  resolveProjectDirectory: (id: unknown) => string,
-  assertSender: (event: IpcMainInvokeEvent) => void,
-) {
-  const { win, supervisor } = options
-  const userData = app.getPath('userData')
-  const attachmentController = installAttachmentController({ window: win, assertSender })
-  const projectTaskController = installProjectTaskController({
-    window: win,
-    storagePath: join(userData, 'project-tasks.json'),
-    assertSender,
-    resolveProjectDirectory,
-    resolveBundleRoot: () => {
-      const runtimeDirectory = supervisor.installed?.runtimeDirectory
-      if (!runtimeDirectory) return undefined
-      return runtimeDirectory.toLowerCase().endsWith('.asar')
-        ? dirname(runtimeDirectory)
-        : runtimeDirectory
-    },
-  })
-  const terminalController = installTerminalController({
-    window: win,
-    assertSender,
-    runtime: supervisor,
-    resolveTaskLaunch: (projectId, taskId) =>
-      projectTaskController.resolveLaunch(projectId, taskId),
-  })
-  const jobsController = installJobsController({
-    window: win,
-    assertSender,
-    runtime: supervisor,
-  })
-  const notificationController = installNotificationController({
-    window: win,
-    runtime: supervisor,
-    isVerifyMode: options.verifyEnv.isVerifyMode,
-    focusWindow: () => {
-      focusPrimaryWindow(win)
-    },
-    assertSender,
-  })
-  const sessionHandoffController = installSessionHandoffController({
-    window: win,
-    runtime: supervisor,
-    assertSender,
-  })
-  const projectEventsController = installProjectEventsController({
-    window: win,
-    runtime: supervisor,
-  })
-  const fileWorkspaceStateController = installFileWorkspaceStateController({
-    storagePath: join(userData, 'file-workspace-state.json'),
-    assertSender,
-    resolveProjectDirectory,
-  })
-  return [
-    attachmentController,
-    terminalController,
-    jobsController,
-    notificationController,
-    sessionHandoffController,
-    projectEventsController,
-    projectTaskController,
-    fileWorkspaceStateController,
-  ]
-}
-
 function installWorkspaceControllers(options: {
   readonly primary: PrimarySessionOptions
-  readonly resolveProjectDirectory: (id: unknown) => string
+  readonly projectController: ProjectIpcController
   readonly assertSender: (event: IpcMainInvokeEvent) => void
   readonly onAltF4: () => void
   readonly onShortcutsChanged: (
@@ -215,7 +140,8 @@ function installWorkspaceControllers(options: {
   readonly onShortcutCaptureChanged: (capturing: boolean) => void
   readonly isShortcutCapturing: () => boolean
 }) {
-  const { primary, resolveProjectDirectory, assertSender, onAltF4 } = options
+  const { primary, projectController, assertSender, onAltF4 } = options
+  const resolveProjectDirectory = projectController.resolveProjectDirectory
   const { win, startupUrl, verifyEnv, runtimeHome, automationSystem, supervisor, settingsStore } =
     primary
   const windowController = installWindowController({
@@ -237,11 +163,14 @@ function installWorkspaceControllers(options: {
       ? {}
       : { verificationBackgroundPath: primary.verifyBackgroundSource }),
   })
-  const domainControllers = installProjectDomainControllers(
-    primary,
-    resolveProjectDirectory,
+  const domainControllers = installProjectDomainControllers({
+    win,
+    isVerifyMode: verifyEnv.isVerifyMode,
+    supervisor,
+    runtimeCall: primary.runtimeCall,
+    projectController,
     assertSender,
-  )
+  })
   const browserController = installBrowserController({
     window: win,
     assertSender,
@@ -553,7 +482,7 @@ export function assemblePrimarySession(options: PrimarySessionOptions) {
   let shortcutCapturing = false
   const workspaceControllers = installWorkspaceControllers({
     primary: options,
-    resolveProjectDirectory: projectController.resolveProjectDirectory,
+    projectController,
     assertSender,
     onAltF4: () => {
       refs.closeGuard?.promptAltF4Exit()

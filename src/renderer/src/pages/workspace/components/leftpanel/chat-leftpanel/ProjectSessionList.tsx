@@ -26,6 +26,8 @@ import type { AcpHistorySessionItem } from '../../../../../features/acp/acp-type
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
 import { AcpSessionRow, type AcpDeleteTarget, type MixedProjectEntry } from './ChatLeftAcpItems.tsx'
+import { useOptionalWorktrees } from '../../../../../features/worktrees/WorktreesProvider.tsx'
+import { WorktreeNewSessionTrigger } from '../../../../../features/worktrees/WorktreeSessionPicker.tsx'
 import { ProjectActionDialog, type ProjectDialogAction } from './ChatLeftDialogs.tsx'
 import { PinnedSessionsSection } from './PinnedSessionsSection.tsx'
 import { SessionNavigationRow } from './SessionNavigationRow.tsx'
@@ -268,6 +270,8 @@ export function SessionFlatList({
   onDropEntry,
   onEndDrag,
 }: SessionFlatListProps) {
+  const worktrees = useOptionalWorktrees()
+  const hasMultipleWorktrees = (worktrees?.worktrees.length ?? 0) > 1
   return (
     <div
       className="project-session-list project-session-list--flat"
@@ -320,12 +324,19 @@ export function SessionFlatList({
           )
         }
         const { session } = item
+        const worktreeBadge = worktrees?.branchBadgeForCwd(session.cwd)
+        const resolvedBadge =
+          worktreeBadge !== null &&
+          worktreeBadge !== undefined &&
+          (!worktreeBadge.isMain || hasMultipleWorktrees)
+            ? worktreeBadge.branch
+            : projectPathBadge(space, session.cwd)
         return (
           <SessionNavigationRow
             key={session.sessionId}
             session={session}
             projectId={space.id}
-            pathBadge={projectPathBadge(space, session.cwd)}
+            pathBadge={resolvedBadge}
             selected={!isAcpView && session.sessionId === selectedSessionId}
             pinned={false}
             archiveCapability={archiveCapability}
@@ -369,6 +380,7 @@ export function SessionFlatList({
 
 /** 单空间列表头部：展示“会话”或“Work 会话”标题以及更多操作与新建对话按钮。 */
 export function SpaceSectionHeader({
+  spaceKind,
   headerTitle,
   spaceName,
   createLabel,
@@ -377,6 +389,7 @@ export function SpaceSectionHeader({
   onToggleMenu,
   onCreateSession,
 }: {
+  readonly spaceKind?: 'project' | 'work'
   readonly headerTitle: string
   readonly spaceName: string
   readonly createLabel: string
@@ -402,6 +415,7 @@ export function SpaceSectionHeader({
             <Ellipsis size={15} aria-hidden="true" />
           </button>
         </ElasticPress>
+        {spaceKind === 'project' && <WorktreeNewSessionTrigger />}
         <ElasticPress>
           <button
             className="icon-button"
@@ -490,6 +504,7 @@ export function SpaceNavigationBody(props: SpaceNavigationBodyProps) {
         onRequestAcpDelete={props.onRequestAcpDelete}
       />
       <SpaceSectionHeader
+        spaceKind={spaceKind}
         headerTitle={spaceKind === 'work' ? 'Work 会话' : '会话'}
         spaceName={space.name}
         createLabel={spaceKind === 'work' ? '新建 Work 对话' : '新建聊天'}

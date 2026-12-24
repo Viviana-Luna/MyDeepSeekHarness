@@ -48,6 +48,7 @@ describe('sandbox preload 能力白名单', () => {
         jobs: Record<string, (...args: unknown[]) => unknown>
         notifications: Record<string, (...args: unknown[]) => unknown>
         sessionHandoff: Record<string, (...args: unknown[]) => unknown>
+        worktrees: Record<string, (...args: unknown[]) => unknown>
         lifecycle: Record<string, (...args: unknown[]) => unknown>
         window: Record<string, (...args: unknown[]) => unknown>
         projectTasks: Record<string, (...args: unknown[]) => unknown>
@@ -83,6 +84,7 @@ describe('sandbox preload 能力白名单', () => {
       'updates',
       'version',
       'window',
+      'worktrees',
     ])
     expect(Object.keys(bridge.window).toSorted()).toEqual(['act', 'edit', 'onChanged', 'read'])
     expect(Object.isFrozen(bridge.window)).toBe(true)
@@ -101,6 +103,16 @@ describe('sandbox preload 能力白名单', () => {
       'readSnapshot',
     ])
     expect(Object.isFrozen(bridge.sessionHandoff)).toBe(true)
+    expect(Object.keys(bridge.worktrees).toSorted()).toEqual([
+      'attach',
+      'create',
+      'list',
+      'prune',
+      'remove',
+      'reveal',
+      'suggestPath',
+    ])
+    expect(Object.isFrozen(bridge.worktrees)).toBe(true)
     const api = bridge.settings
     expect(Object.keys(api).toSorted()).toEqual([
       'applyBackground',

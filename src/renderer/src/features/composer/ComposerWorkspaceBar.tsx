@@ -3,16 +3,7 @@
  * 在左侧栏收缩态下常驻承接当前工作区显示、跨工作区切换、后台未读提示与整组关闭。
  * 运行在 renderer；仅持有菜单展开状态，不创建额外订阅或后台资源。
  */
-import {
-  Check,
-  ChevronDown,
-  Folder,
-  FolderKanban,
-  FolderPlus,
-  GitBranch,
-  LoaderCircle,
-  X,
-} from 'lucide-react'
+import { Check, ChevronDown, Folder, FolderKanban, FolderPlus, LoaderCircle, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   resolveDraftProject,
@@ -25,6 +16,7 @@ import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
 import { GlassControlLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { ProjectPathSwitcher } from '../../shared/ui/ProjectPathSwitcher.tsx'
+import { WorktreeBranchPickerPill } from '../worktrees/WorktreeSessionPicker.tsx'
 import { SessionRunningIndicator } from '../../shared/ui/SessionRunningIndicator.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { useOptionalSourceControl } from '../source-control/SourceControlProvider.tsx'
@@ -584,20 +576,17 @@ export function ComposerWorkspaceBar({
           </button>
           <ProjectPathSwitcher project={state.activeProject} variant="pill" side="top" />
           {state.activeBranch !== null && state.activeBranch.branch !== null && (
-            <span
-              data-glass-host=""
-              className={joinClasses(styles.pill, styles.branchPill)}
-              data-composer-workspace-branch="true"
+            <WorktreeBranchPickerPill
+              branch={state.activeBranch.branch}
               title={formatBranchTitle(
                 state.activeBranch.branch,
                 state.activeBranch.ahead,
                 state.activeBranch.behind,
               )}
-            >
-              <GlassControlLayer />
-              <GitBranch size={13} aria-hidden="true" />
-              <span className={styles.label}>{state.activeBranch.branch}</span>
-            </span>
+              pillClassName={joinClasses(styles.pill, styles.branchPill)}
+              labelClassName={styles.label ?? ''}
+              glassLayer={<GlassControlLayer />}
+            />
           )}
           <AnchoredMenu
             open={state.isOpen}

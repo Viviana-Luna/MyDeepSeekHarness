@@ -34,6 +34,7 @@ import {
 import { MydshJobsRemote } from './jobs-remote.ts'
 import { MydshActivityRemote } from './activity-remote.ts'
 import { MydshSessionHandoffRemote } from './session-handoff-remote.ts'
+import { MydshWorktreeRemote } from './worktree-remote.ts'
 import type {
   DesktopJobChunk,
   DesktopJobKillResult,
@@ -89,7 +90,7 @@ export type {
   DesktopSessionRefCandidate,
   DesktopSessionSnapshotRead,
 }
-export { MydshJobsRemote, MydshActivityRemote, MydshSessionHandoffRemote }
+export { MydshJobsRemote, MydshActivityRemote, MydshSessionHandoffRemote, MydshWorktreeRemote }
 
 export interface Config {
   ripgrepPath: string
@@ -246,6 +247,7 @@ declare module '@deepseek-ai/cordis' {
     mydshJobs: MydshJobsRemote
     mydshActivity: MydshActivityRemote
     mydshSessionHandoff: MydshSessionHandoffRemote
+    mydshWorktree: MydshWorktreeRemote
   }
 }
 
@@ -555,4 +557,5 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(MydshJobsRemote)
   ctx.plugin(MydshActivityRemote)
   ctx.plugin(MydshSessionHandoffRemote)
+  ctx.plugin(MydshWorktreeRemote)
 }

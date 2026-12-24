@@ -56,6 +56,13 @@ const CHANNELS = Object.freeze({
   sessionHandoffListCandidates: 'dsh-desktop:session-handoff:list-candidates',
   sessionHandoffReadSnapshot: 'dsh-desktop:session-handoff:read-snapshot',
   sessionHandoffBuildHandoff: 'dsh-desktop:session-handoff:build-handoff',
+  worktreeList: 'dsh-desktop:worktree:list',
+  worktreeSuggestPath: 'dsh-desktop:worktree:suggest-path',
+  worktreeCreate: 'dsh-desktop:worktree:create',
+  worktreeRemove: 'dsh-desktop:worktree:remove',
+  worktreePrune: 'dsh-desktop:worktree:prune',
+  worktreeAttach: 'dsh-desktop:worktree:attach',
+  worktreeReveal: 'dsh-desktop:worktree:reveal',
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
@@ -243,6 +250,17 @@ contextBridge.exposeInMainWorld(
       readSnapshot: (refId, options) =>
         ipcRenderer.invoke(CHANNELS.sessionHandoffReadSnapshot, refId, options),
       buildHandoff: request => ipcRenderer.invoke(CHANNELS.sessionHandoffBuildHandoff, request),
+    }),
+    worktrees: Object.freeze({
+      list: (projectId, managedProjectId) =>
+        ipcRenderer.invoke(CHANNELS.worktreeList, { projectId, managedProjectId }),
+      suggestPath: request => ipcRenderer.invoke(CHANNELS.worktreeSuggestPath, request),
+      create: request => ipcRenderer.invoke(CHANNELS.worktreeCreate, request),
+      remove: request => ipcRenderer.invoke(CHANNELS.worktreeRemove, request),
+      prune: projectId => ipcRenderer.invoke(CHANNELS.worktreePrune, { projectId }),
+      attach: request => ipcRenderer.invoke(CHANNELS.worktreeAttach, request),
+      reveal: (projectId, worktreePath) =>
+        ipcRenderer.invoke(CHANNELS.worktreeReveal, { projectId, worktreePath }),
     }),
     lifecycle: Object.freeze({
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),

@@ -5,6 +5,7 @@ import { useSourceControl } from './SourceControlProvider.tsx'
 import type { ChangedFile, GitSummary } from './source-control-types.ts'
 import { IconButton } from '../../shared/ui/IconButton.tsx'
 import { ProjectPathSwitcher } from '../../shared/ui/ProjectPathSwitcher.tsx'
+import { WorktreesSection } from '../worktrees/WorktreesSection.tsx'
 import './source-control.css'
 import { SourceControlSections } from './SourceControlSections.tsx'
 import { GitAiPrepare } from './GitAiPrepare.tsx'
@@ -407,6 +408,7 @@ export function ChangesLeftPanel({ showCommitForm = true }: { showCommitForm?: b
       }
     >
       {showCommitForm && <ProjectPathSwitcher variant="panel" />}
+      {showCommitForm && <WorktreesSection />}
       {showCommitForm ? <SourceControlSections>{changes}</SourceControlSections> : changes}
       <Modal
         title="取消全部暂存？"

@@ -47,3 +47,16 @@ export type {
   DesktopSessionSnapshotRead,
   DesktopSessionTurnPreview,
 } from '../../../src/shared/session-handoff.ts'
+export type {
+  GitWorktreeAttachRequest,
+  GitWorktreeCreateMode,
+  GitWorktreeCreateRequest,
+  GitWorktreeCreateResult,
+  GitWorktreeEntry,
+  GitWorktreeListResult,
+  GitWorktreePruneResult,
+  GitWorktreeRemoveRequest,
+  GitWorktreeRemoveResult,
+  GitWorktreeRevealRequest,
+  GitWorktreeSuggestPathRequest,
+} from '../../../src/shared/git-worktree.ts'

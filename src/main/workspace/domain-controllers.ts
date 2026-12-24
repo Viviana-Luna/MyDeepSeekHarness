@@ -1,0 +1,103 @@
+/**
+ * 主进程项目领域控制器集中装配模块：统一安装附件、任务、终端、后台命令、通知、
+ * 会话交接、Git Worktree、工作区事件与文件树状态控制器，并返回统一的 `dispose()` 句柄列表。
+ */
+import { dirname, join } from 'node:path'
+import { app, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { installAttachmentController } from '../attachments/attachment-controller.ts'
+import { installFileWorkspaceStateController } from '../files/file-workspace-state-controller.ts'
+import { installJobsController } from '../jobs/jobs-controller.ts'
+import { focusPrimaryWindow } from '../lifecycle/app-lifecycle.ts'
+import { installNotificationController } from '../notifications/notification-controller.ts'
+import { installProjectEventsController } from '../runtime/project-events-controller.ts'
+import type { MydshRuntimeSupervisor } from '../runtime/runtime-supervisor.ts'
+import { installSessionHandoffController } from '../sessions/session-handoff-controller.ts'
+import { installProjectTaskController } from '../tasks/project-task-controller.ts'
+import { installTerminalController } from '../terminal/terminal-controller.ts'
+import type { ProjectIpcController } from './project-ipc-controller.ts'
+import { installWorktreeController } from './worktree-controller.ts'
+
+/** 装配项目域控制器所需的宿主依赖。 */
+export interface ProjectDomainControllersOptions {
+  readonly win: BrowserWindow
+  readonly isVerifyMode: boolean
+  readonly supervisor: MydshRuntimeSupervisor
+  readonly runtimeCall: (endpoint: string, args: Record<string, unknown>) => Promise<unknown>
+  readonly projectController: ProjectIpcController
+  readonly assertSender: (event: IpcMainInvokeEvent) => void
+}
+
+/** 安装全部项目与会话域 IPC 控制器，返回统一可释放句柄数组。 */
+export function installProjectDomainControllers(
+  options: ProjectDomainControllersOptions,
+): ReadonlyArray<{ dispose(): void }> {
+  const { win, isVerifyMode, supervisor, runtimeCall, projectController, assertSender } = options
+  const resolveProjectDirectory = projectController.resolveProjectDirectory
+  const userData = app.getPath('userData')
+  const attachmentController = installAttachmentController({ window: win, assertSender })
+  const projectTaskController = installProjectTaskController({
+    window: win,
+    storagePath: join(userData, 'project-tasks.json'),
+    assertSender,
+    resolveProjectDirectory,
+    resolveBundleRoot: () => {
+      const runtimeDirectory = supervisor.installed?.runtimeDirectory
+      if (!runtimeDirectory) return undefined
+      return runtimeDirectory.toLowerCase().endsWith('.asar')
+        ? dirname(runtimeDirectory)
+        : runtimeDirectory
+    },
+  })
+  const terminalController = installTerminalController({
+    window: win,
+    assertSender,
+    runtime: supervisor,
+    resolveTaskLaunch: (projectId, taskId) =>
+      projectTaskController.resolveLaunch(projectId, taskId),
+  })
+  const jobsController = installJobsController({ window: win, assertSender, runtime: supervisor })
+  const notificationController = installNotificationController({
+    window: win,
+    runtime: supervisor,
+    isVerifyMode,
+    focusWindow: () => {
+      focusPrimaryWindow(win)
+    },
+    assertSender,
+  })
+  const sessionHandoffController = installSessionHandoffController({
+    window: win,
+    runtime: supervisor,
+    assertSender,
+  })
+  const worktreeController = installWorktreeController({
+    window: win,
+    assertSender,
+    resolveProjectDirectory,
+    runtimeCall,
+    onManagedProjectsMutated: async () => {
+      const managed = await runtimeCall('mydshProjects/list', {})
+      await projectController.syncFromManagedProjects(managed)
+    },
+  })
+  const projectEventsController = installProjectEventsController({
+    window: win,
+    runtime: supervisor,
+  })
+  const fileWorkspaceStateController = installFileWorkspaceStateController({
+    storagePath: join(userData, 'file-workspace-state.json'),
+    assertSender,
+    resolveProjectDirectory,
+  })
+  return [
+    attachmentController,
+    terminalController,
+    jobsController,
+    notificationController,
+    sessionHandoffController,
+    worktreeController,
+    projectEventsController,
+    projectTaskController,
+    fileWorkspaceStateController,
+  ]
+}
