@@ -3,8 +3,10 @@
  * 运行在 renderer；仅维护自动滚动、展开集合与虚拟窗口，卸载时清理全部定时器与事件监听。
  */
 import { ArrowDown } from 'lucide-react'
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { resolveContextMenuPoint, useContextMenu } from '../../shared/ui/AppContextMenu.tsx'
 import { CompactionCard } from '../conversation/CompactionCard.tsx'
+import { buildConversationContextMenuItems } from '../conversation/conversation-context-menu.tsx'
 import convStyles from '../conversation/ConversationView.module.css'
 import {
   useDynamicVirtualList,
@@ -86,6 +88,7 @@ export const AcpMessageList = memo(function AcpMessageList({
   running,
   visible = true,
   onOpenFile,
+  onQuoteMessage,
   viewportHeightOverride,
 }: {
   readonly sessionKey?: string | null | undefined
@@ -95,8 +98,32 @@ export const AcpMessageList = memo(function AcpMessageList({
   readonly running: boolean
   readonly visible?: boolean
   readonly onOpenFile?: AcpOpenFileHandler | undefined
+  readonly onQuoteMessage?: ((quoted: string) => void) | undefined
   readonly viewportHeightOverride?: number | undefined
 }) {
+  const { openContextMenu, contextMenuNode } = useContextMenu()
+  const handleMessageContextMenu = useCallback(
+    (event: MouseEvent<HTMLLIElement>, messageMarkdown: string) => {
+      const menuItems = buildConversationContextMenuItems({
+        container: event.currentTarget,
+        target: event.target,
+        messageMarkdown,
+        onQuote: onQuoteMessage,
+      })
+      if (menuItems.length === 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      const point = resolveContextMenuPoint(event)
+      openContextMenu({
+        x: point.x,
+        y: point.y,
+        label: 'ACP 消息右键菜单',
+        restoreFocusTo: event.currentTarget,
+        items: menuItems,
+      })
+    },
+    [onQuoteMessage, openContextMenu],
+  )
   const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const expandedTurns = useToggleKeySet()
@@ -182,6 +209,7 @@ export const AcpMessageList = memo(function AcpMessageList({
               collapsedPlanIds: collapsedPlans.keys,
               onTogglePlan: collapsedPlans.toggle,
               onOpenFile,
+              onMessageContextMenu: handleMessageContextMenu,
             }),
           )}
           {running && !assistantStreaming && compactingTurn && (
@@ -199,6 +227,7 @@ export const AcpMessageList = memo(function AcpMessageList({
           )}
         </ol>
       </div>
+      {contextMenuNode}
     </div>
   )
 })

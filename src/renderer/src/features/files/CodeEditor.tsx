@@ -10,7 +10,14 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view'
+import { Clipboard, Copy, CornerDownRight, Scissors, TextSelect } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import {
+  resolveContextMenuPoint,
+  useContextMenu,
+  type ContextMenuEntry,
+} from '../../shared/ui/AppContextMenu.tsx'
+import { runDesktopEditAction } from '../../shared/ui/text-context-menu.ts'
 import type { OutlineItem, ProjectTextFile } from '../project-workspace/project-types.ts'
 import {
   detectLineSeparator,
@@ -32,6 +39,7 @@ interface CodeEditorProps {
   onOutlineChange(items: readonly OutlineItem[]): void
   onActiveLineChange(line: number): void
   onCursorChange?(cursor: { line: number; column: number }): void
+  onGoToDefinition?(target: { readonly line: number; readonly column: number }): void
 }
 
 /** 按编辑器配置的原始行尾序列（LF/CRLF）导出完整文档文本，避免破坏 Windows 文件换行符。 */
@@ -62,7 +70,9 @@ export default function CodeEditor({
   onOutlineChange,
   onActiveLineChange,
   onCursorChange,
+  onGoToDefinition,
 }: CodeEditorProps) {
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const parentRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
@@ -260,6 +270,83 @@ export default function CodeEditor({
     })
   }, [file.relativePath, navigationTarget, selectedLine])
 
+  const handleEditorContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const view = viewRef.current
+    if (view === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    const selection = view.state.selection.main
+    const hasSelection = !selection.empty
+    const selectedText = hasSelection
+      ? view.state.doc.sliceString(selection.from, selection.to)
+      : ''
+    const point = resolveContextMenuPoint(event)
+    const clickedPos = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? selection.head
+    const clickedLine = view.state.doc.lineAt(clickedPos)
+    const items: ContextMenuEntry[] = [
+      {
+        kind: 'item',
+        id: 'cm-cut',
+        label: '剪切',
+        icon: <Scissors size={14} aria-hidden="true" />,
+        disabled: !hasSelection,
+        onSelect: () => runDesktopEditAction('cut', view.contentDOM),
+      },
+      {
+        kind: 'item',
+        id: 'cm-copy',
+        label: '复制',
+        icon: <Copy size={14} aria-hidden="true" />,
+        disabled: !hasSelection,
+        onSelect: () => runDesktopEditAction('copy', view.contentDOM, selectedText),
+      },
+      {
+        kind: 'item',
+        id: 'cm-paste',
+        label: '粘贴',
+        icon: <Clipboard size={14} aria-hidden="true" />,
+        onSelect: () => runDesktopEditAction('paste', view.contentDOM),
+      },
+      { kind: 'separator', id: 'cm-sep-all' },
+      {
+        kind: 'item',
+        id: 'cm-select-all',
+        label: '全选',
+        icon: <TextSelect size={14} aria-hidden="true" />,
+        onSelect: () => {
+          view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } })
+          view.focus()
+        },
+      },
+    ]
+    if (onGoToDefinition !== undefined) {
+      items.push(
+        { kind: 'separator', id: 'cm-sep-nav' },
+        {
+          kind: 'item',
+          id: 'cm-goto-def',
+          label: '跳转定义',
+          shortcut: 'F12',
+          icon: <CornerDownRight size={14} aria-hidden="true" />,
+          onSelect: () => {
+            onGoToDefinition({
+              line: clickedLine.number,
+              column: clickedPos - clickedLine.from + 1,
+            })
+          },
+        },
+      )
+    }
+    openContextMenu({
+      x: point.x,
+      y: point.y,
+      label: `${file.relativePath} 代码编辑菜单`,
+      restoreFocusTo: view.contentDOM,
+      restoreFocusBeforeAction: true,
+      items,
+    })
+  }
+
   return (
     <div
       className="code-editor content-edge-blur"
@@ -267,6 +354,7 @@ export default function CodeEditor({
       data-language-ready={languageState === 'ready' ? 'true' : languageState}
       data-saving={saving || undefined}
       aria-busy={languageState === 'loading' || saving}
+      onContextMenu={handleEditorContextMenu}
     >
       <div className="code-editor__mount" ref={parentRef} />
       {languageState === 'error' && (
@@ -274,6 +362,7 @@ export default function CodeEditor({
           语法高亮加载失败，已使用纯文本显示。
         </p>
       )}
+      {contextMenuNode}
     </div>
   )
 }

@@ -7,11 +7,24 @@
 export const DESKTOP_WINDOW_CHANNELS = Object.freeze({
   read: 'dsh-desktop:window:read',
   act: 'dsh-desktop:window:act',
+  edit: 'dsh-desktop:window:edit',
   changed: 'dsh-desktop:window:changed',
 })
 
 /** 允许本地受信任 renderer 请求的窗口控制动作。 */
 export type DesktopWindowAction = 'minimize' | 'toggle-maximize' | 'toggle-fullscreen' | 'close'
+
+/** 允许本地受信任 renderer 通过菜单触发的原生编辑动作白名单（不读取或返回剪贴板内容）。 */
+export const DESKTOP_EDIT_ACTIONS = Object.freeze([
+  'cut',
+  'copy',
+  'paste',
+  'pasteAndMatchStyle',
+  'selectAll',
+] as const)
+
+/** 受信任本地窗口原生编辑动作枚举。 */
+export type DesktopEditAction = (typeof DESKTOP_EDIT_ACTIONS)[number]
 
 /** 窗口画布底层的系统合成材质类别。 */
 export type DesktopCanvasComposition = 'transparent' | 'mica' | 'acrylic' | 'opaque'

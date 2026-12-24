@@ -9,8 +9,10 @@ import {
   type Rectangle,
 } from 'electron'
 import {
+  DESKTOP_EDIT_ACTIONS,
   DESKTOP_WINDOW_CHANNELS,
   type DesktopCanvasComposition,
+  type DesktopEditAction,
   type DesktopWindowState,
 } from '../shared/window.ts'
 import {
@@ -349,6 +351,19 @@ export function installWindowController(options: {
       win.close()
     }
   })
+  ipcMain.handle(DESKTOP_WINDOW_CHANNELS.edit, (event, ...args: unknown[]) => {
+    assertSender(event)
+    if (
+      args.length !== 1 ||
+      typeof args[0] !== 'string' ||
+      !(DESKTOP_EDIT_ACTIONS as readonly string[]).includes(args[0])
+    ) {
+      throw new Error('窗口编辑动作无效')
+    }
+    const action = args[0] as DesktopEditAction
+    // 复用 Chromium 原生编辑命令，不向 renderer 透传剪贴板读取权限。
+    event.sender[action]()
+  })
   win.on('maximize', displayState.handleMaximizeBoundary)
   win.on('unmaximize', displayState.handleMaximizeBoundary)
   win.on('minimize', publish)
@@ -371,6 +386,7 @@ export function installWindowController(options: {
     clearClipPublishTimer()
     ipcMain.removeHandler(DESKTOP_WINDOW_CHANNELS.read)
     ipcMain.removeHandler(DESKTOP_WINDOW_CHANNELS.act)
+    ipcMain.removeHandler(DESKTOP_WINDOW_CHANNELS.edit)
     nativeTheme.removeListener('updated', handleThemeUpdated)
     win.removeListener('closed', dispose)
     win.removeListener('maximize', displayState.handleMaximizeBoundary)

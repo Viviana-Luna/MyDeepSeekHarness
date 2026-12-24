@@ -6,8 +6,8 @@
  */
 
 import { realpath as fsRealpath } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { lstat, stat } from 'node:fs/promises'
+import { isAbsolute, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { PROJECT_OPERATIONS, type DesktopProject } from '../../runtime/workspace/project-service.ts'
@@ -60,6 +60,42 @@ function extractSessionSyncItems(
   })
 }
 
+async function resolveRevealTargetPath(
+  projectRoot: string,
+  relativePath: unknown,
+): Promise<string> {
+  if (relativePath === undefined || relativePath === '') return realpath(projectRoot)
+  if (
+    typeof relativePath !== 'string' ||
+    relativePath.includes('\0') ||
+    /^[A-Za-z]:/u.test(relativePath) ||
+    isAbsolute(relativePath)
+  ) {
+    throw new Error('目标文件路径无效')
+  }
+  const normalizedSegments = relativePath.replaceAll('\\', '/').split('/').filter(Boolean)
+  if (normalizedSegments.some(segment => segment === '.' || segment === '..')) {
+    throw new Error('目标路径不能越过项目目录边界')
+  }
+  const realRoot = await realpath(projectRoot)
+  const candidate = resolve(realRoot, ...normalizedSegments)
+  const meta = await lstat(candidate).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new Error('目标文件或目录已不存在')
+    throw error
+  })
+  if (meta.isSymbolicLink()) {
+    throw new Error('为避免越过项目边界，暂不支持在文件管理器中定位符号链接')
+  }
+  const realTarget = await realpath(candidate)
+  const comparableRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot
+  const comparableTarget = process.platform === 'win32' ? realTarget.toLowerCase() : realTarget
+  const rootPrefix = comparableRoot.endsWith(sep) ? comparableRoot : `${comparableRoot}${sep}`
+  if (comparableTarget !== comparableRoot && !comparableTarget.startsWith(rootPrefix)) {
+    throw new Error('目标路径超出了已授权项目目录')
+  }
+  return realTarget
+}
+
 async function executeProjectOperation(options: {
   readonly operation: unknown
   readonly payload: unknown
@@ -81,7 +117,9 @@ async function executeProjectOperation(options: {
       throw new Error('不支持的项目操作')
     }
     if (operation === 'revealInFinder') {
-      shell.showItemInFolder(resolveProjectDirectory(request.projectId))
+      const rootDirectory = resolveProjectDirectory(request.projectId)
+      const targetPath = await resolveRevealTargetPath(rootDirectory, request.relativePath)
+      shell.showItemInFolder(targetPath)
       return { revealed: true }
     }
     const { projectId, ...argumentsOnly } = request

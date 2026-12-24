@@ -1,0 +1,133 @@
+.app-context-menu {
+  position: fixed;
+  z-index: 260;
+  display: grid;
+  gap: 2px;
+  min-width: 176px;
+  max-width: min(296px, calc(100vw - 16px));
+  padding: 5px;
+  overflow: hidden auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-overlay, var(--surface));
+  color: var(--text);
+  box-shadow:
+    inset 0 1px var(--island-rim),
+    0 14px 32px rgb(0 0 0 / 0.24),
+    0 2px 6px rgb(0 0 0 / 0.12);
+  backdrop-filter: blur(22px) saturate(1.35);
+  outline: none;
+  user-select: none;
+}
+
+.app-context-menu__item {
+  display: flex;
+  width: 100%;
+  min-height: 29px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-control, 12.5px);
+  font-weight: var(--weight-regular, 400);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.app-context-menu__item:hover:not(:disabled),
+.app-context-menu__item:focus-visible:not(:disabled) {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.app-context-menu__item:focus-visible:not(:disabled) {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.app-context-menu__item:disabled {
+  color: var(--faint);
+  cursor: default;
+  opacity: 0.56;
+}
+
+.app-context-menu__item--danger:not(:disabled) {
+  color: var(--negative);
+}
+
+.app-context-menu__item--danger:hover:not(:disabled),
+.app-context-menu__item--danger:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--negative) 12%, transparent);
+}
+
+.app-context-menu__icon {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.app-context-menu__item--danger:not(:disabled) .app-context-menu__icon {
+  color: var(--negative);
+}
+
+.app-context-menu__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-context-menu__shortcut {
+  flex: none;
+  margin-left: 10px;
+  color: var(--faint);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+.app-context-menu__separator {
+  height: 1px;
+  margin: 4px 6px;
+  border: 0;
+  background: var(--line);
+}
+
+@media (forced-colors: active) {
+  .app-context-menu {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
+  .app-context-menu__item:hover:not(:disabled),
+  .app-context-menu__item:focus-visible:not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+
+  .app-context-menu__item:hover:not(:disabled) .app-context-menu__icon,
+  .app-context-menu__item:focus-visible:not(:disabled) .app-context-menu__icon,
+  .app-context-menu__item:hover:not(:disabled) .app-context-menu__shortcut,
+  .app-context-menu__item:focus-visible:not(:disabled) .app-context-menu__shortcut {
+    color: HighlightText;
+  }
+
+  .app-context-menu__item:disabled {
+    color: GrayText;
+    opacity: 1;
+  }
+}

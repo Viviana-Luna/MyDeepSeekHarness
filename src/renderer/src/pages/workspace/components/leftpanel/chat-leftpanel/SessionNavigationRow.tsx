@@ -4,10 +4,16 @@
  */
 import type { SessionArchiveCapability } from '../../../../../models/workspace/store.ts'
 import { Tooltip } from 'antd'
-import { Archive, Ellipsis, GitFork, LoaderCircle, Pencil, Pin, PinOff } from 'lucide-react'
-import { useRef, useState, type DragEvent } from 'react'
+import { Archive, Copy, Ellipsis, GitFork, LoaderCircle, Pencil, Pin, PinOff } from 'lucide-react'
+import { useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { sessionTitle, relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
+import { writeClipboard } from '../../../../../features/conversation/clipboard.ts'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
+import {
+  resolveContextMenuPoint,
+  useContextMenu,
+  type ContextMenuEntry,
+} from '../../../../../shared/ui/AppContextMenu.tsx'
 import { SessionRunningIndicator } from '../../../../../shared/ui/SessionRunningIndicator.tsx'
 
 /** 单条会话行的渲染与交互参数。 */
@@ -126,6 +132,7 @@ function SessionRowActions({
 function SessionRowContextMenu({
   open,
   anchorRef,
+  sessionId,
   title,
   pinned,
   onDismiss,
@@ -135,6 +142,7 @@ function SessionRowContextMenu({
 }: {
   readonly open: boolean
   readonly anchorRef: React.RefObject<HTMLButtonElement | null>
+  readonly sessionId: string
   readonly title: string
   readonly pinned: boolean
   onDismiss(): void
@@ -166,6 +174,17 @@ function SessionRowContextMenu({
         type="button"
         role="menuitem"
         onClick={() => {
+          void writeClipboard(sessionId)
+          onDismiss()
+        }}
+      >
+        <Copy size={15} aria-hidden="true" />
+        复制 Session ID
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
           onRename()
           onDismiss()
         }}
@@ -188,33 +207,161 @@ function SessionRowContextMenu({
   )
 }
 
+function buildSessionRowContextMenuItems(options: {
+  readonly session: SessionSummary
+  readonly pinned: boolean
+  readonly archiveCapability: SessionArchiveCapability
+  readonly archiving: boolean
+  readonly onTogglePinnedSession: (sessionId: string) => void
+  readonly onRenameRequest: (sessionId: string) => void
+  readonly onForkSession: (sessionId: string) => void
+  readonly onArchiveSession: (sessionId: string) => void
+}): readonly ContextMenuEntry[] {
+  const {
+    session,
+    pinned,
+    archiveCapability,
+    archiving,
+    onTogglePinnedSession,
+    onRenameRequest,
+    onForkSession,
+    onArchiveSession,
+  } = options
+  const items: ContextMenuEntry[] = [
+    {
+      kind: 'item',
+      id: 'session-pin',
+      label: pinned ? '取消置顶' : '置顶聊天',
+      icon: pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
+      onSelect: () => onTogglePinnedSession(session.sessionId),
+    },
+    {
+      kind: 'item',
+      id: 'session-copy-id',
+      label: '复制 Session ID',
+      icon: <Copy size={14} aria-hidden="true" />,
+      onSelect: async () => {
+        await writeClipboard(session.sessionId)
+      },
+    },
+  ]
+  if (!session.blank) {
+    items.push(
+      { kind: 'separator', id: 'session-sep-edit' },
+      {
+        kind: 'item',
+        id: 'session-rename',
+        label: '重命名聊天',
+        icon: <Pencil size={14} aria-hidden="true" />,
+        onSelect: () => onRenameRequest(session.sessionId),
+      },
+      {
+        kind: 'item',
+        id: 'session-fork',
+        label: '分叉聊天',
+        icon: <GitFork size={14} aria-hidden="true" />,
+        onSelect: () => {
+          void onForkSession(session.sessionId)
+        },
+      },
+    )
+  }
+  items.push(
+    { kind: 'separator', id: 'session-sep-archive' },
+    {
+      kind: 'item',
+      id: 'session-archive',
+      label: archiving ? '正在归档聊天' : '归档聊天',
+      icon: <Archive size={14} aria-hidden="true" />,
+      disabled: archiveCapability !== 'available' || archiving,
+      onSelect: () => onArchiveSession(session.sessionId),
+    },
+  )
+  return items
+}
+
+function createSessionDragHandlers(props: SessionNavigationRowProps) {
+  const {
+    reorderable = false,
+    session,
+    onDragSession,
+    onDragSessionOver,
+    onDropSession,
+    onDragSessionEnd,
+  } = props
+  return {
+    onDragStart: (event: DragEvent<HTMLDivElement>) => {
+      event.stopPropagation()
+      if (
+        !reorderable ||
+        (event.target instanceof Element && event.target.closest('.session-row__actions') !== null)
+      ) {
+        event.preventDefault()
+        return
+      }
+      onDragSession?.(event, session.sessionId)
+    },
+    onDragOver: (event: DragEvent<HTMLDivElement>) => {
+      if (!reorderable) return
+      event.stopPropagation()
+      onDragSessionOver?.(event)
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>) => {
+      if (!reorderable) return
+      event.stopPropagation()
+      onDropSession?.(event, session.sessionId)
+    },
+    onDragEnd: (event: DragEvent<HTMLDivElement>) => {
+      event.stopPropagation()
+      onDragSessionEnd?.()
+    },
+  }
+}
+
 /** 渲染单条可点击、可置顶、可拖拽排序的聊天会话行。 */
-export function SessionNavigationRow({
-  session,
-  projectId,
-  pathBadge,
-  selected,
-  pinned,
-  archiveCapability,
-  archiving,
-  reorderable = false,
-  dragging = false,
-  dropPlacement,
-  onSelectSession,
-  onTogglePinnedSession,
-  onArchiveSession,
-  onRenameRequest,
-  onForkSession,
-  onDragSession,
-  onDragSessionOver,
-  onDropSession,
-  onDragSessionEnd,
-}: SessionNavigationRowProps) {
+export function SessionNavigationRow(props: SessionNavigationRowProps) {
+  const {
+    session,
+    projectId,
+    pathBadge,
+    selected,
+    pinned,
+    archiveCapability,
+    archiving,
+    reorderable = false,
+    dragging = false,
+    dropPlacement,
+  } = props
   const [menuOpen, setMenuOpen] = useState(false)
   const [titleOpen, setTitleOpen] = useState(false)
   const menuAnchor = useRef<HTMLButtonElement>(null)
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const title = sessionTitle(session)
   const placementClass = dropPlacement === undefined ? '' : ` is-drop-${dropPlacement}`
+  const dragHandlers = createSessionDragHandlers(props)
+
+  const handleRowContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setTitleOpen(false)
+    const point = resolveContextMenuPoint(event)
+    openContextMenu({
+      x: point.x,
+      y: point.y,
+      label: `${title}的会话操作`,
+      restoreFocusTo: event.currentTarget.querySelector<HTMLElement>('.session-row'),
+      items: buildSessionRowContextMenuItems({
+        session,
+        pinned,
+        archiveCapability,
+        archiving,
+        onTogglePinnedSession: props.onTogglePinnedSession,
+        onRenameRequest: props.onRenameRequest,
+        onForkSession: props.onForkSession,
+        onArchiveSession: props.onArchiveSession,
+      }),
+    })
+  }
 
   return (
     <div
@@ -223,32 +370,8 @@ export function SessionNavigationRow({
       data-session-id={session.sessionId}
       data-pinned={pinned ? 'true' : undefined}
       draggable={reorderable}
-      onDragStart={event => {
-        event.stopPropagation()
-        if (
-          !reorderable ||
-          (event.target instanceof Element &&
-            event.target.closest('.session-row__actions') !== null)
-        ) {
-          event.preventDefault()
-          return
-        }
-        onDragSession?.(event, session.sessionId)
-      }}
-      onDragOver={event => {
-        if (!reorderable) return
-        event.stopPropagation()
-        onDragSessionOver?.(event)
-      }}
-      onDrop={event => {
-        if (!reorderable) return
-        event.stopPropagation()
-        onDropSession?.(event, session.sessionId)
-      }}
-      onDragEnd={event => {
-        event.stopPropagation()
-        onDragSessionEnd?.()
-      }}
+      onContextMenu={handleRowContextMenu}
+      {...dragHandlers}
     >
       <Tooltip
         title={title}
@@ -265,9 +388,7 @@ export function SessionNavigationRow({
           data-project-id={projectId}
           data-session-id={session.sessionId}
           aria-current={selected ? 'page' : undefined}
-          onClick={() => {
-            onSelectSession(session.sessionId)
-          }}
+          onClick={() => props.onSelectSession(session.sessionId)}
           onKeyDown={event => {
             if (event.key === 'Escape') setTitleOpen(false)
           }}
@@ -306,34 +427,22 @@ export function SessionNavigationRow({
         archiving={archiving}
         menuOpen={menuOpen}
         menuAnchor={menuAnchor}
-        onTogglePinned={() => {
-          onTogglePinnedSession(session.sessionId)
-        }}
-        onArchive={() => {
-          onArchiveSession(session.sessionId)
-        }}
-        onToggleMenu={() => {
-          setMenuOpen(open => !open)
-        }}
+        onTogglePinned={() => props.onTogglePinnedSession(session.sessionId)}
+        onArchive={() => props.onArchiveSession(session.sessionId)}
+        onToggleMenu={() => setMenuOpen(open => !open)}
       />
       <SessionRowContextMenu
         open={menuOpen}
         anchorRef={menuAnchor}
+        sessionId={session.sessionId}
         title={title}
         pinned={pinned}
-        onDismiss={() => {
-          setMenuOpen(false)
-        }}
-        onTogglePinned={() => {
-          onTogglePinnedSession(session.sessionId)
-        }}
-        onRename={() => {
-          onRenameRequest(session.sessionId)
-        }}
-        onFork={() => {
-          onForkSession(session.sessionId)
-        }}
+        onDismiss={() => setMenuOpen(false)}
+        onTogglePinned={() => props.onTogglePinnedSession(session.sessionId)}
+        onRename={() => props.onRenameRequest(session.sessionId)}
+        onFork={() => props.onForkSession(session.sessionId)}
       />
+      {contextMenuNode}
     </div>
   )
 }

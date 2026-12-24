@@ -3,14 +3,30 @@
  * 左侧模式切换栏以及当前活动模式对应的导航内容面板。
  * 运行在 renderer；仅读取工作区和插件模式状态，切换操作委托给 ProjectWorkspaceProvider / WorkspaceStore。
  */
-import { Briefcase, Check, ChevronDown, Folder, FolderKanban, FolderPlus } from 'lucide-react'
+import {
+  Briefcase,
+  Check,
+  ChevronDown,
+  Copy,
+  Folder,
+  FolderKanban,
+  FolderOpen,
+  FolderPlus,
+} from 'lucide-react'
 import { useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { WORK_PROJECT_ID, type ProjectSummary } from '../../../../domain/project.ts'
+import { writeClipboard } from '../../../../features/conversation/clipboard.ts'
 import { useProjectWorkspace } from '../../../../features/project-workspace/ProjectWorkspaceProvider.tsx'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../../../hooks/useWorkspace.ts'
 import type { WorkspaceCapability } from '../../../../models/workspace/store.ts'
 import { contributionKey, PluginBoundary, useModes } from '../../../../plugins/react.tsx'
 import { AnchoredMenu } from '../../../../shared/ui/AnchoredMenu.tsx'
+import {
+  resolveContextMenuPoint,
+  useContextMenu,
+  type ContextMenuEntry,
+} from '../../../../shared/ui/AppContextMenu.tsx'
+import { revealInFileManagerLabel } from '../../../../shared/ui/text-context-menu.ts'
 import { WorkspaceWindowMenu } from '../WorkspaceWindowMenu.tsx'
 import { WorkspaceToolbar } from './WorkspaceToolbar.tsx'
 
@@ -131,6 +147,7 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
   const Content = mode?.left
   const [focusMenuOpen, setFocusMenuOpen] = useState(false)
   const focusMenuAnchor = useRef<HTMLButtonElement>(null)
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const focusedProject = snapshot.projects.find(
     project => project.id === snapshot.selectedProjectId,
   )
@@ -158,6 +175,54 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
           onClick={() => {
             setFocusMenuOpen(open => !open)
           }}
+          onContextMenu={event => {
+            if (inWorkMode || focusedProject === undefined) return
+            event.preventDefault()
+            const point = resolveContextMenuPoint(event)
+            const items: ContextMenuEntry[] = []
+            if (focusedProject.cwd) {
+              const cwd = focusedProject.cwd
+              items.push({
+                kind: 'item',
+                id: 'project-copy-path',
+                label: '复制项目路径',
+                icon: <Copy size={14} aria-hidden="true" />,
+                onSelect: async () => {
+                  await writeClipboard(cwd)
+                },
+              })
+            }
+            if (focusedProject.projectAccessId !== undefined) {
+              items.push({
+                kind: 'item',
+                id: 'project-reveal',
+                label: revealInFileManagerLabel(),
+                icon: <FolderOpen size={14} aria-hidden="true" />,
+                onSelect: () => {
+                  void store.revealProject(focusedProject.id)
+                },
+              })
+            }
+            if (focusedProject.source === 'workspace') {
+              items.push({ kind: 'separator', id: 'project-sep-settings' })
+              items.push({
+                kind: 'item',
+                id: 'project-manage',
+                label: '编辑项目…',
+                icon: <FolderKanban size={14} aria-hidden="true" />,
+                onSelect: () => {
+                  store.openSettings('projects', { projectId: focusedProject.id })
+                },
+              })
+            }
+            openContextMenu({
+              x: point.x,
+              y: point.y,
+              label: `${focusedProject.name} 项目操作`,
+              restoreFocusTo: event.currentTarget,
+              items,
+            })
+          }}
         >
           {inWorkMode ? (
             <Briefcase size={15} aria-hidden="true" />
@@ -184,6 +249,7 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
             setFocusMenuOpen(false)
           }}
         />
+        {contextMenuNode}
       </section>
       <aside className="mode-rail" aria-label="工作模式">
         <WorkspaceToolbar />

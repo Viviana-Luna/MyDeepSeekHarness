@@ -45,6 +45,8 @@ import { useFileAutoSave } from './useFileAutoSave.ts'
 import { useProjectFileSync } from './useProjectFileSync.ts'
 
 interface ProjectWorkspaceState {
+  projectCwd?: string | null
+  revealPath?(relativePath?: string): Promise<void>
   documents: Readonly<Record<string, FileDocument>>
   closeProjectTabs(sessionIds: readonly string[], closeOthers: () => void): void
   directories: Readonly<Record<string, DirectoryListing>>
@@ -173,6 +175,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
   const snapshot = useWorkspaceSnapshot()
   const workspaceProject = resolveWorkspaceProject(snapshot)
   const projectId = workspaceProject?.id ?? null
+  const projectCwd = workspaceProject?.cwd ?? null
   const projectAccessId = workspaceProject?.projectAccessId ?? null
   const hostReady = snapshot.hostStatus === null || snapshot.hostStatus.kind === 'ready'
   const autoSaveEnabled = snapshot.settings?.editorAutoSave ?? true
@@ -1777,6 +1780,20 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
     void store.callProject('cancelContentSearch').catch(() => undefined)
   }, [store])
 
+  const revealPath = useCallback(
+    async (relativePath?: string) => {
+      try {
+        await store.callProject(
+          'revealInFinder',
+          relativePath !== undefined && relativePath !== '' ? { relativePath } : {},
+        )
+      } catch (caught) {
+        setError(message(caught))
+      }
+    },
+    [store],
+  )
+
   const closeProjectTabs = useCallback(
     (sessionIds: readonly string[], closeOthers: () => void) => {
       queueUnsavedAction({
@@ -1802,6 +1819,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
 
   const value = useMemo<ProjectWorkspaceState>(
     () => ({
+      projectCwd,
+      revealPath,
       documents,
       closeProjectTabs,
       directories,
@@ -1874,6 +1893,8 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       cancelContentSearch,
     }),
     [
+      projectCwd,
+      revealPath,
       documents,
       closeProjectTabs,
       directories,

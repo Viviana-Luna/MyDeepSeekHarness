@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Container,
+  Copy,
   Database,
   File,
   FileArchive,
@@ -30,11 +31,21 @@ import {
   FolderSearch,
   Globe,
   LoaderCircle,
+  Pin,
   type LucideIcon,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import { isBrowserDirectOpenPath, isBrowserPreviewablePath } from '../../../../shared/browser.ts'
-import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
+import { writeClipboard } from '../conversation/clipboard.ts'
+import {
+  resolveContextMenuPoint,
+  useContextMenu,
+  type ContextMenuEntry,
+} from '../../shared/ui/AppContextMenu.tsx'
+import {
+  joinProjectAbsolutePath,
+  revealInFileManagerLabel,
+} from '../../shared/ui/text-context-menu.ts'
 import { useProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import type { DirectoryEntry } from '../project-workspace/project-types.ts'
 import { describeFileIcon, type FileIconName } from './file-icon-registry.ts'
@@ -100,73 +111,113 @@ function formatTreeEntryTitle(entry: DirectoryEntry): string {
   return entry.gitIgnored === true ? `${entry.relativePath}（已被 Git 忽略）` : entry.relativePath
 }
 
-function TreeFileContextMenu({
-  entry,
-  open,
-  anchorRef,
-  canPreviewInBrowser,
-  directBrowserOpen,
-  onDismiss,
-  onOpenFile,
-  onOpenPinnedFile,
-  onOpenInBrowser,
-}: {
+function buildTreeEntryContextMenuItems(options: {
   readonly entry: DirectoryEntry
-  readonly open: boolean
-  readonly anchorRef: { readonly current: HTMLButtonElement | null }
+  readonly expanded: boolean
   readonly canPreviewInBrowser: boolean
   readonly directBrowserOpen: boolean
-  readonly onDismiss: () => void
+  readonly projectCwd: string | null | undefined
   readonly onOpenFile: (relativePath: string) => void | Promise<unknown>
   readonly onOpenPinnedFile?: ((relativePath: string) => void | Promise<unknown>) | undefined
   readonly onOpenInBrowser?: ((relativePath: string) => void | Promise<unknown>) | undefined
-}) {
-  return (
-    <AnchoredMenu
-      open={open}
-      anchorRef={anchorRef}
-      className="file-tree-context-menu"
-      label={`${entry.name} 操作`}
-      onDismiss={onDismiss}
-    >
-      {canPreviewInBrowser && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onDismiss()
-            void onOpenInBrowser?.(entry.relativePath)
-          }}
-        >
-          在内置浏览器中打开
-        </button>
-      )}
-      {!directBrowserOpen && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onDismiss()
-            void onOpenFile(entry.relativePath)
-          }}
-        >
-          在编辑器中打开
-        </button>
-      )}
-      {!directBrowserOpen && onOpenPinnedFile !== undefined && (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onDismiss()
-            void onOpenPinnedFile(entry.relativePath)
-          }}
-        >
-          固定标签打开
-        </button>
-      )}
-    </AnchoredMenu>
-  )
+  readonly onToggleDirectory: (relativePath: string) => void | Promise<unknown>
+  readonly onRevealPath?: ((relativePath?: string) => Promise<void>) | undefined
+}): readonly ContextMenuEntry[] {
+  const {
+    entry,
+    expanded,
+    canPreviewInBrowser,
+    directBrowserOpen,
+    projectCwd,
+    onOpenFile,
+    onOpenPinnedFile,
+    onOpenInBrowser,
+    onToggleDirectory,
+    onRevealPath,
+  } = options
+  const items: ContextMenuEntry[] = []
+  if (entry.kind === 'directory') {
+    items.push({
+      kind: 'item',
+      id: 'tree-toggle-dir',
+      label: expanded ? '折叠文件夹' : '展开文件夹',
+      icon: expanded ? (
+        <ChevronDown size={14} aria-hidden="true" />
+      ) : (
+        <ChevronRight size={14} aria-hidden="true" />
+      ),
+      onSelect: () => {
+        void onToggleDirectory(entry.relativePath)
+      },
+    })
+  } else if (entry.kind === 'file') {
+    if (canPreviewInBrowser) {
+      items.push({
+        kind: 'item',
+        id: 'tree-open-browser',
+        label: '在内置浏览器中打开',
+        icon: <Globe size={14} aria-hidden="true" />,
+        onSelect: () => {
+          void onOpenInBrowser?.(entry.relativePath)
+        },
+      })
+    }
+    if (!directBrowserOpen) {
+      items.push({
+        kind: 'item',
+        id: 'tree-open-editor',
+        label: '在编辑器中打开',
+        icon: <FileCode2 size={14} aria-hidden="true" />,
+        onSelect: () => {
+          void onOpenFile(entry.relativePath)
+        },
+      })
+    }
+    if (!directBrowserOpen && onOpenPinnedFile !== undefined) {
+      items.push({
+        kind: 'item',
+        id: 'tree-open-pinned',
+        label: '固定标签打开',
+        icon: <Pin size={14} aria-hidden="true" />,
+        onSelect: () => {
+          void onOpenPinnedFile(entry.relativePath)
+        },
+      })
+    }
+  }
+  items.push({ kind: 'separator', id: 'tree-sep-path' })
+  items.push({
+    kind: 'item',
+    id: 'tree-copy-rel',
+    label: '复制相对路径',
+    icon: <Copy size={14} aria-hidden="true" />,
+    onSelect: async () => {
+      await writeClipboard(entry.relativePath)
+    },
+  })
+  if (projectCwd) {
+    items.push({
+      kind: 'item',
+      id: 'tree-copy-abs',
+      label: '复制绝对路径',
+      icon: <Copy size={14} aria-hidden="true" />,
+      onSelect: async () => {
+        await writeClipboard(joinProjectAbsolutePath(projectCwd, entry.relativePath))
+      },
+    })
+  }
+  if (onRevealPath !== undefined && entry.kind !== 'symlink') {
+    items.push({
+      kind: 'item',
+      id: 'tree-reveal',
+      label: revealInFileManagerLabel(),
+      icon: <FolderOpen size={14} aria-hidden="true" />,
+      onSelect: async () => {
+        await onRevealPath(entry.relativePath)
+      },
+    })
+  }
+  return items
 }
 
 function TreeFileEntry({
@@ -175,15 +226,18 @@ function TreeFileEntry({
   onOpenFile,
   onOpenPinnedFile,
   onOpenInBrowser,
+  onOpenContextMenu,
   pendingPath,
-}: TreeEntryProps) {
+}: TreeEntryProps & {
+  readonly onOpenContextMenu: (
+    event: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>,
+    entry: DirectoryEntry,
+    expanded: boolean,
+  ) => void
+}) {
   const workspace = useProjectWorkspace()
   const selected = workspace.selectedFile?.relativePath === entry.relativePath
   const rowRef = useRef<HTMLButtonElement>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
-  const dismissMenu = useCallback(() => {
-    setMenuOpen(false)
-  }, [])
   useEffect(() => {
     if (!selected) return
     rowRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -195,8 +249,6 @@ function TreeFileEntry({
     onOpenInBrowser !== undefined &&
     isBrowserPreviewablePath(entry.relativePath)
   const directBrowserOpen = canPreviewInBrowser && isBrowserDirectOpenPath(entry.relativePath)
-  const hasContextMenu =
-    entry.kind === 'file' && (canPreviewInBrowser || onOpenPinnedFile !== undefined)
   const gitIgnored = entry.gitIgnored === true
 
   return (
@@ -214,7 +266,7 @@ function TreeFileEntry({
           data-git-ignored={gitIgnored ? 'true' : undefined}
           aria-busy={pending || undefined}
           aria-current={selected ? 'page' : undefined}
-          aria-keyshortcuts={hasContextMenu ? 'Shift+F10' : undefined}
+          aria-keyshortcuts="Shift+F10"
           aria-label={`${entry.name}，${describeFileIcon(entry).label}`}
           title={formatTreeEntryTitle(entry)}
           onClick={event => {
@@ -229,24 +281,13 @@ function TreeFileEntry({
                   void onOpenPinnedFile(entry.relativePath)
                 }
           }
-          onContextMenu={
-            hasContextMenu
-              ? event => {
-                  event.preventDefault()
-                  setMenuOpen(true)
-                }
-              : undefined
-          }
-          onKeyDown={
-            hasContextMenu
-              ? event => {
-                  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))
-                    return
-                  event.preventDefault()
-                  setMenuOpen(true)
-                }
-              : undefined
-          }
+          onContextMenu={event => {
+            onOpenContextMenu(event, entry, false)
+          }}
+          onKeyDown={event => {
+            if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+            onOpenContextMenu(event, entry, false)
+          }}
         >
           {pending ? (
             <LoaderCircle className="spin" size={15} aria-hidden="true" />
@@ -270,19 +311,6 @@ function TreeFileEntry({
           </button>
         )}
       </div>
-      {hasContextMenu && (
-        <TreeFileContextMenu
-          entry={entry}
-          open={menuOpen}
-          anchorRef={rowRef}
-          canPreviewInBrowser={canPreviewInBrowser}
-          directBrowserOpen={directBrowserOpen}
-          onDismiss={dismissMenu}
-          onOpenFile={onOpenFile}
-          onOpenPinnedFile={onOpenPinnedFile}
-          onOpenInBrowser={onOpenInBrowser}
-        />
-      )}
     </li>
   )
 }
@@ -293,8 +321,15 @@ function TreeEntry({
   onOpenFile,
   onOpenPinnedFile,
   onOpenInBrowser,
+  onOpenContextMenu,
   pendingPath,
-}: TreeEntryProps) {
+}: TreeEntryProps & {
+  readonly onOpenContextMenu: (
+    event: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>,
+    entry: DirectoryEntry,
+    expanded: boolean,
+  ) => void
+}) {
   const workspace = useProjectWorkspace()
   const expanded = workspace.expandedDirectories.has(entry.relativePath)
   const children = workspace.directories[entry.relativePath]?.entries ?? []
@@ -310,8 +345,16 @@ function TreeEntry({
           title={gitIgnored ? `${entry.relativePath}（已被 Git 忽略）` : entry.relativePath}
           aria-label={`${entry.name}，${describeFileIcon(entry).label}`}
           aria-expanded={expanded}
+          aria-keyshortcuts="Shift+F10"
           onClick={() => {
             void workspace.toggleDirectory(entry.relativePath)
+          }}
+          onContextMenu={event => {
+            onOpenContextMenu(event, entry, expanded)
+          }}
+          onKeyDown={event => {
+            if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+            onOpenContextMenu(event, entry, expanded)
           }}
         >
           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -328,6 +371,7 @@ function TreeEntry({
                 onOpenFile={onOpenFile}
                 onOpenPinnedFile={onOpenPinnedFile}
                 onOpenInBrowser={onOpenInBrowser}
+                onOpenContextMenu={onOpenContextMenu}
                 pendingPath={pendingPath}
               />
             ))}
@@ -343,6 +387,7 @@ function TreeEntry({
       onOpenFile={onOpenFile}
       onOpenPinnedFile={onOpenPinnedFile}
       onOpenInBrowser={onOpenInBrowser}
+      onOpenContextMenu={onOpenContextMenu}
       pendingPath={pendingPath}
     />
   )
@@ -366,7 +411,40 @@ export function ProjectFileTree({
   readonly pendingPath?: string | null
 }) {
   const workspace = useProjectWorkspace()
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const root = workspace.directories['']
+  const handleEntryContextMenu = (
+    event: MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>,
+    entry: DirectoryEntry,
+    expanded: boolean,
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const canPreviewInBrowser =
+      entry.kind === 'file' &&
+      onOpenInBrowser !== undefined &&
+      isBrowserPreviewablePath(entry.relativePath)
+    const directBrowserOpen = canPreviewInBrowser && isBrowserDirectOpenPath(entry.relativePath)
+    const point = resolveContextMenuPoint(event)
+    openContextMenu({
+      x: point.x,
+      y: point.y,
+      label: `${entry.name} 操作`,
+      restoreFocusTo: event.currentTarget,
+      items: buildTreeEntryContextMenuItems({
+        entry,
+        expanded,
+        canPreviewInBrowser,
+        directBrowserOpen,
+        projectCwd: workspace.projectCwd,
+        onOpenFile,
+        onOpenPinnedFile,
+        onOpenInBrowser,
+        onToggleDirectory: workspace.toggleDirectory,
+        onRevealPath: workspace.revealPath,
+      }),
+    })
+  }
   const treeRef = useRef<HTMLUListElement>(null)
   const hasEntries = root !== undefined && root.entries.length > 0
   const readScrollRef = useRef<() => { readonly left: number; readonly top: number }>(() => ({
@@ -425,11 +503,13 @@ export function ProjectFileTree({
               onOpenFile={onOpenFile}
               onOpenPinnedFile={onOpenPinnedFile}
               onOpenInBrowser={onOpenInBrowser}
+              onOpenContextMenu={handleEntryContextMenu}
               pendingPath={pendingPath}
             />
           ))}
         </ul>
       )}
+      {contextMenuNode}
       {root?.truncated && <p className="navigation-note">目录项目过多，仅显示前 1000 项。</p>}
       {workspace.fileIndexStatus.phase === 'building' && (
         <p className="navigation-note">正在建立文件索引…</p>

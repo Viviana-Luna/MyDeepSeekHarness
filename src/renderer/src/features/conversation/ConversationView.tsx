@@ -28,8 +28,10 @@ import {
   type UIEventHandler,
 } from 'react'
 import { PluginToolResult, useHasPluginToolResult } from '../../plugins/react.tsx'
+import { resolveContextMenuPoint, useContextMenu } from '../../shared/ui/AppContextMenu.tsx'
 import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { CompactionCard } from './CompactionCard.tsx'
+import { buildConversationContextMenuItems } from './conversation-context-menu.tsx'
 import { MessageMarkdown, type MessageMarkdownProps } from './MessageMarkdown.tsx'
 import { writeClipboard } from './clipboard.ts'
 
@@ -120,6 +122,7 @@ export interface ConversationViewProps {
   readonly projectCwd?: string | undefined
   readonly onOpenFile?: (relativePath: string, line?: number) => void | Promise<void>
   readonly onOpenFileInMain?: (relativePath: string, line?: number) => void | Promise<void>
+  readonly onQuoteMessage?: ((quoted: string) => void) | undefined
   readonly viewportHeightOverride?: number | undefined
 }
 
@@ -800,8 +803,32 @@ export function ConversationView({
   projectCwd,
   onOpenFile,
   onOpenFileInMain,
+  onQuoteMessage,
   viewportHeightOverride,
 }: ConversationViewProps) {
+  const { openContextMenu, contextMenuNode } = useContextMenu()
+  const handleMessageContextMenu = (
+    event: React.MouseEvent<HTMLLIElement>,
+    messageMarkdown: string,
+  ) => {
+    const items = buildConversationContextMenuItems({
+      container: event.currentTarget,
+      target: event.target,
+      messageMarkdown,
+      onQuote: onQuoteMessage,
+    })
+    if (items.length === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const point = resolveContextMenuPoint(event)
+    openContextMenu({
+      x: point.x,
+      y: point.y,
+      label: '消息右键菜单',
+      restoreFocusTo: event.currentTarget,
+      items,
+    })
+  }
   const normalizedHistory = useMemo(() => normalizeSessionEvents(history), [history])
   const projectedItems = useMemo(
     () => trimLeadingPlanModeToggles(projectConversation(normalizedHistory, { running })),
@@ -1409,6 +1436,12 @@ export function ConversationView({
                     data-assistant-part="text"
                     data-message-status={item.status}
                     aria-busy={streaming && !item.retry ? 'true' : undefined}
+                    onContextMenu={event => {
+                      handleMessageContextMenu(
+                        event,
+                        blocks.map(block => block.text).join('\n\n') || item.text,
+                      )
+                    }}
                   >
                     <div className={styles.messageBody}>
                       {blocks.map((block, blockPosition) => (
@@ -1484,6 +1517,9 @@ export function ConversationView({
                     data-conversation-seq={item.seq}
                     data-conversation-turn={item.turn ?? undefined}
                     data-message-status={item.status}
+                    onContextMenu={event => {
+                      handleMessageContextMenu(event, item.text)
+                    }}
                   >
                     <div className={styles.messageBody} data-glass-host="">
                       <GlassBubbleLayer />
@@ -1619,6 +1655,7 @@ export function ConversationView({
         onJump={scroll.scrollToElement}
         onRevealTurn={revealTurn}
       />
+      {contextMenuNode}
     </div>
   )
 }

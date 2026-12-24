@@ -139,6 +139,20 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       }
       projectCwd={session.cwd}
       onOpenFile={openFileMain}
+      onQuoteMessage={quoted => {
+        const current = store.getSnapshot().sessionDrafts[session.sessionId] ?? ''
+        const next = current.trim() === '' ? quoted : `${current.trimEnd()}\n\n${quoted}`
+        store.setSessionDraft(session.sessionId, next)
+        requestAnimationFrame(() => {
+          const input = document.querySelector<HTMLTextAreaElement>(
+            '.composer-card:not([data-acp-composer]) textarea',
+          )
+          if (input) {
+            input.focus()
+            input.setSelectionRange(input.value.length, input.value.length)
+          }
+        })
+      }}
     />
   )
 })

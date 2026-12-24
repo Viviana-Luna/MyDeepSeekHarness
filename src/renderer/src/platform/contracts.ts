@@ -246,6 +246,7 @@ export interface DesktopLifecycleApi {
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
+  edit?(action: import('../../../shared/window.ts').DesktopEditAction): Promise<void>
   onChanged(
     listener: (state: import('../../../shared/window.ts').DesktopWindowState) => void,
   ): () => void

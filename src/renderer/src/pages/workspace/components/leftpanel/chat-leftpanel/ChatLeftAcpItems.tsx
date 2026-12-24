@@ -3,12 +3,18 @@
  * 运行在 renderer；仅接收来自 `ChatLeftPanel` 的只读快照与回调，不持有独立后台订阅。
  */
 import { Tooltip } from 'antd'
-import { LoaderCircle, Pin, PinOff, Trash2, X } from 'lucide-react'
+import { Copy, LoaderCircle, Pin, PinOff, Trash2, X } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type DragEvent } from 'react'
 import { projectContainsPath, type ProjectSummary } from '../../../../../domain/project.ts'
 import { relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
 import type { AcpLiveSessionMeta } from '../../../../../features/acp/acp-session-store.ts'
 import type { AcpHistorySessionItem } from '../../../../../features/acp/acp-types.ts'
+import { writeClipboard } from '../../../../../features/conversation/clipboard.ts'
+import {
+  resolveContextMenuPoint,
+  useContextMenu,
+  type ContextMenuEntry,
+} from '../../../../../shared/ui/AppContextMenu.tsx'
 import { ElasticPress } from '../../../../../shared/ui/ElasticPress.tsx'
 import { SessionRunningIndicator } from '../../../../../shared/ui/SessionRunningIndicator.tsx'
 
@@ -172,6 +178,98 @@ function renderAcpLeadingIndicator(isRunning: boolean, pinned: boolean) {
   )
 }
 
+function buildAcpRowContextMenuItems(options: {
+  readonly entry: AcpUnifiedEntry
+  readonly entryOrderKey: string
+  readonly pinned: boolean
+  readonly disabled: boolean
+  readonly onTogglePinned?: ((entryOrderKey: string) => void) | undefined
+  readonly onRequestDelete: (target: AcpDeleteTarget) => void
+}): readonly ContextMenuEntry[] {
+  const { entry, entryOrderKey, pinned, disabled, onTogglePinned, onRequestDelete } = options
+  const items: ContextMenuEntry[] = []
+  if (onTogglePinned !== undefined) {
+    items.push({
+      kind: 'item',
+      id: 'acp-session-pin',
+      label: pinned ? '取消置顶' : '置顶会话',
+      icon: pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
+      onSelect: () => onTogglePinned(entryOrderKey),
+    })
+  }
+  items.push(
+    {
+      kind: 'item',
+      id: 'acp-session-copy-id',
+      label: '复制 Session ID',
+      icon: <Copy size={14} aria-hidden="true" />,
+      onSelect: async () => {
+        await writeClipboard(entryOrderKey)
+      },
+    },
+    { kind: 'separator', id: 'acp-session-sep-delete' },
+    {
+      kind: 'item',
+      id: 'acp-session-delete',
+      label: '删除会话',
+      icon: <Trash2 size={14} aria-hidden="true" />,
+      danger: true,
+      disabled,
+      onSelect: () => onRequestDelete(toDeleteTarget(entry)),
+    },
+  )
+  return items
+}
+
+function AcpRowActions({
+  entry,
+  entryOrderKey,
+  pinned,
+  disabled,
+  onTogglePinned,
+  onRequestDelete,
+}: {
+  readonly entry: AcpUnifiedEntry
+  readonly entryOrderKey: string
+  readonly pinned: boolean
+  readonly disabled: boolean
+  readonly onTogglePinned?: ((entryOrderKey: string) => void) | undefined
+  readonly onRequestDelete: (target: AcpDeleteTarget) => void
+}) {
+  return (
+    <div className="session-row__actions" role="group" aria-label={`${entry.title}的会话操作`}>
+      {onTogglePinned !== undefined && (
+        <button
+          className={`session-row__action${pinned ? ' is-active' : ''}`}
+          type="button"
+          data-pin-focus-key={entryOrderKey}
+          aria-label={pinned ? `取消置顶 ACP 会话 ${entry.title}` : `置顶 ACP 会话 ${entry.title}`}
+          title={pinned ? '取消置顶' : '置顶会话（仅在此设备显示）'}
+          onClick={event => {
+            event.stopPropagation()
+            onTogglePinned(entryOrderKey)
+          }}
+        >
+          {pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+        </button>
+      )}
+      <button
+        className="session-row__action"
+        type="button"
+        aria-label={`删除 ACP 会话 ${entry.title}`}
+        title="删除会话"
+        disabled={disabled}
+        onClick={event => {
+          event.stopPropagation()
+          onRequestDelete(toDeleteTarget(entry))
+        }}
+      >
+        <Trash2 size={14} aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 /** 渲染单条内嵌于普通对话项目列表中的 ACP 会话行，支持按项目置顶与统一的手动拖拽排序。 */
 export const AcpSessionRow = memo(function AcpSessionRow(props: {
   readonly entry: AcpUnifiedEntry
@@ -212,6 +310,7 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
     onDragEntryEnd,
   } = props
   const [titleOpen, setTitleOpen] = useState(false)
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const timeText = formatEntryTime(entry)
   const isRunning = entry.kind === 'live' && entry.running
   const isUnread = entry.kind === 'live' && !entry.running && entry.unread
@@ -223,6 +322,26 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
       data-acp-pin-key={entryOrderKey}
       data-pinned={pinned ? 'true' : undefined}
       draggable={reorderable}
+      onContextMenu={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        setTitleOpen(false)
+        const point = resolveContextMenuPoint(event)
+        openContextMenu({
+          x: point.x,
+          y: point.y,
+          label: `${entry.title}的 ACP 会话操作`,
+          restoreFocusTo: event.currentTarget.querySelector<HTMLElement>('.session-row'),
+          items: buildAcpRowContextMenuItems({
+            entry,
+            entryOrderKey,
+            pinned,
+            disabled,
+            onTogglePinned,
+            onRequestDelete,
+          }),
+        })
+      }}
       onDragStart={event => {
         event.stopPropagation()
         if (
@@ -281,42 +400,15 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
           {timeText && <time>{timeText}</time>}
         </button>
       </Tooltip>
-      <div className="session-row__actions" role="group" aria-label={`${entry.title}的会话操作`}>
-        {onTogglePinned !== undefined && (
-          <button
-            className={`session-row__action${pinned ? ' is-active' : ''}`}
-            type="button"
-            data-pin-focus-key={entryOrderKey}
-            aria-label={
-              pinned ? `取消置顶 ACP 会话 ${entry.title}` : `置顶 ACP 会话 ${entry.title}`
-            }
-            title={pinned ? '取消置顶' : '置顶会话（仅在此设备显示）'}
-            onClick={event => {
-              event.stopPropagation()
-              onTogglePinned(entryOrderKey)
-            }}
-          >
-            {pinned ? (
-              <PinOff size={14} aria-hidden="true" />
-            ) : (
-              <Pin size={14} aria-hidden="true" />
-            )}
-          </button>
-        )}
-        <button
-          className="session-row__action"
-          type="button"
-          aria-label={`删除 ACP 会话 ${entry.title}`}
-          title="删除会话"
-          disabled={disabled}
-          onClick={event => {
-            event.stopPropagation()
-            onRequestDelete(toDeleteTarget(entry))
-          }}
-        >
-          <Trash2 size={14} aria-hidden="true" />
-        </button>
-      </div>
+      <AcpRowActions
+        entry={entry}
+        entryOrderKey={entryOrderKey}
+        pinned={pinned}
+        disabled={disabled}
+        onTogglePinned={onTogglePinned}
+        onRequestDelete={onRequestDelete}
+      />
+      {contextMenuNode}
     </div>
   )
 })

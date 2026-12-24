@@ -14,7 +14,7 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react'
-import { Dropdown, Modal, Input } from 'antd'
+import { Modal, Input } from 'antd'
 import { createPortal } from 'react-dom'
 import {
   useCallback,
@@ -46,7 +46,10 @@ import {
   useWorkTabs,
 } from '../../../../features/workspace-tabs/useWorkTabs.ts'
 import { useOptionalSourceControlTabs } from '../../../../features/source-control/SourceControlProvider.tsx'
+import { useOptionalAcpLiveSessionsMeta } from '../../../../features/acp/AcpProvider.tsx'
 import type { WorkTab } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
+import { resolveContextMenuPoint, useContextMenu } from '../../../../shared/ui/AppContextMenu.tsx'
+import { buildTopbarTabContextMenuItems } from './tab-context-menu.tsx'
 
 function tabKindLabel(tab: WorkTab) {
   return {
@@ -93,6 +96,8 @@ export function Topbar({
   const terminalTabs = useWorkspaceTabs()
   const { createTab } = useTabCreateActions()
   const source = useOptionalSourceControlTabs()
+  const acpLiveSessions = useOptionalAcpLiveSessionsMeta()
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const project = store.selectedProject()
   const tabSpaces = snapshot.workProject
     ? [snapshot.workProject, ...(snapshot.projects ?? [])]
@@ -848,134 +853,133 @@ export function Topbar({
                                 item => item.id === pairedGroup.tabs.find(id => id !== tab.id),
                               )
                             return (
-                              <Dropdown
+                              <div
                                 key={tab.id}
-                                trigger={['contextMenu']}
-                                menu={{
-                                  items: [
-                                    {
-                                      key: 'left',
-                                      label: '向左分屏',
-                                      disabled: splitPartner(tab.id) === undefined,
-                                    },
-                                    {
-                                      key: 'right',
-                                      label: '向右分屏',
-                                      disabled: splitPartner(tab.id) === undefined,
-                                    },
-                                    { key: 'merge', label: '合并分屏', disabled: !pairedGroup },
-                                    { key: 'close', label: '关闭标签' },
-                                    ...(activeGroup !== undefined &&
-                                    activeGroup.tabs.some(item => item.kind !== 'ssh')
-                                      ? [{ key: 'close-group', label: '关闭当前项目全部标签' }]
-                                      : []),
-                                  ],
-                                  onClick: ({ key, domEvent }) => {
-                                    if (key === 'merge') mergeSplit(tab.id)
-                                    else if (key === 'close') {
-                                      const pointerMenu =
-                                        (domEvent instanceof MouseEvent && domEvent.detail > 0) ||
-                                        frameRef.current?.dataset.keyboardFocus !== 'true'
-                                      closeTab(tab.id, { fromPointerButton: pointerMenu })
-                                    } else if (key === 'close-group' && activeGroup !== undefined)
-                                      closeGroup(activeGroup)
-                                    else splitTab(tab.id, key as 'left' | 'right')
-                                  },
+                                className="session-tab-shell"
+                                data-selected={selected || undefined}
+                                data-kind={tab.kind}
+                                data-split-member={pairedGroup !== undefined || undefined}
+                                data-preview={tab.preview || undefined}
+                                data-dirty={tab.dirty || undefined}
+                                onContextMenu={event => {
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  const point = resolveContextMenuPoint(event)
+                                  openContextMenu({
+                                    x: point.x,
+                                    y: point.y,
+                                    label: `${title} 标签操作`,
+                                    restoreFocusTo:
+                                      event.currentTarget.querySelector<HTMLElement>(
+                                        '.session-tab',
+                                      ),
+                                    items: buildTopbarTabContextMenuItems({
+                                      tab,
+                                      groupTabs: tabs,
+                                      activeGroup,
+                                      paired: Boolean(pairedGroup),
+                                      canSplitLeft: splitPartner(tab.id) !== undefined,
+                                      canSplitRight: splitPartner(tab.id) !== undefined,
+                                      acpLiveSessions,
+                                      onSplit: side => splitTab(tab.id, side),
+                                      onMerge: () => mergeSplit(tab.id),
+                                      onClose: () => closeTab(tab.id, { fromPointerButton: true }),
+                                      onCloseOthers: targets => {
+                                        for (const target of targets) {
+                                          closeTab(target.id, { fromPointerButton: true })
+                                        }
+                                      },
+                                      onCloseRight: targets => {
+                                        for (const target of targets) {
+                                          closeTab(target.id, { fromPointerButton: true })
+                                        }
+                                      },
+                                      onCloseGroup: closeGroup,
+                                    }),
+                                  })
                                 }}
                               >
-                                <div
-                                  className="session-tab-shell"
-                                  data-selected={selected || undefined}
-                                  data-kind={tab.kind}
-                                  data-split-member={pairedGroup !== undefined || undefined}
-                                  data-preview={tab.preview || undefined}
-                                  data-dirty={tab.dirty || undefined}
+                                <button
+                                  type="button"
+                                  role="tab"
+                                  id={
+                                    tab.kind === 'ssh'
+                                      ? `ssh-terminal-tab-${tab.id.slice('ssh:'.length)}`
+                                      : undefined
+                                  }
+                                  aria-selected={selected}
+                                  aria-controls="session-workspace"
+                                  aria-label={title}
+                                  title={
+                                    pairedTab
+                                      ? `${tab.description} · 与「${pairedTab.title}」组成分屏组，点击恢复`
+                                      : tab.description
+                                  }
+                                  aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight"
+                                  tabIndex={
+                                    selected || (selectedId === null && index === 0) ? 0 : -1
+                                  }
+                                  data-session-tab={tab.id}
+                                  data-work-tab={tab.kind}
+                                  className="session-tab"
+                                  onClick={tab.select}
+                                  onDoubleClick={tab.pin}
+                                  onKeyDown={event => {
+                                    if (
+                                      (event.ctrlKey || event.metaKey) &&
+                                      event.shiftKey &&
+                                      ['ArrowLeft', 'ArrowRight'].includes(event.key)
+                                    ) {
+                                      event.preventDefault()
+                                      splitTab(tab.id, event.key === 'ArrowLeft' ? 'left' : 'right')
+                                    } else onKeyDown(event, index)
+                                  }}
                                 >
-                                  <button
-                                    type="button"
-                                    role="tab"
-                                    id={
-                                      tab.kind === 'ssh'
-                                        ? `ssh-terminal-tab-${tab.id.slice('ssh:'.length)}`
-                                        : undefined
-                                    }
-                                    aria-selected={selected}
-                                    aria-controls="session-workspace"
-                                    aria-label={title}
-                                    title={
-                                      pairedTab
-                                        ? `${tab.description} · 与「${pairedTab.title}」组成分屏组，点击恢复`
-                                        : tab.description
-                                    }
-                                    aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Control+Shift+ArrowLeft Control+Shift+ArrowRight"
-                                    tabIndex={
-                                      selected || (selectedId === null && index === 0) ? 0 : -1
-                                    }
-                                    data-session-tab={tab.id}
-                                    data-work-tab={tab.kind}
-                                    className="session-tab"
-                                    onClick={tab.select}
-                                    onDoubleClick={tab.pin}
-                                    onKeyDown={event => {
-                                      if (
-                                        (event.ctrlKey || event.metaKey) &&
-                                        event.shiftKey &&
-                                        ['ArrowLeft', 'ArrowRight'].includes(event.key)
-                                      ) {
-                                        event.preventDefault()
-                                        splitTab(
-                                          tab.id,
-                                          event.key === 'ArrowLeft' ? 'left' : 'right',
-                                        )
-                                      } else onKeyDown(event, index)
-                                    }}
-                                  >
-                                    {renderTabKindIcon(tab)}
-                                    <span>{title}</span>
-                                    {pairedGroup && <Columns2 size={12} aria-label="分屏组成员" />}
-                                    {tab.unread && (
-                                      <i className="session-tab-unread" aria-label="有未读更新" />
-                                    )}
-                                  </button>
-                                  {tab.preview && (
-                                    <button
-                                      type="button"
-                                      className="session-tab-pin"
-                                      aria-label={`固定 ${tab.description}`}
-                                      title="固定文件"
-                                      onClick={tab.pin}
-                                    >
-                                      <Pin size={12} aria-hidden="true" />
-                                    </button>
+                                  {renderTabKindIcon(tab)}
+                                  <span>{title}</span>
+                                  {pairedGroup && <Columns2 size={12} aria-label="分屏组成员" />}
+                                  {tab.unread && (
+                                    <i className="session-tab-unread" aria-label="有未读更新" />
                                   )}
+                                </button>
+                                {tab.preview && (
                                   <button
                                     type="button"
-                                    className="session-tab-close"
-                                    disabled={tab.closeDisabled}
-                                    aria-label={
-                                      tab.closeLabel ??
-                                      (tab.kind === 'file'
-                                        ? `关闭 ${tab.description}`
-                                        : `关闭标签：${title}`)
-                                    }
-                                    title={tabCloseTitle(tab)}
-                                    onPointerDown={() => {
-                                      closeButtonPointerDown.current = true
-                                    }}
-                                    onBlur={() => {
-                                      closeButtonPointerDown.current = false
-                                    }}
-                                    onClick={event => {
-                                      const fromPointer =
-                                        event.detail > 0 || closeButtonPointerDown.current
-                                      closeButtonPointerDown.current = false
-                                      closeTab(tab.id, { fromPointerButton: fromPointer })
-                                    }}
+                                    className="session-tab-pin"
+                                    aria-label={`固定 ${tab.description}`}
+                                    title="固定文件"
+                                    onClick={tab.pin}
                                   >
-                                    <X size={12} aria-hidden="true" />
+                                    <Pin size={12} aria-hidden="true" />
                                   </button>
-                                </div>
-                              </Dropdown>
+                                )}
+                                <button
+                                  type="button"
+                                  className="session-tab-close"
+                                  disabled={tab.closeDisabled}
+                                  aria-label={
+                                    tab.closeLabel ??
+                                    (tab.kind === 'file'
+                                      ? `关闭 ${tab.description}`
+                                      : `关闭标签：${title}`)
+                                  }
+                                  title={tabCloseTitle(tab)}
+                                  onPointerDown={() => {
+                                    closeButtonPointerDown.current = true
+                                  }}
+                                  onBlur={() => {
+                                    closeButtonPointerDown.current = false
+                                  }}
+                                  onClick={event => {
+                                    const fromPointer =
+                                      event.detail > 0 || closeButtonPointerDown.current
+                                    closeButtonPointerDown.current = false
+                                    closeTab(tab.id, { fromPointerButton: fromPointer })
+                                  }}
+                                >
+                                  <X size={12} aria-hidden="true" />
+                                </button>
+                              </div>
                             )
                           })}
                         </div>
@@ -1008,6 +1012,7 @@ export function Topbar({
           </button>
         </div>
       </header>
+      {contextMenuNode}
       {dragPreview &&
         createPortal(
           <div className="tab-drag-layer" aria-hidden="true">

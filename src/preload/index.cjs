@@ -8,6 +8,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 const CHANNELS = Object.freeze({
   windowRead: 'dsh-desktop:window:read',
   windowAct: 'dsh-desktop:window:act',
+  windowEdit: 'dsh-desktop:window:edit',
   windowChanged: 'dsh-desktop:window:changed',
   settingsRead: 'dsh-desktop:settings:read',
   settingsUpdate: 'dsh-desktop:settings:update',
@@ -102,6 +103,7 @@ contextBridge.exposeInMainWorld(
     window: Object.freeze({
       read: () => ipcRenderer.invoke(CHANNELS.windowRead),
       act: action => ipcRenderer.invoke(CHANNELS.windowAct, action),
+      edit: action => ipcRenderer.invoke(CHANNELS.windowEdit, action),
       onChanged: listener => listen(CHANNELS.windowChanged, listener, '窗口状态'),
     }),
     remote: Object.freeze({

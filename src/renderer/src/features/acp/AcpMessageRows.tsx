@@ -16,7 +16,7 @@ import {
   TerminalSquare,
   Wrench,
 } from 'lucide-react'
-import { memo, useMemo, useState, type ReactNode } from 'react'
+import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { ImagePreviewLightbox } from '../../shared/ui/ImagePreviewLightbox.tsx'
 import { AnimatedSummary } from '../conversation/AnimatedSummary.tsx'
@@ -321,9 +321,12 @@ export { AcpTurnActivity } from './AcpTurnActivity.tsx'
 const AcpUserRow = memo(function AcpUserRow({
   virtualKey,
   item,
+  onContextMenu,
 }: {
   readonly virtualKey: string
   readonly item: AcpUserItem
+  readonly onContextMenu?:
+    ((event: MouseEvent<HTMLLIElement>, markdown: string) => void) | undefined
 }) {
   const images = item.images ?? []
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
@@ -340,7 +343,11 @@ const AcpUserRow = memo(function AcpUserRow({
     [images],
   )
   return (
-    <li className={`${convStyles.message} ${convStyles.user}`} data-virtual-key={virtualKey}>
+    <li
+      className={`${convStyles.message} ${convStyles.user}`}
+      data-virtual-key={virtualKey}
+      onContextMenu={onContextMenu ? event => onContextMenu(event, item.text) : undefined}
+    >
       <div className={convStyles.messageBody} data-glass-host="">
         <GlassBubbleLayer />
         {images.length > 0 && (
@@ -385,18 +392,22 @@ const AcpAssistantRow = memo(function AcpAssistantRow({
   streaming,
   projectCwd,
   onOpenFile,
+  onContextMenu,
 }: {
   readonly virtualKey: string
   readonly item: AcpAssistantItem
   readonly streaming: boolean
   readonly projectCwd: string
   readonly onOpenFile?: AcpOpenFileHandler | undefined
+  readonly onContextMenu?:
+    ((event: MouseEvent<HTMLLIElement>, markdown: string) => void) | undefined
 }) {
   return (
     <li
       className={`${convStyles.message} ${convStyles.assistant}`}
       data-virtual-key={virtualKey}
       data-message-status={streaming ? 'streaming' : 'settled'}
+      onContextMenu={onContextMenu ? event => onContextMenu(event, item.text) : undefined}
     >
       <div className={convStyles.messageBody}>
         <MessageMarkdown
@@ -461,6 +472,8 @@ export function renderFlatAcpRow(input: {
   readonly collapsedPlanIds?: ReadonlySet<string> | undefined
   readonly onTogglePlan?: ((planId: string) => void) | undefined
   readonly onOpenFile?: AcpOpenFileHandler | undefined
+  readonly onMessageContextMenu?:
+    ((event: MouseEvent<HTMLLIElement>, markdown: string) => void) | undefined
 }): ReactNode {
   const {
     row,
@@ -473,6 +486,7 @@ export function renderFlatAcpRow(input: {
     collapsedPlanIds,
     onTogglePlan,
     onOpenFile,
+    onMessageContextMenu,
   } = input
   if (row.kind === 'turn-toggle') {
     return (
@@ -518,7 +532,16 @@ export function renderFlatAcpRow(input: {
     )
   }
   const { item } = row
-  if (item.kind === 'user') return <AcpUserRow key={row.key} virtualKey={row.key} item={item} />
+  if (item.kind === 'user') {
+    return (
+      <AcpUserRow
+        key={row.key}
+        virtualKey={row.key}
+        item={item}
+        onContextMenu={onMessageContextMenu}
+      />
+    )
+  }
   if (item.kind === 'thought') {
     return (
       <AcpThinkingDisclosure
@@ -540,6 +563,7 @@ export function renderFlatAcpRow(input: {
         streaming={item.streaming && running}
         projectCwd={projectCwd}
         onOpenFile={onOpenFile}
+        onContextMenu={onMessageContextMenu}
       />
     )
   }

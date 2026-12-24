@@ -115,6 +115,7 @@ interface AcpComposerProps {
   readonly pendingPermissions?: readonly AcpPermissionRequest[] | undefined
   readonly pendingInteractions?: readonly AcpUserInteractionRequest[] | undefined
   readonly queuedPrompts?: readonly AcpQueuedPromptItem[] | undefined
+  readonly quoteRequest?: { readonly text: string; readonly token: number } | null | undefined
 }
 
 function useAutoResizeAcpTextarea(input: {
@@ -422,6 +423,22 @@ function useAcpComposerModel(props: AcpComposerProps) {
   useEffect(() => {
     if (inputDisabled || !visible) setPlusMenuOpen(false)
   }, [inputDisabled, projectId, sessionId, visible])
+  const lastQuoteTokenRef = useRef(0)
+  useEffect(() => {
+    const request = props.quoteRequest
+    if (!request || request.token === lastQuoteTokenRef.current) return
+    lastQuoteTokenRef.current = request.token
+    setDraft(current =>
+      current.trim() === '' ? request.text : `${current.trimEnd()}\n\n${request.text}`,
+    )
+    requestAnimationFrame(() => {
+      const input = refs.textareaRef.current
+      if (input) {
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      }
+    })
+  }, [props.quoteRequest, refs.textareaRef, setDraft])
   return {
     acp,
     hostReady,

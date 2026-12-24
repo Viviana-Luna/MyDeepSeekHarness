@@ -9,6 +9,7 @@ import {
   RotateCcw,
   ScanLine,
   TerminalSquare,
+  TextSelect,
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -21,6 +22,7 @@ import {
 import { getDesktopBridge } from '../../services/desktop.ts'
 import type { DesktopTerminalApi } from '../../platform/contracts.ts'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
+import { resolveContextMenuPoint, useContextMenu } from '../../shared/ui/AppContextMenu.tsx'
 import { CapabilityState } from '../../shared/ui/CapabilityState.tsx'
 import type { ProjectTaskLaunchRequest } from '../project-tasks/ProjectTasksProvider.tsx'
 import styles from './TerminalView.module.css'
@@ -116,6 +118,10 @@ function TerminalPane({
   onError,
 }: TerminalPaneProps) {
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const terminalRef = useRef<Terminal | null>(null)
+  const paneActionsRef = useRef<TerminalPaneActions | null>(null)
+  const liveTerminalIdRef = useRef<string | null>(null)
+  const { openContextMenu, contextMenuNode } = useContextMenu()
   const activeRef = useRef(active)
   activeRef.current = active
   const existingTerminalIdRef = useRef(existingTerminalId)
@@ -155,6 +161,8 @@ function TerminalPane({
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     terminal.open(host)
+    terminalRef.current = terminal
+    liveTerminalIdRef.current = initialTerminalId
 
     const copy = async (): Promise<void> => {
       if (!terminal.hasSelection()) return
@@ -170,11 +178,13 @@ function TerminalPane({
       detachTerminalId: () => {
         const id = terminalId
         terminalId = null
+        liveTerminalIdRef.current = null
         return id
       },
       restoreTerminalId: id => {
         if (!disposed) {
           terminalId = id
+          liveTerminalIdRef.current = id
           host.dataset.terminalId = id
         }
       },
@@ -191,6 +201,7 @@ function TerminalPane({
         terminal.focus()
       },
     }
+    paneActionsRef.current = actions
     onActions(tabKey, actions)
 
     // 键盘复制粘贴交给 Chromium 与 xterm 的原生事件；异步 readText 会被 sandbox 拒绝。
@@ -265,6 +276,7 @@ function TerminalPane({
             return
           }
           terminalId = descriptor.id
+          liveTerminalIdRef.current = descriptor.id
           host.dataset.terminalId = descriptor.id
           onStatus(tabKey, 'running', descriptor)
           await api.resize(descriptor.id, terminal.cols, terminal.rows)
@@ -286,8 +298,11 @@ function TerminalPane({
       inputSubscription.dispose()
       resizeSubscription.dispose()
       onActions(tabKey, null)
+      paneActionsRef.current = null
+      terminalRef.current = null
       const closingId = terminalId
       terminalId = null
+      liveTerminalIdRef.current = null
       delete host.dataset.terminalId
       if (closingId !== null) void api.close(closingId).catch(() => undefined)
       terminal.dispose()
@@ -304,7 +319,69 @@ function TerminalPane({
     }
   }, [active])
 
-  return <div ref={hostRef} className={styles.terminalHost} hidden={!active} />
+  return (
+    <>
+      <div
+        ref={hostRef}
+        className={styles.terminalHost}
+        hidden={!active}
+        onContextMenu={event => {
+          event.preventDefault()
+          event.stopPropagation()
+          const terminal = terminalRef.current
+          const paneActions = paneActionsRef.current
+          if (terminal === null || paneActions === null) return
+          const point = resolveContextMenuPoint(event)
+          openContextMenu({
+            x: point.x,
+            y: point.y,
+            label: '终端右键菜单',
+            restoreFocusTo: hostRef.current?.querySelector<HTMLElement>('.xterm-helper-textarea'),
+            items: [
+              {
+                kind: 'item',
+                id: 'term-copy',
+                label: '复制',
+                icon: <Copy size={14} aria-hidden="true" />,
+                disabled: !terminal.hasSelection(),
+                onSelect: () => paneActions.copy(),
+              },
+              {
+                kind: 'item',
+                id: 'term-paste',
+                label: '粘贴',
+                icon: <ClipboardPaste size={14} aria-hidden="true" />,
+                disabled: liveTerminalIdRef.current === null,
+                onSelect: () => paneActions.paste(),
+              },
+              { kind: 'separator', id: 'term-sep-buffer' },
+              {
+                kind: 'item',
+                id: 'term-select-all',
+                label: '全选',
+                icon: <TextSelect size={14} aria-hidden="true" />,
+                onSelect: () => {
+                  terminal.selectAll()
+                  terminal.focus()
+                },
+              },
+              {
+                kind: 'item',
+                id: 'term-clear',
+                label: '清空终端',
+                icon: <ScanLine size={14} aria-hidden="true" />,
+                onSelect: () => {
+                  paneActions.clear()
+                  terminal.focus()
+                },
+              },
+            ],
+          })
+        }}
+      />
+      {contextMenuNode}
+    </>
+  )
 }
 
 function statusLabel(tab: TerminalTab): string {

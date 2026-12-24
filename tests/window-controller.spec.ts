@@ -60,6 +60,11 @@ function createWindow() {
     send: vi.fn(),
     getURL: () => mainFrame.url,
     isDestroyed: () => state.destroyed,
+    cut: vi.fn(),
+    copy: vi.fn(),
+    paste: vi.fn(),
+    pasteAndMatchStyle: vi.fn(),
+    selectAll: vi.fn(),
   })
   const win = Object.assign(new EventEmitter(), {
     webContents,
@@ -436,5 +441,35 @@ describe('自定义窗口控制', () => {
     })
     expect(recoverable.read().canvasComposition).toBe('acrylic')
     recoverable.dispose()
+  })
+
+  it('window.edit 白名单仅允许受信任页面触发原生编辑命令，拒绝非法动作并在释放时注销', () => {
+    const { win, install, event } = createWindow()
+    const controller = install()
+    const editHandler = mocked.handlers.get(DESKTOP_WINDOW_CHANNELS.edit)
+    expect(editHandler).toBeTypeOf('function')
+
+    editHandler!(event, 'cut')
+    editHandler!(event, 'copy')
+    editHandler!(event, 'paste')
+    editHandler!(event, 'pasteAndMatchStyle')
+    editHandler!(event, 'selectAll')
+    expect(win.webContents.cut).toHaveBeenCalledTimes(1)
+    expect(win.webContents.copy).toHaveBeenCalledTimes(1)
+    expect(win.webContents.paste).toHaveBeenCalledTimes(1)
+    expect(win.webContents.pasteAndMatchStyle).toHaveBeenCalledTimes(1)
+    expect(win.webContents.selectAll).toHaveBeenCalledTimes(1)
+
+    expect(() => editHandler!(event, 'executeJavaScript')).toThrow('窗口编辑动作无效')
+    expect(() => editHandler!(event, 'copy', 'extra')).toThrow('窗口编辑动作无效')
+    expect(() =>
+      editHandler!(
+        { sender: win.webContents, senderFrame: { url: 'https://evil.example/' } },
+        'copy',
+      ),
+    ).toThrow('窗口请求不是来自受信任的本地主页面')
+
+    controller.dispose()
+    expect(mocked.handlers.has(DESKTOP_WINDOW_CHANNELS.edit)).toBe(false)
   })
 })

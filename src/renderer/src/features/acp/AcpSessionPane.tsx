@@ -3,7 +3,7 @@
  * 移除冗余顶部路径栏以避免与 Windows 右上角悬浮胶囊冲突。
  * 运行在 renderer；可独立占据主区，也可作为 `WorkTabPanels` 双栏分屏的任意一侧窗格。
  */
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import { ConversationFrame } from '../conversation/ConversationFrame.tsx'
@@ -28,6 +28,15 @@ export const AcpSessionPane = memo(function AcpSessionPane({
   const conversationWidth = useWorkspaceSelector(snapshot => snapshot.conversationWidth)
   const projectWorkspace = useOptionalProjectWorkspace()
   const live = useAcpSession(sessionId, visible)
+  const quoteTokenRef = useRef(0)
+  const [quoteRequest, setQuoteRequest] = useState<{
+    readonly text: string
+    readonly token: number
+  } | null>(null)
+  const handleQuoteMessage = useCallback((quoted: string) => {
+    quoteTokenRef.current += 1
+    setQuoteRequest({ text: quoted, token: quoteTokenRef.current })
+  }, [])
   const handleWidthChange = useCallback(
     (width: number | null) => {
       store.setConversationWidth(width)
@@ -68,6 +77,7 @@ export const AcpSessionPane = memo(function AcpSessionPane({
       running={isRunning}
       visible={visible}
       onOpenFile={openFile ? handleOpenFile : undefined}
+      onQuoteMessage={handleQuoteMessage}
     />
   )
   if (timeline.length === 0 && isStarting) {
@@ -105,6 +115,7 @@ export const AcpSessionPane = memo(function AcpSessionPane({
           pendingPermissions={pendingPermissions}
           pendingInteractions={pendingInteractions}
           queuedPrompts={queuedPrompts}
+          quoteRequest={quoteRequest}
         />
       </ConversationFrame>
     </section>

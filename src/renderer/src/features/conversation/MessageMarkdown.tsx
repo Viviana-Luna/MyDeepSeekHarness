@@ -90,6 +90,7 @@ function FileReference({
         }}
         onContextMenu={event => {
           event.preventDefault()
+          event.stopPropagation()
           openMenu()
         }}
         onKeyDown={event => {

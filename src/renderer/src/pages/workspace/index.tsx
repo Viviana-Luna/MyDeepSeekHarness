@@ -34,6 +34,7 @@ import {
 import { SettingsDialog } from '../../features/settings/SettingsDialog.tsx'
 import { SessionSearch } from '../../features/search/SessionSearch.tsx'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
+import { AppContextMenuProvider } from '../../shared/ui/AppContextMenu.tsx'
 import { ProjectFileDialogs } from '../../features/files/ProjectFileDialogs.tsx'
 import { ProjectFolderDropZone } from '../../features/projects/ProjectFolderDropZone.tsx'
 import { UnsavedChangesDialog } from '../../features/files/UnsavedChangesDialog.tsx'
@@ -511,16 +512,18 @@ export default function WorkspacePage() {
               <ConnectionsProvider>
                 <AcpProvider>
                   <PluginWorkspaceProvider>
-                    <WindowStateSync />
-                    <BrowserAutomationTabSync />
-                    <DesktopWorkspace />
-                    <PluginLoader />
-                    <SettingsDialog />
-                    <WindowCloseConfirmModal />
-                    <UpdateBanner />
-                    <ProjectFolderDropZone />
-                    <ProjectFileDialogs />
-                    <UnsavedChangesDialog />
+                    <AppContextMenuProvider>
+                      <WindowStateSync />
+                      <BrowserAutomationTabSync />
+                      <DesktopWorkspace />
+                      <PluginLoader />
+                      <SettingsDialog />
+                      <WindowCloseConfirmModal />
+                      <UpdateBanner />
+                      <ProjectFolderDropZone />
+                      <ProjectFileDialogs />
+                      <UnsavedChangesDialog />
+                    </AppContextMenuProvider>
                   </PluginWorkspaceProvider>
                 </AcpProvider>
               </ConnectionsProvider>
