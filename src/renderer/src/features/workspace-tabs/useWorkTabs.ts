@@ -223,6 +223,31 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
         },
         close: () => acp.close(tab.id),
       })
+  const watch = terminalTabs?.commandWatchGroup
+  if (watch)
+    for (const tab of watch.tabs)
+      resources.push({
+        id: `watch:${tab.id}`,
+        kind: 'command-watch',
+        projectId: tab.projectId,
+        title: tab.title,
+        description: tab.description,
+        active: snapshot.activeView === 'command-watch' && watch.activeId === tab.id,
+        running: tab.running,
+        closeLabel: `关闭命令观察 ${tab.title}`,
+        select: () => {
+          const activate = () => {
+            watch.select(tab.id)
+            store.setView('command-watch')
+          }
+          if (workspace !== null && tab.projectId !== 'unassigned') {
+            workspace.navigateProjectTab(tab.projectId, activate)
+          } else {
+            activate()
+          }
+        },
+        close: () => watch.close(tab.id),
+      })
   for (const tab of terminalTabs?.browserTabs ?? [])
     resources.push({
       id: `browser:${tab.id}`,
@@ -286,6 +311,7 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
         if (group?.tabs.includes(tab.id)) {
           terminalTabs?.focus(tab.id)
           if (tab.kind === 'acp') acp?.select(tab.id.slice(4))
+          if (tab.kind === 'command-watch') watch?.select(tab.id.slice('watch:'.length))
         } else {
           navigate()
         }

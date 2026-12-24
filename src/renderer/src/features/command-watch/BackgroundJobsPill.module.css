@@ -1,0 +1,165 @@
+.panel {
+  width: min(390px, calc(100vw - 32px));
+  padding: 10px;
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+
+.panelTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+}
+
+.panelMeta {
+  color: var(--faint);
+  font-size: var(--text-caption);
+}
+
+.list {
+  display: grid;
+  gap: 4px;
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, transparent);
+}
+
+.row:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+}
+
+.rowMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.openButton {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowText {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.rowLabel {
+  overflow: hidden;
+  color: var(--text);
+  font: var(--text-caption)/1.35 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowSub {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.statusDot[data-status='running'],
+.statusDot[data-status='stopping'] {
+  background: var(--accent);
+}
+
+.statusDot[data-status='completed'] {
+  background: var(--positive);
+}
+
+.statusDot[data-status='failed'],
+.statusDot[data-status='killed'] {
+  background: var(--negative);
+}
+
+.stopButton {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.stopButton:hover {
+  border-color: color-mix(in srgb, var(--negative) 45%, var(--line));
+  background: color-mix(in srgb, var(--negative) 12%, transparent);
+  color: var(--negative);
+}
+
+.confirmRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: var(--text-caption);
+  color: var(--negative);
+}
+
+.confirmButtons {
+  display: flex;
+  gap: 5px;
+}
+
+.confirmButtons button {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.confirmButtons .confirmDanger {
+  border-color: color-mix(in srgb, var(--negative) 55%, var(--line));
+  color: var(--negative);
+}

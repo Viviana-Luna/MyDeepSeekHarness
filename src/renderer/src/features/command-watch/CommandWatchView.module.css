@@ -1,0 +1,257 @@
+.watchView {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--editor-background);
+  color: var(--editor-text);
+}
+
+.header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-raised) 76%, var(--editor-background));
+}
+
+.metaGroup {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 240px;
+  align-items: center;
+  gap: 8px;
+}
+
+.statusBadge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.statusBadge[data-status='running'],
+.statusBadge[data-status='stopping'] {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+}
+
+.statusBadge[data-status='completed'] {
+  border-color: color-mix(in srgb, var(--positive) 40%, var(--line));
+  color: var(--positive);
+}
+
+.statusBadge[data-status='failed'],
+.statusBadge[data-status='killed'] {
+  border-color: color-mix(in srgb, var(--negative) 42%, var(--line));
+  color: var(--negative);
+}
+
+.metaPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--muted);
+  font: var(--text-caption)/1.4 var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.readonlyTag {
+  color: var(--faint);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.actionButton {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.actionButton:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.actionButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.actionButton[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--text);
+}
+
+.dangerButton {
+  border-color: color-mix(in srgb, var(--negative) 45%, var(--line));
+  color: var(--negative);
+}
+
+.dangerButton:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--negative) 65%, var(--line));
+  background: color-mix(in srgb, var(--negative) 12%, var(--surface));
+  color: var(--negative);
+}
+
+.commandBar {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  background: color-mix(in srgb, var(--editor-background) 85%, var(--surface-raised));
+}
+
+.commandPrompt {
+  flex: none;
+  color: var(--accent);
+  font: 600 var(--text-caption)/1.5 var(--font-mono);
+  user-select: none;
+}
+
+.commandText {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  max-height: 76px;
+  overflow: auto;
+  color: var(--text);
+  font: var(--text-caption)/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.confirmBar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--negative) 38%, var(--line));
+  background: color-mix(in srgb, var(--negative) 10%, var(--surface));
+  color: var(--text);
+  font-size: var(--text-caption);
+}
+
+.confirmActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.noticeBar {
+  flex: none;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warning) 35%, var(--line));
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  color: var(--warning);
+  font-size: var(--text-caption);
+}
+
+.outputViewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px 24px;
+  font: var(--editor-font-size, 13px)/1.55 var(--editor-font-family, var(--font-mono));
+  user-select: text;
+}
+
+.outputLine {
+  min-height: 1.55em;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stderrChunk {
+  color: color-mix(in srgb, var(--negative) 82%, var(--editor-text));
+}
+
+.gapMarker {
+  margin: 6px 0;
+  color: var(--warning);
+  font-size: var(--text-caption);
+}
+
+.emptyState {
+  padding: 28px 8px;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-control);
+}
+
+.footerHint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-raised) 65%, var(--editor-background));
+  color: var(--faint);
+  font-size: var(--text-caption);
+}
+
+@media (forced-colors: active) {
+  .watchView,
+  .header,
+  .commandBar,
+  .footerHint {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .actionButton,
+  .statusBadge {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+}

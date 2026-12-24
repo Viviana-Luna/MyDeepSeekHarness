@@ -57,6 +57,12 @@ export function TerminalWorkspace({ placement, visibility }: IslandPresentationP
   }, [mountProject, tasks.launchRequest])
 
   useEffect(() => {
+    const commandRequest = sharedTabs?.terminalCommandRequest ?? null
+    if (commandRequest === null) return
+    mountProject({ id: commandRequest.projectAccessId, name: commandRequest.projectName })
+  }, [mountProject, sharedTabs?.terminalCommandRequest])
+
+  useEffect(() => {
     if (visible && activeProjectId !== null) {
       mountProject({ id: activeProjectId, name: activeProjectName })
     }
@@ -84,6 +90,10 @@ export function TerminalWorkspace({ placement, visibility }: IslandPresentationP
             availableProjects.find(project => project.id === projectId)?.name ?? rememberedName
           const active = visible && projectId === activeProjectId
           const request = tasks.launchRequest?.projectId === projectId ? tasks.launchRequest : null
+          const commandRequest =
+            sharedTabs?.terminalCommandRequest?.projectAccessId === projectId
+              ? sharedTabs.terminalCommandRequest
+              : null
           return (
             <TerminalView
               key={projectId}
@@ -92,6 +102,7 @@ export function TerminalWorkspace({ placement, visibility }: IslandPresentationP
               visible={active}
               canCreate={canCreate}
               launchRequest={request}
+              commandRequest={commandRequest}
               onOpenInMain={
                 placement === 'right'
                   ? () => {
@@ -102,6 +113,7 @@ export function TerminalWorkspace({ placement, visibility }: IslandPresentationP
                   : undefined
               }
               onConsumeLaunchRequest={tasks.consumeLaunchRequest}
+              onConsumeCommandRequest={sharedTabs?.consumeTerminalCommand}
               onTabCountChange={count => {
                 setTabCounts(current =>
                   current[projectId] === count ? current : { ...current, [projectId]: count },

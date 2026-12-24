@@ -54,6 +54,29 @@ export interface AcpTabGroup {
   render(id: string, visible: boolean, focused: boolean): ReactNode
 }
 
+/** 只读命令观察标签组的导航与呈现，由 CommandWatchProvider 管理，关闭标签绝不终止后台任务。 */
+export interface CommandWatchTabGroup {
+  readonly activeId: string | null
+  readonly tabs: readonly {
+    readonly id: string
+    readonly projectId: string
+    readonly title: string
+    readonly description: string
+    readonly running: boolean
+  }[]
+  select(id: string | null): void
+  close(id: string): void
+  render(id: string, visible: boolean): ReactNode
+}
+
+/** 一次性在项目交互终端中重跑命令的请求。 */
+export interface TerminalCommandRequest {
+  readonly key: number
+  readonly projectAccessId: string
+  readonly projectName: string
+  readonly command: string
+}
+
 export interface WorkSplitGroup {
   readonly tabs: readonly [string, string]
   readonly ratio: number
@@ -71,7 +94,7 @@ export interface BrowserTab {
 }
 export interface WorkTab {
   id: string
-  kind: 'session' | 'file' | 'terminal' | 'ssh' | 'browser' | 'diff' | 'acp'
+  kind: 'session' | 'file' | 'terminal' | 'ssh' | 'browser' | 'diff' | 'acp' | 'command-watch'
   projectId: string
   title: string
   description: string
@@ -130,6 +153,11 @@ interface WorkspaceTabsState {
   publishSshGroup(group: SshTabGroup | null): void
   readonly acpGroup: AcpTabGroup | null
   publishAcpGroup(group: AcpTabGroup | null): void
+  readonly commandWatchGroup?: CommandWatchTabGroup | null
+  publishCommandWatchGroup(group: CommandWatchTabGroup | null): void
+  readonly terminalCommandRequest?: TerminalCommandRequest | null
+  requestTerminalCommand(input: Omit<TerminalCommandRequest, 'key'>): void
+  consumeTerminalCommand(key: number): void
   readonly overviewOpen: boolean
   openOverview(): void
   closeOverview(): void
@@ -419,6 +447,17 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
   const [activeTerminalProjectAccessId, selectTerminalProject] = useState<string | null>(null)
   const [sshGroup, publishSshGroup] = useState<SshTabGroup | null>(null)
   const [acpGroup, publishAcpGroup] = useState<AcpTabGroup | null>(null)
+  const [commandWatchGroup, publishCommandWatchGroup] = useState<CommandWatchTabGroup | null>(null)
+  const terminalCommandSeqRef = useRef(0)
+  const [terminalCommandRequest, setTerminalCommandRequest] =
+    useState<TerminalCommandRequest | null>(null)
+  const requestTerminalCommand = useCallback((input: Omit<TerminalCommandRequest, 'key'>) => {
+    terminalCommandSeqRef.current += 1
+    setTerminalCommandRequest({ ...input, key: terminalCommandSeqRef.current })
+  }, [])
+  const consumeTerminalCommand = useCallback((key: number) => {
+    setTerminalCommandRequest(current => (current?.key === key ? null : current))
+  }, [])
   const publishTerminalGroup = useCallback((group: TerminalTabGroup) => {
     const next = [
       ...terminalGroupsRef.current.filter(item => item.projectAccessId !== group.projectAccessId),
@@ -469,6 +508,11 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       publishSshGroup,
       acpGroup,
       publishAcpGroup,
+      commandWatchGroup,
+      publishCommandWatchGroup,
+      terminalCommandRequest,
+      requestTerminalCommand,
+      consumeTerminalCommand,
       overviewOpen,
       openOverview,
       closeOverview,
@@ -503,6 +547,10 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       removeTerminalGroup,
       sshGroup,
       acpGroup,
+      commandWatchGroup,
+      terminalCommandRequest,
+      requestTerminalCommand,
+      consumeTerminalCommand,
       overviewOpen,
       openOverview,
       closeOverview,

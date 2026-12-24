@@ -3,7 +3,16 @@
  * 隐藏冗余的转义 JSON 与空 `{}` 输出，同时在角落保留「原始数据」切换以供完整排错。
  * 运行在 renderer；仅维护复制反馈与原始视图切换状态，卸载时自动清理定时器。
  */
-import { Check, Code2, Copy, FileText, FolderOpen, Search, TerminalSquare } from 'lucide-react'
+import {
+  Check,
+  Code2,
+  Copy,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Search,
+  TerminalSquare,
+} from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { writeClipboard } from '../clipboard.ts'
 import convStyles from '../ConversationView.module.css'
@@ -155,22 +164,25 @@ export function hasToolCardRawToggle(model: ToolCardViewModel, hasPluginResult =
   return hasRaw && hasStructuredContent
 }
 
-/** 展开态收进 `<summary>` 右侧的水平操作组：将复制命令与原始 JSON 切换并排对齐。 */
+/** 展开态收进 `<summary>` 右侧的水平操作组：将终端标签页查看、复制命令与原始 JSON 切换并排对齐。 */
 export function ToolCardHeaderActions({
   model,
   showRaw,
   onToggleRaw,
   hasPluginResult = false,
+  onOpenInTerminal,
 }: {
   readonly model: ToolCardViewModel
   readonly showRaw: boolean
   readonly onToggleRaw: () => void
   readonly hasPluginResult?: boolean | undefined
+  readonly onOpenInTerminal?: (() => void) | undefined
 }) {
   const { copied, copyText } = useCopyAction()
+  const showTerminalWatch = model.category === 'terminal' && onOpenInTerminal !== undefined
   const showCopy = !showRaw && model.command !== undefined
   const showRawToggle = hasToolCardRawToggle(model, hasPluginResult)
-  if (!showCopy && !showRawToggle) return null
+  if (!showTerminalWatch && !showCopy && !showRawToggle) return null
 
   return (
     <span
@@ -183,6 +195,18 @@ export function ToolCardHeaderActions({
         event.stopPropagation()
       }}
     >
+      {showTerminalWatch && (
+        <button
+          type="button"
+          className={styles.miniButton}
+          aria-label="在终端标签页查看"
+          title="在终端标签页查看实时输出与状态"
+          onClick={onOpenInTerminal}
+        >
+          <ExternalLink size={12} aria-hidden="true" />
+          <span>在终端标签页查看</span>
+        </button>
+      )}
       {showCopy && (
         <button
           type="button"

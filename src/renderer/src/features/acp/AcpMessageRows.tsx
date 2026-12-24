@@ -3,45 +3,22 @@
  * 与 `<li>` 一一对应的扁平虚拟行，并复用宿主原生样式、语义工具卡片与思考过程折叠器。
  * 运行在 renderer；仅维护单行展开态与运行中计时器，卸载时自动清理。
  */
-import {
-  AlertCircle,
-  ChevronRight,
-  Database,
-  FileCode2,
-  FileText,
-  Globe,
-  Monitor,
-  Search,
-  Sparkles,
-  TerminalSquare,
-  Wrench,
-} from 'lucide-react'
+import { ChevronRight, Search, Sparkles } from 'lucide-react'
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { ImagePreviewLightbox } from '../../shared/ui/ImagePreviewLightbox.tsx'
-import { AnimatedSummary } from '../conversation/AnimatedSummary.tsx'
 import convStyles from '../conversation/ConversationView.module.css'
 import { MessageMarkdown } from '../conversation/MessageMarkdown.tsx'
 import { PixelMatrix } from '../conversation/PixelMatrix.tsx'
-import {
-  shouldHideExpandedToolSummary,
-  ToolCardBody,
-  ToolCardHeaderActions,
-} from '../conversation/tool-card/ToolCardBody.tsx'
-import toolCardStyles from '../conversation/tool-card/ToolCard.module.css'
-import {
-  buildAcpToolViewModel,
-  type ToolCardCategory,
-} from '../conversation/tool-card/tool-view-model.ts'
 import { extractThinkingPreview } from '../conversation/tool-summary.ts'
 import { AcpAuthNoticeCard } from './AcpAuthActions.tsx'
 import { AcpPlanRow, estimateAcpPlanHeight } from './AcpPlanCard.tsx'
+import { AcpToolDisclosure } from './AcpToolDisclosure.tsx'
 import type { AcpDisplayEntry } from './acp-turn-grouping.ts'
 import { isAcpAuthErrorMessage, type AcpTimelineItem } from './acp-types.ts'
 
 type AcpUserItem = Extract<AcpTimelineItem, { kind: 'user' }>
 type AcpAssistantItem = Extract<AcpTimelineItem, { kind: 'assistant' }>
-type AcpToolItem = Extract<AcpTimelineItem, { kind: 'tool' }>
 type AcpThoughtItem = Extract<AcpTimelineItem, { kind: 'thought' }>
 type AcpNoticeItem = Extract<AcpTimelineItem, { kind: 'notice' }>
 
@@ -130,30 +107,6 @@ export function flattenAcpEntries(
   return out
 }
 
-function AcpToolIcon({
-  category,
-  isRunning,
-  isFailed,
-}: {
-  readonly category: ToolCardCategory
-  readonly isRunning: boolean
-  readonly isFailed: boolean
-}) {
-  if (isRunning) {
-    const variant = category === 'search' || category === 'web' ? 'scan' : 'wave'
-    return <PixelMatrix variant={variant} />
-  }
-  if (isFailed) return <AlertCircle size={14} />
-  if (category === 'terminal') return <TerminalSquare size={14} />
-  if (category === 'read') return <FileText size={14} />
-  if (category === 'edit') return <FileCode2 size={14} />
-  if (category === 'search') return <Search size={14} />
-  if (category === 'web') return <Globe size={14} />
-  if (category === 'database') return <Database size={14} />
-  if (category === 'desktop') return <Monitor size={14} />
-  return <Wrench size={14} />
-}
-
 const AcpThinkingDisclosure = memo(function AcpThinkingDisclosure({
   virtualKey,
   item,
@@ -204,112 +157,6 @@ const AcpThinkingDisclosure = memo(function AcpThinkingDisclosure({
               onOpenFile={onOpenFile}
             />
           </div>
-        )}
-      </details>
-    </li>
-  )
-})
-
-function resolveToolState(isRunning: boolean, isFailed: boolean): 'running' | 'error' | 'done' {
-  if (isRunning) return 'running'
-  if (isFailed) return 'error'
-  return 'done'
-}
-
-const AcpToolDisclosure = memo(function AcpToolDisclosure({
-  virtualKey,
-  item,
-  projectCwd,
-  onOpenFile,
-}: {
-  readonly virtualKey: string
-  readonly item: AcpToolItem
-  readonly projectCwd: string
-  readonly onOpenFile?: AcpOpenFileHandler | undefined
-}) {
-  // 默认折叠工具详情与代码变更，避免连续改文件时自动展开多层嵌套滚动容器导致滚轮卡顿。
-  const [open, setOpen] = useState(false)
-  const [showRaw, setShowRaw] = useState(false)
-  const model = useMemo(
-    () => buildAcpToolViewModel(item, projectCwd, { includeDetails: open }),
-    [item, open, projectCwd],
-  )
-  const state = resolveToolState(model.isRunning, model.isError)
-  const hideSummary = open && shouldHideExpandedToolSummary(model)
-
-  return (
-    <li
-      className={convStyles.eventRow}
-      data-virtual-key={virtualKey}
-      data-row-status={model.isRunning ? 'active' : 'settled'}
-    >
-      <details
-        className={`${convStyles.eventDisclosure} ${convStyles.toolDisclosure}`}
-        data-state={state}
-        data-error={model.isError || undefined}
-        data-tool-disclosure="true"
-        open={open}
-        onToggle={event => {
-          setOpen(event.currentTarget.open)
-        }}
-      >
-        <summary
-          title={model.summary}
-          onClick={event => {
-            if (event.defaultPrevented) return
-            // 受控 <details open={open}> 必须阻止浏览器默认再次翻转 open，否则展开后会被原生行为立刻折回。
-            event.preventDefault()
-            setOpen(current => !current)
-          }}
-        >
-          <span className={convStyles.disclosureLeading} aria-hidden="true">
-            <AcpToolIcon
-              category={model.category}
-              isRunning={model.isRunning}
-              isFailed={model.isError}
-            />
-          </span>
-          <span className={convStyles.disclosureTitle}>{model.label}</span>
-          {hideSummary ? (
-            <span className={toolCardStyles.headerSpacer} aria-hidden="true" />
-          ) : (
-            <>
-              <span className={convStyles.disclosureSeparator} aria-hidden="true" />
-              <span className={convStyles.disclosureSummary}>
-                <AnimatedSummary text={model.summary} active={model.isRunning} />
-              </span>
-            </>
-          )}
-          {model.badges.length > 0 && (
-            <span className={toolCardStyles.badges}>
-              {model.badges.map((badge, index) => (
-                <span
-                  key={`${badge.text}:${String(index)}`}
-                  className={toolCardStyles.badge}
-                  data-tone={badge.tone}
-                >
-                  {badge.text}
-                </span>
-              ))}
-            </span>
-          )}
-          {open && (
-            <ToolCardHeaderActions
-              model={model}
-              showRaw={showRaw}
-              onToggleRaw={() => setShowRaw(value => !value)}
-            />
-          )}
-          <ChevronRight className={convStyles.trailingChevron} size={13} aria-hidden="true" />
-        </summary>
-        {open && (
-          <ToolCardBody
-            model={model}
-            onOpenFile={onOpenFile}
-            showRaw={showRaw}
-            onToggleRaw={() => setShowRaw(value => !value)}
-            headerActionsInSummary
-          />
         )}
       </details>
     </li>
@@ -573,6 +420,7 @@ export function renderFlatAcpRow(input: {
         key={row.key}
         virtualKey={row.key}
         item={item}
+        sessionId={sessionId}
         projectCwd={projectCwd}
         onOpenFile={onOpenFile}
       />

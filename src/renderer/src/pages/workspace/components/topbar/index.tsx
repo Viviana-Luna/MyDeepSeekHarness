@@ -55,6 +55,7 @@ function tabKindLabel(tab: WorkTab) {
   return {
     session: '聊天',
     terminal: '终端',
+    'command-watch': '命令观察',
     ssh: 'SSH',
     browser: '网页',
     diff: 'Git 差异',
@@ -68,7 +69,7 @@ function renderTabKindIcon(tab: WorkTab) {
   if (tab.kind === 'acp') return <Bot size={13} aria-hidden="true" />
   if (tab.kind === 'browser') return <Globe size={13} aria-hidden="true" />
   if (tab.kind === 'file' || tab.kind === 'diff') return <FileCode2 size={13} aria-hidden="true" />
-  if (tab.kind === 'terminal' || tab.kind === 'ssh') {
+  if (tab.kind === 'terminal' || tab.kind === 'ssh' || tab.kind === 'command-watch') {
     return <TerminalSquare size={13} aria-hidden="true" />
   }
   return <MessageSquare size={13} aria-hidden="true" />
@@ -77,6 +78,7 @@ function renderTabKindIcon(tab: WorkTab) {
 function tabCloseTitle(tab: WorkTab): string {
   if (tab.kind === 'session') return '关闭标签，保留会话'
   if (tab.kind === 'acp') return '关闭 ACP 标签，保留会话'
+  if (tab.kind === 'command-watch') return '关闭观察标签（不影响后台任务）'
   if (tab.kind === 'ssh') return '关闭标签并断开 SSH'
   if (tab.kind === 'terminal') return '关闭终端并结束进程'
   return '关闭文件'

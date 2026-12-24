@@ -248,6 +248,21 @@ export interface DesktopLifecycleApi {
   onClosePromptRequested?(listener: () => void): () => void
 }
 
+export interface DesktopJobsApi {
+  list(): Promise<readonly import('../../../shared/command-jobs.ts').DesktopJobSummary[]>
+  readAt(
+    id: string,
+    from: number,
+  ): Promise<import('../../../shared/command-jobs.ts').DesktopJobOutputRead>
+  kill(
+    id: string,
+    reason?: string,
+  ): Promise<import('../../../shared/command-jobs.ts').DesktopJobKillResult>
+  onEvent(
+    listener: (event: import('../../../shared/command-jobs.ts').DesktopJobStreamEvent) => void,
+  ): () => void
+}
+
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
@@ -337,6 +352,7 @@ export interface DesktopBridge {
   commands?: DesktopCommandsApi
   projects?: DesktopProjectsApi
   terminal?: DesktopTerminalApi
+  jobs?: DesktopJobsApi
   onTabAction?: (
     listener: (event: {
       action:

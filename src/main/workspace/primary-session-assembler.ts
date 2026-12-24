@@ -46,6 +46,7 @@ import { installDesktopSettingsController } from '../settings/controller.ts'
 import type { DesktopSettingsStore } from '../settings/desktop-settings.ts'
 import { installProjectTaskController } from '../tasks/project-task-controller.ts'
 import { installTerminalController } from '../terminal/terminal-controller.ts'
+import { installJobsController } from '../jobs/jobs-controller.ts'
 import {
   installUpdateController,
   type DesktopUpdateController,
@@ -161,6 +162,11 @@ function installProjectDomainControllers(
     resolveTaskLaunch: (projectId, taskId) =>
       projectTaskController.resolveLaunch(projectId, taskId),
   })
+  const jobsController = installJobsController({
+    window: win,
+    assertSender,
+    runtime: supervisor,
+  })
   const projectEventsController = installProjectEventsController({
     window: win,
     runtime: supervisor,
@@ -173,6 +179,7 @@ function installProjectDomainControllers(
   return [
     attachmentController,
     terminalController,
+    jobsController,
     projectEventsController,
     projectTaskController,
     fileWorkspaceStateController,

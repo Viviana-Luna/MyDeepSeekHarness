@@ -28,10 +28,13 @@ import {
   type HubTokenUsage,
 } from '../../domain/session-hub.ts'
 import { ContextRing, ReadingPill } from './ComposerReadingsPrimitives.tsx'
+import { BackgroundJobsPill } from '../command-watch/BackgroundJobsPill.tsx'
+import { useOptionalCommandWatch } from '../command-watch/CommandWatchProvider.tsx'
 import styles from './ComposerStatus.module.css'
 
 /** 原生会话输入区读数条属性。 */
 export interface ComposerStatusProps {
+  readonly sessionId?: string | null | undefined
   readonly usage: HubTokenUsage | null
   readonly context: HubContext
   readonly breakdown?: HubContextBreakdown | null
@@ -202,6 +205,7 @@ function ContextPanel({
 
 /** 渲染原生会话输入卡片下方的读数胶囊组，并按点击锚点向上展开详情面板。 */
 export function ComposerStatus({
+  sessionId,
   usage,
   context,
   breakdown = null,
@@ -209,6 +213,7 @@ export function ComposerStatus({
   running,
   onRestoreFocus,
 }: ComposerStatusProps) {
+  const commandWatch = useOptionalCommandWatch()
   const [opened, setOpened] = useState<{ kind: PanelKind; anchor: HTMLButtonElement } | null>(null)
   const [lastKind, setLastKind] = useState<PanelKind | null>(null)
   if (opened !== null && opened.kind !== lastKind) setLastKind(opened.kind)
@@ -234,10 +239,12 @@ export function ComposerStatus({
     context.percent !== null ||
     context.projectedTokens !== null ||
     context.window !== null
+  const hasJobs = (commandWatch?.jobs ?? []).some(
+    job => !sessionId || job.owner === undefined || job.owner === sessionId,
+  )
 
-  // 首份投影到达前（新会话）不占位：没有读数时用户看不到可读的值，
-  // 只留“统计中…”这一种过程状态。
-  if (!hasUsage && !statsVisible && !hasContext && !running) return null
+  // 首份投影到达前（新会话）不占位：没有读数也没有后台命令时隐藏读数条。
+  if (!hasUsage && !statsVisible && !hasContext && !running && !hasJobs) return null
 
   return (
     <div className={styles.readings} data-composer-readings="true">
@@ -296,6 +303,7 @@ export function ComposerStatus({
       >
         {contextText}
       </ReadingPill>
+      <BackgroundJobsPill sessionId={sessionId} onRestoreFocus={onRestoreFocus} />
       <PluginActions name="composer.readings" />
       <AnchoredPanel
         key={panelKey}

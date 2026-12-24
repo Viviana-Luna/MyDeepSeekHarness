@@ -45,6 +45,10 @@ const CHANNELS = Object.freeze({
   terminalClose: 'dsh-desktop:terminal:close',
   terminalClipboard: 'dsh-desktop:terminal:clipboard',
   terminalEvent: 'dsh-desktop:terminal:event',
+  jobsList: 'dsh-desktop:jobs:list',
+  jobsReadAt: 'dsh-desktop:jobs:read-at',
+  jobsKill: 'dsh-desktop:jobs:kill',
+  jobsEvent: 'dsh-desktop:jobs:event',
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
@@ -209,6 +213,15 @@ contextBridge.exposeInMainWorld(
       close: terminalId => ipcRenderer.invoke(CHANNELS.terminalClose, terminalId),
       clipboard: action => ipcRenderer.invoke(CHANNELS.terminalClipboard, action),
       onEvent: listener => listen(CHANNELS.terminalEvent, listener, '终端'),
+    }),
+    jobs: Object.freeze({
+      list: () => ipcRenderer.invoke(CHANNELS.jobsList),
+      readAt: (id, from) => ipcRenderer.invoke(CHANNELS.jobsReadAt, id, from),
+      kill: (id, reason) =>
+        reason === undefined
+          ? ipcRenderer.invoke(CHANNELS.jobsKill, id)
+          : ipcRenderer.invoke(CHANNELS.jobsKill, id, reason),
+      onEvent: listener => listen(CHANNELS.jobsEvent, listener, '命令任务'),
     }),
     lifecycle: Object.freeze({
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),

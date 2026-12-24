@@ -26,7 +26,10 @@ import { resolveContextMenuPoint, useContextMenu } from '../../shared/ui/AppCont
 import { CapabilityState } from '../../shared/ui/CapabilityState.tsx'
 import type { ProjectTaskLaunchRequest } from '../project-tasks/ProjectTasksProvider.tsx'
 import styles from './TerminalView.module.css'
-import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
+import {
+  useWorkspaceTabs,
+  type TerminalCommandRequest,
+} from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 
 type TerminalStatus = 'starting' | 'running' | 'exited' | 'error'
 
@@ -39,6 +42,7 @@ interface TerminalTab {
   title: string
   processTitle: string | null
   taskId?: string
+  initialCommand?: string
   preservedTerminalId?: string
   exitCode: number | null
 }
@@ -57,6 +61,7 @@ interface TerminalPaneProps {
   api: DesktopTerminalApi
   projectId: string
   taskId?: string
+  initialCommand?: string
   existingTerminalId?: string
   active: boolean
   onActions(tabKey: string, actions: TerminalPaneActions | null): void
@@ -111,6 +116,7 @@ function TerminalPane({
   api,
   projectId,
   taskId,
+  initialCommand,
   existingTerminalId,
   active,
   onActions,
@@ -126,6 +132,8 @@ function TerminalPane({
   activeRef.current = active
   const existingTerminalIdRef = useRef(existingTerminalId)
   existingTerminalIdRef.current = existingTerminalId
+  const initialCommandRef = useRef(initialCommand)
+  initialCommandRef.current = initialCommand
 
   useEffect(() => {
     const host = hostRef.current
@@ -281,6 +289,15 @@ function TerminalPane({
           onStatus(tabKey, 'running', descriptor)
           await api.resize(descriptor.id, terminal.cols, terminal.rows)
           await api.ready(descriptor.id)
+          const pendingCommand = initialCommandRef.current
+          if (pendingCommand && pendingCommand.trim() !== '') {
+            initialCommandRef.current = undefined
+            window.setTimeout(() => {
+              if (!disposed && liveTerminalIdRef.current === descriptor.id) {
+                void api.write(descriptor.id, `${pendingCommand}\r`).catch(() => undefined)
+              }
+            }, 120)
+          }
           if (activeRef.current) terminal.focus()
         } catch (caught) {
           fail(caught)
@@ -398,7 +415,9 @@ export interface TerminalViewProps {
   visible?: boolean
   canCreate?: boolean
   launchRequest?: ProjectTaskLaunchRequest | null
-  onConsumeLaunchRequest?(key: number): void
+  commandRequest?: TerminalCommandRequest | null
+  onConsumeLaunchRequest?: ((key: number) => void) | undefined
+  onConsumeCommandRequest?: ((key: number) => void) | undefined
   onTabCountChange?(count: number): void
   onOpenInMain?: (() => void) | undefined
 }
@@ -409,7 +428,9 @@ export function TerminalView({
   visible = true,
   canCreate = true,
   launchRequest = null,
+  commandRequest = null,
   onConsumeLaunchRequest,
+  onConsumeCommandRequest,
   onTabCountChange,
   onOpenInMain,
 }: TerminalViewProps) {
@@ -631,6 +652,38 @@ export function TerminalView({
     [canCreate, restartTab],
   )
 
+  const consumedCommandKey = useRef<number | null>(null)
+  const launchCommand = useCallback(
+    (request: TerminalCommandRequest) => {
+      const activeTabCount = tabsRef.current.filter(tab => !closing.current.has(tab.key)).length
+      if (!canCreate || activeTabCount >= DESKTOP_TERMINAL_LIMITS.maxTerminals) {
+        setError(`一个窗口最多同时打开 ${String(DESKTOP_TERMINAL_LIMITS.maxTerminals)} 个终端`)
+        return
+      }
+      const number = nextNumber.current + 1
+      nextNumber.current = number
+      const titleLine =
+        request.command
+          .split(/\r?\n/u)
+          .map(line => line.trim())
+          .find(Boolean) ?? `终端 ${String(number)}`
+      const tab: TerminalTab = {
+        key: `terminal-${String(number)}`,
+        number,
+        restart: 0,
+        status: 'starting',
+        kind: 'shell',
+        title: titleLine.length > 22 ? `${titleLine.slice(0, 22)}…` : titleLine,
+        processTitle: null,
+        initialCommand: request.command,
+        exitCode: null,
+      }
+      setTabs(current => [...current, tab])
+      setActiveKey(tab.key)
+    },
+    [canCreate],
+  )
+
   useEffect(() => {
     if (launchRequest === null || launchRequest.key === consumedLaunchKey.current) return
     consumedLaunchKey.current = launchRequest.key
@@ -640,10 +693,18 @@ export function TerminalView({
   }, [launchRequest, launchTask, onConsumeLaunchRequest])
 
   useEffect(() => {
-    if (!visible || activated.current || launchRequest !== null) return
+    if (commandRequest === null || commandRequest.key === consumedCommandKey.current) return
+    consumedCommandKey.current = commandRequest.key
+    activated.current = true
+    launchCommand(commandRequest)
+    onConsumeCommandRequest?.(commandRequest.key)
+  }, [commandRequest, launchCommand, onConsumeCommandRequest])
+
+  useEffect(() => {
+    if (!visible || activated.current || launchRequest !== null || commandRequest !== null) return
     activated.current = true
     if (tabsRef.current.length === 0) createTab()
-  }, [createTab, launchRequest, visible])
+  }, [commandRequest, createTab, launchRequest, visible])
   useLayoutEffect(() => {
     if (projectId === null) return
     publishTerminalGroup?.({
@@ -739,6 +800,9 @@ export function TerminalView({
                 api={api}
                 projectId={projectId}
                 {...(tab.taskId === undefined ? {} : { taskId: tab.taskId })}
+                {...(tab.initialCommand === undefined
+                  ? {}
+                  : { initialCommand: tab.initialCommand })}
                 {...(tab.preservedTerminalId === undefined
                   ? {}
                   : { existingTerminalId: tab.preservedTerminalId })}
@@ -972,6 +1036,7 @@ export function TerminalView({
             api={api}
             projectId={projectId}
             {...(tab.taskId === undefined ? {} : { taskId: tab.taskId })}
+            {...(tab.initialCommand === undefined ? {} : { initialCommand: tab.initialCommand })}
             {...(tab.preservedTerminalId === undefined
               ? {}
               : { existingTerminalId: tab.preservedTerminalId })}

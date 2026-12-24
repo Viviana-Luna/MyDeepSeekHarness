@@ -54,6 +54,7 @@ import {
 } from '../../features/workspace-tabs/useWorkTabs.ts'
 import { ConnectionsProvider } from '../../features/connections/ConnectionsProvider.tsx'
 import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
+import { CommandWatchProvider } from '../../features/command-watch/CommandWatchProvider.tsx'
 import { PluginWorkspaceProvider } from '../../features/plugins/PluginWorkspaceProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
 import {
@@ -511,20 +512,22 @@ export default function WorkspacePage() {
             <WorkspaceTabsProvider>
               <ConnectionsProvider>
                 <AcpProvider>
-                  <PluginWorkspaceProvider>
-                    <AppContextMenuProvider>
-                      <WindowStateSync />
-                      <BrowserAutomationTabSync />
-                      <DesktopWorkspace />
-                      <PluginLoader />
-                      <SettingsDialog />
-                      <WindowCloseConfirmModal />
-                      <UpdateBanner />
-                      <ProjectFolderDropZone />
-                      <ProjectFileDialogs />
-                      <UnsavedChangesDialog />
-                    </AppContextMenuProvider>
-                  </PluginWorkspaceProvider>
+                  <CommandWatchProvider>
+                    <PluginWorkspaceProvider>
+                      <AppContextMenuProvider>
+                        <WindowStateSync />
+                        <BrowserAutomationTabSync />
+                        <DesktopWorkspace />
+                        <PluginLoader />
+                        <SettingsDialog />
+                        <WindowCloseConfirmModal />
+                        <UpdateBanner />
+                        <ProjectFolderDropZone />
+                        <ProjectFileDialogs />
+                        <UnsavedChangesDialog />
+                      </AppContextMenuProvider>
+                    </PluginWorkspaceProvider>
+                  </CommandWatchProvider>
                 </AcpProvider>
               </ConnectionsProvider>
             </WorkspaceTabsProvider>

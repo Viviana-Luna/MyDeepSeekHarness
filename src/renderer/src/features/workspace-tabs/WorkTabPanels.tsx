@@ -146,10 +146,14 @@ export function WorkTabPanels() {
     const survivor =
       removedRaw && before.group ? tabs.find(tab => before.group!.includes(tab.id)) : undefined
     const currentEphemeralTabs = tabs
-      .filter(tab => tab.kind === 'browser' || tab.kind === 'terminal')
+      .filter(
+        tab => tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'command-watch',
+      )
       .map(tab => ({ id: tab.id, kind: tab.kind, projectId: tab.projectId }))
     const removedEphemeralForView =
-      snapshot.activeView === 'browser' || snapshot.activeView === 'terminal'
+      snapshot.activeView === 'browser' ||
+      snapshot.activeView === 'terminal' ||
+      snapshot.activeView === 'command-watch'
         ? before.ephemeralTabs.findLast(
             prev =>
               prev.kind === snapshot.activeView &&
@@ -175,7 +179,10 @@ export function WorkTabPanels() {
     // 关闭当前分组最后一个浏览器、终端或会话标签时：
     // 仅在同项目剩余标签内回退，绝不跳去其他项目；若本项目已无剩余标签，则原地停在本项目欢迎起草态。
     const closedEphemeralKind =
-      removedRaw && (before.rawKind === 'browser' || before.rawKind === 'terminal')
+      removedRaw &&
+      (before.rawKind === 'browser' ||
+        before.rawKind === 'terminal' ||
+        before.rawKind === 'command-watch')
         ? before.rawKind
         : removedEphemeralForView?.kind
     const closedSessionFallback =
@@ -198,7 +205,9 @@ export function WorkTabPanels() {
     if (
       closedEphemeralKind !== undefined &&
       rawActiveId === null &&
-      (snapshot.activeView === 'browser' || snapshot.activeView === 'terminal')
+      (snapshot.activeView === 'browser' ||
+        snapshot.activeView === 'terminal' ||
+        snapshot.activeView === 'command-watch')
     ) {
       const sameGroupTab = tabs.findLast(tab => tab.projectId === closedProjectId)
       const fallbackTab =
@@ -408,6 +417,8 @@ export function WorkTabPanels() {
       return state?.sshGroup?.render(tab.id.slice('ssh:'.length), visible, tab.active)
     if (tab.kind === 'acp')
       return state?.acpGroup?.render(tab.id.slice('acp:'.length), visible, tab.active)
+    if (tab.kind === 'command-watch')
+      return state?.commandWatchGroup?.render(tab.id.slice('watch:'.length), visible)
     for (const group of state?.terminalGroups ?? []) {
       const terminal = group.tabs.find(
         item => `terminal:${group.projectAccessId}:${item.key}` === tab.id,
@@ -432,6 +443,7 @@ export function WorkTabPanels() {
       'changes',
       'connections',
       'acp',
+      'command-watch',
     ].includes(snapshot.activeView) && shown.length > 0
   return (
     <div

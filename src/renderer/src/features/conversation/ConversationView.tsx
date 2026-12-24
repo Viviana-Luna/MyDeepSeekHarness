@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileCode2,
   FileText,
   Globe,
@@ -73,6 +74,8 @@ import {
 import { useToolScrollLock } from './tool-card/useToolScrollLock.ts'
 import toolCardStyles from './tool-card/ToolCard.module.css'
 import { buildNativeToolViewModel } from './tool-card/tool-view-model.ts'
+import { useOptionalCommandWatch } from '../command-watch/CommandWatchProvider.tsx'
+import { isActiveJobStatus } from '../../../../shared/command-jobs.ts'
 import { useConversationScroll, type ConversationScrollPosition } from './useConversationScroll.ts'
 import { useDynamicVirtualList, type VirtualItemDescriptor } from './useDynamicVirtualList.ts'
 import {
@@ -419,10 +422,35 @@ const ToolDisclosure = memo(function ToolDisclosure({
   const [open, setOpen] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
   const hasPluginResult = useHasPluginToolResult(item.name)
+  const commandWatch = useOptionalCommandWatch()
   const model = useMemo(
     () => buildNativeToolViewModel(item, projectCwd, { includeDetails: open }),
     [item, open, projectCwd],
   )
+  const liveJob =
+    model.category === 'terminal' && commandWatch !== null
+      ? commandWatch.findJobForCall(sessionId, item.callId ?? undefined)
+      : null
+  const handleOpenInTerminal =
+    model.category === 'terminal' && commandWatch !== null
+      ? () => {
+          const fullModel = open
+            ? model
+            : buildNativeToolViewModel(item, projectCwd, { includeDetails: true })
+          const fallbackStatus =
+            item.status === 'running' ? 'running' : item.isError ? 'failed' : 'completed'
+          commandWatch.openWatchTab({
+            source: 'native',
+            sessionId: sessionId ?? undefined,
+            callId: item.callId ?? String(item.seq),
+            jobId: liveJob?.id,
+            command: fullModel.command ?? fullModel.summary,
+            cwd: fullModel.commandCwd ?? projectCwd,
+            fallbackOutput: fullModel.outputText ?? item.resultText,
+            fallbackStatus,
+          })
+        }
+      : undefined
   const plan = planFromTool(item)
   if (plan !== null && onOpenPlan !== undefined)
     return (
@@ -487,8 +515,13 @@ const ToolDisclosure = memo(function ToolDisclosure({
             </span>
           </>
         )}
-        {model.badges.length > 0 && (
+        {(model.badges.length > 0 || (liveJob !== null && isActiveJobStatus(liveJob.status))) && (
           <span className={toolCardStyles.badges}>
+            {liveJob !== null && isActiveJobStatus(liveJob.status) && (
+              <span className={toolCardStyles.badge} data-tone="positive">
+                后台运行中
+              </span>
+            )}
             {model.badges.map((badge, index) => (
               <span
                 key={`${badge.text}:${String(index)}`}
@@ -500,12 +533,31 @@ const ToolDisclosure = memo(function ToolDisclosure({
             ))}
           </span>
         )}
+        {!open && handleOpenInTerminal !== undefined && (
+          <button
+            type="button"
+            className={toolCardStyles.miniButton}
+            aria-label="在终端标签页查看"
+            title="在终端标签页查看实时输出与状态"
+            onMouseDown={event => {
+              event.stopPropagation()
+            }}
+            onClick={event => {
+              event.preventDefault()
+              event.stopPropagation()
+              handleOpenInTerminal()
+            }}
+          >
+            <ExternalLink size={12} aria-hidden="true" />
+          </button>
+        )}
         {open && !model.preserveLegacyPatchPreview && (
           <ToolCardHeaderActions
             model={model}
             showRaw={showRaw}
             onToggleRaw={() => setShowRaw(value => !value)}
             hasPluginResult={pluginResultNode !== undefined}
+            onOpenInTerminal={handleOpenInTerminal}
           />
         )}
         <ChevronRight className={styles.trailingChevron} size={13} aria-hidden="true" />

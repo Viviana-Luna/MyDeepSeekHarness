@@ -1177,6 +1177,7 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
       {showReadings && (
         <ComposerStatus
           key={sessionId ?? 'no-session'}
+          sessionId={sessionId}
           usage={hubUsage}
           context={hubContext}
           breakdown={parseHubContextBreakdown(hubValues.contextBreakdown)}

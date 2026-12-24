@@ -256,7 +256,7 @@ function remoteRequest(
     typeof endpoint !== 'string' ||
     endpoint.length > 256 ||
     !/^[A-Za-z][\w.-]*\/[A-Za-z][\w.-]*$/u.test(endpoint) ||
-    /^mydsh(?:Runtime|Plugins|Converter|Workspace|Terminal|Projects|Sessions|Credentials)\//u.test(
+    /^mydsh(?:Runtime|Plugins|Converter|Workspace|Terminal|Projects|Sessions|Credentials|Jobs)\//u.test(
       endpoint,
     )
   )
