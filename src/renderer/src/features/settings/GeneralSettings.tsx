@@ -10,6 +10,7 @@ import type {
   DesktopCloseBehavior,
   DesktopColorScheme,
   DesktopMarkdownDefaultView,
+  DesktopOsNotificationMode,
 } from '../../../../shared/appearance.ts'
 import { permissionPresetLabel } from '../../domain/session-controls.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
@@ -216,6 +217,91 @@ function SessionDefaultsSection({
           />
         </SettingRow>
       )}
+    </SettingsSection>
+  )
+}
+
+function NotificationsSettingsSection({
+  settings,
+  onUpdate,
+}: {
+  readonly settings:
+    | {
+        readonly notificationsEnabled?: boolean
+        readonly notifyOnApproval?: boolean
+        readonly notifyOnComplete?: boolean
+        readonly osNotificationMode?: DesktopOsNotificationMode
+      }
+    | null
+    | undefined
+  onUpdate(patch: {
+    notificationsEnabled?: boolean
+    notifyOnApproval?: boolean
+    notifyOnComplete?: boolean
+    osNotificationMode?: DesktopOsNotificationMode
+  }): void
+}) {
+  const notificationsEnabled = settings?.notificationsEnabled ?? true
+  const notifyOnApproval = settings?.notifyOnApproval ?? true
+  const notifyOnComplete = settings?.notifyOnComplete ?? true
+  const osNotificationMode = settings?.osNotificationMode ?? 'background'
+  return (
+    <SettingsSection
+      title="通知与提醒"
+      description="后台会话等待提权审批、人工确认或回复完成时，按当前焦点自动选择应用内浮层或系统原生通知。"
+    >
+      <SettingRow
+        title="启用消息与审批提醒"
+        description="总开关关闭后，不再弹出应用内浮层或系统通知，但仍可在项目选择器中查看实时状态。"
+      >
+        <SettingsSwitch
+          aria-label="启用消息与审批提醒"
+          checked={notificationsEnabled}
+          onChange={enabled => onUpdate({ notificationsEnabled: enabled })}
+        />
+      </SettingRow>
+      <SettingRow
+        title="待提权与人工确认提醒"
+        description="后台原生或 ACP 会话请求命令提权或人工确认时立即提醒，并支持在浮层中快捷允许或拒绝。"
+      >
+        <SettingsSwitch
+          aria-label="待提权与人工确认提醒"
+          checked={notifyOnApproval}
+          disabled={!notificationsEnabled}
+          onChange={enabled => onUpdate({ notifyOnApproval: enabled })}
+        />
+      </SettingRow>
+      <SettingRow
+        title="后台回复完成与出错提醒"
+        description="切到其他项目或会话时，后台会话生成完毕或运行出错后发送一条不打扰的完成提醒。"
+      >
+        <SettingsSwitch
+          aria-label="后台回复完成与出错提醒"
+          checked={notifyOnComplete}
+          disabled={!notificationsEnabled}
+          onChange={enabled => onUpdate({ notifyOnComplete: enabled })}
+        />
+      </SettingRow>
+      <SettingRow
+        title="操作系统原生通知"
+        description="控制何时通过系统通知中心提醒；点击系统通知会直接拉起窗口并定位到对应项目与会话。"
+      >
+        <SettingsSelect
+          label="操作系统原生通知"
+          value={osNotificationMode}
+          disabled={!notificationsEnabled}
+          options={[
+            { value: 'background', label: '仅在应用后台时' },
+            { value: 'always', label: '始终发送' },
+            { value: 'off', label: '关闭系统通知' },
+          ]}
+          onChange={value => {
+            const next: DesktopOsNotificationMode =
+              value === 'always' || value === 'off' ? value : 'background'
+            onUpdate({ osNotificationMode: next })
+          }}
+        />
+      </SettingRow>
     </SettingsSection>
   )
 }
@@ -480,6 +566,13 @@ export function GeneralSettings({ document, presetRoster, saving, mutate }: Gene
             [{ op: 'set', path: ['busyEnter'], value }],
             'busy-enter',
           )
+        }}
+      />
+
+      <NotificationsSettingsSection
+        settings={snapshot.settings}
+        onUpdate={patch => {
+          void store.updateSettings(patch)
         }}
       />
 

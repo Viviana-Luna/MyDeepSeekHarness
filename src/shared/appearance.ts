@@ -80,6 +80,12 @@ export const DESKTOP_CLOSE_BEHAVIORS = ['ask', 'tray', 'quit'] as const
 /** 关闭主窗口时的行为配置类型。 */
 export type DesktopCloseBehavior = (typeof DESKTOP_CLOSE_BEHAVIORS)[number]
 
+/** 操作系统原生通知的触发策略列表：仅后台时、始终发送或关闭。 */
+export const DESKTOP_OS_NOTIFICATION_MODES = ['background', 'always', 'off'] as const
+
+/** 操作系统原生通知触发策略类型。 */
+export type DesktopOsNotificationMode = (typeof DESKTOP_OS_NOTIFICATION_MODES)[number]
+
 /** 关闭主窗口确认弹窗回传给主进程的决策载荷。 */
 export interface DesktopClosePromptDecision {
   readonly action: 'tray' | 'quit' | 'cancel'

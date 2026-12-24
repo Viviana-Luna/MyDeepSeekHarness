@@ -8,6 +8,7 @@ import type {
   DesktopEmptyConversationPosition,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
+  DesktopOsNotificationMode,
 } from '../../../shared/appearance.ts'
 import type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 import type {
@@ -58,6 +59,7 @@ export type {
   DesktopEmptyConversationPosition,
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
+  DesktopOsNotificationMode,
 } from '../../../shared/appearance.ts'
 export type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 export type {
@@ -93,6 +95,10 @@ export interface DesktopSettings {
   editorAutoSave?: boolean
   editorMarkdownDefaultView?: DesktopMarkdownDefaultView
   closeBehavior?: DesktopCloseBehavior
+  notificationsEnabled?: boolean
+  notifyOnApproval?: boolean
+  notifyOnComplete?: boolean
+  osNotificationMode?: DesktopOsNotificationMode
   shortcuts?: DesktopShortcutOverrides
   islandGap: number
   accentColor: string
@@ -263,6 +269,23 @@ export interface DesktopJobsApi {
   ): () => void
 }
 
+export interface DesktopNotificationsApi {
+  show(
+    request: import('../../../shared/notifications.ts').DesktopNotificationRequest,
+  ): Promise<{ readonly shown: boolean }>
+  onActivated(
+    listener: (
+      target: import('../../../shared/notifications.ts').DesktopNotificationTarget,
+    ) => void,
+  ): () => void
+  listActivities(): Promise<
+    readonly import('../../../shared/notifications.ts').DesktopSessionActivity[]
+  >
+  onActivityEvent(
+    listener: (activity: import('../../../shared/notifications.ts').DesktopSessionActivity) => void,
+  ): () => void
+}
+
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
@@ -353,6 +376,7 @@ export interface DesktopBridge {
   projects?: DesktopProjectsApi
   terminal?: DesktopTerminalApi
   jobs?: DesktopJobsApi
+  notifications?: DesktopNotificationsApi
   onTabAction?: (
     listener: (event: {
       action:

@@ -49,6 +49,10 @@ const CHANNELS = Object.freeze({
   jobsReadAt: 'dsh-desktop:jobs:read-at',
   jobsKill: 'dsh-desktop:jobs:kill',
   jobsEvent: 'dsh-desktop:jobs:event',
+  notificationsShow: 'dsh-desktop:notifications:show',
+  notificationsActivated: 'dsh-desktop:notifications:activated',
+  notificationsActivityList: 'dsh-desktop:notifications:activity-list',
+  notificationsActivityEvent: 'dsh-desktop:notifications:activity-event',
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
@@ -222,6 +226,13 @@ contextBridge.exposeInMainWorld(
           ? ipcRenderer.invoke(CHANNELS.jobsKill, id)
           : ipcRenderer.invoke(CHANNELS.jobsKill, id, reason),
       onEvent: listener => listen(CHANNELS.jobsEvent, listener, '命令任务'),
+    }),
+    notifications: Object.freeze({
+      show: request => ipcRenderer.invoke(CHANNELS.notificationsShow, request),
+      onActivated: listener => listen(CHANNELS.notificationsActivated, listener, '通知定位'),
+      listActivities: () => ipcRenderer.invoke(CHANNELS.notificationsActivityList),
+      onActivityEvent: listener =>
+        listen(CHANNELS.notificationsActivityEvent, listener, '会话实时阶段'),
     }),
     lifecycle: Object.freeze({
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),

@@ -3,9 +3,15 @@
  * 支持单会话粒度订阅（仅重渲染当前活动会话面板）与侧栏/标签轻量元数据订阅（流式文本期间零重渲染）。
  * 运行在 renderer；纯内存订阅器，随 `AcpProvider` 生命周期销毁。
  */
-import type { AcpLiveSessionState, AcpSessionStatus, AcpSessionSummary } from './acp-types.ts'
+import type {
+  AcpLiveSessionState,
+  AcpPermissionRequest,
+  AcpSessionStatus,
+  AcpSessionSummary,
+  AcpTimelineItem,
+} from './acp-types.ts'
 
-/** 侧栏与顶栏工作标签所需的轻量 ACP 活动会话元数据（不含高频时间轴与用量读数）。 */
+/** 侧栏、顶栏工作标签与项目选择器预览所需的轻量 ACP 活动会话元数据（不含高频时间轴与用量读数）。 */
 export interface AcpLiveSessionMeta {
   readonly id: string
   readonly remoteSessionId: string | null
@@ -18,12 +24,37 @@ export interface AcpLiveSessionMeta {
   readonly running: boolean
   readonly unread: boolean
   readonly updatedAt: number
+  readonly pendingPermissionCount?: number
+  readonly pendingInteractionCount?: number
+  readonly firstPendingPermission?: AcpPermissionRequest | undefined
+  readonly phaseLabel?: string | null
 }
 
 type Listener = () => void
 
+function deriveAcpPhaseLabel(entry: AcpLiveSessionState): string | null {
+  const firstPerm = entry.pendingPermissions[0]
+  if (firstPerm !== undefined) return `待审批：${firstPerm.title || '权限请求'}`
+  if (entry.pendingInteractions.length > 0) return '等待人工确认…'
+  if (entry.summary.status === 'error') return '运行出错'
+  if (entry.summary.status === 'starting') return '正在连接引擎…'
+  const running = entry.summary.status === 'running'
+  const last = entry.timeline.at(-1) as AcpTimelineItem | undefined
+  if (running) {
+    if (last?.kind === 'tool' && (last.status === 'running' || last.status === 'pending')) {
+      return `执行 ${last.title || last.toolName || '工具'}…`
+    }
+    if (last?.kind === 'thought') return '正在思考…'
+    if (last?.kind === 'assistant' && last.streaming) return '正在生成回复…'
+    return '处理中…'
+  }
+  if (entry.unread) return '有新回复'
+  return null
+}
+
 function toSessionMeta(entry: AcpLiveSessionState): AcpLiveSessionMeta {
   const { summary, unread } = entry
+  const firstPendingPermission = entry.pendingPermissions[0]
   return {
     id: summary.id,
     remoteSessionId: summary.remoteSessionId,
@@ -36,6 +67,10 @@ function toSessionMeta(entry: AcpLiveSessionState): AcpLiveSessionMeta {
     running: summary.status === 'running' || summary.status === 'starting',
     unread,
     updatedAt: summary.updatedAt,
+    pendingPermissionCount: entry.pendingPermissions.length,
+    pendingInteractionCount: entry.pendingInteractions.length,
+    ...(firstPendingPermission === undefined ? {} : { firstPendingPermission }),
+    phaseLabel: deriveAcpPhaseLabel(entry),
   }
 }
 
@@ -50,7 +85,11 @@ function isSameSessionMeta(left: AcpLiveSessionMeta, right: AcpLiveSessionMeta):
     left.title !== right.title ||
     left.status !== right.status ||
     left.running !== right.running ||
-    left.unread !== right.unread
+    left.unread !== right.unread ||
+    (left.pendingPermissionCount ?? 0) !== (right.pendingPermissionCount ?? 0) ||
+    (left.pendingInteractionCount ?? 0) !== (right.pendingInteractionCount ?? 0) ||
+    left.firstPendingPermission?.requestId !== right.firstPendingPermission?.requestId ||
+    (left.phaseLabel ?? null) !== (right.phaseLabel ?? null)
   ) {
     return false
   }

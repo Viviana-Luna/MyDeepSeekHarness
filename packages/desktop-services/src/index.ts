@@ -32,6 +32,7 @@ import {
   type TerminalService,
 } from '../../../src/runtime/terminal/terminal-service.ts'
 import { MydshJobsRemote } from './jobs-remote.ts'
+import { MydshActivityRemote } from './activity-remote.ts'
 import type {
   DesktopJobChunk,
   DesktopJobKillResult,
@@ -39,6 +40,7 @@ import type {
   DesktopJobStreamEvent,
   DesktopJobSummary,
 } from '../../../src/shared/command-jobs.ts'
+import type { DesktopSessionActivity } from '../../../src/shared/notifications.ts'
 import type { DesktopFileReferenceCandidate } from '../../../src/shared/file-references.ts'
 import {
   MAX_PROJECT_CHANGED_PATHS,
@@ -72,8 +74,9 @@ export type {
   DesktopJobOutputRead,
   DesktopJobStreamEvent,
   DesktopJobSummary,
+  DesktopSessionActivity,
 }
-export { MydshJobsRemote }
+export { MydshJobsRemote, MydshActivityRemote }
 
 export interface Config {
   ripgrepPath: string
@@ -228,6 +231,7 @@ declare module '@deepseek-ai/cordis' {
     mydshSessions: MydshSessionsRemote
     mydshProjects: MydshProjectsRemote
     mydshJobs: MydshJobsRemote
+    mydshActivity: MydshActivityRemote
   }
 }
 
@@ -535,4 +539,5 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(MydshSessionsRemote)
   ctx.plugin(MydshProjectsRemote, config)
   ctx.plugin(MydshJobsRemote)
+  ctx.plugin(MydshActivityRemote)
 }

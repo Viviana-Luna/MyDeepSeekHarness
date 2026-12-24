@@ -47,6 +47,7 @@ import type { DesktopSettingsStore } from '../settings/desktop-settings.ts'
 import { installProjectTaskController } from '../tasks/project-task-controller.ts'
 import { installTerminalController } from '../terminal/terminal-controller.ts'
 import { installJobsController } from '../jobs/jobs-controller.ts'
+import { installNotificationController } from '../notifications/notification-controller.ts'
 import {
   installUpdateController,
   type DesktopUpdateController,
@@ -167,6 +168,15 @@ function installProjectDomainControllers(
     assertSender,
     runtime: supervisor,
   })
+  const notificationController = installNotificationController({
+    window: win,
+    runtime: supervisor,
+    isVerifyMode: options.verifyEnv.isVerifyMode,
+    focusWindow: () => {
+      focusPrimaryWindow(win)
+    },
+    assertSender,
+  })
   const projectEventsController = installProjectEventsController({
     window: win,
     runtime: supervisor,
@@ -180,6 +190,7 @@ function installProjectDomainControllers(
     attachmentController,
     terminalController,
     jobsController,
+    notificationController,
     projectEventsController,
     projectTaskController,
     fileWorkspaceStateController,

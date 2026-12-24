@@ -1,0 +1,286 @@
+/* 项目选择器收起态微徽标与展开态类 Vibe Island 会话预览菜单样式。 */
+
+.project-selector__badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.project-selector__badge-count {
+  display: inline-flex;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--warning);
+  color: #16171a;
+  font: 700 10.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-selector__badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.project-selector__badge-dot[data-kind='unread'] {
+  background: var(--positive);
+}
+
+.project-selector__badge-dot[data-kind='running'] {
+  animation: previewDotPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes previewDotPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+.project-focus-menu.project-focus-menu--preview {
+  width: min(368px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - 84px));
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.project-preview-group {
+  display: grid;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.project-preview-group + .project-preview-group {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.project-preview-group__header {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-preview-group__header:hover {
+  background: var(--surface-hover);
+}
+
+.project-preview-group__meta {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+
+.project-preview-group__meta strong {
+  overflow: hidden;
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-preview-group__meta small {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-preview-group__counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.project-preview-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.project-preview-pill[data-tone='warning'] {
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+
+.project-preview-pill[data-tone='accent'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.project-preview-sessions {
+  display: grid;
+  gap: 3px;
+  padding-inline-start: 14px;
+}
+
+.project-preview-session {
+  display: grid;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-raised) 52%, transparent);
+}
+
+.project-preview-session:hover {
+  border-color: var(--line);
+  background: var(--surface-hover);
+}
+
+.project-preview-session[data-status='approval'] {
+  border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface-raised));
+}
+
+.project-preview-session__main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  width: 100%;
+  align-items: start;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.project-preview-session__dot {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.project-preview-session__dot[data-status='approval'],
+.project-preview-session__dot[data-status='question'] {
+  color: var(--warning);
+}
+
+.project-preview-session__dot[data-status='running'] {
+  color: var(--accent);
+}
+
+.project-preview-session__dot[data-status='error'] {
+  color: var(--negative);
+}
+
+.project-preview-session__dot[data-status='unread'] {
+  color: var(--positive);
+}
+
+.project-preview-session__body {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.project-preview-session__title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.project-preview-session__title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-preview-session__engine {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.project-preview-session__summary {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-preview-session__quick-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.project-preview-session__quick-actions button {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.project-preview-session__quick-actions button:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.project-preview-session__quick-actions .is-allow {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--text);
+}
+
+.project-preview-session__quick-actions .is-reject {
+  border-color: color-mix(in srgb, var(--negative) 45%, var(--line));
+  color: var(--negative);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-selector__badge-dot[data-kind='running'] {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .project-selector__badge-count {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .project-preview-session {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+}

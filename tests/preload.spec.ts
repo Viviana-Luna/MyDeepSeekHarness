@@ -46,6 +46,7 @@ describe('sandbox preload 能力白名单', () => {
         projects: Record<string, (...args: unknown[]) => unknown>
         terminal: Record<string, (...args: unknown[]) => unknown>
         jobs: Record<string, (...args: unknown[]) => unknown>
+        notifications: Record<string, (...args: unknown[]) => unknown>
         lifecycle: Record<string, (...args: unknown[]) => unknown>
         window: Record<string, (...args: unknown[]) => unknown>
         projectTasks: Record<string, (...args: unknown[]) => unknown>
@@ -67,6 +68,7 @@ describe('sandbox preload 能力白名单', () => {
       'interactions',
       'jobs',
       'lifecycle',
+      'notifications',
       'onFrontendPluginsChanged',
       'onTabAction',
       'projectTasks',
@@ -84,6 +86,13 @@ describe('sandbox preload 能力白名单', () => {
     expect(Object.isFrozen(bridge.window)).toBe(true)
     expect(Object.keys(bridge.jobs).toSorted()).toEqual(['kill', 'list', 'onEvent', 'readAt'])
     expect(Object.isFrozen(bridge.jobs)).toBe(true)
+    expect(Object.keys(bridge.notifications).toSorted()).toEqual([
+      'listActivities',
+      'onActivated',
+      'onActivityEvent',
+      'show',
+    ])
+    expect(Object.isFrozen(bridge.notifications)).toBe(true)
     const api = bridge.settings
     expect(Object.keys(api).toSorted()).toEqual([
       'applyBackground',

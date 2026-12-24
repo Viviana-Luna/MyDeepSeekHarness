@@ -55,6 +55,7 @@ import {
 import { ConnectionsProvider } from '../../features/connections/ConnectionsProvider.tsx'
 import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
 import { CommandWatchProvider } from '../../features/command-watch/CommandWatchProvider.tsx'
+import { DesktopNotificationsProvider } from '../../features/notifications/DesktopNotificationsProvider.tsx'
 import { PluginWorkspaceProvider } from '../../features/plugins/PluginWorkspaceProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
 import {
@@ -512,22 +513,24 @@ export default function WorkspacePage() {
             <WorkspaceTabsProvider>
               <ConnectionsProvider>
                 <AcpProvider>
-                  <CommandWatchProvider>
-                    <PluginWorkspaceProvider>
-                      <AppContextMenuProvider>
-                        <WindowStateSync />
-                        <BrowserAutomationTabSync />
-                        <DesktopWorkspace />
-                        <PluginLoader />
-                        <SettingsDialog />
-                        <WindowCloseConfirmModal />
-                        <UpdateBanner />
-                        <ProjectFolderDropZone />
-                        <ProjectFileDialogs />
-                        <UnsavedChangesDialog />
-                      </AppContextMenuProvider>
-                    </PluginWorkspaceProvider>
-                  </CommandWatchProvider>
+                  <DesktopNotificationsProvider>
+                    <CommandWatchProvider>
+                      <PluginWorkspaceProvider>
+                        <AppContextMenuProvider>
+                          <WindowStateSync />
+                          <BrowserAutomationTabSync />
+                          <DesktopWorkspace />
+                          <PluginLoader />
+                          <SettingsDialog />
+                          <WindowCloseConfirmModal />
+                          <UpdateBanner />
+                          <ProjectFolderDropZone />
+                          <ProjectFileDialogs />
+                          <UnsavedChangesDialog />
+                        </AppContextMenuProvider>
+                      </PluginWorkspaceProvider>
+                    </CommandWatchProvider>
+                  </DesktopNotificationsProvider>
                 </AcpProvider>
               </ConnectionsProvider>
             </WorkspaceTabsProvider>

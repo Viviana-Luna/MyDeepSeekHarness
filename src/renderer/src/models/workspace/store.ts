@@ -224,6 +224,7 @@ export interface WorkspaceSnapshot {
   liveEvents: readonly CanonicalSessionEvent[]
   sessionQueue: DesktopQueueSnapshot
   pendingInteractions: readonly DesktopPendingInteraction[]
+  pendingInteractionsBySession?: Readonly<Record<string, readonly DesktopPendingInteraction[]>>
   loadingSessions: boolean
   loadingHistory: boolean
   loadingOlderHistory: boolean
@@ -681,6 +682,7 @@ export class WorkspaceStore {
       liveEvents: [],
       sessionQueue: EMPTY_DESKTOP_QUEUE_SNAPSHOT,
       pendingInteractions: [],
+      pendingInteractionsBySession: {},
       loadingSessions: false,
       loadingHistory: false,
       loadingOlderHistory: false,
@@ -976,6 +978,7 @@ export class WorkspaceStore {
       awaitingResponseSessionIds: [],
       sessionQueue: EMPTY_DESKTOP_QUEUE_SNAPSHOT,
       pendingInteractions: [],
+      pendingInteractionsBySession: {},
       sessionPermission: null,
       permissionCatalog: null,
       loadingPermissionCatalog: false,
@@ -1068,6 +1071,17 @@ export class WorkspaceStore {
     )
   }
 
+  private snapshotPendingInteractionsBySession(): Readonly<
+    Record<string, readonly DesktopPendingInteraction[]>
+  > {
+    const result: Record<string, readonly DesktopPendingInteraction[]> = {}
+    for (const sessionId of this.sessionInteractions.keys()) {
+      const list = this.pendingInteractionsFor(sessionId)
+      if (list.length > 0) result[sessionId] = list
+    }
+    return result
+  }
+
   private upsertPendingInteraction(
     sessionId: string,
     interaction: DesktopPendingInteraction,
@@ -1076,9 +1090,13 @@ export class WorkspaceStore {
       this.sessionInteractions.get(sessionId) ?? new Map<string, DesktopPendingInteraction>()
     current.set(interaction.key, interaction)
     this.sessionInteractions.set(sessionId, current)
+    const pendingInteractionsBySession = this.snapshotPendingInteractionsBySession()
     if (this.snapshot.selectedSessionId === sessionId) {
-      this.set({ pendingInteractions: this.pendingInteractionsFor(sessionId) })
-    } else this.set({})
+      this.set({
+        pendingInteractions: this.pendingInteractionsFor(sessionId),
+        pendingInteractionsBySession,
+      })
+    } else this.set({ pendingInteractionsBySession })
   }
 
   private resolvePendingInteraction(
@@ -1098,9 +1116,13 @@ export class WorkspaceStore {
       }
     }
     if (current.size === 0) this.sessionInteractions.delete(sessionId)
+    const pendingInteractionsBySession = this.snapshotPendingInteractionsBySession()
     if (this.snapshot.selectedSessionId === sessionId) {
-      this.set({ pendingInteractions: this.pendingInteractionsFor(sessionId) })
-    } else this.set({})
+      this.set({
+        pendingInteractions: this.pendingInteractionsFor(sessionId),
+        pendingInteractionsBySession,
+      })
+    } else this.set({ pendingInteractionsBySession })
   }
 
   private setPromptSubmitting(sessionId: string, submitting: boolean): void {
@@ -1155,6 +1177,7 @@ export class WorkspaceStore {
         this.promptSubmittingSessionIds.has(this.snapshot.selectedSessionId),
       awaitingResponseSessionIds: this.awaitingResponseIds(sessionId, false),
       archivingSessionIds: this.snapshot.archivingSessionIds.filter(id => id !== sessionId),
+      pendingInteractionsBySession: this.snapshotPendingInteractionsBySession(),
       ...(selected
         ? {
             sessionQueue: EMPTY_DESKTOP_QUEUE_SNAPSHOT,
@@ -2125,6 +2148,7 @@ export class WorkspaceStore {
       sessionCommandExecution: null,
       sessionQueue: EMPTY_DESKTOP_QUEUE_SNAPSHOT,
       pendingInteractions: [],
+      pendingInteractionsBySession: {},
       history: null,
       liveEvents: [],
       sessionModels: null,
@@ -2874,8 +2898,14 @@ export class WorkspaceStore {
       const current = this.sessionInteractions.get(submission.sessionId)
       current?.delete(submission.key)
       if (current?.size === 0) this.sessionInteractions.delete(submission.sessionId)
+      const pendingInteractionsBySession = this.snapshotPendingInteractionsBySession()
       if (this.snapshot.selectedSessionId === submission.sessionId) {
-        this.set({ pendingInteractions: this.pendingInteractionsFor(submission.sessionId) })
+        this.set({
+          pendingInteractions: this.pendingInteractionsFor(submission.sessionId),
+          pendingInteractionsBySession,
+        })
+      } else {
+        this.set({ pendingInteractionsBySession })
       }
     }
     return receipt
