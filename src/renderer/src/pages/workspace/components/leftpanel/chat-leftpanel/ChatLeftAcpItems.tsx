@@ -62,8 +62,10 @@ export function buildProjectAcpEntries(
   const matchedLive = liveSessions.filter(entry =>
     belongsToProject(entry.projectId, entry.cwd, project),
   )
-  const liveRemoteIds = new Set(
-    matchedLive.map(entry => entry.remoteSessionId).filter((id): id is string => id !== null),
+  const liveRemoteKeys = new Set(
+    matchedLive
+      .filter(entry => entry.remoteSessionId !== null)
+      .map(entry => `${entry.profileId}:${entry.remoteSessionId!}`),
   )
   const entries: AcpUnifiedEntry[] = matchedLive.map(entry => ({
     kind: 'live',
@@ -77,7 +79,7 @@ export function buildProjectAcpEntries(
     unread: entry.unread,
   }))
   for (const item of history) {
-    if (liveRemoteIds.has(item.remoteSessionId)) continue
+    if (liveRemoteKeys.has(`${item.profileId}:${item.remoteSessionId}`)) continue
     if (!belongsToProject(item.projectId, item.cwd, project)) continue
     entries.push({
       kind: 'history',
@@ -284,6 +286,7 @@ export const AcpSessionRow = memo(function AcpSessionRow(props: {
           <button
             className={`session-row__action${pinned ? ' is-active' : ''}`}
             type="button"
+            data-pin-focus-key={entryOrderKey}
             aria-label={
               pinned ? `取消置顶 ACP 会话 ${entry.title}` : `置顶 ACP 会话 ${entry.title}`
             }

@@ -79,10 +79,12 @@ function resolveTargetEffort(
 
 function ModelRows({
   directory,
+  hardDisabled,
   blocked,
   onSelect,
 }: {
   readonly directory: SessionModels
+  readonly hardDisabled: boolean
   readonly blocked: boolean
   readonly onSelect: (selection: ModelSelection) => void
 }) {
@@ -116,10 +118,12 @@ function ModelRows({
                 role="menuitemradio"
                 aria-label={model.name}
                 aria-checked={current}
+                aria-disabled={blocked || undefined}
                 title={model.description ?? model.name}
-                disabled={blocked}
+                disabled={hardDisabled}
                 key={model.id}
                 onClick={() => {
+                  if (blocked) return
                   const targetEffort = current
                     ? displayEffort
                     : resolveTargetEffort(model, directory.current.reasoningEffort)
@@ -350,8 +354,9 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
   const effectiveEffort = current?.reasoningEffort ?? model?.reasoning?.defaultEffort
   const effort = model?.reasoning ? effortName(model, effectiveEffort) : undefined
   const label = effort === undefined ? modelLabel : `${modelLabel} · ${effort}`
-  const blocked =
-    disabled || snapshot.selectingSessionModel || preparingSession || snapshot.creatingSession
+  // 仅外部禁用或创建会话时使用原生 disabled；提交模型切换期间用 aria-disabled 维持键盘焦点不掉到 body。
+  const hardDisabled = disabled || preparingSession || snapshot.creatingSession
+  const blocked = hardDisabled || snapshot.selectingSessionModel
   const effortChoices = useMemo(() => (model ? buildModelEffortChoices(model) : []), [model])
 
   const choose = async (selection: ModelSelection) => {
@@ -420,7 +425,14 @@ export function ModelSelector({ disabled = false }: { readonly disabled?: boolea
           loading={initialLoading}
           onRetry={refresh}
         />
-        {directory && <ModelRows directory={directory} blocked={blocked} onSelect={selectModel} />}
+        {directory && (
+          <ModelRows
+            directory={directory}
+            hardDisabled={hardDisabled}
+            blocked={blocked}
+            onSelect={selectModel}
+          />
+        )}
         {directory && model && effortChoices.length > 0 && (
           <GlassModelReasoningCard
             choices={effortChoices}

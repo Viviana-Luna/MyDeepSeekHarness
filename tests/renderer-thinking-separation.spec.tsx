@@ -174,4 +174,107 @@ describe('非 ACP 模式 Thinking 与正文输出分离', () => {
     expect(view.container.querySelector('[data-reasoning-row="true"]')).not.toBeNull()
     expect(screen.getByText('回复已停止')).toBeTruthy()
   })
+
+  it('保留活动空思考块、多段正文稳定 key、正文后接思考的尾部状态及同步展开 Think 面板', () => {
+    // 1) 刚开启尚未收到文本的活跃思考块仍保留为独立 Think 过程行。
+    const emptyActiveReasoning = [
+      {
+        type: 'assistant' as const,
+        seq: 10,
+        latestSeq: 10,
+        revision: 1,
+        turn: 1,
+        step: 1,
+        time: 1_700_000_000_100,
+        status: 'streaming' as const,
+        text: '',
+        blocks: [{ type: 'reasoning' as const, index: 0, text: '', complete: false }],
+      },
+    ]
+    const emptyRows = buildVisibleConversationRows(emptyActiveReasoning, new Map(), new Set())
+    expect(emptyRows).toHaveLength(1)
+    expect(emptyRows[0]?.kind).toBe('assistant-reasoning')
+    if (emptyRows[0]?.kind === 'assistant-reasoning') {
+      expect(emptyRows[0].active).toBe(true)
+    }
+
+    // 2) 首段正文后追加已结束的思考块且仍处于 streaming/interrupted 时，尾部补充状态行且首段正文 key 稳定不变。
+    const baseTextItem = {
+      type: 'assistant' as const,
+      seq: 20,
+      latestSeq: 20,
+      revision: 1,
+      turn: 1,
+      step: 1,
+      time: 1_700_000_000_200,
+      status: 'streaming' as const,
+      text: '第一段正文',
+      blocks: [{ type: 'text' as const, index: 0, text: '第一段正文', complete: true }],
+    }
+    const firstKey = buildVisibleConversationRows([baseTextItem], new Map(), new Set())[0]?.key
+
+    const withReasoningAndText = {
+      ...baseTextItem,
+      blocks: [
+        { type: 'text' as const, index: 0, text: '第一段正文', complete: true },
+        { type: 'reasoning' as const, index: 1, text: '中间思考', complete: true },
+        { type: 'text' as const, index: 2, text: '第二段正文', complete: false },
+      ],
+    }
+    const multiRows = buildVisibleConversationRows([withReasoningAndText], new Map(), new Set())
+    expect(multiRows.map(row => row.kind)).toEqual([
+      'assistant-text',
+      'assistant-reasoning',
+      'assistant-text',
+    ])
+    expect(multiRows[0]?.key).toBe(firstKey)
+
+    const tailReasoningStreaming = {
+      ...baseTextItem,
+      blocks: [
+        { type: 'text' as const, index: 0, text: '第一段正文', complete: true },
+        { type: 'reasoning' as const, index: 1, text: '等待下一步输出', complete: true },
+      ],
+    }
+    const streamingTailRows = buildVisibleConversationRows(
+      [tailReasoningStreaming],
+      new Map(),
+      new Set(),
+    )
+    expect(streamingTailRows.map(row => row.kind)).toEqual([
+      'assistant-text',
+      'assistant-reasoning',
+      'assistant-status',
+    ])
+
+    const interruptedTailRows = buildVisibleConversationRows(
+      [{ ...tailReasoningStreaming, status: 'interrupted' as const }],
+      new Map(),
+      new Set(),
+    )
+    expect(interruptedTailRows.map(row => row.kind)).toEqual([
+      'assistant-text',
+      'assistant-reasoning',
+      'assistant-status',
+    ])
+
+    // 3) 点击 Think 摘要栏同步展开并立刻渲染内部正文，无空帧闪烁。
+    const { container } = render(
+      <ConversationView
+        history={[
+          event('assistant/message', 1, {
+            turn: 1,
+            message: {
+              content: [{ type: 'reasoning', text: '第一行预览\n\n第二行详细推导内容' }],
+            },
+          }),
+        ]}
+        running
+      />,
+    )
+    const summary = container.querySelector('[data-thinking-disclosure] > summary')!
+    expect(screen.queryByText('第二行详细推导内容')).toBeNull()
+    fireEvent.click(summary)
+    expect(screen.getByText('第二行详细推导内容')).toBeTruthy()
+  })
 })

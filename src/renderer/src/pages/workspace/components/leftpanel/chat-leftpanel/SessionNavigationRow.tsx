@@ -44,6 +44,7 @@ function resolveArchiveTooltip(
 }
 
 function SessionRowActions({
+  sessionId,
   title,
   blank,
   pinned,
@@ -55,6 +56,7 @@ function SessionRowActions({
   onArchive,
   onToggleMenu,
 }: {
+  readonly sessionId: string
   readonly title: string
   readonly blank: boolean
   readonly pinned: boolean
@@ -73,6 +75,7 @@ function SessionRowActions({
       <button
         className={`session-row__action${pinned ? ' is-active' : ''}`}
         type="button"
+        data-pin-focus-key={`native:${sessionId}`}
         aria-label={pinned ? '取消置顶聊天' : '置顶聊天'}
         title={pinTitle}
         onClick={event => {
@@ -295,6 +298,7 @@ export function SessionNavigationRow({
         </button>
       </Tooltip>
       <SessionRowActions
+        sessionId={session.sessionId}
         title={title}
         blank={Boolean(session.blank)}
         pinned={pinned}

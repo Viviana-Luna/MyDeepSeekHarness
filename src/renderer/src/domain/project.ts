@@ -115,7 +115,7 @@ export function projectPathBadge(
   return matched?.name ?? projectName(cwd ?? '')
 }
 
-/** 归一化目录路径用于跨平台比较（去除尾部分隔符，Windows 路径大小写折叠）。 */
+/** 归一化目录路径用于跨平台比较（去除尾部分隔符，Windows 路径统一斜杠并大小写折叠）。 */
 export function normalizeProjectPath(path: string | null | undefined): string {
   if (typeof path !== 'string') return ''
   const trimmed = path.trim()
@@ -124,7 +124,9 @@ export function normalizeProjectPath(path: string | null | undefined): string {
     trimmed.length > 1 && (trimmed.endsWith('/') || trimmed.endsWith('\\'))
       ? trimmed.replace(/[\\/]+$/u, '') || trimmed[0]!
       : trimmed
-  return /^[A-Za-z]:/u.test(stripped) ? stripped.toLocaleLowerCase() : stripped
+  return /^[A-Za-z]:/u.test(stripped)
+    ? stripped.replaceAll('\\', '/').toLocaleLowerCase()
+    : stripped
 }
 
 /** 判断项目摘要是否为通用无项目 Work 空间。 */

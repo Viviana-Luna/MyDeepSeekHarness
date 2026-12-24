@@ -144,6 +144,32 @@ export function reorderMixedEntryKeys(
   return next
 }
 
+/** 将临时活动态 ACP 排序键迁移为稳定远端键（保留顺序并去重）。 */
+export function migrateManualOrderKeys(
+  orderMap: Readonly<Record<string, readonly string[]>>,
+  migrations: readonly { readonly fromKey: string; readonly toKey: string }[],
+): Readonly<Record<string, readonly string[]>> {
+  let changed = false
+  const updated: Record<string, readonly string[]> = {}
+  for (const [projectId, keys] of Object.entries(orderMap)) {
+    let nextKeys = keys
+    for (const { fromKey, toKey } of migrations) {
+      if (!nextKeys.includes(fromKey)) continue
+      changed = true
+      const seen = new Set<string>()
+      nextKeys = nextKeys
+        .map(key => (key === fromKey ? toKey : key))
+        .filter(key => {
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+    }
+    updated[projectId] = nextKeys
+  }
+  return changed ? updated : orderMap
+}
+
 /** 查找新混排顺序中紧跟指定键之后的原生会话 ID，用于同步 Durable Workspace 持久化顺序。 */
 export function resolveNextNativeSessionId(
   orderedKeys: readonly string[],

@@ -501,6 +501,7 @@ export function Topbar({
   })
   const closingId = useRef<string | null>(null)
   const closingByPointer = useRef(false)
+  const closeButtonPointerDown = useRef(false)
   const prevVisible = useRef(visible)
 
   useLayoutEffect(() => {
@@ -869,10 +870,14 @@ export function Topbar({
                                       ? [{ key: 'close-group', label: '关闭当前项目全部标签' }]
                                       : []),
                                   ],
-                                  onClick: ({ key }) => {
+                                  onClick: ({ key, domEvent }) => {
                                     if (key === 'merge') mergeSplit(tab.id)
-                                    else if (key === 'close') closeTab(tab.id)
-                                    else if (key === 'close-group' && activeGroup !== undefined)
+                                    else if (key === 'close') {
+                                      const pointerMenu =
+                                        (domEvent instanceof MouseEvent && domEvent.detail > 0) ||
+                                        frameRef.current?.dataset.keyboardFocus !== 'true'
+                                      closeTab(tab.id, { fromPointerButton: pointerMenu })
+                                    } else if (key === 'close-group' && activeGroup !== undefined)
                                       closeGroup(activeGroup)
                                     else splitTab(tab.id, key as 'left' | 'right')
                                   },
@@ -954,11 +959,17 @@ export function Topbar({
                                         : `关闭标签：${title}`)
                                     }
                                     title={tabCloseTitle(tab)}
+                                    onPointerDown={() => {
+                                      closeButtonPointerDown.current = true
+                                    }}
+                                    onBlur={() => {
+                                      closeButtonPointerDown.current = false
+                                    }}
                                     onClick={event => {
-                                      closeTab(tab.id, {
-                                        fromPointerButton:
-                                          event.detail > 0 || closeLock.isPointerInside(),
-                                      })
+                                      const fromPointer =
+                                        event.detail > 0 || closeButtonPointerDown.current
+                                      closeButtonPointerDown.current = false
+                                      closeTab(tab.id, { fromPointerButton: fromPointer })
                                     }}
                                   >
                                     <X size={12} aria-hidden="true" />

@@ -9,7 +9,15 @@ import type {
   SessionArchiveCapability,
   WorkspaceCapability,
 } from '../../../../../models/workspace/store.ts'
-import { useMemo, useRef, useState, type DragEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react'
 import {
   WORK_PROJECT_ID,
   projectContainsPath,
@@ -18,9 +26,11 @@ import {
 } from '../../../../../domain/project.ts'
 import type { SessionSummary } from '../../../../../domain/session.ts'
 import {
+  migrateProjectPinnedAcpKey,
   persistProjectPinnedAcpKeys,
   readProjectPinnedAcpKeys,
   removeProjectPinnedAcpKey,
+  removeProjectPinnedAcpProject,
   sortPinnedByActivity,
   toggleProjectPinnedAcpKey,
   type ProjectPinnedAcpMap,
@@ -51,6 +61,7 @@ import {
 } from './ProjectSessionList.tsx'
 import {
   applyManualProjectOrder,
+  migrateManualOrderKeys,
   mixedEntryOrderKey,
   persistProjectSessionOrder,
   readProjectSessionOrder,
@@ -143,6 +154,28 @@ function useSingleSpaceSessions(options: {
   const [pinnedAcpByProject, setPinnedAcpByProject] = useState<ProjectPinnedAcpMap>(() =>
     readProjectPinnedAcpKeys(),
   )
+  // 活动 ACP 会话拿到稳定 remoteSessionId 后，把此前暂存的 acp-live:<id> 置顶键与排序键平滑迁移到稳定键。
+  useEffect(() => {
+    const migrations = acpLiveSessions
+      .filter(entry => entry.remoteSessionId !== null)
+      .map(entry => ({
+        fromKey: `acp-live:${entry.id}`,
+        toKey: `acp:${entry.profileId}:${entry.remoteSessionId!}`,
+      }))
+    if (migrations.length === 0) return
+    setPinnedAcpByProject(current => {
+      let next = current
+      for (const { fromKey, toKey } of migrations) {
+        next = migrateProjectPinnedAcpKey(next, fromKey, toKey)
+      }
+      return next === current ? current : persistProjectPinnedAcpKeys(next)
+    })
+    setManualSessionOrder(current => {
+      const next = migrateManualOrderKeys(current, migrations)
+      if (next !== current) persistProjectSessionOrder(next)
+      return next
+    })
+  }, [acpLiveSessions])
   const currentSpace = useMemo(
     () => projects.find(project => project.id === selectedProjectId) ?? projects[0],
     [projects, selectedProjectId],
@@ -220,6 +253,12 @@ function useSingleSpaceSessions(options: {
         return next === current ? current : persistProjectPinnedAcpKeys(next)
       })
     },
+    removePinnedAcpForProject: (projectId: string) => {
+      setPinnedAcpByProject(current => {
+        const next = removeProjectPinnedAcpProject(current, projectId)
+        return next === current ? current : persistProjectPinnedAcpKeys(next)
+      })
+    },
   }
 }
 
@@ -256,6 +295,34 @@ function applyDraggedEntryDrop(options: {
   }
 }
 
+function usePinFocusRestore(
+  pinnedEntries: readonly MixedProjectEntry[],
+  mixedEntries: readonly MixedProjectEntry[],
+) {
+  const navRef = useRef<HTMLElement>(null)
+  const pendingKeyRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const focusKey = pendingKeyRef.current
+    if (focusKey === null) return
+    pendingKeyRef.current = null
+    const nav = navRef.current
+    if (nav === null) return
+    for (const button of nav.querySelectorAll<HTMLButtonElement>('[data-pin-focus-key]')) {
+      if (button.dataset.pinFocusKey === focusKey) {
+        button.focus()
+        return
+      }
+    }
+  }, [pinnedEntries, mixedEntries])
+  const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    if (event.target instanceof HTMLElement && event.target.dataset.pinFocusKey) {
+      pendingKeyRef.current = event.target.dataset.pinFocusKey
+    }
+  }
+  return { navRef, onKeyDownCapture }
+}
+
 /** 渲染单个选定工作区（代码项目或通用 Work 空间）的扁平会话导航。 */
 export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
   const spaceKind = props.spaceKind ?? 'project'
@@ -267,15 +334,7 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null)
   const [acpDeleteTarget, setAcpDeleteTarget] = useState<AcpDeleteTarget | null>(null)
   const spaceMenuAnchor = useRef<HTMLButtonElement>(null)
-  const {
-    currentSpace,
-    pinnedEntries,
-    mixedEntries,
-    totalCount,
-    saveManualOrder,
-    togglePinnedAcp,
-    removePinnedAcpForTarget,
-  } = useSingleSpaceSessions({
+  const spaceState = useSingleSpaceSessions({
     projects: props.projects,
     sessions: props.sessions,
     selectedProjectId: props.selectedProjectId,
@@ -284,12 +343,16 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
     acpLiveSessions: props.acpLiveSessions ?? [],
     acpHistory: props.acpHistory ?? [],
   })
+  const { currentSpace, pinnedEntries, mixedEntries } = spaceState
   const renameSession = props.sessions.find(session => session.sessionId === renameSessionId)
+  const { navRef, onKeyDownCapture } = usePinFocusRestore(pinnedEntries, mixedEntries)
 
   return (
     <nav
+      ref={navRef}
       className="session-navigation"
       aria-label={spaceKind === 'work' ? 'Work 会话列表' : '当前项目会话列表'}
+      onKeyDownCapture={onKeyDownCapture}
     >
       {currentSpace === undefined ? (
         <NoProjectEmptyState
@@ -303,7 +366,7 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
           space={currentSpace}
           pinnedEntries={pinnedEntries}
           mixedEntries={mixedEntries}
-          totalCount={totalCount}
+          totalCount={spaceState.totalCount}
           selectedSessionId={props.selectedSessionId}
           isAcpView={props.isAcpView ?? false}
           archiveCapability={props.archiveCapability ?? 'unavailable'}
@@ -319,9 +382,7 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
           dropPreview={dropPreview}
           onSelectSession={props.onSelectSession}
           onTogglePinnedSession={props.onTogglePinnedSession ?? (() => undefined)}
-          onTogglePinnedAcp={entryKey => {
-            togglePinnedAcp(currentSpace.id, entryKey)
-          }}
+          onTogglePinnedAcp={entryKey => spaceState.togglePinnedAcp(currentSpace.id, entryKey)}
           onArchiveSession={props.onArchiveSession ?? (() => undefined)}
           onCreateSession={props.onCreateSessionForProject ?? (() => undefined)}
           onEditProject={props.onEditProject}
@@ -329,19 +390,19 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
             props.onDeleteManagedProject === undefined ? undefined : setDeletingProject
           }
           onRenameWorkspace={props.onRenameWorkspace ?? (async () => false)}
-          onRemoveWorkspace={props.onRemoveWorkspace ?? (async () => false)}
+          onRemoveWorkspace={async projectId => {
+            const removed = await (props.onRemoveWorkspace?.(projectId) ?? Promise.resolve(false))
+            if (removed) spaceState.removePinnedAcpForProject(projectId)
+            return removed
+          }}
           onRevealProject={props.onRevealProject ?? (() => undefined)}
           onForkSession={props.onForkSession ?? (async () => false)}
           onSelectAcpLive={props.onSelectAcpLive ?? (() => undefined)}
           onOpenAcpHistory={props.onOpenAcpHistory ?? (() => undefined)}
           onRequestAcpDelete={setAcpDeleteTarget}
           onRefreshAcpHistory={props.onRefreshAcpHistory ?? (() => undefined)}
-          onToggleMenu={() => {
-            setMenuOpen(open => !open)
-          }}
-          onDismissMenu={() => {
-            setMenuOpen(false)
-          }}
+          onToggleMenu={() => setMenuOpen(open => !open)}
+          onDismissMenu={() => setMenuOpen(false)}
           onOpenDialog={setDialogAction}
           onRenameRequest={setRenameSessionId}
           onStartDrag={next => {
@@ -356,7 +417,7 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
               targetEntryKey,
               draggedSession,
               mixedEntries,
-              saveManualOrder,
+              saveManualOrder: spaceState.saveManualOrder,
               onReorderSession: props.onReorderSession ?? (() => undefined),
             })
             setDraggedSession(null)
@@ -370,19 +431,15 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
       )}
       <SessionRenameDialog
         session={renameSession}
-        onClose={() => {
-          setRenameSessionId(null)
-        }}
+        onClose={() => setRenameSessionId(null)}
         onRename={props.onRenameSession ?? (async () => false)}
       />
       <AcpDeleteSessionDialog
         target={acpDeleteTarget}
-        onClose={() => {
-          setAcpDeleteTarget(null)
-        }}
+        onClose={() => setAcpDeleteTarget(null)}
         onConfirm={async target => {
           const ok = await (props.onDeleteAcpSession?.(target) ?? Promise.resolve(false))
-          if (ok) removePinnedAcpForTarget(target)
+          if (ok) spaceState.removePinnedAcpForTarget(target)
           return ok
         }}
       />
@@ -390,11 +447,10 @@ export function ProjectSessionNavigation(props: ProjectSessionNavigationProps) {
         project={deletingProject}
         activeSessionCount={deletingProject?.sessionCount ?? 0}
         archivedSessionCount={props.archivedSessionCount ?? 0}
-        onCancel={() => {
-          setDeletingProject(null)
-        }}
+        onCancel={() => setDeletingProject(null)}
         onConfirm={async (projectId, sessionAction) => {
           await props.onDeleteManagedProject?.(projectId, sessionAction)
+          spaceState.removePinnedAcpForProject(projectId)
         }}
       />
     </nav>

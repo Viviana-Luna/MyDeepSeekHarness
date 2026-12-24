@@ -544,6 +544,77 @@ describe('单工作区会话导航与工作模式列表', () => {
       ...screen.getByRole('group', { name: '置顶聊天' }).querySelectorAll('.session-row strong'),
     ].map(node => node.textContent)
     expect(afterUnpinTitles).toEqual(['甲新置顶', '甲旧置顶'])
+
+    // 临时活动态（remoteSessionId 尚为 null）置顶后，拿到稳定 remoteSessionId 自动迁移并保持置顶；
+    // 不同 profileId 下相同 remoteSessionId 的历史条目互不误去重，且键盘置顶切换后焦点衔接回同一会话按钮。
+    const draftLive = {
+      id: 'live-temp-1',
+      remoteSessionId: null as string | null,
+      profileId: 'builtin-antigravity',
+      profileName: 'Antigravity',
+      projectId: 'project-a',
+      cwd: '/work/a',
+      title: '新建 ACP 会话',
+      status: 'idle' as const,
+      running: false,
+      unread: false,
+      updatedAt: 800,
+    }
+    const crossProfileHistory = [
+      ...acpHistory,
+      {
+        profileId: 'custom-profile-2',
+        remoteSessionId: 'acp-shared-id',
+        projectId: 'project-a',
+        workspaceId: 'project-a',
+        cwd: '/work/a',
+        title: '另一代理同 ID 历史',
+        source: 'local' as const,
+        updatedAt: 200,
+      },
+    ]
+    view.rerender(
+      <ProjectSessionNavigation
+        projects={projects}
+        sessions={multiSessions}
+        selectedProjectId="project-a"
+        selectedSessionId="a-new"
+        pinnedSessionIds={['a-old', 'a-new']}
+        acpEnabled
+        acpLiveSessions={[draftLive]}
+        acpHistory={crossProfileHistory}
+        onSelectSession={() => {}}
+        onTogglePinnedSession={togglePinnedSession}
+      />,
+    )
+    const pinDraftBtn = screen.getByRole('button', { name: '置顶 ACP 会话 新建 ACP 会话' })
+    pinDraftBtn.focus()
+    fireEvent.keyDown(pinDraftBtn, { key: 'Enter' })
+    fireEvent.click(pinDraftBtn)
+
+    // 键盘置顶移动行后，焦点衔接回置顶区内的取消置顶按钮。
+    const unpinDraftBtn = screen.getByRole('button', { name: '取消置顶 ACP 会话 新建 ACP 会话' })
+    expect(document.activeElement).toBe(unpinDraftBtn)
+
+    // 远端 ID 就绪后置顶键平滑迁移，仍保留在置顶组中，且另一 profileId 同 remoteSessionId 历史不被吞掉。
+    view.rerender(
+      <ProjectSessionNavigation
+        projects={projects}
+        sessions={multiSessions}
+        selectedProjectId="project-a"
+        selectedSessionId="a-new"
+        pinnedSessionIds={['a-old', 'a-new']}
+        acpEnabled
+        acpLiveSessions={[{ ...draftLive, remoteSessionId: 'acp-shared-id' }]}
+        acpHistory={crossProfileHistory}
+        onSelectSession={() => {}}
+        onTogglePinnedSession={togglePinnedSession}
+      />,
+    )
+    expect(
+      within(screen.getByRole('group', { name: '置顶聊天' })).getByText('新建 ACP 会话'),
+    ).toBeTruthy()
+    expect(screen.getByText('另一代理同 ID 历史')).toBeTruthy()
     window.localStorage.clear()
   })
 

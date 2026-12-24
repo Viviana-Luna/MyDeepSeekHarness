@@ -4,12 +4,13 @@
  */
 /* oxlint-disable no-await-in-loop -- 按中央目录顺序校验并解包，避免并行读取放大日志内存占用。 */
 import { dialog, type BrowserWindow } from 'electron'
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { crc32 } from 'node:zlib'
+import { crc32, createZstdDecompress } from 'node:zlib'
 import { previewDshImport, type SessionImportCatalog } from '../../runtime/import/dsh-import.ts'
 import type { DesktopSessionFrame } from '../../shared/session-live.ts'
 import { collectSessionLogsForExport } from '../session-exports/session-log-discovery.ts'
@@ -167,15 +168,59 @@ async function verifyEmptyTrajectoryAndSeedRecords(
   if (!exportReady.ok) throw new Error('有轨迹记录后未出现导出日志按钮')
 }
 
-async function currentSessionLogSize(dataRoot: string, sessionId: string): Promise<number> {
-  try {
-    const entries = await collectSessionLogsForExport(dataRoot, sessionId)
-    const primary = entries.find(entry => entry.sessionId === sessionId)
-    if (!primary) return 0
-    return (await stat(primary.sourcePath)).size
-  } catch {
-    return 0
+async function decodeSessionLogText(sourcePath: string): Promise<string> {
+  const raw = await readFile(sourcePath)
+  if (!sourcePath.endsWith('.zstd')) return raw.toString('utf8')
+  const decoder = createZstdDecompress()
+  const chunks: Buffer[] = []
+  const source = Readable.from([raw]).pipe(decoder)
+  for await (const chunk of source as AsyncIterable<Buffer>) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
   }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+function isTransientLogAbsenceError(error: unknown): boolean {
+  if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return true
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    message.includes('要导出的会话已不存在') || message.includes('要导出的会话还没有可导出的日志')
+  )
+}
+
+async function hasPersistedSessionSeq(
+  dataRoot: string,
+  sessionId: string,
+  expectedSeq: number,
+): Promise<boolean> {
+  let entries
+  try {
+    entries = await collectSessionLogsForExport(dataRoot, sessionId)
+  } catch (error) {
+    if (isTransientLogAbsenceError(error)) return false
+    throw error
+  }
+  const primary = entries.find(entry => entry.sessionId === sessionId)
+  if (!primary) return false
+  let text: string
+  try {
+    text = await decodeSessionLogText(primary.sourcePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return false
+    // 后台批写尚未刷完当前压缩帧时短暂重试，其他读取错误交由调用方超时汇总。
+    return false
+  }
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const parsed = JSON.parse(trimmed) as { seq?: unknown }
+      if (typeof parsed.seq === 'number' && parsed.seq >= expectedSeq) return true
+    } catch {
+      return false
+    }
+  }
+  return false
 }
 
 async function materializeSessionLogForExport(
@@ -183,20 +228,22 @@ async function materializeSessionLogForExport(
   dataRoot: string,
   sessionId: string,
 ): Promise<void> {
-  const initialSize = await currentSessionLogSize(dataRoot, sessionId)
-  // 空会话可能尚未物化到磁盘；用真实改名事件产生可导出的日志，并等待后台批写落盘后再导出校验。
-  await win.webContents.executeJavaScript(`(async () => {
+  // 空会话可能尚未物化到磁盘；用真实改名事件产生可导出的日志，并等待该 seq 实际落盘后再导出校验。
+  const renamed = (await win.webContents.executeJavaScript(`(async () => {
     const sessionId = ${JSON.stringify(sessionId)}
     const { items } = await window.dshDesktop.host.call('listSessions', {})
     const title = items.find(item => item.sessionId === sessionId)?.title || '导出验收会话'
-    await window.dshDesktop.host.call('renameSession', { sessionId, title })
-  })()`)
+    return await window.dshDesktop.host.call('renameSession', { sessionId, title })
+  })()`)) as { readonly title?: unknown; readonly seq?: unknown }
+  if (typeof renamed?.seq !== 'number' || !Number.isSafeInteger(renamed.seq)) {
+    throw new Error('改名物化会话未返回有效的事件序号')
+  }
   const deadline = Date.now() + 3_000
   while (Date.now() < deadline) {
-    if ((await currentSessionLogSize(dataRoot, sessionId)) > initialSize) return
+    if (await hasPersistedSessionSeq(dataRoot, sessionId, renamed.seq)) return
     await delay(40)
   }
-  throw new Error('改名物化后的会话日志未在预期时间内落盘')
+  throw new Error(`改名物化后的会话日志（seq=${String(renamed.seq)}）未在预期时间内落盘`)
 }
 
 /**

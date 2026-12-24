@@ -205,6 +205,37 @@ export function removeProjectPinnedAcpKey(
   return changed ? updated : map
 }
 
+/** 将临时活动态 ACP 置顶键迁移为稳定远端键（保留原顺序并自动去重）。 */
+export function migrateProjectPinnedAcpKey(
+  map: ProjectPinnedAcpMap,
+  fromKey: string,
+  toKey: string,
+): ProjectPinnedAcpMap {
+  if (!isValidSessionId(fromKey) || !isValidSessionId(toKey) || fromKey === toKey) return map
+  let changed = false
+  const updated: Record<string, readonly string[]> = {}
+  for (const [projectId, list] of Object.entries(map)) {
+    if (!list.includes(fromKey)) {
+      updated[projectId] = list
+      continue
+    }
+    changed = true
+    updated[projectId] = normalizeSessionIds(list.map(item => (item === fromKey ? toKey : item)))
+  }
+  return changed ? normalizeProjectPinnedAcpMap(updated) : map
+}
+
+/** 在删除托管项目后清理该项目残留的 ACP 置顶记录。 */
+export function removeProjectPinnedAcpProject(
+  map: ProjectPinnedAcpMap,
+  projectId: string,
+): ProjectPinnedAcpMap {
+  if (!Object.hasOwn(map, projectId)) return map
+  const updated: Record<string, readonly string[]> = { ...map }
+  delete updated[projectId]
+  return updated
+}
+
 /** 按最近活跃时间倒序排列置顶组条目；活跃时间相同时按稳定键保序。 */
 export function sortPinnedByActivity<T>(
   items: readonly T[],

@@ -2,17 +2,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   PINNED_ACP_SESSIONS_STORAGE_KEY,
   PINNED_SESSION_IDS_STORAGE_KEY,
+  migrateProjectPinnedAcpKey,
   persistPinnedSessionIds,
   persistProjectPinnedAcpKeys,
   readPinnedSessionIds,
   readProjectPinnedAcpKeys,
   reconcilePinnedSessionIds,
   removeProjectPinnedAcpKey,
+  removeProjectPinnedAcpProject,
   sortPinnedByActivity,
   togglePinnedSessionId,
   toggleProjectPinnedAcpKey,
   type SessionPinStorage,
 } from '../src/renderer/src/domain/session-pins.ts'
+import { normalizeProjectPath } from '../src/renderer/src/domain/project.ts'
 
 function storageMock(
   values: Record<string, string> = {},
@@ -191,6 +194,21 @@ describe('会话置顶持久化', () => {
     // 删除指定 ACP 置顶键时自动移除空项目条目。
     const cleaned = removeProjectPinnedAcpKey(unpinnedA, 'acp:antigravity:r-1')
     expect(cleaned).toEqual({ 'proj-b': ['acp:antigravity:r-9'] })
+
+    // 临时活动态 ACP 置顶键可平滑迁移为稳定远端键并自动去重；删除项目时整组清理。
+    const withTemp = toggleProjectPinnedAcpKey(
+      { 'proj-a': ['acp:antigravity:r-2'] },
+      'proj-a',
+      'acp-live:local-1',
+    )
+    const migrated = migrateProjectPinnedAcpKey(withTemp, 'acp-live:local-1', 'acp:antigravity:r-1')
+    expect(migrated).toEqual({ 'proj-a': ['acp:antigravity:r-1', 'acp:antigravity:r-2'] })
+    expect(removeProjectPinnedAcpProject(migrated, 'proj-a')).toEqual({})
+
+    // Windows 正反斜杠路径归一化一致，避免混用路径分隔符导致跨项目错配。
+    expect(normalizeProjectPath('E:\\Projects\\MyApp\\')).toBe(
+      normalizeProjectPath('e:/projects/myapp'),
+    )
 
     // 置顶组严格按最近活跃时间倒序排序，同时间戳按稳定键保序。
     const sorted = sortPinnedByActivity(

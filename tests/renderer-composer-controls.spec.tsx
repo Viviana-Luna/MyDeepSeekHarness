@@ -566,6 +566,46 @@ describe('Composer 会话控制', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
+  it('支持 Tab/Shift+Tab 在模型列表与星芒滑块间往返，且提交切换期间不丢失键盘焦点', async () => {
+    const view = render(<ModelSelector />)
+    const trigger = screen.getByRole('button', { name: /Flash · 高/u })
+    fireEvent.click(trigger)
+
+    const flash = screen.getByRole('menuitemradio', { name: 'Flash' })
+    const pro = screen.getByRole('menuitemradio', { name: 'Pro' })
+    const slider = screen.getByRole('slider', { name: '推理等级' })
+    flash.focus()
+
+    // Tab 从模型列表跳到自定义 role="slider" 滑块，滑块内 ArrowUp 交由滑块调整推理档位，不被菜单劫持。
+    fireEvent.keyDown(flash, { key: 'Tab' })
+    expect(document.activeElement).toBe(slider)
+    fireEvent.keyDown(slider, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(slider)
+    expect(mocked.store.selectSessionModel).toHaveBeenCalledWith(
+      { provider: '提供方', model: 'flash', reasoningEffort: 'max' },
+      '会话-1',
+    )
+
+    // Shift+Tab 从滑块返回当前已勾选模型项。
+    fireEvent.keyDown(slider, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(flash)
+
+    // 提交切换期间只设置 aria-disabled 而不触发原生 disabled，焦点留在 Pro 选项上不掉到 body。
+    mocked.store.selectSessionModel.mockClear()
+    pro.focus()
+    mocked.snapshot.selectingSessionModel = true
+    try {
+      view.rerender(<ModelSelector />)
+      expect(pro.getAttribute('aria-disabled')).toBe('true')
+      expect((pro as HTMLButtonElement).disabled).toBe(false)
+      expect(document.activeElement).toBe(pro)
+      fireEvent.click(pro)
+      expect(mocked.store.selectSessionModel).not.toHaveBeenCalled()
+    } finally {
+      mocked.snapshot.selectingSessionModel = false
+    }
+  })
+
   it('已有模型目录时后台刷新不插入加载提示行，且无默认说明时切到默认档不增高弹窗', () => {
     const snapshot = mocked.snapshot as unknown as { sessionModels: SessionModels }
     const previousModels = snapshot.sessionModels

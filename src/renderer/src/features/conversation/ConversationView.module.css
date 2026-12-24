@@ -551,9 +551,6 @@
   outline-color: color-mix(in srgb, var(--negative) 34%, transparent);
 }
 
-.thinking[data-active='true'] {
-  animation: conversation-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
 .toolDisclosure[data-error] .disclosureLeading {
   color: var(--negative);
 }

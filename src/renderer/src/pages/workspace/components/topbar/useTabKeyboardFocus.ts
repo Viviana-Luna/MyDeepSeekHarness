@@ -19,7 +19,8 @@ const TAB_NAVIGATION_KEYS = new Set([
 ])
 
 function shouldEnableKeyboardFocus(event: KeyboardEvent, frame: HTMLElement): boolean {
-  if (event.key === 'Tab') return true
+  // 排除 Alt+Tab / Ctrl+Tab / Cmd+Tab 等窗口或快捷切换组合，只把纯焦点漫游视作键盘聚焦态。
+  if (event.key === 'Tab') return !event.altKey && !event.ctrlKey && !event.metaKey
   if (!TAB_NAVIGATION_KEYS.has(event.key)) return false
   const target = event.target instanceof Node ? event.target : document.activeElement
   return target instanceof Node && frame.contains(target)
@@ -27,7 +28,7 @@ function shouldEnableKeyboardFocus(event: KeyboardEvent, frame: HTMLElement): bo
 
 /**
  * 同步 `.session-tabs-frame` 的键盘聚焦状态标记。
- * 鼠标或触控按下会立刻清除该标记；按下 `Tab` 或在标签栏内使用方向键/`Home`/`End`/`Delete` 时启用。
+ * 鼠标/触控按下或窗口失焦隐藏会立刻清除该标记；按下纯 `Tab` 或在标签栏内使用方向键/`Home`/`End`/`Delete` 时启用。
  */
 export function useTabKeyboardFocus(
   frameRef: RefObject<HTMLElement | null>,
@@ -42,15 +43,22 @@ export function useTabKeyboardFocus(
     const clearKeyboardFocus = () => {
       delete frame.dataset.keyboardFocus
     }
+    const handleVisibilityChange = () => {
+      if (document.hidden) clearKeyboardFocus()
+    }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (shouldEnableKeyboardFocus(event, frame)) {
         frame.dataset.keyboardFocus = 'true'
       }
     }
     window.addEventListener('pointerdown', clearKeyboardFocus, true)
+    window.addEventListener('blur', clearKeyboardFocus)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     window.addEventListener('keydown', handleKeyDown, true)
     return () => {
       window.removeEventListener('pointerdown', clearKeyboardFocus, true)
+      window.removeEventListener('blur', clearKeyboardFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.removeEventListener('keydown', handleKeyDown, true)
       delete frame.dataset.keyboardFocus
     }

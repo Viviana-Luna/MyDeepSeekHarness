@@ -119,21 +119,38 @@ describe('顶栏标签鼠标点击与键盘聚焦隔离', () => {
     const tabOne = screen.getByRole('tab', { name: '标签一' })
     const textarea = screen.getByRole('textbox', { name: '对话输入框' })
 
-    // 单独按下修饰键或 Esc 不应误触发标签栏键盘聚焦框
+    // 单独按下修饰键、系统切窗组合（Alt/Ctrl/Meta+Tab）或 Esc 不应误触发标签栏键盘聚焦框
     fireEvent.keyDown(window, { key: 'Alt' })
     fireEvent.keyDown(window, { key: 'Control' })
     fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'Tab', altKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'Tab', metaKey: true })
     expect(frame.dataset.keyboardFocus).toBeUndefined()
 
     // 在输入框里按方向键不触发标签栏键盘聚焦
     fireEvent.keyDown(textarea, { key: 'ArrowRight' })
     expect(frame.dataset.keyboardFocus).toBeUndefined()
 
-    // 按 Tab 导航进入标签栏时显示无障碍焦点提示
+    // 按纯 Tab 导航进入标签栏时显示无障碍焦点提示
     fireEvent.keyDown(window, { key: 'Tab' })
     expect(frame.dataset.keyboardFocus).toBe('true')
 
+    // 窗口失焦切走时自动清除键盘聚焦标记，避免切回窗口残留蓝框
+    fireEvent.blur(window)
+    expect(frame.dataset.keyboardFocus).toBeUndefined()
+
+    // 页面隐藏时同样清除键盘聚焦标记
+    fireEvent.keyDown(window, { key: 'Tab' })
+    expect(frame.dataset.keyboardFocus).toBe('true')
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    fireEvent(document, new Event('visibilitychange'))
+    expect(frame.dataset.keyboardFocus).toBeUndefined()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+
     // 任意鼠标按下立刻清除键盘聚焦态
+    fireEvent.keyDown(window, { key: 'Tab' })
+    expect(frame.dataset.keyboardFocus).toBe('true')
     fireEvent.pointerDown(tabOne, { button: 0, isPrimary: true, pointerId: 2 })
     fireEvent.pointerUp(window, { button: 0, isPrimary: true, pointerId: 2 })
     expect(frame.dataset.keyboardFocus).toBeUndefined()

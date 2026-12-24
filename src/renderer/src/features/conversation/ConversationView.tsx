@@ -209,18 +209,27 @@ const ThinkingDisclosure = memo(function ThinkingDisclosure({
       className={styles.thinking}
       data-active={String(active)}
       data-thinking-disclosure="true"
+      open={open}
       onToggle={event => {
         setOpen(event.currentTarget.open)
       }}
     >
-      <summary title={preview}>
+      <summary
+        title={preview || '正在思考…'}
+        onClick={event => {
+          if (event.defaultPrevented) return
+          // 受控 <details> 同步切换展开态，消除首帧展开时正文尚未挂载的空白闪烁。
+          event.preventDefault()
+          setOpen(current => !current)
+        }}
+      >
         <span className={styles.disclosureLeading} aria-hidden="true">
           {active ? <PixelMatrix variant="star" /> : <Sparkles size={14} />}
         </span>
         <span className={styles.thinkingLabel}>Think</span>
         <span className={styles.disclosureSeparator} aria-hidden="true" />
         <span className={styles.thinkingPreview} data-thinking-preview="">
-          {preview}
+          {preview || '正在思考…'}
         </span>
         <ChevronRight className={styles.trailingChevron} size={13} aria-hidden="true" />
         {active ? (
@@ -818,7 +827,7 @@ export function ConversationView({
         return {
           key: row.key,
           estimatedHeight: estimateNativeRowHeight(row),
-          gapAfter: currentIsEvent && nextIsEvent ? 5 : 16,
+          gapAfter: currentIsEvent && nextIsEvent ? 8 : 16,
         }
       }),
     [visibleRows],

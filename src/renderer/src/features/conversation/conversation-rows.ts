@@ -142,6 +142,7 @@ type PartitionedAssistantSegment =
 
 function partitionAssistantBlocks(
   blocks: readonly ConversationAssistantContentBlock[],
+  activeThinkingIndex: number | null,
 ): PartitionedAssistantSegment[] {
   const segments: PartitionedAssistantSegment[] = []
   let textBuffer: ConversationAssistantContentBlock[] = []
@@ -152,7 +153,13 @@ function partitionAssistantBlocks(
   }
   for (let position = 0; position < blocks.length; position += 1) {
     const block = blocks[position]
-    if (block === undefined || block.text.length === 0) continue
+    if (block === undefined) continue
+    // 正在流式开始的空思考块仍保留为独立过程行，避免连续思考阶段闪烁消失。
+    const isActiveEmptyReasoning =
+      block.type === 'reasoning' &&
+      activeThinkingIndex !== null &&
+      block.index === activeThinkingIndex
+    if (block.text.length === 0 && !isActiveEmptyReasoning) continue
     if (block.type === 'reasoning') {
       flushText()
       segments.push({ kind: 'reasoning', block, blockPosition: position })
@@ -171,16 +178,27 @@ function appendTrailingAssistantStatus(options: {
   readonly streaming: boolean
   readonly interrupted: boolean
   readonly activeThinkingIndex: number | null
+  readonly hasStreamingTextAtTail: boolean
+  readonly tailIsText: boolean
 }): void {
-  const { rows, baseKey, item, streaming, interrupted, activeThinkingIndex } = options
-  if (streaming && activeThinkingIndex === null) {
+  const {
+    rows,
+    baseKey,
+    item,
+    streaming,
+    interrupted,
+    activeThinkingIndex,
+    hasStreamingTextAtTail,
+    tailIsText,
+  } = options
+  if (streaming && activeThinkingIndex === null && !hasStreamingTextAtTail) {
     rows.push({
       kind: 'assistant-status',
       key: `${baseKey}:streaming`,
       item,
       statusKind: 'streaming',
     })
-  } else if (interrupted) {
+  } else if (interrupted && !tailIsText) {
     rows.push({
       kind: 'assistant-status',
       key: `${baseKey}:interrupted`,
@@ -211,7 +229,7 @@ function appendAssistantRows(
   const interrupted = item.status === 'interrupted'
   const activeThinkingIndex =
     streaming && lastBlock?.type === 'reasoning' && !lastBlock.complete ? lastBlock.index : null
-  const segments = partitionAssistantBlocks(visibleBlocks)
+  const segments = partitionAssistantBlocks(visibleBlocks, activeThinkingIndex)
   const textSegmentCount = segments.filter(segment => segment.kind === 'text').length
   const hasTextSegment = textSegmentCount > 0
 
@@ -225,9 +243,11 @@ function appendAssistantRows(
   }
 
   const lastSegment = segments.at(-1)
-  const hasStreamingTextAtTail = streaming && lastSegment?.kind === 'text'
+  const tailIsText = lastSegment?.kind === 'text'
+  const hasStreamingTextAtTail = streaming && tailIsText
   const hasTrailingStatusRow =
-    !hasTextSegment && ((streaming && activeThinkingIndex === null) || interrupted)
+    (streaming && activeThinkingIndex === null && !hasStreamingTextAtTail) ||
+    (interrupted && !tailIsText)
   let seenTextSegments = 0
 
   for (const segment of segments) {
@@ -244,28 +264,31 @@ function appendAssistantRows(
     }
     seenTextSegments += 1
     const isFinalTextSegment = seenTextSegments === textSegmentCount
+    // 首段正文固定复用 baseKey，后续新增正文段按块索引命名，避免流式新增二段正文时触发首段卸载重挂。
+    const textKey =
+      seenTextSegments === 1 ? baseKey : `${baseKey}:text:${String(segment.blocks[0]!.index)}`
     rows.push({
       kind: 'assistant-text',
-      key: isFinalTextSegment ? baseKey : `${baseKey}:text:${String(seenTextSegments)}`,
+      key: textKey,
       item,
       blocks: segment.blocks,
       showCursor: hasStreamingTextAtTail && segment === lastSegment,
-      showInterrupted: interrupted && isFinalTextSegment,
+      showInterrupted: interrupted && isFinalTextSegment && tailIsText,
       isFinalTextSegment,
       completedTurn,
     })
   }
 
-  if (!hasTextSegment) {
-    appendTrailingAssistantStatus({
-      rows,
-      baseKey,
-      item,
-      streaming,
-      interrupted,
-      activeThinkingIndex,
-    })
-  }
+  appendTrailingAssistantStatus({
+    rows,
+    baseKey,
+    item,
+    streaming,
+    interrupted,
+    activeThinkingIndex,
+    hasStreamingTextAtTail,
+    tailIsText,
+  })
 }
 
 /** 将会话投影展开为扁平可见行列表，保证思考块与正文卡片彼此独立且遵循轮次折叠状态。 */

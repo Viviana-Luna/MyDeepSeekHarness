@@ -180,18 +180,25 @@ function useMenuPresence(
   return { present: open || present, finishDismiss }
 }
 
+const SLIDER_SELECTOR =
+  'input[type="range"]:not(:disabled), [role="slider"]:not([aria-disabled="true"]):not([tabindex="-1"])'
+
+function isSliderTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target instanceof HTMLInputElement && target.type === 'range') return true
+  return target.closest('[role="slider"]') !== null
+}
+
 function moveMenuItemFocus(event: KeyboardEvent<HTMLDivElement>, onDismiss: () => void) {
-  const isRangeTarget = event.target instanceof HTMLInputElement && event.target.type === 'range'
+  const onSlider = isSliderTarget(event.target)
   if (event.key === 'Tab') {
-    const slider = event.currentTarget.querySelector<HTMLInputElement>(
-      'input[type="range"]:not(:disabled)',
-    )
-    if (!isRangeTarget && !event.shiftKey && slider !== null) {
+    const slider = event.currentTarget.querySelector<HTMLElement>(SLIDER_SELECTOR)
+    if (!onSlider && !event.shiftKey && slider !== null) {
       event.preventDefault()
       slider.focus()
       return
     }
-    if (isRangeTarget && event.shiftKey) {
+    if (onSlider && event.shiftKey) {
       const items = menuItems(event.currentTarget)
       const selected =
         items.find(item => item.matches('[aria-selected="true"], [aria-checked="true"]')) ??
@@ -205,17 +212,8 @@ function moveMenuItemFocus(event: KeyboardEvent<HTMLDivElement>, onDismiss: () =
     onDismiss()
     return
   }
-  if (isRangeTarget) {
-    if (event.key === 'ArrowUp') {
-      const items = menuItems(event.currentTarget)
-      const target = items.at(-1)
-      if (target !== undefined) {
-        event.preventDefault()
-        target.focus()
-      }
-    }
-    return
-  }
+  // 焦点位于原生或自定义 ARIA 滑块内时，将方向键、Home/End 与翻页键完整留给滑块自行处理。
+  if (onSlider) return
   const items = menuItems(event.currentTarget)
   if (items.length === 0) return
   const current =

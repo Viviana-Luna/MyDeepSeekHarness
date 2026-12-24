@@ -410,16 +410,23 @@
   outline: 1.5px solid light-dark(rgb(15 23 42 / 0.24), rgb(255 255 255 / 0.28));
   outline-offset: -1.5px;
 }
-.modelOption:is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) {
+.modelOption:is(:hover, :focus-visible, [aria-expanded='true']):not(
+    :disabled,
+    [aria-disabled='true']
+  ) {
   background: light-dark(rgb(15 23 42 / 0.05), rgb(255 255 255 / 0.07));
 }
-.modelOption[aria-checked='true']:not(:disabled) {
+.modelOption[aria-checked='true']:not(:disabled, [aria-disabled='true']) {
   background: light-dark(rgb(15 23 42 / 0.075), rgb(255 255 255 / 0.1));
 }
-.modelOption[aria-checked='true']:is(:hover, :focus-visible):not(:disabled) {
+.modelOption[aria-checked='true']:is(:hover, :focus-visible):not(
+    :disabled,
+    [aria-disabled='true']
+  ) {
   background: light-dark(rgb(15 23 42 / 0.095), rgb(255 255 255 / 0.13));
 }
-.modelOption:disabled {
+.modelOption:disabled,
+.modelOption[aria-disabled='true'] {
   cursor: default;
   opacity: 0.58;
 }
