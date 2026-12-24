@@ -160,6 +160,84 @@ function PreviewSessionRow({
   )
 }
 
+function ProjectPreviewGroupSection({
+  group,
+  busyKey,
+  onSelectProject,
+  onSelectSession,
+  onQuickApproval,
+  onDismiss,
+}: {
+  readonly group: ProjectPreviewGroup
+  readonly busyKey: string | null
+  readonly onSelectProject: (projectId: string) => void
+  readonly onSelectSession: (item: ProjectPreviewSessionItem) => void
+  readonly onQuickApproval: (
+    key: string,
+    payload: QuickApprovalPayload,
+    decision: 'allow-once' | 'reject',
+  ) => void
+  readonly onDismiss: () => void
+}) {
+  return (
+    <section className="project-preview-group">
+      <button
+        type="button"
+        role={group.isWork ? 'menuitem' : 'menuitemradio'}
+        aria-checked={group.isWork ? undefined : group.active}
+        aria-current={group.isWork && group.active ? 'page' : undefined}
+        className="project-preview-group__header"
+        onClick={() => {
+          onDismiss()
+          onSelectProject(group.projectId)
+        }}
+      >
+        <span className="project-focus-menu__mark">
+          {group.active ? (
+            <Check size={14} aria-hidden="true" />
+          ) : (
+            group.isWork && <Briefcase size={13} aria-hidden="true" />
+          )}
+        </span>
+        <span className="project-preview-group__meta">
+          <strong>{group.name}</strong>
+          <small>{group.subtitle}</small>
+        </span>
+        {(group.pendingCount > 0 || group.runningCount > 0) && (
+          <span className="project-preview-group__counts">
+            {group.pendingCount > 0 && (
+              <span className="project-preview-pill" data-tone="warning">
+                {group.pendingCount} 待确认
+              </span>
+            )}
+            {group.runningCount > 0 && (
+              <span className="project-preview-pill" data-tone="accent">
+                {group.runningCount} 运行中
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+      {group.sessions.length > 0 && (
+        <div className="project-preview-sessions">
+          {group.sessions.map(item => (
+            <PreviewSessionRow
+              key={item.key}
+              item={item}
+              busyKey={busyKey}
+              onSelectSession={target => {
+                onDismiss()
+                onSelectSession(target)
+              }}
+              onQuickApproval={onQuickApproval}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
 /** 展开的项目选择器面板：在各项目与 Work 空间下内嵌实时会话状态预览与快捷审批。 */
 export function ProjectFocusPreviewMenu({
   open,
@@ -208,67 +286,22 @@ export function ProjectFocusPreviewMenu({
       side="bottom"
       motion="morph"
       className="project-focus-menu project-focus-menu--preview"
-      label="切换项目与会话预览"
+      label="切换项目"
       onDismiss={onDismiss}
     >
       {groups.length === 0 ? (
         <p className="project-focus-menu__empty">尚未打开任何代码项目</p>
       ) : (
         groups.map(group => (
-          <section key={group.projectId} className="project-preview-group">
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked={group.active}
-              className="project-preview-group__header"
-              onClick={() => {
-                onDismiss()
-                onSelectProject(group.projectId)
-              }}
-            >
-              <span className="project-focus-menu__mark">
-                {group.active ? (
-                  <Check size={14} aria-hidden="true" />
-                ) : (
-                  group.isWork && <Briefcase size={13} aria-hidden="true" />
-                )}
-              </span>
-              <span className="project-preview-group__meta">
-                <strong>{group.name}</strong>
-                <small>{group.subtitle}</small>
-              </span>
-              {(group.pendingCount > 0 || group.runningCount > 0) && (
-                <span className="project-preview-group__counts">
-                  {group.pendingCount > 0 && (
-                    <span className="project-preview-pill" data-tone="warning">
-                      {group.pendingCount} 待确认
-                    </span>
-                  )}
-                  {group.runningCount > 0 && (
-                    <span className="project-preview-pill" data-tone="accent">
-                      {group.runningCount} 运行中
-                    </span>
-                  )}
-                </span>
-              )}
-            </button>
-            {group.sessions.length > 0 && (
-              <div className="project-preview-sessions">
-                {group.sessions.map(item => (
-                  <PreviewSessionRow
-                    key={item.key}
-                    item={item}
-                    busyKey={busyKey}
-                    onSelectSession={target => {
-                      onDismiss()
-                      onSelectSession(target)
-                    }}
-                    onQuickApproval={handleQuickApproval}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+          <ProjectPreviewGroupSection
+            key={group.projectId}
+            group={group}
+            busyKey={busyKey}
+            onSelectProject={onSelectProject}
+            onSelectSession={onSelectSession}
+            onQuickApproval={handleQuickApproval}
+            onDismiss={onDismiss}
+          />
         ))
       )}
       {workspaceCapability === 'available' && (

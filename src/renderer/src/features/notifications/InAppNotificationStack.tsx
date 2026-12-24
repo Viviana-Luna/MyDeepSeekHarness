@@ -1,7 +1,7 @@
 /**
  * 应用内玻璃浮层通知栈：运行在 renderer。
  * 当应用处于前台且其他项目/会话产生待提权审批、人工确认、回复完成或运行出错时，
- * 在窗口右上角呈现克制的玻璃通知卡片；支持点击直达目标会话及待提权的就地「允许本次 / 拒绝」。
+ * 在窗口右下角呈现克制的玻璃通知卡片；支持点击直达目标会话及待提权的就地「允许本次 / 拒绝」。
  */
 import { AlertCircle, CheckCircle2, ShieldAlert, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
@@ -35,7 +35,7 @@ function ToastIcon({ tone }: { readonly tone: InAppNotificationItem['tone'] }) {
   return <CheckCircle2 size={15} aria-hidden="true" />
 }
 
-/** 渲染右上角最多 3 条叠加的应用内液态玻璃通知浮层。 */
+/** 渲染右下角最多 3 条叠加的应用内液态玻璃通知浮层。 */
 export function InAppNotificationStack({
   items,
   busyApprovalId,

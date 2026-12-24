@@ -25,3 +25,16 @@ export type {
   DesktopProjectDeleteResult,
   DesktopProjectDeleteSessionAction,
 } from '../../../src/shared/projects.ts'
+export type {
+  DesktopJobChannel,
+  DesktopJobChunk,
+  DesktopJobKillResult,
+  DesktopJobOutputRead,
+  DesktopJobStatus,
+  DesktopJobStreamEvent,
+  DesktopJobSummary,
+} from '../../../src/shared/command-jobs.ts'
+export type {
+  DesktopSessionActivity,
+  DesktopSessionPhase,
+} from '../../../src/shared/notifications.ts'

@@ -211,12 +211,13 @@ function useNativeSessionNotifications(options: {
         )
       }
     }
-    setToasts(current =>
-      current.filter(
+    setToasts(current => {
+      const next = current.filter(
         toast =>
           !toast.id.startsWith('approval:') || currentKeys.has(toast.id.slice('approval:'.length)),
-      ),
-    )
+      )
+      return next.length === current.length ? current : next
+    })
   }, [emitNotification, resolveProjectId, setToasts, snapshot])
 
   useEffect(() => {
@@ -320,13 +321,14 @@ function useAcpSessionNotifications(options: {
         )
       }
     }
-    setToasts(current =>
-      current.filter(
+    setToasts(current => {
+      const next = current.filter(
         toast =>
           !toast.id.startsWith('acp-perm:') ||
           currentPermIds.has(toast.id.slice('acp-perm:'.length)),
-      ),
-    )
+      )
+      return next.length === current.length ? current : next
+    })
   }, [acpMetaList, emitNotification, setToasts, snapshot])
 }
 

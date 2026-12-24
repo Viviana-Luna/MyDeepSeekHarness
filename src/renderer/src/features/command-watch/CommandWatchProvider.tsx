@@ -200,7 +200,7 @@ function useJobsSubscription() {
 }
 
 function usePublishCommandWatchTabs(options: {
-  readonly workspaceTabs: ReturnType<typeof useWorkspaceTabs>
+  readonly publishCommandWatchGroup: ((group: CommandWatchTabGroup | null) => void) | undefined
   readonly activeWatchId: string | null
   readonly watchTabs: readonly CommandWatchTab[]
   readonly watchTabsRef: React.RefObject<readonly CommandWatchTab[]>
@@ -212,7 +212,7 @@ function usePublishCommandWatchTabs(options: {
   readonly rerunCommand: (tab: CommandWatchTab) => void
 }) {
   const {
-    workspaceTabs,
+    publishCommandWatchGroup,
     activeWatchId,
     watchTabs,
     watchTabsRef,
@@ -223,8 +223,9 @@ function usePublishCommandWatchTabs(options: {
     killJob,
     rerunCommand,
   } = options
-  const commandWatchGroup = useMemo<CommandWatchTabGroup>(
-    () => ({
+  const commandWatchGroup = useMemo<CommandWatchTabGroup | null>(() => {
+    if (watchTabs.length === 0) return null
+    return {
       activeId: activeWatchId,
       tabs: watchTabs.map(tab => {
         const live = findMatchingLiveJob(jobs, tab)
@@ -259,29 +260,28 @@ function usePublishCommandWatchTabs(options: {
           />
         )
       },
-    }),
-    [
-      activeWatchId,
-      closeWatchTab,
-      jobs,
-      killJob,
-      outputRevisions,
-      rerunCommand,
-      setActiveWatchId,
-      watchTabs,
-      watchTabsRef,
-    ],
-  )
+    }
+  }, [
+    activeWatchId,
+    closeWatchTab,
+    jobs,
+    killJob,
+    outputRevisions,
+    rerunCommand,
+    setActiveWatchId,
+    watchTabs,
+    watchTabsRef,
+  ])
 
   useEffect(() => {
-    workspaceTabs?.publishCommandWatchGroup(commandWatchGroup)
-  }, [commandWatchGroup, workspaceTabs])
+    publishCommandWatchGroup?.(commandWatchGroup)
+  }, [commandWatchGroup, publishCommandWatchGroup])
 
   useEffect(
     () => () => {
-      workspaceTabs?.publishCommandWatchGroup(null)
+      publishCommandWatchGroup?.(null)
     },
-    [workspaceTabs],
+    [publishCommandWatchGroup],
   )
 }
 
@@ -289,6 +289,9 @@ function usePublishCommandWatchTabs(options: {
 export function CommandWatchProvider({ children }: { readonly children: ReactNode }) {
   const store = useWorkspaceStore()
   const workspaceTabs = useWorkspaceTabs()
+  const publishCommandWatchGroup = workspaceTabs?.publishCommandWatchGroup
+  const workspaceTabsRef = useRef(workspaceTabs)
+  workspaceTabsRef.current = workspaceTabs
   const { jobs, outputRevisions } = useJobsSubscription()
   const [watchTabs, setWatchTabs] = useState<readonly CommandWatchTab[]>([])
   const [activeWatchId, setActiveWatchId] = useState<string | null>(null)
@@ -341,39 +344,37 @@ export function CommandWatchProvider({ children }: { readonly children: ReactNod
       })
       setActiveWatchId(id)
       const fullWorkTabId = `watch:${id}`
-      const beside = workspaceTabs?.focusedTabId ?? null
+      const tabsApi = workspaceTabsRef.current
+      const beside = tabsApi?.focusedTabId ?? null
       if (
         request.besideCurrent === true &&
-        workspaceTabs !== null &&
+        tabsApi !== null &&
         beside !== null &&
         beside !== fullWorkTabId &&
-        workspaceTabs.splitTab(fullWorkTabId, beside, 'right')
+        tabsApi.splitTab(fullWorkTabId, beside, 'right')
       ) {
         return id
       }
       store.setView('command-watch')
-      workspaceTabs?.focus(fullWorkTabId)
+      tabsApi?.focus(fullWorkTabId)
       return id
     },
-    [findJobForCall, store, workspaceTabs],
+    [findJobForCall, store],
   )
 
-  const closeWatchTab = useCallback(
-    (id: string) => {
-      // 关闭观察标签仅释放前端视图，绝对不向后台发送 kill 指令。
-      const closing = watchTabsRef.current.find(item => item.id === id)
-      const remaining = watchTabsRef.current.filter(item => item.id !== id)
-      watchTabsRef.current = remaining
-      setWatchTabs(remaining)
-      const nextSameProject =
-        closing === undefined
-          ? undefined
-          : remaining.findLast(item => item.projectId === closing.projectId)
-      setActiveWatchId(current => (current === id ? (nextSameProject?.id ?? null) : current))
-      workspaceTabs?.removeTab(`watch:${id}`)
-    },
-    [workspaceTabs],
-  )
+  const closeWatchTab = useCallback((id: string) => {
+    // 关闭观察标签仅释放前端视图，绝对不向后台发送 kill 指令。
+    const closing = watchTabsRef.current.find(item => item.id === id)
+    const remaining = watchTabsRef.current.filter(item => item.id !== id)
+    watchTabsRef.current = remaining
+    setWatchTabs(remaining)
+    const nextSameProject =
+      closing === undefined
+        ? undefined
+        : remaining.findLast(item => item.projectId === closing.projectId)
+    setActiveWatchId(current => (current === id ? (nextSameProject?.id ?? null) : current))
+    workspaceTabsRef.current?.removeTab(`watch:${id}`)
+  }, [])
 
   const killJob = useCallback(async (jobId: string) => {
     await window.dshDesktop?.jobs?.kill(jobId, '用户在终端观察标签中确认停止')
@@ -382,19 +383,20 @@ export function CommandWatchProvider({ children }: { readonly children: ReactNod
   const rerunCommand = useCallback(
     (tab: CommandWatchTab) => {
       if (tab.projectAccessId === undefined || tab.command.trim() === '') return
-      workspaceTabs?.requestTerminalCommand({
+      const tabsApi = workspaceTabsRef.current
+      tabsApi?.requestTerminalCommand({
         projectAccessId: tab.projectAccessId,
         projectName: tab.projectName ?? '当前项目',
         command: tab.command,
       })
-      workspaceTabs?.selectTerminalProject(tab.projectAccessId)
+      tabsApi?.selectTerminalProject(tab.projectAccessId)
       store.setView('terminal')
     },
-    [store, workspaceTabs],
+    [store],
   )
 
   usePublishCommandWatchTabs({
-    workspaceTabs,
+    publishCommandWatchGroup,
     activeWatchId,
     watchTabs,
     watchTabsRef,
