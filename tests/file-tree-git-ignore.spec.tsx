@@ -18,6 +18,7 @@ import {
   ProjectAccessRegistry,
   type ProjectDirectoryEntry,
 } from '../src/runtime/workspace/project-service.ts'
+import { resolveGitIgnoredPaths } from '../src/runtime/workspace/git-ignore-resolver.ts'
 import { parseDirectoryListing } from '../src/renderer/src/features/project-workspace/project-types.ts'
 
 const mockedWorkspace = vi.hoisted(() => ({
@@ -126,6 +127,17 @@ describe('文件树 Git 忽略状态后端识别', () => {
     const distEntries = await listEntries(repo, 'dist')
     expect(distEntries.find(item => item.name === 'bundle.js')?.gitIgnored).toBe(true)
     expect(distEntries.find(item => item.name === 'assets')?.gitIgnored).toBe(true)
+
+    // 传入以 `:` 开头的 pathspec 特殊候选名时，不得触发 git 退出码 128 导致整批忽略结果被清空。
+    const withMagicCandidate = await resolveGitIgnoredPaths(repo, [
+      { relativePath: ':magic-name.txt', kind: 'file' },
+      { relativePath: 'dist', kind: 'directory' },
+      { relativePath: 'debug.log', kind: 'file' },
+      { relativePath: 'index.ts', kind: 'file' },
+    ])
+    expect(withMagicCandidate.has('dist')).toBe(true)
+    expect(withMagicCandidate.has('debug.log')).toBe(true)
+    expect(withMagicCandidate.has('index.ts')).toBe(false)
   })
 
   it('非 Git 目录与不可用 git 路径均安全降级，不影响正常文件列表返回', async () => {
@@ -195,5 +207,9 @@ describe('文件树 Git 忽略项前端解析与渲染', () => {
     )
     expect(css).toContain(".tree-row[data-git-ignored='true']")
     expect(css).toContain('color: GrayText;')
+    expect(css).toContain(
+      ".tree-row-shell:hover > .tree-row[data-git-ignored='true']:not(.is-selected)",
+    )
+    expect(css).toContain(".tree-row[data-git-ignored='true'].is-selected")
   })
 })

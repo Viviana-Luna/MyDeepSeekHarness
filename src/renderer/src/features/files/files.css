@@ -1444,8 +1444,17 @@
     color: HighlightText;
   }
   .tree-row[data-git-ignored='true']:not(.is-selected),
-  .tree-row[data-git-ignored='true']:not(.is-selected) .file-icon {
+  .tree-row[data-git-ignored='true']:not(.is-selected) .file-icon,
+  .tree-row-shell:hover > .tree-row[data-git-ignored='true']:not(.is-selected),
+  .tree-row-shell:hover > .tree-row[data-git-ignored='true']:not(.is-selected) .file-icon {
     color: GrayText;
+    opacity: 1;
+  }
+  .tree-row[data-git-ignored='true'].is-selected,
+  .tree-row[data-git-ignored='true'].is-selected .file-icon,
+  .tree-row-shell.is-selected > .tree-row[data-git-ignored='true'],
+  .tree-row-shell.is-selected > .tree-row[data-git-ignored='true'] .file-icon {
+    color: HighlightText;
     opacity: 1;
   }
   .right-file-browser {

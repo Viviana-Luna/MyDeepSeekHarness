@@ -70,18 +70,28 @@ export const AcpPlanRow = memo(function AcpPlanRow({
   virtualKey,
   item,
   projectCwd,
+  collapsed: controlledCollapsed,
+  onToggleCollapsed,
   onOpenFile,
 }: {
   readonly virtualKey: string
   readonly item: AcpPlanItem
   readonly projectCwd: string
+  readonly collapsed?: boolean | undefined
+  readonly onToggleCollapsed?: (() => void) | undefined
   readonly onOpenFile?: AcpOpenFileHandler | undefined
 }) {
-  const [collapsed, setCollapsed] = useState(false)
+  const [localCollapsed, setLocalCollapsed] = useState(false)
+  const collapsed = controlledCollapsed ?? localCollapsed
+  const toggleCollapsed = () => {
+    if (onToggleCollapsed !== undefined) onToggleCollapsed()
+    else setLocalCollapsed(current => !current)
+  }
   const title = item.title?.trim() || '执行计划'
   const fileName = item.filePath ? extractFileName(item.filePath) : null
   const hasMarkdown = typeof item.markdown === 'string' && item.markdown.trim().length > 0
   const hasEntries = item.entries.length > 0
+  const hasBody = Boolean(item.summary) || hasMarkdown || hasEntries
   const completedCount = hasEntries ? countCompletedEntries(item.entries) : 0
 
   return (
@@ -113,18 +123,20 @@ export const AcpPlanRow = memo(function AcpPlanRow({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            className="acp-plan-card__toggle"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? '展开执行计划' : '收起执行计划'}
-            onClick={() => setCollapsed(current => !current)}
-          >
-            <span>{collapsed ? '展开' : '收起'}</span>
-            <ChevronDown className="acp-plan-card__chevron" size={13} aria-hidden="true" />
-          </button>
+          {hasBody && (
+            <button
+              type="button"
+              className="acp-plan-card__toggle"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? '展开执行计划' : '收起执行计划'}
+              onClick={toggleCollapsed}
+            >
+              <span>{collapsed ? '展开' : '收起'}</span>
+              <ChevronDown className="acp-plan-card__chevron" size={13} aria-hidden="true" />
+            </button>
+          )}
         </header>
-        {!collapsed && (
+        {hasBody && !collapsed && (
           <div className="acp-plan-card__body">
             {item.summary && <p className="acp-plan-card__summary">{item.summary}</p>}
             {hasMarkdown && (

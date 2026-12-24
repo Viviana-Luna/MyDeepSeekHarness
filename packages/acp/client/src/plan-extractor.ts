@@ -12,6 +12,7 @@ import type { AcpPlanEntry } from '../types.d.ts'
 export interface AcpPlanTextEdit {
   readonly target: string
   readonly replacement: string
+  readonly allowMultiple?: boolean
 }
 
 /** 归一化后的单次执行计划增量更新载荷。 */
@@ -74,6 +75,12 @@ function normalizePlanPath(rawPath: string): string {
     .trim()
     .replace(/^file:\/\//iu, '')
     .replace(/^\/+([a-z]:(?:\/|\\|$))/iu, '$1')
+}
+
+/** 将计划文件路径规范为统一斜杠与小写形式，供跨平台与 `file://` URI 对比使用。 */
+export function normalizePlanPathKey(rawPath: string | null | undefined): string {
+  if (!rawPath) return ''
+  return normalizePlanPath(rawPath).replaceAll('\\', '/').toLowerCase()
 }
 
 function extractFileBaseName(rawPath: string): string {
@@ -181,7 +188,8 @@ export function extractPlanFromUpdate(update: Record<string, unknown>): AcpPlanU
   const title =
     readNonEmptyString(update, 'title', 'name') ?? derivePlanTitleFromMarkdown(markdown, filePath)
   const summary = readNonEmptyString(update, 'summary', 'description')
-  if (!hasEntriesArray && markdown === null) return null
+  const hasNonEmptyEntries = entries !== undefined && entries.length > 0
+  if (!hasNonEmptyEntries && markdown === null) return null
   return {
     ...(title ? { title: truncateBounded(title, MAX_PLAN_TITLE_CHARS) } : {}),
     ...(summary ? { summary: truncateBounded(summary, MAX_PLAN_SUMMARY_CHARS) } : {}),
@@ -204,17 +212,25 @@ function findPathFromLocations(locations: unknown): string | null {
 function findDiffForPlan(
   rawContent: unknown,
   targetPath: string | null,
+  artifactMeta: Record<string, unknown> | null,
 ): { readonly path: string; readonly newText: string } | null {
   if (!Array.isArray(rawContent)) return null
-  const normalizedTarget = targetPath ? normalizePlanPath(targetPath).toLowerCase() : null
+  const normalizedTarget = targetPath ? normalizePlanPathKey(targetPath) : null
   for (const item of rawContent) {
     if (!isRecord(item) || item.type !== 'diff') continue
     if (typeof item.path !== 'string' || typeof item.newText !== 'string') continue
     const itemPath = normalizePlanPath(item.path)
-    if (normalizedTarget === null || itemPath.toLowerCase() === normalizedTarget) {
+    const itemPathKey = normalizePlanPathKey(itemPath)
+    if (normalizedTarget === null) {
+      if (isPlanMarkdownPath(itemPath, artifactMeta)) {
+        return { path: itemPath, newText: item.newText }
+      }
+      continue
+    }
+    if (itemPathKey === normalizedTarget) {
       return { path: itemPath, newText: item.newText }
     }
-    if (extractFileBaseName(itemPath).toLowerCase() === extractFileBaseName(normalizedTarget)) {
+    if (extractFileBaseName(itemPathKey) === extractFileBaseName(normalizedTarget)) {
       return { path: itemPath, newText: item.newText }
     }
   }
@@ -237,8 +253,18 @@ function pickArtifactMetadata(
   return null
 }
 
+function readAllowMultiple(record: Record<string, unknown>): boolean {
+  return (
+    record.AllowMultiple === true ||
+    record.allowMultiple === true ||
+    record.replace_all === true ||
+    record.replaceAll === true
+  )
+}
+
 function extractToolEdits(args: Record<string, unknown>): AcpPlanTextEdit[] {
   const edits: AcpPlanTextEdit[] = []
+  const parentMultiple = readAllowMultiple(args)
   const rawEdits = pickEditArray(args)
   if (rawEdits) {
     for (const item of rawEdits) {
@@ -260,7 +286,8 @@ function extractToolEdits(args: Record<string, unknown>): AcpPlanTextEdit[] {
         'newText',
       )
       if (target !== null && target.length > 0 && replacement !== null) {
-        edits.push({ target, replacement })
+        const allowMultiple = readAllowMultiple(item) || parentMultiple
+        edits.push({ target, replacement, ...(allowMultiple ? { allowMultiple: true } : {}) })
       }
     }
     return edits
@@ -284,17 +311,19 @@ function extractToolEdits(args: Record<string, unknown>): AcpPlanTextEdit[] {
     'newText',
   )
   if (target !== null && target.length > 0 && replacement !== null) {
-    edits.push({ target, replacement })
+    edits.push({ target, replacement, ...(parentMultiple ? { allowMultiple: true } : {}) })
   }
   return edits
 }
 
 function extractStepToolPlan(
   toolName: string,
+  title: string | null,
   args: Record<string, unknown>,
   toolCallId: string,
 ): AcpPlanUpdatePatch | null {
-  if (!PLAN_STEP_TOOLS.has(toolName)) return null
+  const candidateName = toolName || (title ?? '').trim().toLowerCase()
+  if (!PLAN_STEP_TOOLS.has(candidateName)) return null
   const rawSteps = args.steps ?? args.entries ?? args.todos ?? args.plan
   if (!Array.isArray(rawSteps)) return null
   const entries = normalizePlanEntries(rawSteps)
@@ -317,7 +346,7 @@ export function extractPlanFromToolUpdate(input: {
   const normalizedName = (input.toolName ?? '').trim().toLowerCase()
   const args = isRecord(input.rawInput) ? input.rawInput : null
   if (args) {
-    const stepPlan = extractStepToolPlan(normalizedName, args, input.toolCallId)
+    const stepPlan = extractStepToolPlan(normalizedName, input.title, args, input.toolCallId)
     if (stepPlan) return stepPlan
   }
   const artifactMeta = pickArtifactMetadata(args)
@@ -325,7 +354,7 @@ export function extractPlanFromToolUpdate(input: {
     (args
       ? readNonEmptyString(args, 'Path', 'path', 'TargetFile', 'file_path', 'filePath')
       : null) ?? findPathFromLocations(input.locations)
-  const matchedDiff = findDiffForPlan(input.rawContent, rawPath)
+  const matchedDiff = findDiffForPlan(input.rawContent, rawPath, artifactMeta)
   const resolvedPath = rawPath ?? matchedDiff?.path ?? null
   if (!resolvedPath || !isPlanMarkdownPath(resolvedPath, artifactMeta)) return null
 
@@ -362,18 +391,24 @@ export function extractPlanFromToolUpdate(input: {
   return null
 }
 
-/** 按顺序对已有 Plan Markdown 应用增量文本替换；若存在未命中的目标片段则返回 `null` 保持原样。 */
+/** 按顺序对已有 Plan Markdown 应用增量文本替换；兼容 CRLF、顺序依赖补丁与默认单次精确替换。 */
 export function applyPlanTextEdits(
   markdown: string,
   edits: readonly AcpPlanTextEdit[],
 ): string | null {
   if (edits.length === 0) return null
+  let next = markdown.replaceAll('\r\n', '\n')
   for (const edit of edits) {
-    if (!edit.target || !markdown.includes(edit.target)) return null
-  }
-  let next = markdown
-  for (const edit of edits) {
-    next = next.replaceAll(edit.target, edit.replacement)
+    const target = edit.target.replaceAll('\r\n', '\n')
+    const replacement = edit.replacement.replaceAll('\r\n', '\n')
+    if (!target) return null
+    const index = next.indexOf(target)
+    if (index < 0) return null
+    if (edit.allowMultiple) {
+      next = next.split(target).join(replacement)
+    } else {
+      next = `${next.slice(0, index)}${replacement}${next.slice(index + target.length)}`
+    }
   }
   return truncateBounded(next, MAX_PLAN_MARKDOWN_CHARS)
 }

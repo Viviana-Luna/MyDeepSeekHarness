@@ -22,7 +22,7 @@ import type { AcpTimelineItem } from './acp-types.ts'
 import { useAcpScrollFollow } from './useAcpScrollFollow.ts'
 
 const DEFAULT_ROW_GAP = 16
-const COMPACT_EVENT_ROW_GAP = 5
+const COMPACT_EVENT_ROW_GAP = 8
 
 function isLatestTurnCompacting(items: readonly AcpTimelineItem[]): boolean {
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -101,6 +101,7 @@ export const AcpMessageList = memo(function AcpMessageList({
   const listRef = useRef<HTMLOListElement>(null)
   const expandedTurns = useToggleKeySet()
   const expandedExplore = useToggleKeySet()
+  const collapsedPlans = useToggleKeySet()
   const last = items.at(-1)
   const tailVersion = buildTailVersion(items, last, running)
   const scroll = useAcpScrollFollow({ containerRef, listRef, tailVersion, visible })
@@ -178,6 +179,8 @@ export const AcpMessageList = memo(function AcpMessageList({
               running: running && visible,
               onToggleTurn: expandedTurns.toggle,
               onToggleExplore: expandedExplore.toggle,
+              collapsedPlanIds: collapsedPlans.keys,
+              onTogglePlan: collapsedPlans.toggle,
               onOpenFile,
             }),
           )}

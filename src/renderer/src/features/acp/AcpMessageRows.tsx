@@ -458,6 +458,8 @@ export function renderFlatAcpRow(input: {
   readonly running: boolean
   readonly onToggleTurn: (turnKey: string) => void
   readonly onToggleExplore: (groupKey: string) => void
+  readonly collapsedPlanIds?: ReadonlySet<string> | undefined
+  readonly onTogglePlan?: ((planId: string) => void) | undefined
   readonly onOpenFile?: AcpOpenFileHandler | undefined
 }): ReactNode {
   const {
@@ -468,6 +470,8 @@ export function renderFlatAcpRow(input: {
     running,
     onToggleTurn,
     onToggleExplore,
+    collapsedPlanIds,
+    onTogglePlan,
     onOpenFile,
   } = input
   if (row.kind === 'turn-toggle') {
@@ -557,6 +561,8 @@ export function renderFlatAcpRow(input: {
         virtualKey={row.key}
         item={item}
         projectCwd={projectCwd}
+        collapsed={collapsedPlanIds ? collapsedPlanIds.has(item.id) : undefined}
+        onToggleCollapsed={onTogglePlan ? () => onTogglePlan(item.id) : undefined}
         onOpenFile={onOpenFile}
       />
     )

@@ -9,6 +9,7 @@ import { ACP_IMAGE_MAX_ITEMS } from './image-attachments.ts'
 import {
   applyPlanTextEdits,
   derivePlanTitleFromMarkdown,
+  normalizePlanPathKey,
   type AcpPlanUpdatePatch,
 } from './plan-extractor.ts'
 import type { NormalizedSessionUpdate } from './update-normalizer.ts'
@@ -17,17 +18,23 @@ const MAX_TIMELINE_ITEMS = 600
 
 type AcpPlanItem = Extract<AcpTimelineItem, { kind: 'plan' }>
 
-function normalizePlanPathKey(filePath: string | null | undefined): string {
-  return filePath ? filePath.trim().replaceAll('\\', '/').toLowerCase() : ''
-}
+const FAILED_OR_REJECTED_TOOL_STATUSES = new Set([
+  'failed',
+  'error',
+  'cancelled',
+  'canceled',
+  'rejected',
+])
+const COMPLETED_TOOL_STATUSES = new Set(['completed', 'done'])
 
 function buildMergedPlanItem(input: {
   readonly id: string
   readonly base: AcpPlanItem | null
   readonly patch: AcpPlanUpdatePatch
   readonly nextMarkdown: string | null
+  readonly inheritEntries: boolean
 }): AcpPlanItem {
-  const { id, base, patch, nextMarkdown } = input
+  const { id, base, patch, nextMarkdown, inheritEntries } = input
   const filePath = patch.filePath ?? base?.filePath ?? null
   const markdown = nextMarkdown ?? base?.markdown ?? null
   const title =
@@ -35,8 +42,11 @@ function buildMergedPlanItem(input: {
     (nextMarkdown !== null ? derivePlanTitleFromMarkdown(nextMarkdown, filePath) : null) ??
     base?.title ??
     null
-  const summary = patch.summary ?? base?.summary ?? null
-  const entries = patch.entries !== undefined ? patch.entries : (base?.entries ?? [])
+  const summary = patch.summary ?? (inheritEntries ? (base?.summary ?? null) : null)
+  let entries = patch.entries
+  if (entries === undefined) {
+    entries = inheritEntries ? (base?.entries ?? []) : []
+  }
   return {
     kind: 'plan',
     id,
@@ -54,6 +64,10 @@ export class AcpTimelineStore {
   private items: AcpTimelineItem[] = []
   private readonly toolIndexByCallId = new Map<string, number>()
   private readonly appliedPlanEditToolIds = new Set<string>()
+  private readonly planToolContextByCallId = new Map<
+    string,
+    { readonly filePath: string | null; readonly summary: string | null }
+  >()
   private readonly emit: (event: AcpSessionEvent) => void
   private readonly hasListeners: (() => boolean) | undefined
   private currentTurnPlanIndex = -1
@@ -90,6 +104,7 @@ export class AcpTimelineStore {
     this.items = []
     this.toolIndexByCallId.clear()
     this.appliedPlanEditToolIds.clear()
+    this.planToolContextByCallId.clear()
     this.currentTurnPlanIndex = -1
     this.streamingAssistantIndex = -1
     this.streamingThoughtIndex = -1
@@ -102,10 +117,18 @@ export class AcpTimelineStore {
         ? cachedItems.slice(cachedItems.length - MAX_TIMELINE_ITEMS)
         : cachedItems
     const next: AcpTimelineItem[] = []
+    this.appliedPlanEditToolIds.clear()
+    this.planToolContextByCallId.clear()
     for (const raw of sliced) {
       const cloned = structuredClone(raw)
       if ((cloned.kind === 'assistant' || cloned.kind === 'thought') && cloned.streaming) {
         cloned.streaming = false
+      }
+      if (
+        cloned.kind === 'tool' &&
+        COMPLETED_TOOL_STATUSES.has(cloned.status.trim().toLowerCase())
+      ) {
+        this.appliedPlanEditToolIds.add(cloned.toolCallId)
       }
       next.push(cloned)
     }
@@ -250,9 +273,46 @@ export class AcpTimelineStore {
     } else {
       this.append(merged)
     }
-    if (update.planUpdate) {
-      this.upsertPlan(update.planUpdate)
+    this.applyToolPlanUpdate(merged, update)
+  }
+
+  private applyToolPlanUpdate(
+    merged: Extract<AcpTimelineItem, { kind: 'tool' }>,
+    update: Extract<NormalizedSessionUpdate, { kind: 'tool' }>,
+  ): void {
+    const status = merged.status.trim().toLowerCase()
+    if (update.planUpdate?.filePath) {
+      this.planToolContextByCallId.set(merged.toolCallId, {
+        filePath: update.planUpdate.filePath,
+        summary: update.planUpdate.summary ?? null,
+      })
     }
+    // 失败、取消或被拒绝的工具调用不得向时间轴写入未生效的计划内容。
+    if (FAILED_OR_REJECTED_TOOL_STATUSES.has(status)) return
+    let patch = update.planUpdate
+    // 首包通过 ArtifactMetadata 识别为计划工具、后续 tool_call_update 省略 rawInput 仅发 diff 时继续合并正文。
+    if (!patch && update.diffs.length > 0) {
+      const remembered = this.planToolContextByCallId.get(merged.toolCallId)
+      if (remembered?.filePath) {
+        const targetKey = normalizePlanPathKey(remembered.filePath)
+        const matchedDiff = update.diffs.find(
+          diff => normalizePlanPathKey(diff.path) === targetKey && diff.newText.trim().length > 0,
+        )
+        if (matchedDiff) {
+          patch = {
+            title: derivePlanTitleFromMarkdown(matchedDiff.newText, remembered.filePath),
+            ...(remembered.summary ? { summary: remembered.summary } : {}),
+            markdown: matchedDiff.newText,
+            filePath: remembered.filePath,
+            sourceToolCallId: merged.toolCallId,
+          }
+        }
+      }
+    }
+    if (!patch) return
+    // 待用户审批的 pending 工具调用不提前写入或修订计划，避免被拒绝后留下幻影修改。
+    if (status === 'pending') return
+    this.upsertPlan(patch)
   }
 
   /** 按当前轮次原地更新或插入 ACP 执行计划（支持标准步骤清单、Markdown 计划文档与增量修订补丁）。 */
@@ -262,18 +322,22 @@ export class AcpTimelineStore {
       this.currentTurnPlanIndex >= 0 && this.items[this.currentTurnPlanIndex]?.kind === 'plan'
         ? (this.items[this.currentTurnPlanIndex] as AcpPlanItem)
         : null
-    const baseline = existing ?? this.findPreviousMarkdownPlan(patch.filePath)
+    const hasFullMarkdown = typeof patch.markdown === 'string' && patch.markdown.trim().length > 0
+    const isIncrementalEdit = !hasFullMarkdown && Boolean(patch.edits && patch.edits.length > 0)
+    const baseline =
+      existing ?? (isIncrementalEdit ? this.findPreviousMarkdownPlan(patch.filePath) : null)
     const resolvedMarkdown = this.resolvePlanMarkdown(patch, baseline)
-    const hasEntries = patch.entries !== undefined
+    const hasEntries = patch.entries !== undefined && patch.entries.length > 0
     if (resolvedMarkdown === null && !hasEntries) {
       if (existing === null) return
-      if (!patch.title && !patch.summary && !patch.filePath) return
+      if (patch.entries === undefined && !patch.title && !patch.summary && !patch.filePath) return
     }
     const item = buildMergedPlanItem({
       id: existing ? existing.id : `plan:${randomUUID()}`,
-      base: existing ?? (resolvedMarkdown !== null ? baseline : null),
+      base: existing ?? (isIncrementalEdit && resolvedMarkdown !== null ? baseline : null),
       patch,
       nextMarkdown: resolvedMarkdown,
+      inheritEntries: existing !== null,
     })
     if (existing !== null) {
       this.items[this.currentTurnPlanIndex] = item
@@ -289,7 +353,13 @@ export class AcpTimelineStore {
     for (let index = this.items.length - 1; index >= 0; index -= 1) {
       const item = this.items[index]
       if (!item || item.kind !== 'plan' || !item.markdown) continue
-      if (targetKey && normalizePlanPathKey(item.filePath) === targetKey) return item
+      const itemKey = normalizePlanPathKey(item.filePath)
+      if (targetKey) {
+        if (itemKey === targetKey) return item
+        // 明确指定了目标文件路径时，禁止兜底修改另一路径的不同计划文档。
+        if (itemKey === '' && fallback === null) fallback = item
+        continue
+      }
       if (fallback === null) fallback = item
     }
     return fallback

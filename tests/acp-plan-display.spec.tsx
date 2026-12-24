@@ -11,6 +11,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AcpTimelineStore } from '../packages/acp/client/src/timeline-store.ts'
+import {
+  applyPlanTextEdits,
+  extractPlanFromToolUpdate,
+  extractPlanFromUpdate,
+} from '../packages/acp/client/src/plan-extractor.ts'
 import { buildCachedSessionSnapshot } from '../packages/acp/client/src/session-snapshots.ts'
 import { normalizeSessionUpdate } from '../packages/acp/client/src/update-normalizer.ts'
 import type { AcpSessionSummary, AcpTimelineItem } from '../packages/acp/client/types.d.ts'
@@ -284,5 +289,212 @@ describe('反重力（Antigravity）与标准 ACP Plan 展示链路', () => {
     expect(screen.queryByText('阅读项目说明。')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '展开执行计划' }))
     expect(screen.getByText('阅读项目说明。')).toBeTruthy()
+  })
+
+  it('拒绝/待审批工具不写入计划，跨轮新计划不串味旧摘要，且水合后不重复应用编辑补丁', () => {
+    const store = new AcpTimelineStore(() => undefined)
+    store.append({ kind: 'user', id: 'u-1', text: '写第一版计划', createdAt: 1 })
+
+    // pending（待审批）或 failed/cancelled 工具均不得提前写入计划。
+    for (const status of ['pending', 'failed', 'cancelled']) {
+      const blocked = normalizeSessionUpdate({
+        sessionId: 'remote-plan-3',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: `call-blocked-${status}`,
+          name: 'write_file',
+          status,
+          args: { Path: ANTIGRAVITY_PLAN_PATH, Content: '# 不应生效的计划' },
+        },
+      })
+      if (blocked.kind === 'tool') store.upsertToolCall(blocked)
+    }
+    expect(store.snapshot().filter(item => item.kind === 'plan')).toHaveLength(0)
+
+    // 首包通过 ArtifactMetadata 建立计划上下文，后续仅返回 diff 时仍可合并正文。
+    const initialCall = normalizeSessionUpdate({
+      sessionId: 'remote-plan-3',
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-diff-only',
+        name: 'write_file',
+        status: 'in_progress',
+        args: {
+          Path: 'C:\\Users\\demo\\.gemini\\antigravity-cli\\brain\\abc\\custom-spec.md',
+          ArtifactMetadata: { RequestFeedback: true, Summary: '第一轮摘要' },
+          Content: '# 第一轮计划\n\n第一段\n第一段',
+        },
+      },
+    })
+    if (initialCall.kind === 'tool') store.upsertToolCall(initialCall)
+
+    const diffOnlyFollowUp = normalizeSessionUpdate({
+      sessionId: 'remote-plan-3',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-diff-only',
+        status: 'completed',
+        content: [
+          {
+            type: 'diff',
+            path: 'file:///C:/Users/demo/.gemini/antigravity-cli/brain/abc/custom-spec.md',
+            newText: '# 第一轮计划（终稿）\n\n第一段\n第一段',
+          },
+        ],
+      },
+    })
+    if (diffOnlyFollowUp.kind === 'tool') store.upsertToolCall(diffOnlyFollowUp)
+
+    // 标题回退识别 update_steps（toolName 缺失但 title 为 update_steps）。
+    const stepByTitle = normalizeSessionUpdate({
+      sessionId: 'remote-plan-3',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-steps-title',
+        title: 'update_steps',
+        status: 'completed',
+        args: { steps: [{ title: '步骤 A', status: 'done' }] },
+      },
+    })
+    if (stepByTitle.kind === 'tool') store.upsertToolCall(stepByTitle)
+
+    // 第 2 轮写入一份全新计划时，不得继承第 1 轮的旧摘要与旧步骤。
+    store.append({ kind: 'user', id: 'u-2', text: '写全新第二轮计划', createdAt: 2 })
+    const secondPlanWrite = normalizeSessionUpdate({
+      sessionId: 'remote-plan-3',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-second-plan',
+        name: 'write_file',
+        status: 'completed',
+        args: {
+          Path: ANTIGRAVITY_PLAN_PATH,
+          Content: '# 第二轮全新计划\n\n正文内容',
+        },
+      },
+    })
+    if (secondPlanWrite.kind === 'tool') store.upsertToolCall(secondPlanWrite)
+
+    // 第 3 轮对另一不存在路径发起增量编辑，禁止兜底篡改前一份不同路径的计划。
+    store.append({ kind: 'user', id: 'u-3', text: '改别的文件', createdAt: 3 })
+    const mismatchedEdit = normalizeSessionUpdate({
+      sessionId: 'remote-plan-3',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-other-edit',
+        name: 'edit_file',
+        status: 'completed',
+        args: {
+          Path: 'C:\\Users\\demo\\.gemini\\antigravity-cli\\brain\\xyz\\implementation_plan.md',
+          Target: '正文内容',
+          Replacement: '误改内容',
+        },
+      },
+    })
+    if (mismatchedEdit.kind === 'tool') store.upsertToolCall(mismatchedEdit)
+
+    const plans = store.snapshot().filter(item => item.kind === 'plan')
+    expect(plans).toHaveLength(2)
+    expect(plans[0]?.kind === 'plan' ? plans[0].title : '').toBe('第一轮计划（终稿）')
+    expect(plans[0]?.kind === 'plan' ? plans[0].entries : []).toHaveLength(1)
+    expect(plans[1]?.kind === 'plan' ? plans[1].summary : undefined).toBeUndefined()
+    expect(plans[1]?.kind === 'plan' ? plans[1].entries : []).toEqual([])
+
+    // 水合恢复后重复投递已完成编辑工具调用，不重复应用。
+    const restored = new AcpTimelineStore(() => undefined)
+    restored.hydrate(store.snapshot())
+    const replayEdit = normalizeSessionUpdate({
+      sessionId: 'remote-plan-3',
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-second-plan',
+        name: 'edit_file',
+        status: 'completed',
+        args: {
+          Path: ANTIGRAVITY_PLAN_PATH,
+          Target: '正文内容',
+          Replacement: '不该重复应用',
+        },
+      },
+    })
+    if (replayEdit.kind === 'tool') restored.upsertToolCall(replayEdit)
+    const afterReplay = restored.snapshot().filter(item => item.kind === 'plan')
+    expect(afterReplay).toHaveLength(2)
+    expect(afterReplay[1]?.kind === 'plan' ? afterReplay[1].markdown : '').toContain('正文内容')
+  })
+
+  it('补丁替换支持 CRLF、顺序依赖、默认单次替换与多 diff 精准筛选，且空通知不生成空卡片', () => {
+    // 默认只替换首次命中，allowMultiple 才全量替换，同时兼容 CRLF 与链式依赖编辑。
+    const single = applyPlanTextEdits('第一行\r\nfoo\r\nfoo', [
+      { target: 'foo', replacement: 'bar' },
+      { target: 'bar\nfoo', replacement: 'done' },
+    ])
+    expect(single).toBe('第一行\ndone')
+
+    const multi = applyPlanTextEdits('a\nb\na', [
+      { target: 'a', replacement: 'x', allowMultiple: true },
+    ])
+    expect(multi).toBe('x\nb\nx')
+
+    // 空 entries 且无正文的标准 plan 通知返回 null。
+    expect(extractPlanFromUpdate({ sessionUpdate: 'plan', entries: [] })).toBeNull()
+
+    // 多 diff 数组无显式 Path 时只挑选真正的计划 Markdown diff。
+    const fromMultiDiff = extractPlanFromToolUpdate({
+      toolCallId: 'c-diff',
+      toolName: 'write_file',
+      title: 'write_file',
+      rawInput: {},
+      locations: [],
+      rawContent: [
+        { type: 'diff', path: 'src/index.ts', newText: 'export const x = 1' },
+        {
+          type: 'diff',
+          path: 'C:\\Users\\demo\\.gemini\\antigravity-cli\\brain\\1\\implementation_plan.md',
+          newText: '# 正确命中的计划\n\n步骤说明',
+        },
+      ],
+    })
+    expect(fromMultiDiff?.title).toBe('正确命中的计划')
+  })
+
+  it('AcpMessageList 重渲染时保留计划卡片手动折叠态，无正文卡片隐藏折叠按钮', () => {
+    const planItem: AcpTimelineItem = {
+      kind: 'plan',
+      id: 'plan:persist-1',
+      title: '可折叠计划',
+      markdown: '详细方案正文',
+      entries: [],
+      updatedAt: 1,
+    }
+    const emptyPlan: AcpTimelineItem = {
+      kind: 'plan',
+      id: 'plan:empty-1',
+      title: '仅标题计划',
+      entries: [],
+      updatedAt: 2,
+    }
+    const { rerender } = render(
+      <AcpMessageList
+        sessionKey="acp-plan-persist"
+        items={[planItem, emptyPlan]}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running={false}
+      />,
+    )
+
+    expect(screen.getAllByRole('button', { name: /执行计划/u })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '收起执行计划' }))
+    expect(screen.queryByText('详细方案正文')).toBeNull()
+
+    rerender(
+      <AcpMessageList
+        sessionKey="acp-plan-persist"
+        items={[{ ...planItem, markdown: '更新后的详细方案正文', updatedAt: 3 }, emptyPlan]}
+        projectCwd="E:\\Projects\\MyDeepSeekHarness"
+        running={false}
+      />,
+    )
+    expect(screen.queryByText('更新后的详细方案正文')).toBeNull()
   })
 })
