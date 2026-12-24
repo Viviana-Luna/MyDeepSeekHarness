@@ -232,6 +232,7 @@ describe('sandbox preload 能力白名单', () => {
     await bridge.projectTasks.list?.('project')
     await bridge.projectTasks.save?.(task)
     await bridge.projectTasks.remove?.('task-1')
+    await bridge.projectTasks.remove?.('task-1', 'project')
     await bridge.projectTasks.reorder?.('project', ['task-1'])
     const fileWorkspace = {
       projectId: '0123456789abcdef01234567',
@@ -297,6 +298,7 @@ describe('sandbox preload 能力白名单', () => {
       ['dsh-desktop:project-tasks:list', 'project'],
       ['dsh-desktop:project-tasks:save', task],
       ['dsh-desktop:project-tasks:remove', 'task-1'],
+      ['dsh-desktop:project-tasks:remove', 'task-1', 'project'],
       ['dsh-desktop:project-tasks:reorder', 'project', ['task-1']],
       ['dsh-desktop:file-state:read', fileWorkspace.projectId],
       ['dsh-desktop:file-state:save', fileWorkspace],

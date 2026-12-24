@@ -139,6 +139,8 @@ function TaskEditorDialog({
   }
   const submit = async () => {
     if (seed === null) return
+    setError(null)
+    onClearServerError()
     try {
       const saved = await onSave({
         ...(seed.draft.taskId === undefined ? {} : { taskId: seed.draft.taskId }),
@@ -409,6 +411,9 @@ export function ProjectTasksPanel({ visible = true }: { visible?: boolean }) {
   const workspace = useOptionalProjectWorkspace()
   const { informationCollapsed } = useWorkspaceSnapshot()
   const [editor, setEditor] = useState<EditorSeed | null>(null)
+  useEffect(() => {
+    setEditor(null)
+  }, [tasks.projectId])
   const configTaskIds = useMemo(
     () => tasks.tasks.filter(task => task.source !== 'file').map(task => task.id),
     [tasks.tasks],
@@ -452,7 +457,7 @@ export function ProjectTasksPanel({ visible = true }: { visible?: boolean }) {
             task={task}
             configIndex={configTaskIds.indexOf(task.id)}
             configCount={configTaskIds.length}
-            busy={tasks.mutation === task.id}
+            busy={tasks.mutation !== null}
             mutationActive={tasks.mutation !== null}
             canOpenScriptFile={workspace !== null}
             onRun={tasks.runTask}

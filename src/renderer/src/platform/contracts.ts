@@ -254,7 +254,7 @@ export interface DesktopWindowApi {
 export interface DesktopProjectTasksApi {
   list(projectId: string): Promise<readonly DesktopProjectTaskDefinition[]>
   save(request: DesktopProjectTaskSaveRequest): Promise<DesktopProjectTaskDefinition>
-  remove(taskId: string): Promise<void>
+  remove(taskId: string, projectId?: string): Promise<void>
   reorder(projectId: string, taskIds: readonly string[]): Promise<void>
   onEvent(listener: (event: DesktopProjectTaskEvent) => void): () => void
 }

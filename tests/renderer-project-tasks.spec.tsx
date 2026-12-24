@@ -260,4 +260,81 @@ describe('ProjectTasksPanel 混合脚本列表与项目跟随', () => {
     expect(await screen.findByText('project-b.ps1')).toBeTruthy()
     expect(screen.queryByText('alpha.sh')).toBeNull()
   })
+
+  it('删除脚本透传 projectId，二次提交清除旧前端校验错以暴露服务端报错，且切换项目自动关闭编辑器', async () => {
+    HTMLDialogElement.prototype.showModal = function showModal() {
+      this.open = true
+    }
+    HTMLDialogElement.prototype.close = function close() {
+      this.open = false
+    }
+    const remove = vi.fn().mockResolvedValue(undefined)
+    const save = vi.fn().mockRejectedValue(new Error('后端写入权限不足'))
+    const list = vi.fn().mockResolvedValue([
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        projectId: 'access-a',
+        name: '启动开发',
+        executable: 'pnpm',
+        args: ['dev'],
+        cwd: '',
+        env: {},
+        allowConcurrent: false,
+        source: 'config',
+      },
+    ])
+    window.dshDesktop = {
+      projectTasks: {
+        list,
+        save,
+        remove,
+        reorder: vi.fn(),
+        onEvent: vi.fn(() => () => {}),
+      },
+      projects: {
+        list: vi.fn(),
+        call: vi.fn(),
+        onEvent: vi.fn(() => () => {}),
+      },
+    } as never
+
+    const view = render(
+      <ProjectTasksProvider>
+        <ProjectTasksPanel />
+      </ProjectTasksProvider>,
+    )
+
+    expect(await screen.findByText('启动开发')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '删除 启动开发' }))
+    await waitFor(() => {
+      expect(remove).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', 'access-a')
+    })
+
+    // 打开新建编辑器 -> 先制造前端环境变量校验错 -> 修正后提交命中服务端报错 -> 必须显示最新服务端报错而非旧前端报错。
+    fireEvent.click(screen.getByRole('button', { name: '新建脚本' }))
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.open).toBe(true)
+    const inputs = dialog.querySelectorAll('input, textarea')
+    fireEvent.change(inputs[0]!, { target: { value: '构建' } })
+    fireEvent.change(inputs[1]!, { target: { value: 'pnpm' } })
+    fireEvent.change(inputs[4]!, { target: { value: 'BAD_ENV_LINE' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存脚本' }))
+    expect(await screen.findByText(/必须使用 KEY=VALUE 格式/u)).toBeTruthy()
+
+    fireEvent.change(inputs[4]!, { target: { value: 'NODE_ENV=production' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存脚本' }))
+    expect(await screen.findByText('后端写入权限不足')).toBeTruthy()
+    expect(screen.queryByText(/必须使用 KEY=VALUE 格式/u)).toBeNull()
+
+    // 切换项目后自动关闭打开中的脚本编辑器。
+    workspaceMock.snapshot.selectedProjectId = 'project:b'
+    view.rerender(
+      <ProjectTasksProvider>
+        <ProjectTasksPanel />
+      </ProjectTasksProvider>,
+    )
+    await waitFor(() => {
+      expect(dialog.open).toBe(false)
+    })
+  })
 })

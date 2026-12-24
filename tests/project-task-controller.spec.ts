@@ -42,7 +42,10 @@ import {
   installProjectTaskController,
   ProjectTaskService,
 } from '../src/main/tasks/project-task-controller.ts'
-import { resolveStandaloneScriptRunner } from '../src/main/tasks/project-script-scanner.ts'
+import {
+  assertSafeWindowsBatchPath,
+  resolveStandaloneScriptRunner,
+} from '../src/main/tasks/project-script-scanner.ts'
 
 const roots: string[] = []
 
@@ -260,17 +263,16 @@ describe('用户项目任务配置与 .mydsh 混合目录', () => {
     const nodeTask = tasks.find(item => item.name === 'dev.mjs')!
     expect(nodeTask.id).toMatch(/^[a-f0-9-]{36}$/u)
     const launch = await service.resolveLaunch('project-1', nodeTask.id)
-    expect(launch).toEqual({
+    expect(launch).toMatchObject({
       taskId: nodeTask.id,
       name: 'dev.mjs',
-      executable: 'node',
       args: [realpathSync.native(join(scriptsDir, 'dev.mjs'))],
       cwd: realpathSync.native(project),
-      env: {},
       allowConcurrent: false,
     })
+    expect(launch.executable.length).toBeGreaterThan(0)
 
-    await expect(service.remove(nodeTask.id)).rejects.toThrow(
+    await expect(service.remove(nodeTask.id, 'project-1')).rejects.toThrow(
       '独立脚本文件请在项目目录 .mydsh/scripts 中管理',
     )
     await expect(
@@ -286,16 +288,17 @@ describe('用户项目任务配置与 .mydsh 混合目录', () => {
       }),
     ).rejects.toThrow('独立脚本文件请在项目目录 .mydsh/scripts 中管理')
 
-    // 验证 Windows 与 macOS 的常见脚本启动器解析规则。
+    // 验证 Windows 随包 pwsh.exe 优先级、内置 Node 回退与 .cmd/.bat 防命令注入启动器。
     const winPs1 = resolveStandaloneScriptRunner({
       relativeScriptPath: '.mydsh/scripts/build.ps1',
       absoluteScriptPath: 'C:\\repo\\.mydsh\\scripts\\build.ps1',
       platform: 'win32',
+      bundleRoot: 'C:\\MyDSH\\resources\\mydsh-runtime',
       env: { MYDSH_PWSH_EXECUTABLE: 'C:\\tools\\pwsh.exe' },
-      runnable: path => path === 'C:\\tools\\pwsh.exe',
+      runnable: path => path === 'C:\\MyDSH\\resources\\mydsh-runtime\\tools\\powershell\\pwsh.exe',
     })
     expect(winPs1).toEqual({
-      executable: 'C:\\tools\\pwsh.exe',
+      executable: 'C:\\MyDSH\\resources\\mydsh-runtime\\tools\\powershell\\pwsh.exe',
       args: [
         '-NoLogo',
         '-NoProfile',
@@ -304,21 +307,43 @@ describe('用户项目任务配置与 .mydsh 混合目录', () => {
         '-File',
         'C:\\repo\\.mydsh\\scripts\\build.ps1',
       ],
+      env: {},
       displayExecutable: 'pwsh',
       displayArgs: ['-File', '.mydsh/scripts/build.ps1'],
     })
 
     const winCmd = resolveStandaloneScriptRunner({
       relativeScriptPath: '.mydsh/scripts/run.cmd',
-      absoluteScriptPath: 'C:\\repo\\.mydsh\\scripts\\run.cmd',
+      absoluteScriptPath: 'C:\\Projects\\app (1)\\.mydsh\\scripts\\run.cmd',
       platform: 'win32',
-      env: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+      env: { MYDSH_PWSH_EXECUTABLE: 'C:\\tools\\pwsh.exe' },
+      runnable: path => path === 'C:\\tools\\pwsh.exe',
     })
     expect(winCmd).toEqual({
-      executable: 'C:\\Windows\\System32\\cmd.exe',
-      args: ['/d', '/c', 'C:\\repo\\.mydsh\\scripts\\run.cmd'],
+      executable: 'C:\\tools\\pwsh.exe',
+      args: ['-NoLogo', '-NoProfile', '-Command', '& $env:MYDSH_SCRIPT_FILE; exit $LASTEXITCODE'],
+      env: { MYDSH_SCRIPT_FILE: 'C:\\Projects\\app (1)\\.mydsh\\scripts\\run.cmd' },
       displayExecutable: 'cmd',
       displayArgs: ['/c', '.mydsh/scripts/run.cmd'],
+    })
+    expect(() => assertSafeWindowsBatchPath('C:\\repo\\.mydsh\\scripts\\run&calc.bat')).toThrow(
+      '不能包含',
+    )
+
+    const fallbackNode = resolveStandaloneScriptRunner({
+      relativeScriptPath: '.mydsh/scripts/dev.mjs',
+      absoluteScriptPath: '/repo/.mydsh/scripts/dev.mjs',
+      platform: 'darwin',
+      env: { PATH: '' },
+      electronExecPath: '/Applications/MyDSH.app/Contents/MacOS/MyDSH',
+      runnable: () => false,
+    })
+    expect(fallbackNode).toEqual({
+      executable: '/Applications/MyDSH.app/Contents/MacOS/MyDSH',
+      args: ['/repo/.mydsh/scripts/dev.mjs'],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      displayExecutable: 'node',
+      displayArgs: ['.mydsh/scripts/dev.mjs'],
     })
 
     const macSh = resolveStandaloneScriptRunner({
@@ -329,6 +354,7 @@ describe('用户项目任务配置与 .mydsh 混合目录', () => {
     expect(macSh).toEqual({
       executable: '/bin/sh',
       args: ['/repo/.mydsh/scripts/deploy.sh'],
+      env: {},
       displayExecutable: 'sh',
       displayArgs: ['.mydsh/scripts/deploy.sh'],
     })
@@ -441,5 +467,81 @@ describe('用户项目任务配置与 .mydsh 混合目录', () => {
     controller.dispose()
     controller.dispose()
     expect(ipcMock.handlers.size).toBe(0)
+  })
+
+  it('串行化同项目并发写入、按 projectId 隔离删除避免跨项目误删，并兼容 UTF-8 BOM 与校验重复 ID', async () => {
+    const root = temporaryRoot()
+    const projectA = join(root, 'project-a')
+    const projectB = join(root, 'project-b')
+    mkdirSync(join(projectA, '.mydsh'), { recursive: true })
+    mkdirSync(join(projectB, '.mydsh'), { recursive: true })
+    const sharedId = '11111111-1111-4111-8111-111111111111'
+    const bomJson = `\uFEFF${JSON.stringify({
+      version: 1,
+      scripts: [{ id: sharedId, name: '共享模板脚本', executable: 'node', args: [] }],
+    })}`
+    writeFileSync(join(projectA, '.mydsh', 'scripts.json'), bomJson)
+    writeFileSync(join(projectB, '.mydsh', 'scripts.json'), bomJson)
+
+    const service = new ProjectTaskService(
+      join(root, 'project-tasks.json'),
+      id => (id === 'project-a' ? projectA : projectB),
+      () => undefined,
+    )
+
+    // 未提前调用 list 时直接传 projectId 精确删除，且不影响共享相同 ID 的另一个项目。
+    await service.remove(sharedId, 'project-a')
+    expect(await service.list('project-a')).toEqual([])
+    expect((await service.list('project-b')).map(item => item.id)).toEqual([sharedId])
+
+    // 并发 save 串行化后两条脚本均保留，不互相覆盖。
+    const [first, second] = await Promise.all([
+      service.save({
+        projectId: 'project-a',
+        name: '并发一',
+        executable: 'node',
+        args: ['-v'],
+        cwd: '',
+        env: {},
+        allowConcurrent: false,
+      }),
+      service.save({
+        projectId: 'project-a',
+        name: '并发二',
+        executable: 'node',
+        args: ['-p', '1'],
+        cwd: '',
+        env: {},
+        allowConcurrent: false,
+      }),
+    ])
+    expect((await service.list('project-a')).map(item => item.id).toSorted()).toEqual(
+      [first.id, second.id].toSorted(),
+    )
+
+    // 拒绝 Windows 盘符相对路径与重复 ID。
+    await expect(
+      service.save({
+        projectId: 'project-a',
+        name: '盘符相对路径',
+        executable: 'node',
+        args: [],
+        cwd: 'D:subdir',
+        env: {},
+        allowConcurrent: false,
+      }),
+    ).rejects.toThrow('必须位于项目根目录内')
+
+    writeFileSync(
+      join(projectA, '.mydsh', 'scripts.json'),
+      JSON.stringify({
+        version: 1,
+        scripts: [
+          { id: sharedId, name: '重复一', executable: 'node' },
+          { id: sharedId, name: '重复二', executable: 'node' },
+        ],
+      }),
+    )
+    await expect(service.list('project-a')).rejects.toThrow('包含重复的脚本 ID')
   })
 })

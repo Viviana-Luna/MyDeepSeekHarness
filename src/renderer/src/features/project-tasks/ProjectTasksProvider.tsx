@@ -82,11 +82,21 @@ function reorderConfigTasks(
   current: readonly DesktopProjectTaskDefinition[],
   taskIds: readonly string[],
 ): readonly DesktopProjectTaskDefinition[] {
-  const byId = new Map(current.map(task => [task.id, task]))
-  const orderedConfig = taskIds.flatMap(id => {
-    const task = byId.get(id)
-    return task === undefined ? [] : [task]
-  })
+  const configTasks = current.filter(task => task.source !== 'file')
+  const configById = new Map(configTasks.map(task => [task.id, task]))
+  const seen = new Set<string>()
+  const orderedConfig: DesktopProjectTaskDefinition[] = []
+  for (const id of taskIds) {
+    if (seen.has(id)) continue
+    const task = configById.get(id)
+    if (task === undefined) continue
+    seen.add(id)
+    orderedConfig.push(task)
+  }
+  // 保留并发新增但尚未出现在过期 `taskIds` 里的结构化脚本，防止静默丢项。
+  for (const task of configTasks) {
+    if (!seen.has(task.id)) orderedConfig.push(task)
+  }
   const standaloneFiles = current.filter(task => task.source === 'file')
   return [...orderedConfig, ...standaloneFiles]
 }
@@ -111,6 +121,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
   const projectId = project?.projectAccessId ?? null
   const projectIdRef = useRef(projectId)
   projectIdRef.current = projectId
+  const loadSeqRef = useRef(0)
   const launchKey = useRef(0)
   const [tasks, setTasks] = useState<readonly DesktopProjectTaskDefinition[]>([])
   const [launchRequest, setLaunchRequest] = useState<ProjectTaskLaunchRequest | null>(null)
@@ -124,16 +135,21 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
   const loadTasksForProject = useCallback(
     async (targetProjectId: string, showLoading: boolean): Promise<void> => {
       if (api === undefined) return
+      const seq = (loadSeqRef.current += 1)
       if (showLoading) setLoading(true)
       try {
         const value = await api.list(targetProjectId)
-        if (projectIdRef.current !== targetProjectId) return
+        if (projectIdRef.current !== targetProjectId || loadSeqRef.current !== seq) return
         setTasks(parseProjectTaskList(value))
         setError(null)
       } catch (caught) {
-        if (projectIdRef.current === targetProjectId) setError(formatTaskError(caught))
+        if (projectIdRef.current === targetProjectId && loadSeqRef.current === seq) {
+          setError(formatTaskError(caught))
+        }
       } finally {
-        if (showLoading && projectIdRef.current === targetProjectId) setLoading(false)
+        if (showLoading && projectIdRef.current === targetProjectId && loadSeqRef.current === seq) {
+          setLoading(false)
+        }
       }
     },
     [api],
@@ -167,6 +183,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
   }, [api])
 
   useEffect(() => {
+    loadSeqRef.current += 1
     setTasks([])
     setMutation(null)
     setLoading(false)
@@ -195,6 +212,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
       try {
         const task = parseProjectTaskDefinition(await api.save({ ...draft, projectId }))
         if (projectIdRef.current !== projectId) return false
+        loadSeqRef.current += 1
         setTasks(current => upsertConfigTask(current, task))
         return true
       } catch (caught) {
@@ -209,12 +227,13 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
 
   const removeTask = useCallback(
     async (taskId: string) => {
-      if (api === undefined) return false
+      if (api === undefined || projectId === null) return false
       setMutation(taskId)
       setError(null)
       try {
-        await api.remove(taskId)
+        await api.remove(taskId, projectId)
         if (projectIdRef.current !== projectId) return false
+        loadSeqRef.current += 1
         setTasks(current => current.filter(task => task.id !== taskId))
         return true
       } catch (caught) {
@@ -235,6 +254,7 @@ export function ProjectTasksProvider({ children }: { children: ReactNode }) {
       try {
         await api.reorder(projectId, taskIds)
         if (projectIdRef.current !== projectId) return false
+        loadSeqRef.current += 1
         setTasks(current => reorderConfigTasks(current, taskIds))
         return true
       } catch (caught) {

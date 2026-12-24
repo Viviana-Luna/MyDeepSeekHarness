@@ -219,7 +219,10 @@ contextBridge.exposeInMainWorld(
     projectTasks: Object.freeze({
       list: projectId => ipcRenderer.invoke(CHANNELS.projectTaskList, projectId),
       save: request => ipcRenderer.invoke(CHANNELS.projectTaskSave, request),
-      remove: taskId => ipcRenderer.invoke(CHANNELS.projectTaskRemove, taskId),
+      remove: (taskId, projectId) =>
+        projectId === undefined
+          ? ipcRenderer.invoke(CHANNELS.projectTaskRemove, taskId)
+          : ipcRenderer.invoke(CHANNELS.projectTaskRemove, taskId, projectId),
       reorder: (projectId, taskIds) =>
         ipcRenderer.invoke(CHANNELS.projectTaskReorder, projectId, taskIds),
       onEvent: listener => listen(CHANNELS.projectTaskEvent, listener, '项目任务'),

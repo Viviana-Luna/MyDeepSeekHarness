@@ -4,9 +4,13 @@
  * 以及旧 `userData/project-tasks.json` 的只读兼容与迁移后清理。
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { realpath as fsRealpath } from 'node:fs'
+import { mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { promisify } from 'node:util'
 import { renameWithRetry as rename } from '../../runtime/filesystem/file-operations.ts'
+
+const realpath = promisify(fsRealpath.native)
 import {
   DESKTOP_PROJECT_TASK_LIMITS,
   PROJECT_TASK_STORAGE_PATHS,
@@ -66,10 +70,15 @@ function parseRelativeCwd(value: unknown): string {
   ) {
     throw new Error('项目任务工作目录无效')
   }
-  const normalized = value.trim().replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/$/u, '')
+  const normalized = value
+    .trim()
+    .replaceAll('\\', '/')
+    .replace(/^(?:\.\/)+/u, '')
+    .replace(/\/+$/u, '')
   if (normalized === '' || normalized === '.') return ''
   if (
     normalized.startsWith('/') ||
+    /^[A-Za-z]:/u.test(normalized) ||
     isAbsolute(normalized) ||
     normalized.split('/').includes('..')
   ) {
@@ -172,7 +181,7 @@ export async function resolveRealProjectRoot(projectDirectory: string): Promise<
   })
 }
 
-/** 解析已存在子路径的真实路径并确认其未越过项目根目录；不存在时返回 `null`。 */
+/** 解析已存在子路径的真实路径并确认其未越过项目根目录；不存在或父路径非目录时返回 `null`。 */
 export async function resolveSafeExistingPath(
   root: string,
   targetPath: string,
@@ -184,7 +193,8 @@ export async function resolveSafeExistingPath(
     }
     return resolved
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
     throw error
   }
 }
@@ -236,6 +246,8 @@ export async function readProjectScriptsConfig(
     join(root, PROJECT_TASK_STORAGE_PATHS.directory),
   )
   if (mydshDir === null) return { exists: false, tasks: [] }
+  const mydshInfo = await stat(mydshDir).catch(() => null)
+  if (mydshInfo === null || !mydshInfo.isDirectory()) return { exists: false, tasks: [] }
   const configPath = await resolveSafeExistingPath(
     root,
     join(root, PROJECT_TASK_STORAGE_PATHS.configFile),
@@ -243,13 +255,17 @@ export async function readProjectScriptsConfig(
   if (configPath === null) return { exists: false, tasks: [] }
   const info = await stat(configPath)
   if (!info.isFile()) throw new Error('项目 .mydsh/scripts.json 不是有效文件')
+  if (info.size > MAX_CONFIG_BYTES) {
+    throw new Error('项目 .mydsh/scripts.json 超过 2 MiB 上限')
+  }
   const bytes = await readFile(configPath)
   if (bytes.byteLength > MAX_CONFIG_BYTES) {
     throw new Error('项目 .mydsh/scripts.json 超过 2 MiB 上限')
   }
   let parsedJson: unknown
   try {
-    parsedJson = JSON.parse(bytes.toString('utf8'))
+    const text = bytes.toString('utf8').replace(/^\uFEFF/u, '')
+    parsedJson = JSON.parse(text)
   } catch {
     throw new Error('项目 .mydsh/scripts.json 不是有效的 JSON 格式')
   }
@@ -263,6 +279,13 @@ export async function readProjectScriptsConfig(
     )
   }
   const tasks = source.scripts.map((entry, index) => parseConfigEntry(projectId, entry, index))
+  const seenIds = new Set<string>()
+  for (const task of tasks) {
+    if (seenIds.has(task.id)) {
+      throw new Error(`项目 .mydsh/scripts.json 包含重复的脚本 ID：${task.id}`)
+    }
+    seenIds.add(task.id)
+  }
   return { exists: true, tasks }
 }
 
@@ -277,34 +300,43 @@ export async function writeProjectScriptsConfig(
   if (existingDir !== null && !(await stat(existingDir)).isDirectory()) {
     throw new Error('项目 .mydsh 已存在且不是目录')
   }
-  if (existingDir === null) {
+  const createdMydshDir = existingDir === null
+  if (createdMydshDir) {
     await mkdir(mydshPath, { recursive: true })
   }
-  const verifiedDir = await resolveSafeExistingPath(root, mydshPath)
-  if (verifiedDir === null) throw new Error('无法创建项目 .mydsh 目录')
-  const configPath = join(verifiedDir, 'scripts.json')
-  const existingConfig = await resolveSafeExistingPath(root, configPath)
-  if (existingConfig !== null && !(await stat(existingConfig)).isFile()) {
-    throw new Error('项目 .mydsh/scripts.json 不是有效文件')
-  }
-  const document: ProjectScriptsDocument = {
-    version: 1,
-    scripts: tasks.map(task => ({
-      id: task.id,
-      name: task.name,
-      executable: task.executable,
-      args: [...task.args],
-      cwd: task.cwd,
-      env: { ...task.env },
-      allowConcurrent: task.allowConcurrent,
-    })),
-  }
-  const temporaryPath = `${configPath}.${randomUUID()}.tmp`
+  let committed = false
   try {
-    await writeFile(temporaryPath, `${JSON.stringify(document, null, 2)}\n`, { flag: 'wx' })
-    await rename(temporaryPath, configPath)
+    const verifiedDir = await resolveSafeExistingPath(root, mydshPath)
+    if (verifiedDir === null) throw new Error('无法创建项目 .mydsh 目录')
+    const configPath = join(verifiedDir, 'scripts.json')
+    const existingConfig = await resolveSafeExistingPath(root, configPath)
+    if (existingConfig !== null && !(await stat(existingConfig)).isFile()) {
+      throw new Error('项目 .mydsh/scripts.json 不是有效文件')
+    }
+    const document: ProjectScriptsDocument = {
+      version: 1,
+      scripts: tasks.map(task => ({
+        id: task.id,
+        name: task.name,
+        executable: task.executable,
+        args: [...task.args],
+        cwd: task.cwd,
+        env: { ...task.env },
+        allowConcurrent: task.allowConcurrent,
+      })),
+    }
+    const temporaryPath = `${configPath}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temporaryPath, `${JSON.stringify(document, null, 2)}\n`, { flag: 'wx' })
+      await rename(temporaryPath, configPath)
+      committed = true
+    } finally {
+      await rm(temporaryPath, { force: true }).catch(() => undefined)
+    }
   } finally {
-    await rm(temporaryPath, { force: true }).catch(() => undefined)
+    if (createdMydshDir && !committed) {
+      await rmdir(mydshPath).catch(() => undefined)
+    }
   }
 }
 
@@ -315,9 +347,11 @@ export async function readLegacyProjectTasks(
   const result = new Map<string, DesktopProjectTaskDefinition[]>()
   let input: unknown
   try {
+    const info = await stat(storagePath)
+    if (info.size > MAX_CONFIG_BYTES) throw new Error('旧项目任务配置超过 2 MiB 上限')
     const bytes = await readFile(storagePath)
     if (bytes.byteLength > MAX_CONFIG_BYTES) throw new Error('旧项目任务配置超过 2 MiB 上限')
-    input = JSON.parse(bytes.toString('utf8'))
+    input = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return result
     console.warn('无法读取旧项目任务配置，将忽略旧数据：', error)

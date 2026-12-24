@@ -6,7 +6,7 @@
  */
 
 import { existsSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { app, nativeTheme, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { installApplicationMenu, sendWorkspaceTabAction } from '../app-menu.ts'
 import { installAttachmentController } from '../attachments/attachment-controller.ts'
@@ -146,6 +146,13 @@ function installProjectDomainControllers(
     storagePath: join(userData, 'project-tasks.json'),
     assertSender,
     resolveProjectDirectory,
+    resolveBundleRoot: () => {
+      const runtimeDirectory = supervisor.installed?.runtimeDirectory
+      if (!runtimeDirectory) return undefined
+      return runtimeDirectory.toLowerCase().endsWith('.asar')
+        ? dirname(runtimeDirectory)
+        : runtimeDirectory
+    },
   })
   const terminalController = installTerminalController({
     window: win,

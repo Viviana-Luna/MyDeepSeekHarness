@@ -2,9 +2,10 @@
  * 项目 `.mydsh/scripts/` 独立脚本文件扫描与跨平台运行器解析模块：运行在 Electron 主进程。
  * 负责递归校验真实路径边界、识别常见脚本扩展名并生成受信任的终端启动器规格。
  */
-import { lstatSync } from 'node:fs'
-import { readdir, realpath, stat } from 'node:fs/promises'
-import { basename, extname, join, win32 } from 'node:path'
+import { lstatSync, realpath as fsRealpath } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import { basename, delimiter, extname, join, win32 } from 'node:path'
+import { promisify } from 'node:util'
 import {
   DESKTOP_PROJECT_TASK_LIMITS,
   PROJECT_TASK_STORAGE_PATHS,
@@ -17,7 +18,9 @@ import {
   resolveSafeExistingPath,
 } from './project-task-storage.ts'
 
+const realpath = promisify(fsRealpath.native)
 const MAX_SCRIPT_SCAN_DEPTH = 2
+const WINDOWS_BATCH_UNSAFE_CHARS = /[&|<>^%!"\r\n]/u
 const SUPPORTED_SCRIPT_EXTENSIONS = new Set([
   '.sh',
   '.bash',
@@ -49,11 +52,12 @@ export interface ScannedStandaloneScript {
 export interface StandaloneScriptRunner {
   readonly executable: string
   readonly args: readonly string[]
+  readonly env: Readonly<Record<string, string>>
   readonly displayExecutable: string
   readonly displayArgs: readonly string[]
 }
 
-function windowsRunnable(path: string): boolean {
+function fileRunnable(path: string): boolean {
   try {
     const info = lstatSync(path)
     return info.isFile() || info.isSymbolicLink()
@@ -62,20 +66,25 @@ function windowsRunnable(path: string): boolean {
   }
 }
 
+function splitPathEntries(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): readonly string[] {
+  const raw = env.PATH ?? env.Path ?? ''
+  const sep = platform === 'win32' ? ';' : delimiter
+  return raw
+    .split(sep)
+    .map(entry => entry.trim().replace(/^"|"$/g, ''))
+    .filter(entry => entry.length > 0)
+}
+
 function resolveWindowsPowerShell(
   env: NodeJS.ProcessEnv,
   runnable: (path: string) => boolean,
+  bundleRoot?: string,
 ): string {
-  if (env.MYDSH_PWSH_EXECUTABLE && runnable(env.MYDSH_PWSH_EXECUTABLE)) {
-    return env.MYDSH_PWSH_EXECUTABLE
-  }
   const candidates = [
+    ...(bundleRoot ? [win32.join(bundleRoot, 'tools', 'powershell', 'pwsh.exe')] : []),
+    ...(env.MYDSH_PWSH_EXECUTABLE ? [env.MYDSH_PWSH_EXECUTABLE] : []),
     win32.join(env.ProgramFiles ?? 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'),
-    ...(env.PATH ?? '')
-      .split(';')
-      .map(entry => entry.trim().replace(/^"|"$/g, ''))
-      .filter(entry => entry.length > 0)
-      .map(entry => win32.join(entry, 'pwsh.exe')),
+    ...splitPathEntries(env, 'win32').map(entry => win32.join(entry, 'pwsh.exe')),
     win32.join(env.SystemRoot ?? 'C:\\Windows', ...WINDOWS_POWERSHELL_SUFFIX),
   ]
   for (const candidate of candidates) {
@@ -84,20 +93,123 @@ function resolveWindowsPowerShell(
   return 'pwsh'
 }
 
-function resolveWindowsBash(env: NodeJS.ProcessEnv, runnable: (path: string) => boolean): string {
+function resolveWindowsBash(
+  env: NodeJS.ProcessEnv,
+  runnable: (path: string) => boolean,
+  bundleRoot?: string,
+): string {
   const candidates = [
+    ...(bundleRoot
+      ? [
+          win32.join(bundleRoot, 'tools', 'git', 'bin', 'bash.exe'),
+          win32.join(bundleRoot, 'tools', 'git', 'usr', 'bin', 'bash.exe'),
+        ]
+      : []),
     win32.join(env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
     win32.join(env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'usr', 'bin', 'bash.exe'),
-    ...(env.PATH ?? '')
-      .split(';')
-      .map(entry => entry.trim().replace(/^"|"$/g, ''))
-      .filter(entry => entry.length > 0)
-      .map(entry => win32.join(entry, 'bash.exe')),
+    ...splitPathEntries(env, 'win32').map(entry => win32.join(entry, 'bash.exe')),
   ]
   for (const candidate of candidates) {
     if (runnable(candidate)) return candidate
   }
   return 'bash'
+}
+
+function resolveNodeExecutable(options: {
+  readonly platform: NodeJS.Platform
+  readonly env: NodeJS.ProcessEnv
+  readonly runnable: (path: string) => boolean
+  readonly electronExecPath?: string
+}): { readonly executable: string; readonly env: Readonly<Record<string, string>> } {
+  const binaryName = options.platform === 'win32' ? 'node.exe' : 'node'
+  const pathJoin = options.platform === 'win32' ? win32.join : join
+  for (const entry of splitPathEntries(options.env, options.platform)) {
+    const candidate = pathJoin(entry, binaryName)
+    if (options.runnable(candidate)) return { executable: candidate, env: {} }
+  }
+  const fallback = options.electronExecPath ?? process.execPath
+  if (fallback) {
+    // 宿主未安装系统 Node 时复用应用内置 Electron Node 能力，满足离线零外部依赖边界。
+    return { executable: fallback, env: { ELECTRON_RUN_AS_NODE: '1' } }
+  }
+  return { executable: 'node', env: {} }
+}
+
+/** 校验 Windows `.bat`/`.cmd` 路径不含 `cmd.exe` 命令注入元字符。 */
+export function assertSafeWindowsBatchPath(scriptPath: string): void {
+  if (scriptPath.includes('\0') || WINDOWS_BATCH_UNSAFE_CHARS.test(scriptPath)) {
+    throw new Error('Windows 批处理脚本路径不能包含 &、|、<、>、^、%、!、双引号或换行等特殊字符')
+  }
+}
+
+function resolveBatchScriptRunner(params: {
+  readonly platform: NodeJS.Platform
+  readonly env: NodeJS.ProcessEnv
+  readonly runnable: (path: string) => boolean
+  readonly bundleRoot?: string
+  readonly relativeScriptPath: string
+  readonly absoluteScriptPath: string
+}): StandaloneScriptRunner {
+  if (params.platform === 'win32') {
+    // 通过环境变量向 PowerShell `&` 传递路径，避免经 node-pty -> cmd.exe /c 拼接引发空格括号断词与命令注入。
+    const executable = resolveWindowsPowerShell(params.env, params.runnable, params.bundleRoot)
+    return {
+      executable,
+      args: ['-NoLogo', '-NoProfile', '-Command', '& $env:MYDSH_SCRIPT_FILE; exit $LASTEXITCODE'],
+      env: { MYDSH_SCRIPT_FILE: params.absoluteScriptPath },
+      displayExecutable: 'cmd',
+      displayArgs: ['/c', params.relativeScriptPath],
+    }
+  }
+  return {
+    executable: 'cmd.exe',
+    args: ['/d', '/c', params.absoluteScriptPath],
+    env: {},
+    displayExecutable: 'cmd',
+    displayArgs: ['/c', params.relativeScriptPath],
+  }
+}
+
+function resolveShellScriptRunner(params: {
+  readonly extension: string
+  readonly platform: NodeJS.Platform
+  readonly env: NodeJS.ProcessEnv
+  readonly runnable: (path: string) => boolean
+  readonly bundleRoot?: string
+  readonly relativeScriptPath: string
+  readonly absoluteScriptPath: string
+}): StandaloneScriptRunner {
+  if (params.extension === '.py') {
+    const executable = params.platform === 'win32' ? 'python' : 'python3'
+    return {
+      executable,
+      args: [params.absoluteScriptPath],
+      env: {},
+      displayExecutable: executable,
+      displayArgs: [params.relativeScriptPath],
+    }
+  }
+  if (params.extension === '.zsh') {
+    return {
+      executable: params.platform === 'win32' ? 'zsh' : '/bin/zsh',
+      args: [params.absoluteScriptPath],
+      env: {},
+      displayExecutable: 'zsh',
+      displayArgs: [params.relativeScriptPath],
+    }
+  }
+  const isBash = params.extension === '.bash'
+  let executable = isBash ? '/bin/bash' : '/bin/sh'
+  if (params.platform === 'win32') {
+    executable = resolveWindowsBash(params.env, params.runnable, params.bundleRoot)
+  }
+  return {
+    executable,
+    args: [params.absoluteScriptPath],
+    env: {},
+    displayExecutable: params.platform === 'win32' || isBash ? 'bash' : 'sh',
+    displayArgs: [params.relativeScriptPath],
+  }
 }
 
 /** 按扩展名与当前平台解析独立脚本文件的终端启动器与展示命令。 */
@@ -106,16 +218,19 @@ export function resolveStandaloneScriptRunner(options: {
   readonly absoluteScriptPath: string
   readonly platform?: NodeJS.Platform
   readonly env?: NodeJS.ProcessEnv
+  readonly bundleRoot?: string
+  readonly electronExecPath?: string
   readonly runnable?: (path: string) => boolean
 }): StandaloneScriptRunner {
   const platform = options.platform ?? process.platform
   const env = options.env ?? process.env
-  const runnable = options.runnable ?? windowsRunnable
+  const runnable = options.runnable ?? fileRunnable
   const extension = extname(options.relativeScriptPath).toLowerCase()
-  const { relativeScriptPath, absoluteScriptPath } = options
+  const { relativeScriptPath, absoluteScriptPath, bundleRoot, electronExecPath } = options
 
   if (extension === '.ps1') {
-    const executable = platform === 'win32' ? resolveWindowsPowerShell(env, runnable) : 'pwsh'
+    const executable =
+      platform === 'win32' ? resolveWindowsPowerShell(env, runnable, bundleRoot) : 'pwsh'
     const args =
       platform === 'win32'
         ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', absoluteScriptPath]
@@ -123,61 +238,49 @@ export function resolveStandaloneScriptRunner(options: {
     return {
       executable,
       args,
+      env: {},
       displayExecutable: basename(executable).replace(/\.exe$/iu, ''),
       displayArgs: ['-File', relativeScriptPath],
     }
   }
   if (extension === '.bat' || extension === '.cmd') {
-    const executable = platform === 'win32' ? env.ComSpec || 'cmd.exe' : 'cmd.exe'
-    return {
-      executable,
-      args: ['/d', '/c', absoluteScriptPath],
-      displayExecutable: 'cmd',
-      displayArgs: ['/c', relativeScriptPath],
-    }
+    return resolveBatchScriptRunner({
+      platform,
+      env,
+      runnable,
+      ...(bundleRoot === undefined ? {} : { bundleRoot }),
+      relativeScriptPath,
+      absoluteScriptPath,
+    })
   }
   if (extension === '.mjs' || extension === '.js' || extension === '.cjs') {
+    const nodeRunner = resolveNodeExecutable({
+      platform,
+      env,
+      runnable,
+      ...(electronExecPath === undefined ? {} : { electronExecPath }),
+    })
     return {
-      executable: 'node',
+      executable: nodeRunner.executable,
       args: [absoluteScriptPath],
+      env: nodeRunner.env,
       displayExecutable: 'node',
       displayArgs: [relativeScriptPath],
     }
   }
-  if (extension === '.py') {
-    const executable = platform === 'win32' ? 'python' : 'python3'
-    return {
-      executable,
-      args: [absoluteScriptPath],
-      displayExecutable: executable,
-      displayArgs: [relativeScriptPath],
-    }
-  }
-  if (extension === '.zsh') {
-    const executable = platform === 'win32' ? 'zsh' : '/bin/zsh'
-    return {
-      executable,
-      args: [absoluteScriptPath],
-      displayExecutable: 'zsh',
-      displayArgs: [relativeScriptPath],
-    }
-  }
-  if (extension === '.bash') {
-    const executable = platform === 'win32' ? resolveWindowsBash(env, runnable) : '/bin/bash'
-    return {
-      executable,
-      args: [absoluteScriptPath],
-      displayExecutable: 'bash',
-      displayArgs: [relativeScriptPath],
-    }
-  }
-  const executable = platform === 'win32' ? resolveWindowsBash(env, runnable) : '/bin/sh'
-  return {
-    executable,
-    args: [absoluteScriptPath],
-    displayExecutable: platform === 'win32' ? 'bash' : 'sh',
-    displayArgs: [relativeScriptPath],
-  }
+  return resolveShellScriptRunner({
+    extension,
+    platform,
+    env,
+    runnable,
+    ...(bundleRoot === undefined ? {} : { bundleRoot }),
+    relativeScriptPath,
+    absoluteScriptPath,
+  })
+}
+
+function canonicalDirKey(directoryPath: string): string {
+  return process.platform === 'win32' ? directoryPath.toLowerCase() : directoryPath
 }
 
 async function collectScriptFiles(options: {
@@ -186,6 +289,7 @@ async function collectScriptFiles(options: {
   readonly currentDirectory: string
   readonly relativePrefix: string
   readonly depth: number
+  readonly visitedDirectories: Set<string>
   readonly results: Array<{ readonly relativeInsideScripts: string; readonly realPath: string }>
 }): Promise<void> {
   if (
@@ -194,7 +298,12 @@ async function collectScriptFiles(options: {
   ) {
     return
   }
-  const entries = await readdir(options.currentDirectory, { withFileTypes: true })
+  let entries
+  try {
+    entries = await readdir(options.currentDirectory, { withFileTypes: true })
+  } catch {
+    return
+  }
   const sorted = entries.toSorted((left, right) => left.name.localeCompare(right.name))
   /* oxlint-disable no-await-in-loop -- 按字典序串行校验真实路径并遵守单项目扫描上限。 */
   for (const entry of sorted) {
@@ -214,6 +323,9 @@ async function collectScriptFiles(options: {
     const relativeInsideScripts =
       options.relativePrefix === '' ? entry.name : `${options.relativePrefix}/${entry.name}`
     if (info.isDirectory()) {
+      const key = canonicalDirKey(resolvedPath)
+      if (options.visitedDirectories.has(key)) continue
+      options.visitedDirectories.add(key)
       await collectScriptFiles({
         ...options,
         currentDirectory: resolvedPath,
@@ -235,6 +347,7 @@ export async function scanStandaloneProjectScripts(options: {
   readonly projectId: string
   readonly platform?: NodeJS.Platform
   readonly env?: NodeJS.ProcessEnv
+  readonly bundleRoot?: string
 }): Promise<ScannedStandaloneScript[]> {
   const root = await resolveRealProjectRoot(options.projectDirectory)
   const scriptsDir = await resolveSafeExistingPath(
@@ -252,6 +365,7 @@ export async function scanStandaloneProjectScripts(options: {
     currentDirectory: scriptsDir,
     relativePrefix: '',
     depth: 1,
+    visitedDirectories: new Set([canonicalDirKey(scriptsDir)]),
     results: collected,
   })
   return collected.map(item => {
@@ -261,6 +375,7 @@ export async function scanStandaloneProjectScripts(options: {
       absoluteScriptPath: item.realPath,
       ...(options.platform === undefined ? {} : { platform: options.platform }),
       ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.bundleRoot === undefined ? {} : { bundleRoot: options.bundleRoot }),
     })
     return {
       realPath: item.realPath,
