@@ -8,6 +8,7 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
 #include <winrt/Windows.Foundation.h>
@@ -26,6 +27,15 @@
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
 #endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_COLOR_NONE
+#define DWMWA_COLOR_NONE 0xFFFFFFFEu
+#endif
+#ifndef DWMWA_COLOR_DEFAULT
+#define DWMWA_COLOR_DEFAULT 0xFFFFFFFFu
+#endif
 #ifndef DWMWA_USE_HOSTBACKDROPBRUSH
 #define DWMWA_USE_HOSTBACKDROPBRUSH 17
 #endif
@@ -38,6 +48,8 @@
 
 static constexpr int kDwmCornerDefault = 0;
 static constexpr int kDwmCornerDoNotRound = 1;
+// Windows 11 Aero Snap（拖顶最大化、左右分屏、Win+方向键）与无厚边框光标修正所需的标准顶层样式位。
+static constexpr LONG_PTR kNativeSnapStyleMask = WS_THICKFRAME | WS_CAPTION | WS_SYSMENU;
 
 // 稳定 Node-API 从当前宿主取址，避免将模块绑定到 node.exe 或特定 Electron 文件名。
 template<class T> T nodeApi(const char* name) {
@@ -77,9 +89,13 @@ struct ResizeWindow {
   double logicalWidth;
   double scale;
   bool enabled;
+  bool snappable;
+  bool snapStyleManaged;
+  LONG_PTR originalSnapStyleBits;
   std::set<HWND> children;
-  ResizeWindow(State* ownerValue, HWND windowValue, double radiusValue, double widthValue, double scaleValue, bool enabledValue)
-      : owner(ownerValue), window(windowValue), radius(radiusValue), logicalWidth(widthValue), scale(scaleValue), enabled(enabledValue) {}
+  ResizeWindow(State* ownerValue, HWND windowValue, double radiusValue, double widthValue, double scaleValue, bool enabledValue, bool snappableValue)
+      : owner(ownerValue), window(windowValue), radius(radiusValue), logicalWidth(widthValue), scale(scaleValue),
+        enabled(enabledValue), snappable(snappableValue), snapStyleManaged(false), originalSnapStyleBits(0) {}
   ~ResizeWindow() noexcept;
 };
 
@@ -100,15 +116,56 @@ static LRESULT CALLBACK resizeChildProcedure(HWND, UINT, WPARAM, LPARAM, UINT_PT
 
 static void suppressDwmDefaultRounding(HWND window) noexcept {
   int preference = kDwmCornerDoNotRound;
-  // 关闭系统硬编码 8 DIP 边框圆角，避免在 18 DIP 矢量圆弧外侧叠加双层角阴影或杂边。
+  // 关闭系统硬编码 8 DIP 边框圆角与 1px 系统描边，避免在 18 DIP 矢量圆弧外侧叠加双层角阴影或矩形细框。
   DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
+  COLORREF borderNone = DWMWA_COLOR_NONE;
+  DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &borderNone, sizeof(borderNone));
 }
 
 static void restoreDwmDefaultRoundingIfUnused(const State& state, HWND window) noexcept {
   if (!state.backgrounds.contains(window) && !state.resizeWindows.contains(window) && IsWindow(window)) {
     int preference = kDwmCornerDefault;
     DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
+    COLORREF borderDefault = DWMWA_COLOR_DEFAULT;
+    DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &borderDefault, sizeof(borderDefault));
   }
+}
+
+static void syncNativeSnapStyle(ResizeWindow& resize, bool snappable) noexcept {
+  resize.snappable = snappable;
+  if (!IsWindow(resize.window)) return;
+  LONG_PTR current = GetWindowLongPtrW(resize.window, GWL_STYLE);
+  if (!resize.snapStyleManaged) {
+    resize.originalSnapStyleBits = current & kNativeSnapStyleMask;
+    resize.snapStyleManaged = true;
+  }
+  LONG_PTR targetBits = snappable ? kNativeSnapStyleMask : resize.originalSnapStyleBits;
+  LONG_PTR next = (current & ~kNativeSnapStyleMask) | targetBits;
+  if (next == current) return;
+  SetWindowLongPtrW(resize.window, GWL_STYLE, next);
+  // 通知窗口管理器重算非客户区（由 WM_NCCALCSIZE 吃掉系统边框）并启用/收回 Aero Snap 能力，不改变窗口坐标与焦点。
+  SetWindowPos(resize.window, nullptr, 0, 0, 0, 0,
+      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+static void adjustMaximizedClientRect(HWND window, RECT& rect) noexcept {
+  HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
+  rect = info.rcWork;
+  // 自动隐藏任务栏贴边且工作区等于整屏时，为任务栏所在边让出 1px，避免最大化窗口挡住自动呼出热区。
+  APPBARDATA stateData{};
+  stateData.cbSize = sizeof(stateData);
+  if ((SHAppBarMessage(ABM_GETSTATE, &stateData) & ABS_AUTOHIDE) == 0) return;
+  APPBARDATA posData{};
+  posData.cbSize = sizeof(posData);
+  if (!SHAppBarMessage(ABM_GETTASKBARPOS, &posData)) return;
+  if (MonitorFromRect(&posData.rc, MONITOR_DEFAULTTONEAREST) != monitor) return;
+  if (posData.uEdge == ABE_BOTTOM && info.rcWork.bottom == info.rcMonitor.bottom) rect.bottom -= 1;
+  else if (posData.uEdge == ABE_TOP && info.rcWork.top == info.rcMonitor.top) rect.top += 1;
+  else if (posData.uEdge == ABE_LEFT && info.rcWork.left == info.rcMonitor.left) rect.left += 1;
+  else if (posData.uEdge == ABE_RIGHT && info.rcWork.right == info.rcMonitor.right) rect.right -= 1;
 }
 
 static void resetDwmBackdropAttributes(const State& state, HWND window) noexcept {
@@ -235,9 +292,23 @@ static LRESULT CALLBACK resizeChildProcedure(HWND child, UINT message, WPARAM wP
     if (hit == HTCAPTION) return HTTRANSPARENT;
     return hit;
   }
-  if (message == WM_SETCURSOR && resizeCursor(*resize)) return TRUE;
-  // 内容层重新计算鼠标位置时会把系统缩放光标覆盖成箭头；缩放区的悬停由窗口层拥有。
-  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture() && resizeCursor(*resize)) return 0;
+  if (message == WM_SETCURSOR) {
+    if (resizeCursor(*resize)) return TRUE;
+    // Electron 无厚边框窗口在 3..5 DIP 标题拖动缝隙里可能被内置缩放逻辑误设成 IDC_NO；HTCAPTION 统一使用标准箭头。
+    if (LOWORD(lParam) == HTCAPTION) {
+      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+      return TRUE;
+    }
+  }
+  // 内容层重新计算鼠标位置时会把系统缩放光标覆盖成箭头；缩放区与标题栏拖动缝隙的悬停均由窗口层拥有，
+  // 避免 Electron 在无厚边框内置 3..5 DIP 区域里经由 WM_NCMOUSEMOVE 将光标覆写成 IDC_NO。
+  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture()) {
+    if (resizeCursor(*resize)) return 0;
+    if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION) {
+      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+      return 0;
+    }
+  }
   return DefSubclassProc(child, message, wParam, lParam);
 }
 
@@ -251,6 +322,15 @@ static LRESULT CALLBACK resizeProcedure(HWND window, UINT message, WPARAM wParam
     owner->backgrounds.erase(window);
     return DefSubclassProc(window, message, wParam, lParam);
   }
+  if (message == WM_NCCALCSIZE && wParam == TRUE) {
+    LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    if ((style & (WS_THICKFRAME | WS_CAPTION)) != 0) {
+      // 保留原生厚边框样式以启用 Windows Aero Snap，同时让客户区铺满整窗；最大化态按监视器工作区收边防止 8px 溢出。
+      auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
+      if (IsZoomed(window)) adjustMaximizedClientRect(window, params->rgrc[0]);
+      return 0;
+    }
+  }
   if (message == WM_PARENTNOTIFY && LOWORD(wParam) == WM_CREATE) attachResizeChild(reinterpret_cast<HWND>(lParam), *resize);
   // Chromium 子窗口带 WS_EX_NOPARENTNOTIFY 且在最小化还原后会重建，需在窗口还原/显隐及空集合命中时补挂子类化。
   if ((message == WM_SIZE && wParam != SIZE_MINIMIZED) || (message == WM_SHOWWINDOW && wParam != FALSE)) {
@@ -260,12 +340,33 @@ static LRESULT CALLBACK resizeProcedure(HWND window, UINT message, WPARAM wParam
     if (resize->children.empty()) attachResizeChildren(*resize);
     return hitThroughSubclass(window, wParam, lParam, *resize);
   }
-  if (message == WM_SETCURSOR && resizeCursor(*resize)) return TRUE;
-  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture() && resizeCursor(*resize)) return 0;
+  if (message == WM_SETCURSOR) {
+    if (resizeCursor(*resize)) return TRUE;
+    if (LOWORD(lParam) == HTCAPTION) {
+      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+      return TRUE;
+    }
+  }
+  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture()) {
+    if (resizeCursor(*resize)) return 0;
+    if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION) {
+      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+      return 0;
+    }
+  }
   return DefSubclassProc(window, message, wParam, lParam);
 }
 
 ResizeWindow::~ResizeWindow() noexcept {
+  if (snapStyleManaged && IsWindow(window)) {
+    LONG_PTR current = GetWindowLongPtrW(window, GWL_STYLE);
+    LONG_PTR restored = (current & ~kNativeSnapStyleMask) | originalSnapStyleBits;
+    if (restored != current) {
+      SetWindowLongPtrW(window, GWL_STYLE, restored);
+      SetWindowPos(window, nullptr, 0, 0, 0, 0,
+          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+  }
   for (auto child : children) RemoveWindowSubclass(child, resizeChildProcedure, resizeSubclassId);
   RemoveWindowSubclass(window, resizeProcedure, resizeSubclassId);
 }
@@ -307,6 +408,32 @@ static napi_value fail(napi_env env, const std::string& message) {
   return nullptr;
 }
 
+static void parseResizeMode(napi_env env, napi_value value, HWND window, bool& enabled, bool& snappable) {
+  napi_valuetype type = napi_undefined;
+  if (CALL(napi_typeof, env, value, &type) != napi_ok) {
+    throw std::runtime_error("窗口缩放参数无效");
+  }
+  if (type == napi_boolean) {
+    if (CALL(napi_get_value_bool, env, value, &enabled) != napi_ok) {
+      throw std::runtime_error("窗口缩放参数无效");
+    }
+    snappable = enabled || IsZoomed(window);
+    return;
+  }
+  if (type == napi_object) {
+    napi_value resizeValue = nullptr;
+    napi_value snapValue = nullptr;
+    if (CALL(napi_get_named_property, env, value, "resize", &resizeValue) != napi_ok
+        || CALL(napi_get_named_property, env, value, "snap", &snapValue) != napi_ok
+        || CALL(napi_get_value_bool, env, resizeValue, &enabled) != napi_ok
+        || CALL(napi_get_value_bool, env, snapValue, &snappable) != napi_ok) {
+      throw std::runtime_error("窗口缩放参数无效");
+    }
+    return;
+  }
+  throw std::runtime_error("窗口缩放参数无效");
+}
+
 static napi_value updateResize(napi_env env, napi_callback_info info) {
   try {
     napi_value values[4];
@@ -314,14 +441,15 @@ static napi_value updateResize(napi_env env, napi_callback_info info) {
     HWND window = parseHandle(env, values[0]);
     requireOwnedWindow(window);
     double radius = 0, logicalWidth = 0;
-    bool enabled = false;
     if (CALL(napi_get_value_double, env, values[1], &radius) != napi_ok
         || CALL(napi_get_value_double, env, values[2], &logicalWidth) != napi_ok
-        || CALL(napi_get_value_bool, env, values[3], &enabled) != napi_ok
         || !std::isfinite(radius) || radius < 0 || radius > 64
         || !std::isfinite(logicalWidth) || logicalWidth <= 0 || logicalWidth > 100000) {
       throw std::runtime_error("窗口缩放参数无效");
     }
+    bool enabled = false;
+    bool snappable = false;
+    parseResizeMode(env, values[3], window, enabled, snappable);
     RECT client{};
     double scale = 1.0;
     if (GetClientRect(window, &client) && client.right > client.left) {
@@ -331,7 +459,7 @@ static napi_value updateResize(napi_env env, napi_callback_info info) {
     }
     auto found = state->resizeWindows.find(window);
     if (found == state->resizeWindows.end()) {
-      auto resize = std::make_unique<ResizeWindow>(state, window, radius, logicalWidth, scale, enabled);
+      auto resize = std::make_unique<ResizeWindow>(state, window, radius, logicalWidth, scale, enabled, snappable);
       found = state->resizeWindows.emplace(window, std::move(resize)).first;
       if (!SetWindowSubclass(window, resizeProcedure, resizeSubclassId, reinterpret_cast<DWORD_PTR>(found->second.get()))) {
         state->resizeWindows.erase(found);
@@ -343,6 +471,7 @@ static napi_value updateResize(napi_env env, napi_callback_info info) {
     resize.logicalWidth = logicalWidth;
     resize.scale = scale;
     resize.enabled = enabled;
+    syncNativeSnapStyle(resize, snappable);
     suppressDwmDefaultRounding(window);
     if (!attachResizeChildren(resize)) throw std::runtime_error("无法同步 Chromium 窗口缩放命中检测");
     return undefined(env);

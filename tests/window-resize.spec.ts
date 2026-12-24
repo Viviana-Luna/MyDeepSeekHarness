@@ -8,11 +8,12 @@ vi.mock('node:module', () => ({ createRequire: () => mocked.load }))
 import { installWindowResize } from '../src/main/window-resize.ts'
 
 function windowFixture() {
-  const state = { resizable: false, destroyed: false }
+  const state = { resizable: false, destroyed: false, fullScreen: false }
   const handle = Buffer.alloc(8)
   const win = {
     isDestroyed: () => state.destroyed,
     isResizable: () => state.resizable,
+    isFullScreen: () => state.fullScreen,
     getNativeWindowHandle: vi.fn(() => handle),
   } as unknown as BrowserWindow
   return { win, handle, state }
@@ -27,23 +28,47 @@ beforeEach(() => {
 })
 
 describe('原生窗口缩放生命周期', () => {
-  it('启动小窗、最大化和全屏不启用缩放，还原与跨缩放移动同步尺寸', () => {
+  it('启动小窗、最大化和全屏正确切换缩放与系统贴边状态，还原与跨缩放移动同步尺寸', () => {
     const { win, handle, state } = windowFixture()
-    const resize = installWindowResize(win, 'win32')
+    const resize = installWindowResize(win, 'win32', { readFullScreen: () => state.fullScreen })
+    // 启动小窗禁用缩放与原生贴边。
     resize.update(18, 680)
-    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 18, 680, false)
+    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 18, 680, {
+      resize: false,
+      snap: false,
+    })
+    // 工作台普通态同时启用 8 向缩放与原生贴边。
     state.resizable = true
     resize.update(18, 1280)
-    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 18, 1280, true)
+    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 18, 1280, {
+      resize: true,
+      snap: true,
+    })
+    // 最大化态关闭 8 向缩放热区，但保留原生贴边样式以支持顶栏下拉还原与 Win+方向键分屏。
     resize.update(0, 1920)
-    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 0, 1920, false)
+    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 0, 1920, {
+      resize: false,
+      snap: true,
+    })
+    // 全屏态同时关闭 8 向缩放与原生贴边样式，避免遮挡或挤压整屏区域。
+    state.fullScreen = true
+    resize.update(0, 1920)
+    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 0, 1920, {
+      resize: false,
+      snap: false,
+    })
+    // 退出全屏还原后恢复 8 向缩放与原生贴边。
+    state.fullScreen = false
     resize.update(18, 900)
-    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 18, 900, true)
+    expect(mocked.updateResize).toHaveBeenLastCalledWith(handle, 18, 900, {
+      resize: true,
+      snap: true,
+    })
     resize.dispose()
     resize.dispose()
     resize.update(18, 1000)
     expect(mocked.disposeResize).toHaveBeenCalledExactlyOnceWith(handle)
-    expect(mocked.updateResize).toHaveBeenCalledTimes(4)
+    expect(mocked.updateResize).toHaveBeenCalledTimes(5)
   })
 
   it('安装失败时释放部分资源，后续更新不重复尝试或阻塞关闭', () => {
@@ -97,29 +122,29 @@ describe('原生窗口缩放生命周期', () => {
     warn.mockRestore()
   })
 
-  it('原生缩放边窄于 8px 外缘留白并把内侧外缘与子窗口标题栏命中交还给拖动', () => {
+  it('原生缩放边窄于 8px 外缘留白，启用 Aero Snap 非客户区接管并锁定标题栏拖动箭头光标', () => {
     const nativeSource = readFileSync(resolve('native/window-background.cc'), 'utf8')
     const edgeMatch = /double\s+edge\s*=\s*([0-9.]+)\s*\*\s*scale/.exec(nativeSource)
     expect(edgeMatch).not.toBeNull()
     expect(Number(edgeMatch?.[1])).toBeLessThan(5)
     expect(nativeSource).toContain('return HTCAPTION;')
     expect(nativeSource).toContain('if (hit == HTCAPTION) return HTTRANSPARENT;')
+    expect(nativeSource).toContain('WS_THICKFRAME | WS_CAPTION | WS_SYSMENU')
+    expect(nativeSource).toContain('message == WM_NCCALCSIZE')
+    expect(nativeSource).toContain('DWMWA_COLOR_NONE')
+    expect(nativeSource).toContain('if (LOWORD(lParam) == HTCAPTION)')
+    expect(nativeSource).toContain('if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION)')
+    expect(nativeSource).toContain('SetCursor(LoadCursorW(nullptr, IDC_ARROW));')
 
-    const workspaceSource = readFileSync(
-      resolve('src/renderer/src/pages/workspace/index.tsx'),
+    const topbarSource = readFileSync(
+      resolve('src/renderer/src/pages/workspace/components/topbar/index.tsx'),
       'utf8',
     )
-    const mainPanelIndex = workspaceSource.indexOf('<MainPanel />')
-    const dragStripIndex = workspaceSource.indexOf('className="window-main-drag-strip"')
-    expect(mainPanelIndex).toBeGreaterThan(-1)
-    expect(dragStripIndex).toBeGreaterThan(mainPanelIndex)
-    // 插件管理页与窄屏计划预览由各自顶栏承接拖拽，避免悬浮拖拽条遮挡返回与操作按钮。
-    expect(workspaceSource).toContain('!showingCompactPlan')
-    expect(workspaceSource).not.toContain("['conversation', 'acp', 'plugins']")
+    expect(topbarSource).toContain('className="session-tabs-slot" data-window-drag-strip="true"')
+    expect(topbarSource).toContain('<WindowControlsCapsule />')
 
     const layoutCss = readFileSync(resolve('src/renderer/src/styles/layout.css'), 'utf8')
-    expect(layoutCss).toMatch(
-      /:root\[data-window-fullscreen='true'\]\s+\.window-main-drag-strip\s*\{[^}]*display:\s*none;[^}]*pointer-events:\s*none;/u,
-    )
+    expect(layoutCss).toContain(":root[data-window-fullscreen='true'] .session-tabs-slot,")
+    expect(layoutCss).toContain('grid-template-rows: var(--session-chrome-height) minmax(0, 1fr);')
   })
 })

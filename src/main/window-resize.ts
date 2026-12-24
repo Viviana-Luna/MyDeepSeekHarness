@@ -1,13 +1,31 @@
+/**
+ * Windows 原生 8 向边框缩放与系统贴边（Aero Snap）子类化控制器：
+ * 在保持 18 DIP 圆角与零系统白边的前提下，同步工作台普通/最大化态的原生缩放命中、标题栏光标与贴边能力。
+ */
 import { createRequire } from 'node:module'
 import type { BrowserWindow } from 'electron'
 
+interface NativeWindowResizeMode {
+  readonly resize: boolean
+  readonly snap: boolean
+}
+
 interface NativeWindowResize {
-  updateResize: (handle: Buffer, radius: number, logicalWidth: number, enabled: boolean) => void
+  updateResize: (
+    handle: Buffer,
+    radius: number,
+    logicalWidth: number,
+    mode: boolean | NativeWindowResizeMode,
+  ) => void
   disposeResize: (handle: Buffer) => void
 }
 
-/** 缩放属于窗口生命周期，关闭毛玻璃或启用高对比度时仍保留原生命中与光标。 */
-export function installWindowResize(win: BrowserWindow, platform: string) {
+/** 缩放与系统贴边属于窗口生命周期，关闭毛玻璃或启用高对比度时仍保留原生命中、光标与贴边能力。 */
+export function installWindowResize(
+  win: BrowserWindow,
+  platform: string,
+  options?: { readonly readFullScreen?: () => boolean },
+) {
   let native: NativeWindowResize | undefined
   let handle: Buffer | undefined
   let failed = false
@@ -21,7 +39,14 @@ export function installWindowResize(win: BrowserWindow, platform: string) {
       try {
         native ??= createRequire(import.meta.url)('./window-background.node') as NativeWindowResize
         handle ??= win.getNativeWindowHandle()
-        native.updateResize(handle, radius, logicalWidth, win.isResizable() && radius > 0)
+        const resizable = win.isResizable()
+        const isFullScreen =
+          options?.readFullScreen?.() ??
+          (typeof win.isFullScreen === 'function' ? win.isFullScreen() : false)
+        native.updateResize(handle, radius, logicalWidth, {
+          resize: resizable && radius > 0,
+          snap: resizable && !isFullScreen,
+        })
       } catch (error) {
         failed = true
         try {

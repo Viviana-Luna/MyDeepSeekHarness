@@ -181,6 +181,8 @@ function createPrimaryBrowserWindow(
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
+          // 使 12px 原生红绿灯居中落在 8px 外缘留白 + 32px 顶行内（垂直中线 24px、与 72×32 胶囊四边均留 10px）。
+          trafficLightPosition: { x: 18, y: 18 },
         }
       : { frame: false, thickFrame: false, autoHideMenuBar: true }),
     roundedCorners: true,

@@ -33,7 +33,11 @@ export function installWindowBackground(
   let radius = 0
   let logicalWidth = 0
   let clip: DesktopCanvasClip | undefined
-  const resize = installWindowResize(win, platform)
+  const resize = installWindowResize(
+    win,
+    platform,
+    options?.readFullScreen === undefined ? undefined : { readFullScreen: options.readFullScreen },
+  )
 
   const ensureNative = (): NativeWindowBackground => {
     native ??= createRequire(import.meta.url)('./window-background.node') as NativeWindowBackground

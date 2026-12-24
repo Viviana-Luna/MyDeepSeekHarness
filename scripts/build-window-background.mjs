@@ -2,11 +2,13 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -16,6 +18,33 @@ import headers from 'node-api-headers'
 
 const versions = directory =>
   readdirSync(directory).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+
+/** 清理已不再被运行中实例映射的旧版原生模块副本。 */
+function sweepStaleAddons(buildDir) {
+  if (!existsSync(buildDir)) return
+  for (const name of readdirSync(buildDir)) {
+    if (!name.startsWith('window-background.stale-') || !name.endsWith('.node')) continue
+    try {
+      rmSync(join(buildDir, name), { force: true })
+    } catch {
+      /* 仍被旧进程映射的副本留待下次构建清理。 */
+    }
+  }
+}
+
+/** 将新编译产物落盘；若目标正被运行中的 Electron 进程占用，在同卷改名让出路径后再写入。 */
+function replaceBuiltAddon(staged, output, buildDir) {
+  mkdirSync(buildDir, { recursive: true })
+  sweepStaleAddons(buildDir)
+  try {
+    copyFileSync(staged, output)
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    if (code !== 'EBUSY' && code !== 'EPERM') throw error
+    renameSync(output, join(buildDir, `window-background.stale-${String(Date.now())}.node`))
+    copyFileSync(staged, output)
+  }
+}
 
 if (process.platform === 'win32') {
   if (process.arch !== 'x64') throw new Error('原生 Windows 背景只支持 x64')
@@ -68,6 +97,8 @@ if (process.platform === 'win32') {
   )
   if (!sdkVersion) throw new Error('Windows SDK 缺少 WinRT 合成头文件或 x64 系统库')
   const temporary = mkdtempSync(join(tmpdir(), 'mydsh-window-background-build-'))
+  const stagedOutput = join(temporary, 'window-background.node')
+  const buildDir = join(root, '.build')
   mkdirSync(join(root, 'lib', 'main'), { recursive: true })
   try {
     execFileSync(
@@ -90,7 +121,7 @@ if (process.platform === 'win32') {
         ),
         join(root, 'native', 'window-background.cc'),
         '/Fo' + join(temporary, 'window-background.obj'),
-        '/Fe' + output,
+        '/Fe' + stagedOutput,
         '/link',
         '/IMPLIB:' + join(temporary, 'window-background.lib'),
         '/LIBPATH:' + join(tools, 'lib', 'x64'),
@@ -99,12 +130,13 @@ if (process.platform === 'win32') {
         'windowsapp.lib',
         'user32.lib',
         'dwmapi.lib',
+        'shell32.lib',
         'CoreMessaging.lib',
         'comctl32.lib',
       ],
       { stdio: 'inherit', windowsHide: true },
     )
-    mkdirSync(join(root, '.build'), { recursive: true })
+    replaceBuiltAddon(stagedOutput, output, buildDir)
     writeFileSync(cacheFile, `${JSON.stringify({ fingerprint }, null, 2)}\n`)
   } finally {
     rmSync(temporary, { recursive: true, force: true })
