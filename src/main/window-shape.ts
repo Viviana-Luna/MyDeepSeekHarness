@@ -11,17 +11,51 @@ import { DESKTOP_WINDOW_CORNER_RADIUS } from '../shared/window.ts'
 
 const require = createRequire(import.meta.url)
 
+interface ElectronScreenLike {
+  getDisplayMatching?: (rect: Rectangle) => { id: number; scaleFactor: number }
+  on?: (event: string, listener: (...args: unknown[]) => void) => void
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => void
+}
+
+function getElectronScreen(): ElectronScreenLike | undefined {
+  try {
+    const electronMod = require('electron') as { screen?: ElectronScreenLike }
+    return electronMod?.screen
+  } catch {
+    return undefined
+  }
+}
+
 function readWindowDisplayKey(win: BrowserWindow): string | undefined {
   if (typeof win.getBounds !== 'function') return undefined
+  const screen = getElectronScreen()
+  if (typeof screen?.getDisplayMatching !== 'function') return undefined
   try {
-    const electronMod = require('electron') as {
-      screen?: { getDisplayMatching?: (rect: Rectangle) => { id: number; scaleFactor: number } }
-    }
-    if (typeof electronMod?.screen?.getDisplayMatching !== 'function') return undefined
-    const display = electronMod.screen.getDisplayMatching(win.getBounds())
+    const display = screen.getDisplayMatching(win.getBounds())
     return `${String(display.id)}:${String(display.scaleFactor)}`
   } catch {
     return undefined
+  }
+}
+
+function bindDisplayMetricsListener(onScaleOrBoundsChanged: () => void): () => void {
+  const screen = getElectronScreen()
+  if (typeof screen?.on !== 'function' || typeof screen.removeListener !== 'function') {
+    return () => {}
+  }
+  const listener = (_event: unknown, _display: unknown, changedMetrics: unknown): void => {
+    if (
+      !Array.isArray(changedMetrics) ||
+      changedMetrics.includes('scaleFactor') ||
+      changedMetrics.includes('bounds') ||
+      changedMetrics.includes('workArea')
+    ) {
+      onScaleOrBoundsChanged()
+    }
+  }
+  screen.on('display-metrics-changed', listener)
+  return () => {
+    screen.removeListener?.('display-metrics-changed', listener)
   }
 }
 
@@ -90,15 +124,43 @@ function bindShapeListeners(
   }
 }
 
+interface WindowShapeOptions {
+  readonly readFullScreen?: () => boolean
+}
+
+function applyWindowShape(params: {
+  readonly win: BrowserWindow
+  readonly width: number
+  readonly height: number
+  readonly isSquare: boolean
+  readonly antialiasing: boolean
+  readonly onShape?: ((radius: number, width: number) => void) | undefined
+}): void {
+  params.win.setShape(
+    params.isSquare
+      ? []
+      : roundedWindowShape(
+          params.width,
+          params.height,
+          WINDOW_CORNER_RADIUS,
+          params.antialiasing ? 1 : 0,
+        ),
+  )
+  params.onShape?.(params.isSquare ? 0 : WINDOW_CORNER_RADIUS, params.width)
+}
+
 /**
- * 监听 Windows 窗口尺寸、最大化、全屏与跨显示器移动变化，同步原生窗口圆角区域、抗锯齿覆盖与缩放热区。
+ * 监听 Windows 窗口尺寸、最大化、全屏、跨显示器移动与原地 DPI 缩放变化，
+ * 同步原生窗口圆角区域、抗锯齿覆盖与缩放热区。
  */
 export function installWindowShape(
   win: BrowserWindow,
   platform: string,
   onShape?: (radius: number, width: number) => void,
-): { setAntialiasing: (enabled: boolean) => void; dispose: () => void } {
-  if (platform !== 'win32') return { setAntialiasing: () => {}, dispose: () => {} }
+  options?: WindowShapeOptions,
+): { setAntialiasing: (enabled: boolean) => void; refresh: () => void; dispose: () => void } {
+  if (platform !== 'win32')
+    return { setAntialiasing: () => {}, refresh: () => {}, dispose: () => {} }
   let previous = ''
   let previousDisplay = readWindowDisplayKey(win)
   let updating = false
@@ -109,7 +171,8 @@ export function installWindowShape(
   const update = (): void => {
     if (win.isDestroyed() || updating || win.isMinimized()) return
     const [width = 0, height = 0] = win.getSize()
-    const isSquare = win.isMaximized() || isFullScreen || win.isFullScreen()
+    const currentFullScreen = options?.readFullScreen?.() ?? (isFullScreen || win.isFullScreen())
+    const isSquare = win.isMaximized() || currentFullScreen
     const display = readWindowDisplayKey(win)
     previousDisplay = display
     const key = `${String(width)}:${String(height)}:${display ?? ''}:${String(isSquare)}:${String(antialiasing)}`
@@ -117,12 +180,7 @@ export function installWindowShape(
     updating = true
     try {
       previous = key
-      win.setShape(
-        isSquare
-          ? []
-          : roundedWindowShape(width, height, WINDOW_CORNER_RADIUS, antialiasing ? 1 : 0),
-      )
-      onShape?.(isSquare ? 0 : WINDOW_CORNER_RADIUS, width)
+      applyWindowShape({ win, width, height, isSquare, antialiasing, onShape })
     } finally {
       updating = false
       if (pendingAntialiasing) {
@@ -136,15 +194,13 @@ export function installWindowShape(
     previous = ''
     update()
   }
-  const unbind = bindShapeListeners(win, {
+  const unbindWindow = bindShapeListeners(win, {
     update,
     syncMaximizeBoundary: () => {
-      // 外部快捷操作在最大化或还原时离开全屏，若原生状态已非全屏则清掉陈旧标记，防止圆角与缩放热区被永久锁死。
       if (isFullScreen && !win.isFullScreen()) isFullScreen = false
       update()
     },
     forceUpdate,
-    // 无厚边框的 Windows 窗口发送全屏事件，但 Electron 的 isFullScreen 仍可能返回 false。
     enterFullScreen: () => {
       isFullScreen = true
       update()
@@ -153,13 +209,13 @@ export function installWindowShape(
       isFullScreen = false
       update()
     },
-    // 同显示器平移不重复写 SetWindowRgn；跨显示器或缩放比变化时再重算，测试无 screen 时保持重算语义。
     move: () => {
       const nextDisplay = readWindowDisplayKey(win)
       if (nextDisplay !== undefined && nextDisplay === previousDisplay) return
       forceUpdate()
     },
   })
+  const unbindDisplay = bindDisplayMetricsListener(forceUpdate)
   update()
 
   return {
@@ -172,6 +228,10 @@ export function installWindowShape(
       }
       update()
     },
-    dispose: unbind,
+    refresh: forceUpdate,
+    dispose() {
+      unbindDisplay()
+      unbindWindow()
+    },
   }
 }

@@ -98,6 +98,9 @@ export function createStartupScreenDocument(
       border-radius: inherit;
       pointer-events: none;
     }
+    :root[data-platform="win32"][data-canvas-composition="acrylic"] .launch-window::after {
+      inset: 0 var(--window-clip-right, 0px) var(--window-clip-bottom, 0px) 0;
+    }
     .art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .art-light { display: var(--light-art); }
     .art-dark { display: var(--dark-art); }

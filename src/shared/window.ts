@@ -41,6 +41,14 @@ export interface DesktopWindowState {
   canvasClip?: DesktopCanvasClip | undefined
 }
 
+const MAX_FRACTIONAL_CLIP_DELTA_DIP = 2
+
+function clampFractionalClipDelta(viewportSize: number, clipSizeDip: number): number {
+  const delta = viewportSize - clipSizeDip
+  // 仅修正分数 DPI 取整造成的 0..2 DIP 边缘余量；异步缩放或 DPI 切换瞬间的较大差值归零，避免大面积裁切内容。
+  return delta > 0 && delta <= MAX_FRACTIONAL_CLIP_DELTA_DIP ? delta : 0
+}
+
 /**
  * 计算前端根文档所需的附加抗锯齿裁剪样式。
  * Windows 矢量圆角合成模式（`acrylic`）下按真实物理像素尺寸对齐 18 DIP 圆弧并裁掉分数缩放余量；
@@ -60,7 +68,7 @@ export function windowClipStyle(
   const scale = viewport.scale > 0 ? viewport.scale : 1
   return {
     radius: clip.radius / scale,
-    right: Math.max(0, viewport.width - clip.width / scale),
-    bottom: Math.max(0, viewport.height - clip.height / scale),
+    right: clampFractionalClipDelta(viewport.width, clip.width / scale),
+    bottom: clampFractionalClipDelta(viewport.height, clip.height / scale),
   }
 }

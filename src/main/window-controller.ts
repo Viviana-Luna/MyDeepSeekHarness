@@ -47,6 +47,7 @@ function createWindowDisplayStateCoordinator(options: {
   readonly win: BrowserWindow
   readonly platform: string
   readonly publish: () => void
+  readonly onDisplayTransition?: () => void
   readonly getShortcuts?: () => DesktopShortcutOverrides | undefined
   readonly isShortcutCapturing?: () => boolean
 }) {
@@ -65,6 +66,7 @@ function createWindowDisplayStateCoordinator(options: {
     } finally {
       transitioning = false
     }
+    options.onDisplayTransition?.()
     publish()
   }
 
@@ -180,6 +182,11 @@ export function installWindowController(options: {
   let disposed = false
   let canvasComposition: DesktopCanvasComposition = platform === 'darwin' ? 'transparent' : 'opaque'
   let backdropFailed = false
+  let wasAccessibilityRestricted =
+    nativeTheme.prefersReducedTransparency ||
+    nativeTheme.shouldUseHighContrastColors ||
+    nativeTheme.inForcedColorsMode
+  let clipPublishTimer: ReturnType<typeof setTimeout> | undefined
 
   const read = (): DesktopWindowState => ({
     platform,
@@ -204,40 +211,54 @@ export function installWindowController(options: {
     }
   }
   let lastPublished = ''
-  const publish = (): void => {
-    if (
-      disposed ||
-      win.isDestroyed() ||
-      win.webContents.isDestroyed() ||
-      !options.isTrustedPage(win.webContents.getURL())
-    )
-      return
-    const next = read()
+  let lastPublishedWithoutClip = ''
+  const clearClipPublishTimer = (): void => {
+    if (clipPublishTimer !== undefined) {
+      clearTimeout(clipPublishTimer)
+      clipPublishTimer = undefined
+    }
+  }
+  const sendSnapshot = (next: DesktopWindowState): void => {
+    clearClipPublishTimer()
     lastPublished = JSON.stringify(next)
+    lastPublishedWithoutClip = JSON.stringify({ ...next, canvasClip: undefined })
     win.webContents.send(DESKTOP_WINDOW_CHANNELS.changed, next)
   }
+  const canSend = (): boolean =>
+    !disposed &&
+    !win.isDestroyed() &&
+    !win.webContents.isDestroyed() &&
+    options.isTrustedPage(win.webContents.getURL())
+  const publish = (): void => {
+    if (!canSend()) return
+    sendSnapshot(read())
+  }
   const publishIfChanged = (): void => {
-    if (
-      disposed ||
-      win.isDestroyed() ||
-      win.webContents.isDestroyed() ||
-      !options.isTrustedPage(win.webContents.getURL())
-    )
-      return
+    if (!canSend()) return
     const next = read()
     const serialized = JSON.stringify(next)
     if (serialized === lastPublished) return
-    lastPublished = serialized
-    win.webContents.send(DESKTOP_WINDOW_CHANNELS.changed, next)
+    const withoutClip = JSON.stringify({ ...next, canvasClip: undefined })
+    if (withoutClip !== lastPublishedWithoutClip) {
+      sendSnapshot(next)
+      return
+    }
+    // 拖拽缩放期间仅 canvasClip 像素变化时做 32ms 尾沿合并，避免每像素派发全量窗口 IPC。
+    clearClipPublishTimer()
+    clipPublishTimer = setTimeout(() => {
+      clipPublishTimer = undefined
+      if (!canSend()) return
+      const settled = read()
+      if (JSON.stringify(settled) !== lastPublished) sendSnapshot(settled)
+    }, 32)
   }
   const updateComposition = (): void => {
     if (disposed || win.isDestroyed() || platform !== 'win32') return
-    const useAcrylic =
-      backdropSupported &&
-      !backdropFailed &&
-      !nativeTheme.prefersReducedTransparency &&
-      !nativeTheme.shouldUseHighContrastColors &&
-      !nativeTheme.inForcedColorsMode
+    const restricted =
+      nativeTheme.prefersReducedTransparency ||
+      nativeTheme.shouldUseHighContrastColors ||
+      nativeTheme.inForcedColorsMode
+    const useAcrylic = backdropSupported && !backdropFailed && !restricted
     const next: DesktopCanvasComposition = useAcrylic ? 'acrylic' : 'opaque'
     try {
       // 保留普通可缩放窗口并交给原生 DirectComposition 矢量裁剪承担 18 DIP 抗锯齿圆角与后景透明合成。
@@ -265,20 +286,41 @@ export function installWindowController(options: {
     }
     publish()
   }
+  const handleThemeUpdated = (): void => {
+    const restricted =
+      nativeTheme.prefersReducedTransparency ||
+      nativeTheme.shouldUseHighContrastColors ||
+      nativeTheme.inForcedColorsMode
+    // 仅在系统透明/高对比度无障碍限制由开启切换回关闭时允许重探合成，普通明暗主题切换不反复重试。
+    if (wasAccessibilityRestricted && !restricted) backdropFailed = false
+    wasAccessibilityRestricted = restricted
+    updateComposition()
+  }
   const displayState = createWindowDisplayStateCoordinator({
     win,
     platform,
     publish,
+    onDisplayTransition: () => {
+      background.refreshShape?.()
+    },
     ...(options.getShortcuts === undefined ? {} : { getShortcuts: options.getShortcuts }),
     ...(options.isShortcutCapturing === undefined
       ? {}
       : { isShortcutCapturing: options.isShortcutCapturing }),
   })
-  const background = installWindowBackground(win, platform, error => {
-    backdropFailed = true
-    console.warn('Windows 背景裁剪不可用，已使用实色画布：', error)
-    updateComposition()
-  })
+  const background = installWindowBackground(
+    win,
+    platform,
+    error => {
+      backdropFailed = true
+      console.warn('Windows 背景裁剪不可用，已使用实色画布：', error)
+      updateComposition()
+    },
+    {
+      readFullScreen: displayState.isFullScreen,
+      onShapeChanged: publishIfChanged,
+    },
+  )
 
   ipcMain.handle(DESKTOP_WINDOW_CHANNELS.read, (event, ...args: unknown[]) => {
     assertSender(event)
@@ -320,15 +362,16 @@ export function installWindowController(options: {
   if (platform === 'win32') {
     win.webContents.on('before-input-event', displayState.handleBeforeInputEvent)
   }
-  nativeTheme.on('updated', updateComposition)
+  nativeTheme.on('updated', handleThemeUpdated)
   updateComposition()
 
   const dispose = (): void => {
     if (disposed) return
     disposed = true
+    clearClipPublishTimer()
     ipcMain.removeHandler(DESKTOP_WINDOW_CHANNELS.read)
     ipcMain.removeHandler(DESKTOP_WINDOW_CHANNELS.act)
-    nativeTheme.removeListener('updated', updateComposition)
+    nativeTheme.removeListener('updated', handleThemeUpdated)
     win.removeListener('closed', dispose)
     win.removeListener('maximize', displayState.handleMaximizeBoundary)
     win.removeListener('unmaximize', displayState.handleMaximizeBoundary)

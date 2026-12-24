@@ -70,6 +70,14 @@ afterEach(() => {
   workspaceMock.openFile.mockReset()
 })
 
+function stubDialogShowModal(this: HTMLDialogElement) {
+  this.open = true
+}
+
+function stubDialogClose(this: HTMLDialogElement) {
+  this.open = false
+}
+
 describe('ProjectTasksPanel 混合脚本列表与项目跟随', () => {
   it('区分结构化脚本与 .mydsh/scripts/ 文件脚本，重排仅包含结构化脚本并支持打开脚本文件', async () => {
     const configTaskA: DesktopProjectTaskDefinition = {
@@ -262,12 +270,8 @@ describe('ProjectTasksPanel 混合脚本列表与项目跟随', () => {
   })
 
   it('删除脚本透传 projectId，二次提交清除旧前端校验错以暴露服务端报错，且切换项目自动关闭编辑器', async () => {
-    HTMLDialogElement.prototype.showModal = function showModal() {
-      this.open = true
-    }
-    HTMLDialogElement.prototype.close = function close() {
-      this.open = false
-    }
+    HTMLDialogElement.prototype.showModal = stubDialogShowModal
+    HTMLDialogElement.prototype.close = stubDialogClose
     const remove = vi.fn().mockResolvedValue(undefined)
     const save = vi.fn().mockRejectedValue(new Error('后端写入权限不足'))
     const list = vi.fn().mockResolvedValue([

@@ -140,6 +140,12 @@ describe('自定义窗口控制', () => {
     expect(clip.radius).toBe(18)
     expect(clip.right).toBeCloseTo(2 / 3)
     expect(clip.bottom).toBe(0)
+    // 异步缩放或原地 DPI 切换造成超过 2 DIP 的较大差值必须归零，防止大面积裁切内容。
+    expect(windowClipStyle(state, { width: 500, height: 360, scale: 1.5 })).toEqual({
+      radius: 18,
+      right: 0,
+      bottom: 0,
+    })
     expect(
       windowClipStyle({ ...state, canvasClip: { ...state.canvasClip, radius: 0 } }, viewport)
         .radius,
@@ -412,5 +418,23 @@ describe('自定义窗口控制', () => {
     expect(mocked.themeListeners.size).toBe(0)
     expect(second.win.eventNames()).toEqual([])
     expect(second.win.webContents.eventNames()).toEqual([])
+
+    // 无障碍透明限制开启后再关闭时，允许重探原生合成恢复 acrylic。
+    const third = createWindow()
+    mocked.setBackgroundEnabled.mockImplementationOnce(() => {
+      throw new Error('首次瞬态失败')
+    })
+    const recoverable = third.install()
+    expect(recoverable.read().canvasComposition).toBe('opaque')
+    mocked.theme.prefersReducedTransparency = true
+    mocked.themeListeners.forEach(listener => {
+      listener()
+    })
+    mocked.theme.prefersReducedTransparency = false
+    mocked.themeListeners.forEach(listener => {
+      listener()
+    })
+    expect(recoverable.read().canvasComposition).toBe('acrylic')
+    recoverable.dispose()
   })
 })

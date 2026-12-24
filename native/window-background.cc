@@ -10,6 +10,7 @@
 #include <dwmapi.h>
 #include <DispatcherQueue.h>
 #include <windows.ui.composition.interop.h>
+#include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
@@ -56,7 +57,11 @@ struct Background {
   SpriteVisual sprite{nullptr};
   CompositionRoundedRectangleGeometry geometry{nullptr};
   ~Background() noexcept {
-    try { if (target) target.Root(nullptr); } catch (...) {}
+    // 按 DirectComposition 依赖倒序显式 Close()，避免 HWND 仍被旧 DesktopWindowTarget 占用导致重建报错。
+    try { if (target) { target.Root(nullptr); target.Close(); } } catch (...) {}
+    try { if (sprite) sprite.Close(); } catch (...) {}
+    try { if (geometry) geometry.Close(); } catch (...) {}
+    try { if (compositor) compositor.Close(); } catch (...) {}
     target = nullptr;
     sprite = nullptr;
     geometry = nullptr;
@@ -104,6 +109,16 @@ static void restoreDwmDefaultRoundingIfUnused(const State& state, HWND window) n
     int preference = kDwmCornerDefault;
     DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
   }
+}
+
+static void resetDwmBackdropAttributes(const State& state, HWND window) noexcept {
+  if (IsWindow(window)) {
+    BOOL host = FALSE;
+    DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &host, sizeof(host));
+    MARGINS zeroMargins{0, 0, 0, 0};
+    DwmExtendFrameIntoClientArea(window, &zeroMargins);
+  }
+  restoreDwmDefaultRoundingIfUnused(state, window);
 }
 
 static bool attachResizeChild(HWND child, ResizeWindow& resize) noexcept {
@@ -435,10 +450,16 @@ static napi_value update(napi_env env, napi_callback_info info) {
     }
     return geometry;
   } catch (const winrt::hresult_error& error) {
-    if (updatingBackground) state->backgrounds.erase(window);
+    if (updatingBackground) {
+      state->backgrounds.erase(window);
+      resetDwmBackdropAttributes(*state, window);
+    }
     return fail(env, "原生背景合成失败：" + winrt::to_string(error.message()));
   } catch (const std::exception& error) {
-    if (updatingBackground) state->backgrounds.erase(window);
+    if (updatingBackground) {
+      state->backgrounds.erase(window);
+      resetDwmBackdropAttributes(*state, window);
+    }
     return fail(env, error.what());
   }
 }
@@ -452,11 +473,7 @@ static napi_value dispose(napi_env env, napi_callback_info info) {
     auto found = state->backgrounds.find(window);
     if (found != state->backgrounds.end()) {
       state->backgrounds.erase(found);
-      if (IsWindow(window)) {
-        BOOL host = FALSE;
-        DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, &host, sizeof(host));
-      }
-      restoreDwmDefaultRoundingIfUnused(*state, window);
+      resetDwmBackdropAttributes(*state, window);
     }
     return undefined(env);
   } catch (const std::exception& error) { return fail(env, error.what()); }

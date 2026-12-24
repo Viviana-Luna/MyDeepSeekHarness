@@ -5,7 +5,7 @@
  */
 import { createRequire } from 'node:module'
 import type { BrowserWindow } from 'electron'
-import type { DesktopCanvasClip } from '../shared/window.ts'
+import { DESKTOP_WINDOW_CORNER_RADIUS, type DesktopCanvasClip } from '../shared/window.ts'
 import { installWindowResize } from './window-resize.ts'
 import { installWindowShape } from './window-shape.ts'
 
@@ -21,6 +21,10 @@ export function installWindowBackground(
   win: BrowserWindow,
   platform: string,
   onFailure: (error: unknown) => void,
+  options?: {
+    readonly readFullScreen?: () => boolean
+    readonly onShapeChanged?: () => void
+  },
 ) {
   let native: NativeWindowBackground | undefined
   let handle: Buffer | undefined
@@ -65,12 +69,18 @@ export function installWindowBackground(
     }
   }
 
-  const shape = installWindowShape(win, platform, (nextRadius, width) => {
-    radius = nextRadius
-    logicalWidth = width
-    resize.update(radius, logicalWidth)
-    syncBackdropGeometry()
-  })
+  const shape = installWindowShape(
+    win,
+    platform,
+    (nextRadius, width) => {
+      radius = nextRadius
+      logicalWidth = width
+      resize.update(radius, logicalWidth)
+      syncBackdropGeometry()
+      options?.onShapeChanged?.()
+    },
+    options?.readFullScreen === undefined ? undefined : { readFullScreen: options.readFullScreen },
+  )
 
   return {
     setEnabled(value: boolean): void {
@@ -95,6 +105,9 @@ export function installWindowBackground(
         throw error
       }
     },
+    refreshShape(): void {
+      if (!disposed) shape.refresh()
+    },
     dispose(): void {
       if (disposed) return
       disposed = true
@@ -109,6 +122,10 @@ export function installWindowBackground(
       }
     },
     readCornerRadius(): number {
+      if (platform !== 'win32') {
+        const isFullScreen = options?.readFullScreen?.() ?? win.isFullScreen()
+        return isFullScreen ? 0 : DESKTOP_WINDOW_CORNER_RADIUS
+      }
       return radius
     },
     readClip(): DesktopCanvasClip | undefined {

@@ -154,4 +154,29 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
+
+  it('注入外部全屏单一事实源后，退出全屏调用 refresh 即可立即恢复 18 DIP 圆角', () => {
+    let fullScreen = true
+    const setShape = vi.fn()
+    const onShape = vi.fn()
+    const win = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isMaximized: () => false,
+      isFullScreen: () => false,
+      getSize: () => [1280, 800],
+      setShape,
+    })
+    const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape, {
+      readFullScreen: () => fullScreen,
+    })
+    expect(onShape).toHaveBeenLastCalledWith(0, 1280)
+    expect(setShape).toHaveBeenLastCalledWith([])
+    fullScreen = false
+    shape.refresh()
+    expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
+    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 18, 0))
+    shape.dispose()
+    expect(win.eventNames()).toEqual([])
+  })
 })
