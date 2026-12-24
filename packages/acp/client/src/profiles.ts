@@ -49,6 +49,7 @@ const VALID_DOMAINS: ReadonlySet<AcpToolDomain> = new Set([
   'browser',
   'computer',
   'sessions',
+  'subagents',
 ])
 
 const FORBIDDEN_ARG_FLAGS = new Set([

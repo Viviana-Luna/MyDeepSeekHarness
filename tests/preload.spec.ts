@@ -49,6 +49,7 @@ describe('sandbox preload 能力白名单', () => {
         notifications: Record<string, (...args: unknown[]) => unknown>
         sessionHandoff: Record<string, (...args: unknown[]) => unknown>
         worktrees: Record<string, (...args: unknown[]) => unknown>
+        orchestration: Record<string, (...args: unknown[]) => unknown>
         lifecycle: Record<string, (...args: unknown[]) => unknown>
         window: Record<string, (...args: unknown[]) => unknown>
         projectTasks: Record<string, (...args: unknown[]) => unknown>
@@ -73,6 +74,7 @@ describe('sandbox preload 能力白名单', () => {
       'notifications',
       'onFrontendPluginsChanged',
       'onTabAction',
+      'orchestration',
       'projectTasks',
       'projects',
       'remote',
@@ -113,6 +115,14 @@ describe('sandbox preload 能力白名单', () => {
       'suggestPath',
     ])
     expect(Object.isFrozen(bridge.worktrees)).toBe(true)
+    expect(Object.keys(bridge.orchestration).toSorted()).toEqual([
+      'cancelRun',
+      'listRuns',
+      'onEvent',
+      'readSettings',
+      'updateSettings',
+    ])
+    expect(Object.isFrozen(bridge.orchestration)).toBe(true)
     const api = bridge.settings
     expect(Object.keys(api).toSorted()).toEqual([
       'applyBackground',

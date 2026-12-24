@@ -4,7 +4,7 @@
  */
 
 /** 允许经 ACP MCP Bridge 向外部引擎按需开放的 MyDSH 工具域。 */
-export type AcpToolDomain = 'database' | 'ssh' | 'browser' | 'computer' | 'sessions'
+export type AcpToolDomain = 'database' | 'ssh' | 'browser' | 'computer' | 'sessions' | 'subagents'
 
 /** 已保存的 ACP 引擎配置公开描述。 */
 export interface AcpEngineProfile {

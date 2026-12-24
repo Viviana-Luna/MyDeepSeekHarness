@@ -13,6 +13,7 @@ import { PixelMatrix } from '../conversation/PixelMatrix.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import { AcpComposer } from './AcpComposer.tsx'
 import { AcpMessageList } from './AcpMessageList.tsx'
+import { SubagentRunCards } from '../orchestration/SubagentRunCards.tsx'
 import { useAcpSession } from './AcpProvider.tsx'
 import './acp.css'
 
@@ -108,6 +109,7 @@ export const AcpSessionPane = memo(function AcpSessionPane({
         overlayComposer
       >
         {content}
+        <SubagentRunCards parentSessionId={sessionId} />
         <AcpComposer
           sessionId={sessionId}
           summary={summary}

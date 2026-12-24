@@ -63,6 +63,11 @@ const CHANNELS = Object.freeze({
   worktreePrune: 'dsh-desktop:worktree:prune',
   worktreeAttach: 'dsh-desktop:worktree:attach',
   worktreeReveal: 'dsh-desktop:worktree:reveal',
+  orchestrationReadSettings: 'dsh-desktop:orchestration:read-settings',
+  orchestrationUpdateSettings: 'dsh-desktop:orchestration:update-settings',
+  orchestrationListRuns: 'dsh-desktop:orchestration:list-runs',
+  orchestrationCancelRun: 'dsh-desktop:orchestration:cancel-run',
+  orchestrationEvent: 'dsh-desktop:orchestration:event',
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
@@ -261,6 +266,16 @@ contextBridge.exposeInMainWorld(
       attach: request => ipcRenderer.invoke(CHANNELS.worktreeAttach, request),
       reveal: (projectId, worktreePath) =>
         ipcRenderer.invoke(CHANNELS.worktreeReveal, { projectId, worktreePath }),
+    }),
+    orchestration: Object.freeze({
+      readSettings: () => ipcRenderer.invoke(CHANNELS.orchestrationReadSettings),
+      updateSettings: patch => ipcRenderer.invoke(CHANNELS.orchestrationUpdateSettings, patch),
+      listRuns: parentSessionId =>
+        parentSessionId === undefined
+          ? ipcRenderer.invoke(CHANNELS.orchestrationListRuns)
+          : ipcRenderer.invoke(CHANNELS.orchestrationListRuns, parentSessionId),
+      cancelRun: runId => ipcRenderer.invoke(CHANNELS.orchestrationCancelRun, runId),
+      onEvent: listener => listen(CHANNELS.orchestrationEvent, listener, '多 Agent 编排'),
     }),
     lifecycle: Object.freeze({
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),

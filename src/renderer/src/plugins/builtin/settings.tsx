@@ -10,6 +10,7 @@ import {
   FolderKanban,
   Keyboard,
   MonitorSmartphone,
+  Network,
   Palette,
   Settings2,
 } from 'lucide-react'
@@ -19,6 +20,7 @@ import { AppearanceSettings } from '../../features/settings/AppearanceSettings.t
 import { AutomationSettings } from '../../features/settings/AutomationSettings.tsx'
 import { GeneralSettings } from '../../features/settings/GeneralSettings.tsx'
 import { ModelsSettings } from '../../features/settings/ModelsSettings.tsx'
+import { OrchestrationSettingsPage } from '../../features/orchestration/OrchestrationSettingsPage.tsx'
 import { ProjectsSettings } from '../../features/settings/ProjectsSettings.tsx'
 import { ShortcutsSettings } from '../../features/settings/ShortcutsSettings.tsx'
 import type { SettingsPageProps } from '../registry.ts'
@@ -89,6 +91,13 @@ export const settingsUi: Plugin = {
           reload={load}
         />
       ),
+    })
+    ctx.mydshSlots.registerSettings({
+      id: 'orchestration',
+      label: '多 Agent 编排',
+      icon: Network,
+      order: 4.2,
+      component: OrchestrationSettingsPage,
     })
     ctx.mydshSlots.registerSettings({
       id: 'projects',

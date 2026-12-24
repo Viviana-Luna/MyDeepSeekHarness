@@ -60,3 +60,11 @@ export type {
   GitWorktreeRevealRequest,
   GitWorktreeSuggestPathRequest,
 } from '../../../src/shared/git-worktree.ts'
+export type {
+  AcpSubagentAllowlistMode,
+  OrchestratedSubagentRun,
+  OrchestratedSubagentStep,
+  OrchestrationEvent,
+  OrchestrationSettings,
+  OrchestrationSettingsPatch,
+} from '../../../src/shared/multi-agent.ts'

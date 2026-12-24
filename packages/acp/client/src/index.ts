@@ -64,15 +64,23 @@ import {
   type LaunchAcpSessionInput,
 } from './session-launcher.ts'
 import {
+  authenticateOwnedAcpProfile,
   disposeOwnedAcpResources,
   listReadableAcpSessions,
   loadAcpStatusSnapshot,
+  logoutOwnedAcpProfile,
   readReadableAcpSession,
   removeOwnedAcpProfile,
   saveOwnedAcpProfile,
   type AcpReadableSessionData,
   type AcpReadableSessionSummary,
 } from './session-readable.ts'
+import {
+  listEnabledAcpProfiles,
+  runOwnedAcpSubagentTask,
+  type RunAcpSubagentTaskRequest,
+  type RunHeadlessAcpSubagentResult,
+} from './subagent-runner.ts'
 import { AcpSnapshotDebouncer, AcpSnapshotStore } from './session-snapshots.ts'
 
 interface ConnectionSystemToken {
@@ -166,16 +174,16 @@ export class AcpService extends TypertRemoteService {
         void this.storage.saveCatalog(catalog).catch(() => undefined)
       }
     }
-    if (!summary.remoteSessionId || !hasUserActivity) return
-    this.historyDebouncer.schedule(summary)
+    if (summary.remoteSessionId && hasUserActivity) this.historyDebouncer.schedule(summary)
   }
 
   private scheduleSnapshotSave(client: LiveAcpSessionClient): void {
     const summary = client.getSummary()
-    if (!summary.remoteSessionId) return
-    this.snapshotDebouncer.schedule(summary.profileId, summary.remoteSessionId, () =>
-      client.captureCachedSnapshot(),
-    )
+    if (summary.remoteSessionId) {
+      this.snapshotDebouncer.schedule(summary.profileId, summary.remoteSessionId, () =>
+        client.captureCachedSnapshot(),
+      )
+    }
   }
 
   private startSessionInternal(input: LaunchAcpSessionInput): Promise<AcpSessionSummary> {
@@ -190,9 +198,7 @@ export class AcpService extends TypertRemoteService {
         setCachedBridgePath: path => {
           this.materializedBridgePath = path
         },
-        onSummaryChanged: (summary, hasUserActivity) => {
-          this.handleSessionSummaryChanged(summary, hasUserActivity)
-        },
+        onSummaryChanged: (s, active) => this.handleSessionSummaryChanged(s, active),
         onSnapshotDirty: target => this.scheduleSnapshotSave(target),
         onAuthFailure: profileId => {
           this.probeCache.delete(profileId)
@@ -200,10 +206,6 @@ export class AcpService extends TypertRemoteService {
       },
       input,
     )
-  }
-
-  private closeSessionsForProfile(profileId: string): Promise<void> {
-    return closeAcpSessionsForProfile(this.sessions, profileId)
   }
 
   private closeOwned(): Promise<void> {
@@ -229,11 +231,10 @@ export class AcpService extends TypertRemoteService {
 
   /** 返回当前是否存在正在执行轮次的活动 ACP 会话（供运行时忙闲门禁统一查询）。 */
   hasRunningSessions(): boolean {
-    for (const client of this.sessions.values()) {
-      const status = client.getSummary().status
-      if (status === 'running' || status === 'starting') return true
-    }
-    return false
+    return [...this.sessions.values()].some(c => {
+      const s = c.getSummary().status
+      return s === 'running' || s === 'starting'
+    })
   }
 
   /** 读取当前所有 ACP 引擎配置、启用状态、探测缓存、目录缓存、本地历史索引与活动会话列表。 */
@@ -337,23 +338,17 @@ export class AcpService extends TypertRemoteService {
     this.authorize(windowToken)
     await this.assertEnabled()
     const profile = await this.findProfile(profileId)
-    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
-    return this.auth.authenticate({
+    return authenticateOwnedAcpProfile({
+      auth: this.auth,
       profile,
       methodId,
-      cwd,
+      cwd: this.ctx.workspaceRegistry.list()[0]?.path ?? homedir(),
       enginePool: this.enginePool,
       lifetimeSignal: this.lifetime.signal,
       callerSignal: signal,
-      probeAfterAuth: probeSignal => {
-        this.quotaCache.invalidate(profile.id)
-        return this.probeAndCache(profile, probeSignal)
-      },
-      onAuthenticated: () => {
-        for (const client of this.sessions.values()) {
-          if (client.getSummary().profileId === profile.id) client.notifyReauthenticated()
-        }
-      },
+      quotaCache: this.quotaCache,
+      sessions: this.sessions,
+      probeAndCache: (target, probeSignal) => this.probeAndCache(target, probeSignal),
     })
   }
 
@@ -367,20 +362,29 @@ export class AcpService extends TypertRemoteService {
     this.authorize(windowToken)
     await this.assertEnabled()
     const profile = await this.findProfile(profileId)
-    const cwd = this.ctx.workspaceRegistry.list()[0]?.path ?? homedir()
-    return this.auth.logout({
+    return logoutOwnedAcpProfile({
+      auth: this.auth,
       profile,
-      cwd,
+      cwd: this.ctx.workspaceRegistry.list()[0]?.path ?? homedir(),
       enginePool: this.enginePool,
       lifetimeSignal: this.lifetime.signal,
       callerSignal: signal,
-      closeProfileSessions: () => this.closeSessionsForProfile(profile.id),
-      probeAfterLogout: probeSignal => {
-        this.probeCache.delete(profile.id)
-        this.quotaCache.invalidate(profile.id)
-        return this.probeAndCache(profile, probeSignal)
-      },
+      probeCache: this.probeCache,
+      quotaCache: this.quotaCache,
+      closeProfileSessions: () => closeAcpSessionsForProfile(this.sessions, profile.id),
+      probeAndCache: (target, probeSignal) => this.probeAndCache(target, probeSignal),
     })
+  }
+
+  private profileMutationDeps() {
+    return {
+      storage: this.storage,
+      probeCache: this.probeCache,
+      quotaCache: this.quotaCache,
+      enginePool: this.enginePool,
+      closeProfileSessions: (profileId: string) =>
+        closeAcpSessionsForProfile(this.sessions, profileId),
+    }
   }
 
   /** 新增或更新一条 ACP 引擎配置（内置 Antigravity 不可改名，允许调整路径与默认工具域）。 */
@@ -390,33 +394,14 @@ export class AcpService extends TypertRemoteService {
     request: SaveAcpProfileRequest,
   ): Promise<AcpEngineProfile> {
     this.authorize(windowToken)
-    return this.mutate(() =>
-      saveOwnedAcpProfile({
-        request,
-        storage: this.storage,
-        probeCache: this.probeCache,
-        quotaCache: this.quotaCache,
-        enginePool: this.enginePool,
-        closeProfileSessions: profileId => this.closeSessionsForProfile(profileId),
-      }),
-    )
+    return this.mutate(() => saveOwnedAcpProfile({ request, ...this.profileMutationDeps() }))
   }
 
   /** 删除指定自定义 ACP 引擎配置，并先关闭该引擎下的活动会话。 */
   @Remote
   async removeProfile(windowToken: string, id: string, revision: number): Promise<boolean> {
     this.authorize(windowToken)
-    return this.mutate(() =>
-      removeOwnedAcpProfile({
-        id,
-        revision,
-        storage: this.storage,
-        probeCache: this.probeCache,
-        quotaCache: this.quotaCache,
-        enginePool: this.enginePool,
-        closeProfileSessions: profileId => this.closeSessionsForProfile(profileId),
-      }),
-    )
+    return this.mutate(() => removeOwnedAcpProfile({ id, revision, ...this.profileMutationDeps() }))
   }
 
   /** 读取指定项目与引擎下由 MyDSH 自己记录的本地 ACP 历史会话，不拉取外部引擎的 `session/list`。 */
@@ -663,6 +648,27 @@ export class AcpService extends TypertRemoteService {
     return readReadableAcpSession(
       { sessions: this.sessions, storage: this.storage, snapshotStore: this.snapshotStore },
       target,
+    )
+  }
+
+  /** 返回当前已启用且未被禁用的 ACP 引擎 Profile 列表（供跨引擎子代理编排发现）。 */
+  listEnabledProfiles() {
+    return listEnabledAcpProfiles(this.storage)
+  }
+
+  /** 以隔离无头会话在指定 ACP Profile 上执行单次子代理委派任务并自动回收资源。 */
+  runSubagentTask(input: RunAcpSubagentTaskRequest): Promise<RunHeadlessAcpSubagentResult> {
+    return runOwnedAcpSubagentTask(
+      {
+        ctx: this.ctx,
+        enginePool: this.enginePool,
+        storage: this.storage,
+        getCachedBridgePath: () => this.materializedBridgePath,
+        setCachedBridgePath: path => {
+          this.materializedBridgePath = path
+        },
+      },
+      input,
     )
   }
 

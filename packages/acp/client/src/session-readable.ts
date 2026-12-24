@@ -3,12 +3,15 @@
  * 运行在后台 Runtime；仅读取内存活动会话、本地历史索引与时间轴快照缓存，不启动任何外部进程。
  */
 import type {
+  AcpAuthResult,
   AcpEngineProfile,
+  AcpLogoutResult,
   AcpProbeResult,
   AcpStatusSnapshot,
   AcpTimelineItem,
   SaveAcpProfileRequest,
 } from '../types.d.ts'
+import type { AcpAuthCoordinator } from './auth-ops.ts'
 import type { LiveAcpSessionClient } from './client.ts'
 import type { AcpEnginePool } from './engine-pool.ts'
 import {
@@ -68,6 +71,74 @@ export async function removeOwnedAcpProfile(options: {
   probeCache.delete(id)
   quotaCache.invalidate(id)
   return true
+}
+
+/** 执行 ACP 引擎协议登录并在成功后刷新探测缓存、通知该引擎下全部活动会话恢复。 */
+export function authenticateOwnedAcpProfile(options: {
+  readonly auth: AcpAuthCoordinator
+  readonly profile: AcpEngineProfile
+  readonly methodId: string | null
+  readonly cwd: string
+  readonly enginePool: AcpEnginePool
+  readonly lifetimeSignal: AbortSignal
+  readonly callerSignal: AbortSignal
+  readonly quotaCache: AcpAccountQuotaCache
+  readonly sessions: ReadonlyMap<string, LiveAcpSessionClient>
+  readonly probeAndCache: (
+    profile: AcpEngineProfile,
+    signal: AbortSignal,
+  ) => Promise<AcpProbeResult>
+}): Promise<AcpAuthResult> {
+  const { auth, profile, methodId, cwd, enginePool, lifetimeSignal, callerSignal } = options
+  return auth.authenticate({
+    profile,
+    methodId,
+    cwd,
+    enginePool,
+    lifetimeSignal,
+    callerSignal,
+    probeAfterAuth: probeSignal => {
+      options.quotaCache.invalidate(profile.id)
+      return options.probeAndCache(profile, probeSignal)
+    },
+    onAuthenticated: () => {
+      for (const client of options.sessions.values()) {
+        if (client.getSummary().profileId === profile.id) client.notifyReauthenticated()
+      }
+    },
+  })
+}
+
+/** 执行 ACP 引擎协议退出登录并清理该引擎的会话与探测/额度缓存。 */
+export function logoutOwnedAcpProfile(options: {
+  readonly auth: AcpAuthCoordinator
+  readonly profile: AcpEngineProfile
+  readonly cwd: string
+  readonly enginePool: AcpEnginePool
+  readonly lifetimeSignal: AbortSignal
+  readonly callerSignal: AbortSignal
+  readonly probeCache: Map<string, AcpProbeResult>
+  readonly quotaCache: AcpAccountQuotaCache
+  readonly closeProfileSessions: () => Promise<void>
+  readonly probeAndCache: (
+    profile: AcpEngineProfile,
+    signal: AbortSignal,
+  ) => Promise<AcpProbeResult>
+}): Promise<AcpLogoutResult> {
+  const { auth, profile, cwd, enginePool, lifetimeSignal, callerSignal } = options
+  return auth.logout({
+    profile,
+    cwd,
+    enginePool,
+    lifetimeSignal,
+    callerSignal,
+    closeProfileSessions: options.closeProfileSessions,
+    probeAfterLogout: probeSignal => {
+      options.probeCache.delete(profile.id)
+      options.quotaCache.invalidate(profile.id)
+      return options.probeAndCache(profile, probeSignal)
+    },
+  })
 }
 
 /** 聚合 ACP 引擎配置、探测缓存、额度缓存、去重本地历史与活动会话快照。 */

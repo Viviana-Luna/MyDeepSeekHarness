@@ -16,6 +16,7 @@ import { installProjectTaskController } from '../tasks/project-task-controller.t
 import { installTerminalController } from '../terminal/terminal-controller.ts'
 import type { ProjectIpcController } from './project-ipc-controller.ts'
 import { installWorktreeController } from './worktree-controller.ts'
+import { installOrchestrationController } from '../orchestration/orchestration-controller.ts'
 
 /** 装配项目域控制器所需的宿主依赖。 */
 export interface ProjectDomainControllersOptions {
@@ -80,6 +81,11 @@ export function installProjectDomainControllers(
       await projectController.syncFromManagedProjects(managed)
     },
   })
+  const orchestrationController = installOrchestrationController({
+    window: win,
+    runtime: supervisor,
+    assertSender,
+  })
   const projectEventsController = installProjectEventsController({
     window: win,
     runtime: supervisor,
@@ -96,6 +102,7 @@ export function installProjectDomainControllers(
     notificationController,
     sessionHandoffController,
     worktreeController,
+    orchestrationController,
     projectEventsController,
     projectTaskController,
     fileWorkspaceStateController,

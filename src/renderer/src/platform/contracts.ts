@@ -324,6 +324,20 @@ export interface DesktopWorktreesApi {
   reveal(projectId: string, worktreePath: string): Promise<{ readonly revealed: true }>
 }
 
+export interface DesktopOrchestrationApi {
+  readSettings(): Promise<import('../../../shared/multi-agent.ts').OrchestrationSettings>
+  updateSettings(
+    patch: import('../../../shared/multi-agent.ts').OrchestrationSettingsPatch,
+  ): Promise<import('../../../shared/multi-agent.ts').OrchestrationSettings>
+  listRuns(
+    parentSessionId?: string,
+  ): Promise<readonly import('../../../shared/multi-agent.ts').OrchestratedSubagentRun[]>
+  cancelRun(runId: string): Promise<boolean>
+  onEvent(
+    listener: (event: import('../../../shared/multi-agent.ts').OrchestrationEvent) => void,
+  ): () => void
+}
+
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
@@ -417,6 +431,7 @@ export interface DesktopBridge {
   notifications?: DesktopNotificationsApi
   sessionHandoff?: DesktopSessionHandoffApi
   worktrees?: DesktopWorktreesApi
+  orchestration?: DesktopOrchestrationApi
   onTabAction?: (
     listener: (event: {
       action:

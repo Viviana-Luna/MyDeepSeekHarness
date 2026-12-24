@@ -134,6 +134,37 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
     ],
   },
   {
+    domain: 'subagents',
+    summary: '受控原生子代理编排：列出可用预设/模型、派生原生子代理、查询状态/等待结果、追问与中止',
+    actions: [
+      {
+        action: 'list-options',
+        toolName: 'native_subagent_list_options',
+        summary: '只读查询可用的原生 Agent 预设、已配置模型及当前嵌套与并发余量',
+      },
+      {
+        action: 'spawn',
+        toolName: 'native_subagent_spawn',
+        summary: '派生一个受控原生子代理执行独立子任务（支持指定预设与模型）',
+      },
+      {
+        action: 'status',
+        toolName: 'native_subagent_status',
+        summary: '查看指定原生子代理的实时状态、进度步骤或阻塞等待结果',
+      },
+      {
+        action: 'message',
+        toolName: 'native_subagent_message',
+        summary: '向仍在运行或可续聊的原生子代理发送补充指令',
+      },
+      {
+        action: 'cancel',
+        toolName: 'native_subagent_cancel',
+        summary: '立即中止指定原生子代理并释放其后台资源',
+      },
+    ],
+  },
+  {
     domain: 'plugin',
     summary: 'MyDSH 原生插件与预设开发：Cordis 接口自省、转换准备、构建验证与安装',
     actions: [
@@ -163,7 +194,8 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
 ]
 
 /** 面向外部 ACP 会话按域开放的能力分组标识（明确排除 plugin 与内部自省工具）。 */
-export type ExternalToolDomain = 'database' | 'ssh' | 'browser' | 'computer' | 'sessions'
+export type ExternalToolDomain =
+  'database' | 'ssh' | 'browser' | 'computer' | 'sessions' | 'subagents'
 
 /** 所有可向外部 ACP 会话按需开放的领域列表。 */
 export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
@@ -172,6 +204,7 @@ export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
   'browser',
   'computer',
   'sessions',
+  'subagents',
 ]
 
 const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
@@ -180,6 +213,7 @@ const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
   browser: 'browser',
   computer: 'computer',
   sessions: 'sessions',
+  subagents: 'subagents',
 }
 
 const DOMAIN_MAP = new Map(CLI_DOMAINS.map(item => [item.domain, item]))
