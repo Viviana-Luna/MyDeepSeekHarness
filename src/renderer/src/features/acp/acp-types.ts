@@ -4,7 +4,7 @@
  */
 
 /** 允许经 ACP MCP Bridge 向外部引擎按需开放的 MyDSH 工具域。 */
-export type AcpToolDomain = 'database' | 'ssh' | 'browser' | 'computer'
+export type AcpToolDomain = 'database' | 'ssh' | 'browser' | 'computer' | 'sessions'
 
 /** 外围工具域的界面文案与默认风险提示。 */
 export interface AcpToolDomainMeta {
@@ -34,6 +34,11 @@ export const ACP_TOOL_DOMAINS: readonly AcpToolDomainMeta[] = [
     id: 'computer',
     label: 'Computer Use',
     description: '按需开放系统级桌面截屏与受控键鼠操控（需人工确认）',
+  },
+  {
+    id: 'sessions',
+    label: '跨会话只读引用',
+    description: '允许按 Session ID 只读查阅其他 MyDSH 原生或 ACP 会话摘要与近期对话',
   },
 ]
 

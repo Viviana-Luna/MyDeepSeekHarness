@@ -56,6 +56,7 @@ import { ConnectionsProvider } from '../../features/connections/ConnectionsProvi
 import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
 import { CommandWatchProvider } from '../../features/command-watch/CommandWatchProvider.tsx'
 import { DesktopNotificationsProvider } from '../../features/notifications/DesktopNotificationsProvider.tsx'
+import { SessionHandoffProvider } from '../../features/session-handoff/SessionHandoffProvider.tsx'
 import { PluginWorkspaceProvider } from '../../features/plugins/PluginWorkspaceProvider.tsx'
 import { BrowserAutomationTabSync } from '../../features/browser/BrowserAutomationTabSync.tsx'
 import {
@@ -513,24 +514,26 @@ export default function WorkspacePage() {
             <WorkspaceTabsProvider>
               <ConnectionsProvider>
                 <AcpProvider>
-                  <DesktopNotificationsProvider>
-                    <CommandWatchProvider>
-                      <PluginWorkspaceProvider>
-                        <AppContextMenuProvider>
-                          <WindowStateSync />
-                          <BrowserAutomationTabSync />
-                          <DesktopWorkspace />
-                          <PluginLoader />
-                          <SettingsDialog />
-                          <WindowCloseConfirmModal />
-                          <UpdateBanner />
-                          <ProjectFolderDropZone />
-                          <ProjectFileDialogs />
-                          <UnsavedChangesDialog />
-                        </AppContextMenuProvider>
-                      </PluginWorkspaceProvider>
-                    </CommandWatchProvider>
-                  </DesktopNotificationsProvider>
+                  <SessionHandoffProvider>
+                    <DesktopNotificationsProvider>
+                      <CommandWatchProvider>
+                        <PluginWorkspaceProvider>
+                          <AppContextMenuProvider>
+                            <WindowStateSync />
+                            <BrowserAutomationTabSync />
+                            <DesktopWorkspace />
+                            <PluginLoader />
+                            <SettingsDialog />
+                            <WindowCloseConfirmModal />
+                            <UpdateBanner />
+                            <ProjectFolderDropZone />
+                            <ProjectFileDialogs />
+                            <UnsavedChangesDialog />
+                          </AppContextMenuProvider>
+                        </PluginWorkspaceProvider>
+                      </CommandWatchProvider>
+                    </DesktopNotificationsProvider>
+                  </SessionHandoffProvider>
                 </AcpProvider>
               </ConnectionsProvider>
             </WorkspaceTabsProvider>

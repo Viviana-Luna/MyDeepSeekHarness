@@ -47,6 +47,7 @@ import {
 } from '../../../../features/workspace-tabs/useWorkTabs.ts'
 import { useOptionalSourceControlTabs } from '../../../../features/source-control/SourceControlProvider.tsx'
 import { useOptionalAcpLiveSessionsMeta } from '../../../../features/acp/AcpProvider.tsx'
+import { useOptionalSessionHandoff } from '../../../../features/session-handoff/SessionHandoffProvider.tsx'
 import type { WorkTab } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
 import { resolveContextMenuPoint, useContextMenu } from '../../../../shared/ui/AppContextMenu.tsx'
 import { buildTopbarTabContextMenuItems } from './tab-context-menu.tsx'
@@ -99,6 +100,7 @@ export function Topbar({
   const { createTab } = useTabCreateActions()
   const source = useOptionalSourceControlTabs()
   const acpLiveSessions = useOptionalAcpLiveSessionsMeta()
+  const sessionHandoff = useOptionalSessionHandoff()
   const { openContextMenu, contextMenuNode } = useContextMenu()
   const project = store.selectedProject()
   const tabSpaces = snapshot.workProject
@@ -883,6 +885,23 @@ export function Topbar({
                                       canSplitLeft: splitPartner(tab.id) !== undefined,
                                       canSplitRight: splitPartner(tab.id) !== undefined,
                                       acpLiveSessions,
+                                      onContinueInNewSession:
+                                        sessionHandoff !== null
+                                          ? handoffSource => {
+                                              const matchedSession =
+                                                handoffSource.kind === 'native'
+                                                  ? snapshot.sessions.find(
+                                                      item =>
+                                                        item.sessionId === handoffSource.refId,
+                                                    )
+                                                  : undefined
+                                              sessionHandoff.openHandoff({
+                                                ...handoffSource,
+                                                cwd:
+                                                  handoffSource.cwd ?? matchedSession?.cwd ?? null,
+                                              })
+                                            }
+                                          : undefined,
                                       onSplit: side => splitTab(tab.id, side),
                                       onMerge: () => mergeSplit(tab.id),
                                       onClose: () => closeTab(tab.id, { fromPointerButton: true }),

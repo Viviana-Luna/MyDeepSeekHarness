@@ -67,6 +67,7 @@ export interface MydshCliBridgeService {
   readonly nodeExecutable: string
   readonly runtimeDir: string
   listHiddenSchemas(): CliToolSchema[]
+  registerTool(definition: ToolDefinition): () => void
   issueTestLease(agent?: CliExecutionLease['agent']): string
   issueScopedLease(options: IssueScopedCliLeaseOptions): ScopedCliLeaseHandle
 }
@@ -406,6 +407,28 @@ function mountDomainPlugins(isolated: Context): void {
   isolated.plugin(CordisInspectTools)
 }
 
+async function startCliBridgeIpcServer(
+  server: Server,
+  workspace: CliWorkspaceHandle,
+): Promise<void> {
+  try {
+    await new Promise<void>((resolveListen, rejectListen) => {
+      server.once('error', rejectListen)
+      server.listen(workspace.ipcEndpoint, () => {
+        server.off('error', rejectListen)
+        // 监听成功后补挂常驻错误处理器，避免后续命名管道或套接字异常产生未捕获事件。
+        server.on('error', () => undefined)
+        resolveListen()
+      })
+    })
+    hardenWindowsNamedPipe(workspace.ipcEndpoint)
+  } catch (error) {
+    server.close()
+    await workspace.dispose()
+    throw error
+  }
+}
+
 /**
  * 安装后台二级 CLI 桥插件：隔离挂载外围工具模块，启动本地 IPC 监听并向 `shellEnv` 注册租约注入器。
  */
@@ -444,23 +467,7 @@ export async function apply(ctx: Context, config: CliBridgeConfig = {}): Promise
       connectionSignal,
     }),
   )
-
-  try {
-    await new Promise<void>((resolveListen, rejectListen) => {
-      server.once('error', rejectListen)
-      server.listen(workspace.ipcEndpoint, () => {
-        server.off('error', rejectListen)
-        // 监听成功后补挂常驻错误处理器，避免后续命名管道或套接字异常产生未捕获事件。
-        server.on('error', () => undefined)
-        resolveListen()
-      })
-    })
-    hardenWindowsNamedPipe(workspace.ipcEndpoint)
-  } catch (error) {
-    server.close()
-    await workspace.dispose()
-    throw error
-  }
+  await startCliBridgeIpcServer(server, workspace)
 
   const disposeShellEnv = ctx.shellEnv.register({
     name: 'mydsh-cli-bridge',
@@ -482,6 +489,7 @@ export async function apply(ctx: Context, config: CliBridgeConfig = {}): Promise
     nodeExecutable,
     runtimeDir: workspace.rootDir,
     listHiddenSchemas: () => registry.schemas(),
+    registerTool: definition => registry.register(definition),
     issueTestLease: agent => leases.issue(agent),
     issueScopedLease: options => leases.issueScoped(options),
   }

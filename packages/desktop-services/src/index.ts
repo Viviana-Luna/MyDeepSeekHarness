@@ -33,6 +33,7 @@ import {
 } from '../../../src/runtime/terminal/terminal-service.ts'
 import { MydshJobsRemote } from './jobs-remote.ts'
 import { MydshActivityRemote } from './activity-remote.ts'
+import { MydshSessionHandoffRemote } from './session-handoff-remote.ts'
 import type {
   DesktopJobChunk,
   DesktopJobKillResult,
@@ -41,6 +42,13 @@ import type {
   DesktopJobSummary,
 } from '../../../src/shared/command-jobs.ts'
 import type { DesktopSessionActivity } from '../../../src/shared/notifications.ts'
+import type {
+  DesktopHandoffBuildRequest,
+  DesktopHandoffBuildResult,
+  DesktopSessionReadOptions,
+  DesktopSessionRefCandidate,
+  DesktopSessionSnapshotRead,
+} from '../../../src/shared/session-handoff.ts'
 import type { DesktopFileReferenceCandidate } from '../../../src/shared/file-references.ts'
 import {
   MAX_PROJECT_CHANGED_PATHS,
@@ -75,8 +83,13 @@ export type {
   DesktopJobStreamEvent,
   DesktopJobSummary,
   DesktopSessionActivity,
+  DesktopHandoffBuildRequest,
+  DesktopHandoffBuildResult,
+  DesktopSessionReadOptions,
+  DesktopSessionRefCandidate,
+  DesktopSessionSnapshotRead,
 }
-export { MydshJobsRemote, MydshActivityRemote }
+export { MydshJobsRemote, MydshActivityRemote, MydshSessionHandoffRemote }
 
 export interface Config {
   ripgrepPath: string
@@ -232,6 +245,7 @@ declare module '@deepseek-ai/cordis' {
     mydshProjects: MydshProjectsRemote
     mydshJobs: MydshJobsRemote
     mydshActivity: MydshActivityRemote
+    mydshSessionHandoff: MydshSessionHandoffRemote
   }
 }
 
@@ -540,4 +554,5 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(MydshProjectsRemote, config)
   ctx.plugin(MydshJobsRemote)
   ctx.plugin(MydshActivityRemote)
+  ctx.plugin(MydshSessionHandoffRemote)
 }

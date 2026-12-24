@@ -4826,6 +4826,75 @@ export class WorkspaceStore {
     return this.submitComposerInput(textInput, mode)
   }
 
+  /**
+   * 为「在新会话中继续」创建独立原生会话、按需应用预设与模型，并发送交接提示词。
+   * 支持多目标并行启动，只有首个目标需要切换前台焦点，其余目标在后台静默打开标签并开始执行。
+   */
+  async launchHandoffSession(options: {
+    readonly projectId?: string | null
+    readonly cwd?: string | null
+    readonly agentPreset?: string
+    readonly modelSelection?: { readonly provider: string; readonly model: string }
+    readonly prompt: string
+    readonly activate?: boolean
+  }): Promise<string | null> {
+    const project =
+      options.projectId != null
+        ? findWorkspaceSpace({
+            projects: this.snapshot.projects,
+            workProject: this.snapshot.workProject,
+            projectId: options.projectId,
+          })
+        : this.selectedProject()
+    try {
+      const value =
+        project !== undefined
+          ? await this.createBackendSessionForSpace(project, options.agentPreset)
+          : await this.bridge.host.call('createSession', {
+              ...(options.cwd ? { cwd: options.cwd } : {}),
+              ...(options.agentPreset ? { agentPreset: options.agentPreset } : {}),
+            })
+      const sessionId = createdSessionId(value)
+      if (sessionId === undefined) throw new Error('运行核心创建交接会话后没有返回有效标识')
+      if (options.modelSelection !== undefined) {
+        await this.bridge.host
+          .call('setSessionModel', {
+            sessionId,
+            provider: options.modelSelection.provider,
+            model: options.modelSelection.model,
+          })
+          .catch(() => undefined)
+      }
+      await this.refreshSessions()
+      const openedSessionIds = this.snapshot.openedSessionIds.includes(sessionId)
+        ? this.snapshot.openedSessionIds
+        : [...this.snapshot.openedSessionIds, sessionId]
+      this.set({ openedSessionIds })
+      if (options.activate !== false) {
+        const created = this.snapshot.sessions.find(item => item.sessionId === sessionId)
+        const nextProjectId =
+          project && isWorkProject(project)
+            ? WORK_PROJECT_ID
+            : (project?.id ?? this.snapshot.selectedProjectId)
+        if (created !== undefined) {
+          this.selectSessionWithConversation(
+            created,
+            nextProjectId,
+            undefined,
+            this.sessionHomeModeId,
+          )
+        } else {
+          this.selectSession(sessionId)
+        }
+      }
+      await this.sendPrompt(sessionId, options.prompt, 'queue', [])
+      return sessionId
+    } catch (error) {
+      this.set({ error: errorMessage(error) })
+      return null
+    }
+  }
+
   private readonly cancellingSessions = new Set<string>()
 
   async cancelSession(sessionId = this.snapshot.selectedSessionId): Promise<void> {

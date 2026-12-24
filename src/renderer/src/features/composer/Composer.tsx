@@ -55,6 +55,7 @@ import {
 import { ModeSelector, ModelSelector, PermissionSelector } from './ComposerControls.tsx'
 import { ComposerPlusMenu, type ComposerPlusMenuItem } from './ComposerPlusMenu.tsx'
 import { ComposerStatus } from './ComposerStatus.tsx'
+import { useSessionReferenceSuggestions } from '../session-handoff/useSessionReferenceSuggestions.ts'
 import {
   parseHubContext,
   parseHubContextBreakdown,
@@ -335,25 +336,38 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
     paletteOpen && directoryState.status === 'ready' && filteredCommandItems.length > 0
   const navigableCommandItems = listboxVisible ? filteredCommandItems : []
   const activeCommand = listboxVisible ? filteredCommandItems[activeCommandIndex] : undefined
-  const fileReferenceItems = useMemo<CommandPaletteItem[]>(
-    () =>
-      fileReferenceState.candidates.flatMap((candidate, index) => {
-        const mention = formatDesktopFileMention(candidate, fileReferenceToken?.quoted === true)
-        if (mention === null) return []
-        const name = candidate.path.split('/').findLast(part => part !== '') ?? candidate.path
-        return [
-          {
-            id: `file-reference:${String(index)}`,
-            label: `${candidate.kind === 'directory' ? '文件夹' : '文件'} · ${name}${candidate.kind === 'directory' ? '/' : ''}`,
-            description: candidate.path,
-            group: '文件与文件夹',
-          },
-        ]
-      }),
-    [fileReferenceState.candidates, fileReferenceToken?.quoted],
-  )
+  const sessionReferenceState = useSessionReferenceSuggestions({
+    open: fileReferenceOpen,
+    query: fileReferenceToken?.query ?? '',
+    excludeRefId: sessionId ?? null,
+    currentCwd: session?.cwd ?? null,
+  })
+  const fileReferenceItems = useMemo<CommandPaletteItem[]>(() => {
+    const fileItems = fileReferenceState.candidates.flatMap((candidate, index) => {
+      const mention = formatDesktopFileMention(candidate, fileReferenceToken?.quoted === true)
+      if (mention === null) return []
+      const name = candidate.path.split('/').findLast(part => part !== '') ?? candidate.path
+      return [
+        {
+          id: `file-reference:${String(index)}`,
+          label: `${candidate.kind === 'directory' ? '文件夹' : '文件'} · ${name}${candidate.kind === 'directory' ? '/' : ''}`,
+          description: candidate.path,
+          group: '文件与文件夹',
+        },
+      ]
+    })
+    const sessionItems = sessionReferenceState.candidates.map((candidate, index) => ({
+      id: `session-reference:${String(index)}`,
+      label: `${candidate.kind === 'acp' ? (candidate.profileName ?? 'ACP') : '会话'} · ${candidate.title}`,
+      description: candidate.subtitle ?? candidate.refId,
+      group: '会话引用',
+    }))
+    return [...fileItems, ...sessionItems]
+  }, [fileReferenceState.candidates, fileReferenceToken?.quoted, sessionReferenceState.candidates])
   const fileReferenceListVisible =
-    fileReferenceOpen && fileReferenceState.status === 'ready' && fileReferenceItems.length > 0
+    fileReferenceOpen &&
+    (fileReferenceState.status === 'ready' || sessionReferenceState.status === 'ready') &&
+    fileReferenceItems.length > 0
   const activeFileReference = fileReferenceListVisible
     ? fileReferenceItems[activeFileReferenceIndex]
     : undefined
@@ -570,6 +584,23 @@ export function Composer({ showReadings = true }: { readonly showReadings?: bool
   )
   const selectFileReference = (item: CommandPaletteItem) => {
     if (sessionId === undefined || fileReferenceToken === null || item.disabled) return
+    if (item.id.startsWith('session-reference:')) {
+      const index = Number(item.id.slice('session-reference:'.length))
+      const candidate = sessionReferenceState.candidates[index]
+      if (candidate === undefined) return
+      const suffix = text.slice(fileReferenceToken.end)
+      const separator = /^\s/u.test(suffix) ? '' : ' '
+      const next = `${text.slice(0, fileReferenceToken.start)}${candidate.mention}${separator}${suffix}`
+      const nextCaret = fileReferenceToken.start + candidate.mention.length + separator.length
+      updateDraft(next)
+      setCaret(nextCaret)
+      setFileReferenceDismissed(true)
+      queueMicrotask(() => {
+        textarea.current?.focus()
+        textarea.current?.setSelectionRange(nextCaret, nextCaret)
+      })
+      return
+    }
     const index = Number(item.id.slice('file-reference:'.length))
     const candidate = fileReferenceState.candidates[index]
     if (candidate === undefined) return

@@ -4,10 +4,21 @@
  */
 import type { SessionArchiveCapability } from '../../../../../models/workspace/store.ts'
 import { Tooltip } from 'antd'
-import { Archive, Copy, Ellipsis, GitFork, LoaderCircle, Pencil, Pin, PinOff } from 'lucide-react'
+import {
+  Archive,
+  ArrowUpRight,
+  Copy,
+  Ellipsis,
+  GitFork,
+  LoaderCircle,
+  Pencil,
+  Pin,
+  PinOff,
+} from 'lucide-react'
 import { useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { sessionTitle, relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
 import { writeClipboard } from '../../../../../features/conversation/clipboard.ts'
+import { useOptionalSessionHandoff } from '../../../../../features/session-handoff/SessionHandoffProvider.tsx'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
 import {
   resolveContextMenuPoint,
@@ -137,6 +148,7 @@ function SessionRowContextMenu({
   pinned,
   onDismiss,
   onTogglePinned,
+  onContinueInNewSession,
   onRename,
   onFork,
 }: {
@@ -147,6 +159,7 @@ function SessionRowContextMenu({
   readonly pinned: boolean
   onDismiss(): void
   onTogglePinned(): void
+  onContinueInNewSession?: (() => void) | undefined
   onRename(): void
   onFork(): void
 }) {
@@ -181,6 +194,19 @@ function SessionRowContextMenu({
         <Copy size={15} aria-hidden="true" />
         复制 Session ID
       </button>
+      {onContinueInNewSession !== undefined && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onContinueInNewSession()
+            onDismiss()
+          }}
+        >
+          <ArrowUpRight size={15} aria-hidden="true" />
+          在新会话中继续…
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
@@ -213,6 +239,7 @@ function buildSessionRowContextMenuItems(options: {
   readonly archiveCapability: SessionArchiveCapability
   readonly archiving: boolean
   readonly onTogglePinnedSession: (sessionId: string) => void
+  readonly onContinueInNewSession?: (() => void) | undefined
   readonly onRenameRequest: (sessionId: string) => void
   readonly onForkSession: (sessionId: string) => void
   readonly onArchiveSession: (sessionId: string) => void
@@ -223,6 +250,7 @@ function buildSessionRowContextMenuItems(options: {
     archiveCapability,
     archiving,
     onTogglePinnedSession,
+    onContinueInNewSession,
     onRenameRequest,
     onForkSession,
     onArchiveSession,
@@ -245,6 +273,15 @@ function buildSessionRowContextMenuItems(options: {
       },
     },
   ]
+  if (!session.blank && onContinueInNewSession !== undefined) {
+    items.push({
+      kind: 'item',
+      id: 'session-continue-handoff',
+      label: '在新会话中继续…',
+      icon: <ArrowUpRight size={14} aria-hidden="true" />,
+      onSelect: onContinueInNewSession,
+    })
+  }
   if (!session.blank) {
     items.push(
       { kind: 'separator', id: 'session-sep-edit' },
@@ -336,9 +373,22 @@ export function SessionNavigationRow(props: SessionNavigationRowProps) {
   const [titleOpen, setTitleOpen] = useState(false)
   const menuAnchor = useRef<HTMLButtonElement>(null)
   const { openContextMenu, contextMenuNode } = useContextMenu()
+  const handoff = useOptionalSessionHandoff()
   const title = sessionTitle(session)
   const placementClass = dropPlacement === undefined ? '' : ` is-drop-${dropPlacement}`
   const dragHandlers = createSessionDragHandlers(props)
+  const handleContinueInNewSession =
+    handoff !== null && !session.blank
+      ? () => {
+          handoff.openHandoff({
+            refId: session.sessionId,
+            kind: 'native',
+            title,
+            projectId,
+            cwd: session.cwd ?? null,
+          })
+        }
+      : undefined
 
   const handleRowContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -356,6 +406,7 @@ export function SessionNavigationRow(props: SessionNavigationRowProps) {
         archiveCapability,
         archiving,
         onTogglePinnedSession: props.onTogglePinnedSession,
+        onContinueInNewSession: handleContinueInNewSession,
         onRenameRequest: props.onRenameRequest,
         onForkSession: props.onForkSession,
         onArchiveSession: props.onArchiveSession,
@@ -439,6 +490,7 @@ export function SessionNavigationRow(props: SessionNavigationRowProps) {
         pinned={pinned}
         onDismiss={() => setMenuOpen(false)}
         onTogglePinned={() => props.onTogglePinnedSession(session.sessionId)}
+        onContinueInNewSession={handleContinueInNewSession}
         onRename={() => props.onRenameRequest(session.sessionId)}
         onFork={() => props.onForkSession(session.sessionId)}
       />

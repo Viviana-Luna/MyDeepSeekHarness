@@ -53,6 +53,9 @@ const CHANNELS = Object.freeze({
   notificationsActivated: 'dsh-desktop:notifications:activated',
   notificationsActivityList: 'dsh-desktop:notifications:activity-list',
   notificationsActivityEvent: 'dsh-desktop:notifications:activity-event',
+  sessionHandoffListCandidates: 'dsh-desktop:session-handoff:list-candidates',
+  sessionHandoffReadSnapshot: 'dsh-desktop:session-handoff:read-snapshot',
+  sessionHandoffBuildHandoff: 'dsh-desktop:session-handoff:build-handoff',
   documentEdited: 'dsh-desktop:lifecycle:document-edited',
   closeRequested: 'dsh-desktop:lifecycle:close-requested',
   closeDecision: 'dsh-desktop:lifecycle:close-decision',
@@ -233,6 +236,13 @@ contextBridge.exposeInMainWorld(
       listActivities: () => ipcRenderer.invoke(CHANNELS.notificationsActivityList),
       onActivityEvent: listener =>
         listen(CHANNELS.notificationsActivityEvent, listener, '会话实时阶段'),
+    }),
+    sessionHandoff: Object.freeze({
+      listCandidates: (query, excludeRefId, currentCwd) =>
+        ipcRenderer.invoke(CHANNELS.sessionHandoffListCandidates, query, excludeRefId, currentCwd),
+      readSnapshot: (refId, options) =>
+        ipcRenderer.invoke(CHANNELS.sessionHandoffReadSnapshot, refId, options),
+      buildHandoff: request => ipcRenderer.invoke(CHANNELS.sessionHandoffBuildHandoff, request),
     }),
     lifecycle: Object.freeze({
       setDocumentEdited: edited => ipcRenderer.invoke(CHANNELS.documentEdited, edited),

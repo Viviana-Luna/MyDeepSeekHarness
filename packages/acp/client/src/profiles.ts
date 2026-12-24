@@ -48,6 +48,7 @@ const VALID_DOMAINS: ReadonlySet<AcpToolDomain> = new Set([
   'ssh',
   'browser',
   'computer',
+  'sessions',
 ])
 
 const FORBIDDEN_ARG_FLAGS = new Set([

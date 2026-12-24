@@ -123,6 +123,17 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
     ],
   },
   {
+    domain: 'sessions',
+    summary: '跨引擎只读会话查询：按 Session ID 读取原生或 ACP 会话的受限摘要与近期对话',
+    actions: [
+      {
+        action: 'read',
+        toolName: 'read_session',
+        summary: '按 Session ID 读取指定原生或 ACP 会话的摘要、关键轮次与 Plan',
+      },
+    ],
+  },
+  {
     domain: 'plugin',
     summary: 'MyDSH 原生插件与预设开发：Cordis 接口自省、转换准备、构建验证与安装',
     actions: [
@@ -152,7 +163,7 @@ export const CLI_DOMAINS: readonly CliDomainSpec[] = [
 ]
 
 /** 面向外部 ACP 会话按域开放的能力分组标识（明确排除 plugin 与内部自省工具）。 */
-export type ExternalToolDomain = 'database' | 'ssh' | 'browser' | 'computer'
+export type ExternalToolDomain = 'database' | 'ssh' | 'browser' | 'computer' | 'sessions'
 
 /** 所有可向外部 ACP 会话按需开放的领域列表。 */
 export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
@@ -160,6 +171,7 @@ export const EXTERNAL_TOOL_DOMAINS: readonly ExternalToolDomain[] = [
   'ssh',
   'browser',
   'computer',
+  'sessions',
 ]
 
 const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
@@ -167,6 +179,7 @@ const CLI_TO_EXTERNAL_DOMAIN: Readonly<Record<string, ExternalToolDomain>> = {
   ssh: 'ssh',
   browser: 'browser',
   computer: 'computer',
+  sessions: 'sessions',
 }
 
 const DOMAIN_MAP = new Map(CLI_DOMAINS.map(item => [item.domain, item]))

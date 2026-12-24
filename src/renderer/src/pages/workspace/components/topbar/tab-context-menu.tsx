@@ -3,7 +3,7 @@
  * 预览文件固定，以及关闭当前/其他/右侧/当前项目全部标签操作。
  * 运行在 renderer；纯函数模块，无状态与副作用。
  */
-import { Columns2, Copy, PanelLeft, PanelRight, Pin, X, XCircle } from 'lucide-react'
+import { ArrowUpRight, Columns2, Copy, PanelLeft, PanelRight, Pin, X, XCircle } from 'lucide-react'
 import { writeClipboard } from '../../../../features/conversation/clipboard.ts'
 import type { AcpLiveSessionMeta } from '../../../../features/acp/acp-session-store.ts'
 import type { WorkTab } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
@@ -37,6 +37,75 @@ function resolveTabCopyableId(
   return null
 }
 
+function buildTabSecondaryItems(options: {
+  readonly tab: WorkTab
+  readonly acpLiveSessions: readonly AcpLiveSessionMeta[]
+  readonly onContinueInNewSession?:
+    | ((source: {
+        readonly refId: string
+        readonly kind: 'native' | 'acp'
+        readonly title: string
+        readonly projectId: string | null
+        readonly cwd?: string | null
+      }) => void)
+    | undefined
+}): ContextMenuEntry[] {
+  const { tab, acpLiveSessions, onContinueInNewSession } = options
+  const copyInfo = resolveTabCopyableId(tab, acpLiveSessions)
+  const hasSecondary = Boolean(copyInfo) || Boolean(tab.preview && tab.pin)
+  if (!hasSecondary) return []
+  const items: ContextMenuEntry[] = [{ kind: 'separator', id: 'tab-sep-meta' }]
+  if (tab.preview && tab.pin) {
+    const pinTab = tab.pin
+    items.push({
+      kind: 'item',
+      id: 'tab-pin-file',
+      label: '固定标签',
+      icon: <Pin size={14} aria-hidden="true" />,
+      onSelect: () => pinTab(),
+    })
+  }
+  if (copyInfo !== null) {
+    items.push({
+      kind: 'item',
+      id: 'tab-copy-id',
+      label: copyInfo.label,
+      icon: <Copy size={14} aria-hidden="true" />,
+      onSelect: async () => {
+        await writeClipboard(copyInfo.value)
+      },
+    })
+  }
+  if (
+    onContinueInNewSession !== undefined &&
+    copyInfo !== null &&
+    (tab.kind === 'session' || tab.kind === 'acp')
+  ) {
+    const liveAcp =
+      tab.kind === 'acp'
+        ? acpLiveSessions.find(
+            entry => entry.id === (tab.id.startsWith('acp:') ? tab.id.slice(4) : tab.id),
+          )
+        : undefined
+    items.push({
+      kind: 'item',
+      id: 'tab-continue-handoff',
+      label: '在新会话中继续…',
+      icon: <ArrowUpRight size={14} aria-hidden="true" />,
+      onSelect: () => {
+        onContinueInNewSession({
+          refId: copyInfo.value,
+          kind: tab.kind === 'acp' ? 'acp' : 'native',
+          title: tab.title,
+          projectId: tab.projectId === 'unassigned' ? null : tab.projectId,
+          cwd: liveAcp?.cwd ?? null,
+        })
+      },
+    })
+  }
+  return items
+}
+
 /** 构造单枚顶栏工作标签的完整右键菜单项。 */
 export function buildTopbarTabContextMenuItems(options: {
   readonly tab: WorkTab
@@ -46,6 +115,15 @@ export function buildTopbarTabContextMenuItems(options: {
   readonly canSplitLeft: boolean
   readonly canSplitRight: boolean
   readonly acpLiveSessions: readonly AcpLiveSessionMeta[]
+  readonly onContinueInNewSession?:
+    | ((source: {
+        readonly refId: string
+        readonly kind: 'native' | 'acp'
+        readonly title: string
+        readonly projectId: string | null
+        readonly cwd?: string | null
+      }) => void)
+    | undefined
   readonly onSplit: (side: 'left' | 'right') => void
   readonly onMerge: () => void
   readonly onClose: () => void
@@ -61,6 +139,7 @@ export function buildTopbarTabContextMenuItems(options: {
     canSplitLeft,
     canSplitRight,
     acpLiveSessions,
+    onContinueInNewSession,
     onSplit,
     onMerge,
     onClose,
@@ -93,34 +172,8 @@ export function buildTopbarTabContextMenuItems(options: {
       disabled: !paired,
       onSelect: onMerge,
     },
+    ...buildTabSecondaryItems({ tab, acpLiveSessions, onContinueInNewSession }),
   ]
-
-  const copyInfo = resolveTabCopyableId(tab, acpLiveSessions)
-  const hasSecondary = Boolean(copyInfo) || Boolean(tab.preview && tab.pin)
-  if (hasSecondary) {
-    items.push({ kind: 'separator', id: 'tab-sep-meta' })
-    if (tab.preview && tab.pin) {
-      const pinTab = tab.pin
-      items.push({
-        kind: 'item',
-        id: 'tab-pin-file',
-        label: '固定标签',
-        icon: <Pin size={14} aria-hidden="true" />,
-        onSelect: () => pinTab(),
-      })
-    }
-    if (copyInfo !== null) {
-      items.push({
-        kind: 'item',
-        id: 'tab-copy-id',
-        label: copyInfo.label,
-        icon: <Copy size={14} aria-hidden="true" />,
-        onSelect: async () => {
-          await writeClipboard(copyInfo.value)
-        },
-      })
-    }
-  }
 
   items.push({ kind: 'separator', id: 'tab-sep-close' })
   items.push({

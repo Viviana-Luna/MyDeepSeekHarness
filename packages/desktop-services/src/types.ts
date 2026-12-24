@@ -38,3 +38,12 @@ export type {
   DesktopSessionActivity,
   DesktopSessionPhase,
 } from '../../../src/shared/notifications.ts'
+export type {
+  DesktopHandoffBuildRequest,
+  DesktopHandoffBuildResult,
+  DesktopHandoffContextElements,
+  DesktopSessionReadOptions,
+  DesktopSessionRefCandidate,
+  DesktopSessionSnapshotRead,
+  DesktopSessionTurnPreview,
+} from '../../../src/shared/session-handoff.ts'

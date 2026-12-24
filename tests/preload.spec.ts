@@ -47,6 +47,7 @@ describe('sandbox preload 能力白名单', () => {
         terminal: Record<string, (...args: unknown[]) => unknown>
         jobs: Record<string, (...args: unknown[]) => unknown>
         notifications: Record<string, (...args: unknown[]) => unknown>
+        sessionHandoff: Record<string, (...args: unknown[]) => unknown>
         lifecycle: Record<string, (...args: unknown[]) => unknown>
         window: Record<string, (...args: unknown[]) => unknown>
         projectTasks: Record<string, (...args: unknown[]) => unknown>
@@ -75,6 +76,7 @@ describe('sandbox preload 能力白名单', () => {
       'projects',
       'remote',
       'sessionExports',
+      'sessionHandoff',
       'setPluginBusyReasons',
       'settings',
       'terminal',
@@ -93,6 +95,12 @@ describe('sandbox preload 能力白名单', () => {
       'show',
     ])
     expect(Object.isFrozen(bridge.notifications)).toBe(true)
+    expect(Object.keys(bridge.sessionHandoff).toSorted()).toEqual([
+      'buildHandoff',
+      'listCandidates',
+      'readSnapshot',
+    ])
+    expect(Object.isFrozen(bridge.sessionHandoff)).toBe(true)
     const api = bridge.settings
     expect(Object.keys(api).toSorted()).toEqual([
       'applyBackground',

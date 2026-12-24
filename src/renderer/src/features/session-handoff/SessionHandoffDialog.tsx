@@ -1,0 +1,475 @@
+/**
+ * Orca 风格「在新会话中继续」多选交接弹窗：运行在 renderer。
+ * - 支持多选交接上下文要素（会话摘要、最近关键对话轮次、Plan 文档、未提交 Git Diff、源会话 ID 引用与补充指令）；
+ * - 支持单选或多选目标执行器（原生 Agent Preset/模型与多个 ACP 代理），确认后并行创建并派发交接会话。
+ */
+import { Button, Modal } from 'antd'
+import { Bot, Copy, Sparkles } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import type {
+  DesktopHandoffContextElements,
+  DesktopSessionSnapshotRead,
+} from '../../../../shared/session-handoff.ts'
+import { writeClipboard } from '../conversation/clipboard.ts'
+import styles from './SessionHandoffDialog.module.css'
+
+/** 发起「在新会话中继续」时的源会话元数据。 */
+export interface HandoffSourceDescriptor {
+  readonly refId: string
+  readonly kind: 'native' | 'acp'
+  readonly title: string
+  readonly projectId: string | null
+  readonly cwd?: string | null
+}
+
+/** 弹窗中可供单选/多选的目标执行器条目。 */
+export interface HandoffTargetOption {
+  readonly id: string
+  readonly kind: 'native' | 'acp'
+  readonly label: string
+  readonly badge: string
+  readonly agentPreset?: string
+  readonly profileId?: string
+}
+
+/** 可供原生目标指定的模型候选项。 */
+export interface HandoffModelOption {
+  readonly key: string
+  readonly provider: string
+  readonly model: string
+  readonly label: string
+}
+
+/** 用户确认交接后上抛的执行载荷。 */
+export interface HandoffSubmitPayload {
+  readonly source: HandoffSourceDescriptor
+  readonly elements: DesktopHandoffContextElements
+  readonly instructions: string
+  readonly targets: readonly (HandoffTargetOption & {
+    readonly modelSelection?: { readonly provider: string; readonly model: string }
+  })[]
+}
+
+interface SessionHandoffDialogProps {
+  readonly open: boolean
+  readonly source: HandoffSourceDescriptor | null
+  readonly targets: readonly HandoffTargetOption[]
+  readonly nativeModels: readonly HandoffModelOption[]
+  readonly defaultModelKey: string
+  readonly onCancel: () => void
+  readonly onLaunch: (payload: HandoffSubmitPayload) => Promise<void>
+}
+
+const DEFAULT_ELEMENTS: DesktopHandoffContextElements = {
+  includeSummary: true,
+  includeRecentTurns: true,
+  recentTurnCount: 8,
+  includePlan: true,
+  includeGitDiff: false,
+  includeSourceRef: true,
+}
+
+function formatScanHint(loadingPreview: boolean, totalTurns: number | null): string {
+  if (loadingPreview) return '正在扫描源会话…'
+  if (totalTurns !== null) return `源会话共 ${String(totalTurns)} 条对话`
+  return '按预算自动裁剪防溢出'
+}
+
+function ContextElementsSection({
+  elements,
+  hasPlan,
+  hasCwd,
+  loadingPreview,
+  totalTurns,
+  onChange,
+}: {
+  readonly elements: DesktopHandoffContextElements
+  readonly hasPlan: boolean
+  readonly hasCwd: boolean
+  readonly loadingPreview: boolean
+  readonly totalTurns: number | null
+  readonly onChange: (next: DesktopHandoffContextElements) => void
+}) {
+  return (
+    <section className={styles.section} aria-label="选择交接上下文要素">
+      <div className={styles.sectionHeader}>
+        <h3 className={styles.sectionTitle}>交接上下文要素</h3>
+        <span className={styles.sectionHint}>{formatScanHint(loadingPreview, totalTurns)}</span>
+      </div>
+      <div className={styles.optionGrid}>
+        <label
+          className={`${styles.checkCard}${elements.includeSummary ? ` ${styles.isChecked}` : ''}`}
+        >
+          <input
+            type="checkbox"
+            checked={elements.includeSummary}
+            onChange={event => onChange({ ...elements, includeSummary: event.target.checked })}
+          />
+          <span className={styles.checkBody}>
+            <span className={styles.checkTitle}>会话摘要</span>
+            <span className={styles.checkDesc}>提炼目标、最近指令与最新进展</span>
+          </span>
+        </label>
+        <label
+          className={`${styles.checkCard}${elements.includeRecentTurns ? ` ${styles.isChecked}` : ''}`}
+        >
+          <input
+            type="checkbox"
+            checked={elements.includeRecentTurns}
+            onChange={event => onChange({ ...elements, includeRecentTurns: event.target.checked })}
+          />
+          <span className={styles.checkBody}>
+            <span className={styles.checkLabelRow}>
+              <span className={styles.checkTitle}>最近关键轮次</span>
+              <select
+                aria-label="交接轮次数量"
+                className={styles.turnSelect}
+                value={elements.recentTurnCount}
+                disabled={!elements.includeRecentTurns}
+                onClick={event => event.stopPropagation()}
+                onChange={event =>
+                  onChange({ ...elements, recentTurnCount: Number(event.target.value) })
+                }
+              >
+                <option value={4}>近 4 条</option>
+                <option value={8}>近 8 条</option>
+                <option value={16}>近 16 条</option>
+              </select>
+            </span>
+            <span className={styles.checkDesc}>附带最近对话与使用的工具记录</span>
+          </span>
+        </label>
+        <label
+          className={`${styles.checkCard}${elements.includePlan && hasPlan ? ` ${styles.isChecked}` : ''}${!hasPlan ? ` ${styles.isDisabled}` : ''}`}
+        >
+          <input
+            type="checkbox"
+            checked={elements.includePlan && hasPlan}
+            disabled={!hasPlan}
+            onChange={event => onChange({ ...elements, includePlan: event.target.checked })}
+          />
+          <span className={styles.checkBody}>
+            <span className={styles.checkTitle}>Plan 文档</span>
+            <span className={styles.checkDesc}>
+              {hasPlan ? '携带源会话中的最新实施计划' : '当前源会话未检测到 Plan 文档'}
+            </span>
+          </span>
+        </label>
+        <label
+          className={`${styles.checkCard}${elements.includeGitDiff && hasCwd ? ` ${styles.isChecked}` : ''}${!hasCwd ? ` ${styles.isDisabled}` : ''}`}
+        >
+          <input
+            type="checkbox"
+            checked={elements.includeGitDiff && hasCwd}
+            disabled={!hasCwd}
+            onChange={event => onChange({ ...elements, includeGitDiff: event.target.checked })}
+          />
+          <span className={styles.checkBody}>
+            <span className={styles.checkTitle}>当前未提交 Git Diff</span>
+            <span className={styles.checkDesc}>
+              {hasCwd ? '附加工作区相对 HEAD 的受限改动' : '无绑定代码目录时不可用'}
+            </span>
+          </span>
+        </label>
+        <label
+          className={`${styles.checkCard}${elements.includeSourceRef ? ` ${styles.isChecked}` : ''}`}
+        >
+          <input
+            type="checkbox"
+            checked={elements.includeSourceRef}
+            onChange={event => onChange({ ...elements, includeSourceRef: event.target.checked })}
+          />
+          <span className={styles.checkBody}>
+            <span className={styles.checkTitle}>源会话 ID 引用</span>
+            <span className={styles.checkDesc}>新会话可随时用 read_session 按需补读</span>
+          </span>
+        </label>
+      </div>
+    </section>
+  )
+}
+
+function TargetExecutorsSection({
+  targets,
+  selectedIds,
+  nativeModels,
+  modelByTarget,
+  onToggleTarget,
+  onChangeModel,
+}: {
+  readonly targets: readonly HandoffTargetOption[]
+  readonly selectedIds: ReadonlySet<string>
+  readonly nativeModels: readonly HandoffModelOption[]
+  readonly modelByTarget: Readonly<Record<string, string>>
+  readonly onToggleTarget: (id: string) => void
+  readonly onChangeModel: (targetId: string, modelKey: string) => void
+}) {
+  return (
+    <section className={styles.section} aria-label="选择目标执行器">
+      <div className={styles.sectionHeader}>
+        <h3 className={styles.sectionTitle}>目标执行器（支持多选并行启动）</h3>
+        <span className={styles.sectionHint}>已选 {selectedIds.size} 个目标</span>
+      </div>
+      <div className={styles.targetList}>
+        {targets.map(target => {
+          const checked = selectedIds.has(target.id)
+          return (
+            <label
+              key={target.id}
+              className={`${styles.targetRow}${checked ? ` ${styles.isChecked}` : ''}`}
+            >
+              <span className={styles.targetLeft}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => onToggleTarget(target.id)}
+                />
+                {target.kind === 'acp' ? (
+                  <Bot size={14} aria-hidden="true" />
+                ) : (
+                  <Sparkles size={14} aria-hidden="true" />
+                )}
+                <span className={styles.targetName}>{target.label}</span>
+                <span className={styles.targetBadge}>{target.badge}</span>
+              </span>
+              {target.kind === 'native' && nativeModels.length > 0 && (
+                <select
+                  aria-label={`${target.label} 模型选择`}
+                  className={styles.modelSelect}
+                  value={modelByTarget[target.id] ?? ''}
+                  onClick={event => event.stopPropagation()}
+                  onChange={event => onChangeModel(target.id, event.target.value)}
+                >
+                  <option value="">跟随默认模型</option>
+                  {nativeModels.map(option => (
+                    <option key={option.key} value={option.key}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+function useHandoffDialogState(options: {
+  readonly open: boolean
+  readonly source: HandoffSourceDescriptor | null
+  readonly targets: readonly HandoffTargetOption[]
+  readonly defaultModelKey: string
+}) {
+  const { open, source, targets, defaultModelKey } = options
+  const [elements, setElements] = useState<DesktopHandoffContextElements>(DEFAULT_ELEMENTS)
+  const [instructions, setInstructions] = useState('')
+  const [selectedTargetIds, setSelectedTargetIds] = useState<ReadonlySet<string>>(new Set())
+  const [modelByTarget, setModelByTarget] = useState<Readonly<Record<string, string>>>({})
+  const [preview, setPreview] = useState<DesktopSessionSnapshotRead | null>(null)
+  const [loadingPreview, setLoadingPreview] = useState(false)
+  const [copiedId, setCopiedId] = useState(false)
+
+  useEffect(() => {
+    if (!open || source === null) return
+    setElements(DEFAULT_ELEMENTS)
+    setInstructions('')
+    setCopiedId(false)
+    const firstTarget = targets[0]?.id
+    setSelectedTargetIds(firstTarget ? new Set([firstTarget]) : new Set())
+    setModelByTarget(firstTarget && defaultModelKey ? { [firstTarget]: defaultModelKey } : {})
+    const api = window.dshDesktop?.sessionHandoff
+    if (!api) {
+      setPreview(null)
+      return
+    }
+    let active = true
+    setLoadingPreview(true)
+    void api
+      .readSnapshot(source.refId, { maxTurns: 4, includePlan: true })
+      .then(result => {
+        if (!active) return
+        setPreview(result)
+        setElements(current => ({ ...current, includePlan: Boolean(result.planMarkdown) }))
+      })
+      .catch(() => {
+        if (active) setPreview(null)
+      })
+      .finally(() => {
+        if (active) setLoadingPreview(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [defaultModelKey, open, source, targets])
+
+  const toggleTarget = (id: string) => {
+    setSelectedTargetIds(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  return {
+    elements,
+    setElements,
+    instructions,
+    setInstructions,
+    selectedTargetIds,
+    toggleTarget,
+    modelByTarget,
+    setModelByTarget,
+    preview,
+    loadingPreview,
+    copiedId,
+    setCopiedId,
+  }
+}
+
+/** 渲染 Orca 风格多选交接弹窗，允许单选或多选目标执行器并行承接上下文。 */
+export function SessionHandoffDialog({
+  open,
+  source,
+  targets,
+  nativeModels,
+  defaultModelKey,
+  onCancel,
+  onLaunch,
+}: SessionHandoffDialogProps) {
+  const state = useHandoffDialogState({ open, source, targets, defaultModelKey })
+  const [launching, setLaunching] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    if (open) setError(null)
+  }, [open, source])
+
+  const selectedTargets = useMemo(
+    () => targets.filter(item => state.selectedTargetIds.has(item.id)),
+    [state.selectedTargetIds, targets],
+  )
+  const hasPlan = Boolean(state.preview?.planMarkdown)
+  const hasCwd = Boolean(source?.cwd || state.preview?.cwd)
+  const canSubmit = source !== null && selectedTargets.length > 0 && !launching
+
+  const handleConfirm = async () => {
+    if (!source || selectedTargets.length === 0 || launching) return
+    setLaunching(true)
+    setError(null)
+    try {
+      const enrichedTargets = selectedTargets.map(target => {
+        const key = state.modelByTarget[target.id]
+        const model = key ? nativeModels.find(item => item.key === key) : undefined
+        return {
+          ...target,
+          ...(model ? { modelSelection: { provider: model.provider, model: model.model } } : {}),
+        }
+      })
+      await onLaunch({
+        source,
+        elements: {
+          ...state.elements,
+          includePlan: state.elements.includePlan && hasPlan,
+          includeGitDiff: state.elements.includeGitDiff && hasCwd,
+        },
+        instructions: state.instructions.trim(),
+        targets: enrichedTargets,
+      })
+      onCancel()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLaunching(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open && source !== null}
+      title="在新会话中继续"
+      width={620}
+      centered
+      destroyOnHidden
+      {...(launching ? {} : { onCancel })}
+      footer={[
+        <Button key="cancel" disabled={launching} onClick={onCancel}>
+          取消
+        </Button>,
+        <Button
+          key="submit"
+          type="primary"
+          loading={launching}
+          disabled={!canSubmit}
+          onClick={() => void handleConfirm()}
+        >
+          {selectedTargets.length > 1
+            ? `并行启动 ${String(selectedTargets.length)} 个新会话`
+            : '启动交接会话'}
+        </Button>,
+      ]}
+    >
+      {source !== null && (
+        <div className={styles.body}>
+          <div className={styles.sourceBanner}>
+            <div className={styles.sourceMeta}>
+              <span className={styles.sourceTitle}>{source.title}</span>
+              <span className={styles.sourceId} title={source.refId}>
+                {source.refId}
+              </span>
+            </div>
+            <Button
+              size="small"
+              icon={<Copy size={12} aria-hidden="true" />}
+              onClick={() => {
+                void writeClipboard(source.refId).then(() => state.setCopiedId(true))
+              }}
+            >
+              {state.copiedId ? '已复制 ID' : '复制 ID'}
+            </Button>
+          </div>
+
+          <ContextElementsSection
+            elements={state.elements}
+            hasPlan={hasPlan}
+            hasCwd={hasCwd}
+            loadingPreview={state.loadingPreview}
+            totalTurns={state.preview?.totalTurns ?? null}
+            onChange={state.setElements}
+          />
+
+          <TargetExecutorsSection
+            targets={targets}
+            selectedIds={state.selectedTargetIds}
+            nativeModels={nativeModels}
+            modelByTarget={state.modelByTarget}
+            onToggleTarget={state.toggleTarget}
+            onChangeModel={(targetId, key) =>
+              state.setModelByTarget(current => ({ ...current, [targetId]: key }))
+            }
+          />
+
+          <section className={styles.section}>
+            <label className={styles.sectionTitle} htmlFor="handoff-extra-instructions">
+              补充交接指令（可选）
+            </label>
+            <textarea
+              id="handoff-extra-instructions"
+              className={styles.instructions}
+              placeholder="例如：请基于已有进度继续实现第 2 步，并补齐单元测试…"
+              value={state.instructions}
+              onChange={event => state.setInstructions(event.target.value)}
+            />
+          </section>
+
+          {error && (
+            <div className={styles.errorText} role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  )
+}

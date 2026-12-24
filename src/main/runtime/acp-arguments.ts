@@ -8,7 +8,7 @@ import { boundedString, isRecord } from '../../shared/validation.ts'
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u
 // 与后台存储一致，接受内置标识、UUID 及手改配置的安全短标识，同时阻断路径穿越与分隔符。
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u
-const ALLOWED_DOMAINS = new Set(['database', 'ssh', 'browser', 'computer'])
+const ALLOWED_DOMAINS = new Set(['database', 'ssh', 'browser', 'computer', 'sessions'])
 const FORBIDDEN_ARG_FLAGS = new Set([
   '--dangerously-skip-permissions',
   '--dangerously_skip_permissions',

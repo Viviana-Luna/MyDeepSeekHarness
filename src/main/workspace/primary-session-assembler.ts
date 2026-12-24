@@ -48,6 +48,7 @@ import { installProjectTaskController } from '../tasks/project-task-controller.t
 import { installTerminalController } from '../terminal/terminal-controller.ts'
 import { installJobsController } from '../jobs/jobs-controller.ts'
 import { installNotificationController } from '../notifications/notification-controller.ts'
+import { installSessionHandoffController } from '../sessions/session-handoff-controller.ts'
 import {
   installUpdateController,
   type DesktopUpdateController,
@@ -177,6 +178,11 @@ function installProjectDomainControllers(
     },
     assertSender,
   })
+  const sessionHandoffController = installSessionHandoffController({
+    window: win,
+    runtime: supervisor,
+    assertSender,
+  })
   const projectEventsController = installProjectEventsController({
     window: win,
     runtime: supervisor,
@@ -191,6 +197,7 @@ function installProjectDomainControllers(
     terminalController,
     jobsController,
     notificationController,
+    sessionHandoffController,
     projectEventsController,
     projectTaskController,
     fileWorkspaceStateController,

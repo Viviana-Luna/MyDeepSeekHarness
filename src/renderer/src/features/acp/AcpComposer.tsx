@@ -12,14 +12,13 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { useElementWidthAtLeast } from '../../hooks/useElementWidth.ts'
-import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
-import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
+import { useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
+import { shallowEqual } from '../../hooks/useWorkspaceSelector.ts'
 import { ComposerDivider } from '../../pages/workspace/components/PanelDividers.tsx'
 import { SessionPresetPicker } from '../../pages/workspace/components/rightpanel/chat-rightpanel/SessionPresetPicker.tsx'
 import { CommandPalette } from '../composer/CommandPalette.tsx'
 import { ComposerWorkspaceBar } from '../composer/ComposerWorkspaceBar.tsx'
 import { useComposerDockShellFlags } from '../composer/useComposerDockShellFlags.ts'
-import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
 import {
   AcpComposerDockHeader,
   AcpComposerQuotaReadings,
@@ -37,6 +36,12 @@ import type {
 } from './acp-types.ts'
 import { useAcpCommandPalette } from './useAcpCommandPalette.ts'
 import { useAcpComposerAttachments } from './useAcpComposerAttachments.ts'
+import {
+  useAcpDraftProjectSwitch,
+  useAcpPromptSubmit,
+  useAcpSessionMentionPalette,
+} from './useAcpSessionMentionPalette.ts'
+import { formatAcpSessionRefId } from '../../../../shared/session-handoff.ts'
 
 function resolvePlaceholder(input: {
   readonly hostReady: boolean
@@ -167,77 +172,53 @@ function migrateAcpDraftText(fromKey: string, toKey: string): void {
   acpDraftMemory.delete(fromKey)
 }
 
-function useAcpDraftProjectSwitch(input: {
-  readonly sessionKey: string
-  readonly projectId: string | null
-  readonly acp: ReturnType<typeof useAcp>
+function AcpComposerPalettes({
+  composerAnchor,
+  pickerButtonRef,
+  commandPalette,
+  mentionPalette,
+}: {
+  readonly composerAnchor: HTMLElement | null
+  readonly pickerButtonRef: { readonly current: HTMLButtonElement | null }
+  readonly commandPalette: ReturnType<typeof useAcpCommandPalette>
+  readonly mentionPalette: ReturnType<typeof useAcpSessionMentionPalette>
 }) {
-  const { sessionKey, projectId, acp } = input
-  const store = useWorkspaceStore()
-  const projectWorkspace = useOptionalProjectWorkspace()
-  return useCallback(
-    (targetProjectId: string) => {
-      if (targetProjectId === projectId) return
-      const switchDraft = () => {
-        migrateAcpDraftText(sessionKey, `draft:${targetProjectId}`)
-        acp.openNewDraft(targetProjectId)
-      }
-      if (projectWorkspace !== null) {
-        projectWorkspace.navigateProjectTab(targetProjectId, switchDraft)
-        return
-      }
-      if (store.getSnapshot().selectedProjectId !== null) {
-        store.selectProject(targetProjectId)
-      }
-      switchDraft()
-    },
-    [acp, projectId, projectWorkspace, sessionKey, store],
+  return (
+    <>
+      <CommandPalette
+        open={commandPalette.open}
+        morphAnchor={commandPalette.openedFromButton ? pickerButtonRef.current : null}
+        onExited={commandPalette.clearButtonOrigin}
+        anchor={composerAnchor}
+        items={commandPalette.filteredItems}
+        query={commandPalette.query}
+        title="斜杠命令"
+        emptyText={commandPalette.emptyText}
+        ariaLabel="ACP 斜杠命令候选"
+        focusSearch={commandPalette.focusSearch}
+        onQueryChange={commandPalette.setPickerQuery}
+        activeIndex={commandPalette.activeIndex}
+        onSelect={commandPalette.selectItem}
+        onActiveIndexChange={commandPalette.setActiveIndex}
+        onDismiss={commandPalette.dismiss}
+      />
+      {mentionPalette.open && (
+        <CommandPalette
+          mode="file-reference"
+          anchor={composerAnchor}
+          items={mentionPalette.items}
+          query={mentionPalette.query}
+          activeIndex={mentionPalette.activeIndex}
+          loading={mentionPalette.loading}
+          emptyText="没有匹配的会话"
+          ariaLabel="ACP 会话引用候选"
+          onSelect={mentionPalette.selectItem}
+          onActiveIndexChange={mentionPalette.setActiveIndex}
+          onDismiss={mentionPalette.dismiss}
+        />
+      )}
+    </>
   )
-}
-
-function useAcpPromptSubmit(input: {
-  readonly sessionId: string | null
-  readonly projectId: string | null
-  readonly isDraft: boolean
-  readonly isRunning: boolean
-  readonly inputDisabled: boolean
-  readonly draft: string
-  readonly attachments: ReturnType<typeof useAcpComposerAttachments>
-  readonly acp: ReturnType<typeof useAcp>
-  readonly setDraft: (next: string) => void
-}) {
-  const {
-    sessionId,
-    projectId,
-    isDraft,
-    isRunning,
-    inputDisabled,
-    draft,
-    attachments,
-    acp,
-    setDraft,
-  } = input
-  const [submitting, setSubmitting] = useState(false)
-  const submitPrompt = (steer = false): void => {
-    const text = draft.trim()
-    const images = attachments.items
-    if ((!text && images.length === 0) || inputDisabled || attachments.busy || submitting) return
-    setSubmitting(true)
-    const work = isDraft
-      ? acp.startNewSession({
-          ...(projectId ? { projectId } : {}),
-          ...(text ? { initialPrompt: text } : {}),
-          ...(images.length > 0 ? { initialImages: images } : {}),
-        })
-      : acp.sendPrompt(sessionId!, text, images, isRunning && steer)
-    void work.then(ok => {
-      setSubmitting(false)
-      if (!ok) return
-      setDraft('')
-      attachments.clear()
-    })
-  }
-  return { submitPrompt }
 }
 
 function AcpComposerInputCard(props: {
@@ -260,6 +241,7 @@ function AcpComposerInputCard(props: {
   readonly plusMenuOpen: boolean
   readonly onPlusMenuOpenChange: (open: boolean) => void
   readonly commandPalette: ReturnType<typeof useAcpCommandPalette>
+  readonly mentionPalette: ReturnType<typeof useAcpSessionMentionPalette>
   readonly attachments: ReturnType<typeof useAcpComposerAttachments>
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void
   readonly onSubmit: () => void
@@ -284,6 +266,7 @@ function AcpComposerInputCard(props: {
     plusMenuOpen,
     onPlusMenuOpenChange,
     commandPalette,
+    mentionPalette,
     attachments,
     onKeyDown,
     onSubmit,
@@ -297,22 +280,11 @@ function AcpComposerInputCard(props: {
       data-composer-ready={!isDraft || projectReady ? 'true' : 'false'}
       data-can-attach={!inputDisabled ? 'true' : 'false'}
     >
-      <CommandPalette
-        open={commandPalette.open}
-        morphAnchor={commandPalette.openedFromButton ? pickerButtonRef.current : null}
-        onExited={commandPalette.clearButtonOrigin}
-        anchor={composerAnchor}
-        items={commandPalette.filteredItems}
-        query={commandPalette.query}
-        title="斜杠命令"
-        emptyText={commandPalette.emptyText}
-        ariaLabel="ACP 斜杠命令候选"
-        focusSearch={commandPalette.focusSearch}
-        onQueryChange={commandPalette.setPickerQuery}
-        activeIndex={commandPalette.activeIndex}
-        onSelect={commandPalette.selectItem}
-        onActiveIndexChange={commandPalette.setActiveIndex}
-        onDismiss={commandPalette.dismiss}
+      <AcpComposerPalettes
+        composerAnchor={composerAnchor}
+        pickerButtonRef={pickerButtonRef}
+        commandPalette={commandPalette}
+        mentionPalette={mentionPalette}
       />
       <AcpComposerAttachmentsList items={attachments.items} onRemove={attachments.removeAt} />
       <textarea
@@ -336,9 +308,19 @@ function AcpComposerInputCard(props: {
             event.currentTarget.value,
             event.currentTarget.selectionStart,
           )
+          mentionPalette.handleDraftInput(
+            event.currentTarget.value,
+            event.currentTarget.selectionStart,
+          )
         }}
-        onClick={event => commandPalette.setCaret(event.currentTarget.selectionStart)}
-        onSelect={event => commandPalette.setCaret(event.currentTarget.selectionStart)}
+        onClick={event => {
+          commandPalette.setCaret(event.currentTarget.selectionStart)
+          mentionPalette.setCaret(event.currentTarget.selectionStart)
+        }}
+        onSelect={event => {
+          commandPalette.setCaret(event.currentTarget.selectionStart)
+          mentionPalette.setCaret(event.currentTarget.selectionStart)
+        }}
         onKeyDown={onKeyDown}
         onPaste={attachments.onPaste}
       />
@@ -439,6 +421,34 @@ function useAcpComposerModel(props: AcpComposerProps) {
       }
     })
   }, [props.quoteRequest, refs.textareaRef, setDraft])
+  const excludeRefId = summary
+    ? formatAcpSessionRefId({
+        profileId: summary.profileId,
+        remoteSessionId: summary.remoteSessionId,
+        liveSessionId: summary.id,
+      })
+    : null
+  const commandPalette = useAcpCommandPalette({
+    sessionKey,
+    draft,
+    disabled: inputDisabled,
+    visible,
+    commands: selections.availableCommands,
+    commandSource: selections.commandSource,
+    textareaRef: refs.textareaRef,
+    onDraftChange: setDraft,
+  })
+  const mentionPalette = useAcpSessionMentionPalette({
+    sessionKey,
+    excludeRefId,
+    currentCwd: summary?.cwd ?? null,
+    draft,
+    disabled: inputDisabled,
+    visible,
+    slashPaletteOpen: commandPalette.open,
+    textareaRef: refs.textareaRef,
+    onDraftChange: setDraft,
+  })
   return {
     acp,
     hostReady,
@@ -456,6 +466,8 @@ function useAcpComposerModel(props: AcpComposerProps) {
     selections,
     isInstalling,
     inputDisabled,
+    commandPalette,
+    mentionPalette,
   }
 }
 
@@ -472,18 +484,19 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     queuedPrompts = EMPTY_QUEUED_PROMPTS,
   } = props
   const model = useAcpComposerModel(props)
-  const { acp, refs, selections, draft, setDraft, inputDisabled, isDraft, isRunning, isClosed } =
-    model
-  const commandPalette = useAcpCommandPalette({
-    sessionKey: model.sessionKey,
+  const {
+    acp,
+    refs,
+    selections,
     draft,
-    disabled: inputDisabled,
-    visible,
-    commands: selections.availableCommands,
-    commandSource: selections.commandSource,
-    textareaRef: refs.textareaRef,
-    onDraftChange: setDraft,
-  })
+    setDraft,
+    inputDisabled,
+    isDraft,
+    isRunning,
+    isClosed,
+    commandPalette,
+    mentionPalette,
+  } = model
   const attachments = useAcpComposerAttachments({
     sessionKey: sessionId ?? 'draft',
     canAttach: !inputDisabled,
@@ -521,6 +534,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
     sessionKey: model.sessionKey,
     projectId,
     acp,
+    migrateDraft: migrateAcpDraftText,
   })
   const handleRecallQueuedItem = useAcpQueueRecall({
     sessionId,
@@ -531,6 +545,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
   })
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (commandPalette.handleKeyDown(event)) return
+    if (mentionPalette.handleKeyDown(event)) return
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
       submitPrompt(event.metaKey || event.ctrlKey)
@@ -582,6 +597,7 @@ export const AcpComposer = memo(function AcpComposer(props: AcpComposerProps) {
           plusMenuOpen={model.plusMenuOpen}
           onPlusMenuOpenChange={handlePlusMenuOpenChange}
           commandPalette={commandPalette}
+          mentionPalette={mentionPalette}
           attachments={attachments}
           onKeyDown={onKeyDown}
           onSubmit={() => submitPrompt(false)}

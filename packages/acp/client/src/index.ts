@@ -40,10 +40,8 @@ import { probeAcpProfile } from './probe.ts'
 import {
   AcpStorage,
   assertProfileId,
-  BUILTIN_ANTIGRAVITY_ID,
   catalogFromProbeResult,
   catalogFromSessionSummary,
-  hasLaunchConfigChanged,
   normalizeAcpDomains,
   resolveAcpStoragePaths,
 } from './profiles.ts'
@@ -65,6 +63,16 @@ import {
   resolveTrustedAcpCwd,
   type LaunchAcpSessionInput,
 } from './session-launcher.ts'
+import {
+  disposeOwnedAcpResources,
+  listReadableAcpSessions,
+  loadAcpStatusSnapshot,
+  readReadableAcpSession,
+  removeOwnedAcpProfile,
+  saveOwnedAcpProfile,
+  type AcpReadableSessionData,
+  type AcpReadableSessionSummary,
+} from './session-readable.ts'
 import { AcpSnapshotDebouncer, AcpSnapshotStore } from './session-snapshots.ts'
 
 interface ConnectionSystemToken {
@@ -198,16 +206,19 @@ export class AcpService extends TypertRemoteService {
     return closeAcpSessionsForProfile(this.sessions, profileId)
   }
 
-  private async closeOwned(): Promise<void> {
-    this.installer.cancelAll()
-    this.auth.cancelAll()
-    this.openingSessions.clear()
-    const active = [...this.sessions.values()]
-    for (const client of active) this.scheduleSnapshotSave(client)
-    this.sessions.clear()
-    await Promise.allSettled(active.map(client => client.close()))
-    await Promise.allSettled([this.historyDebouncer.flush(), this.snapshotDebouncer.flush()])
-    await this.enginePool.disposeAll()
+  private closeOwned(): Promise<void> {
+    return disposeOwnedAcpResources({
+      cancelPendingTasks: () => {
+        this.installer.cancelAll()
+        this.auth.cancelAll()
+      },
+      openingSessions: this.openingSessions,
+      sessions: this.sessions,
+      scheduleSnapshotSave: client => this.scheduleSnapshotSave(client),
+      flushHistory: () => this.historyDebouncer.flush(),
+      flushSnapshots: () => this.snapshotDebouncer.flush(),
+      disposeEnginePool: () => this.enginePool.disposeAll(),
+    })
   }
 
   private async assertEnabled(): Promise<void> {
@@ -229,26 +240,12 @@ export class AcpService extends TypertRemoteService {
   @Remote
   async status(windowToken: string): Promise<AcpStatusSnapshot> {
     this.authorize(windowToken)
-    const [{ enabled, profiles }, catalogs, localHistory, deletedKeys] = await Promise.all([
-      this.storage.loadProfilesSnapshot(),
-      this.storage.loadCatalogs(),
-      this.storage.loadHistory(),
-      this.storage.loadDeletedKeys(),
-    ])
-    const history = localHistory
-      .filter(item => !deletedKeys.has(`${item.profileId}:${item.remoteSessionId}`))
-      .toSorted((left, right) => right.updatedAt - left.updatedAt)
-    return {
-      enabled,
-      profiles,
-      probes: profiles
-        .map(profile => this.probeCache.get(profile.id))
-        .filter((item): item is AcpProbeResult => item !== undefined),
-      catalogs,
-      quotas: this.quotaCache.listCached(profiles.map(profile => profile.id)),
-      history,
-      sessions: [...this.sessions.values()].map(client => client.getSummary()),
-    }
+    return loadAcpStatusSnapshot({
+      storage: this.storage,
+      probeCache: this.probeCache,
+      quotaCache: this.quotaCache,
+      sessions: this.sessions,
+    })
   }
 
   /** 启用或停用内置 ACP 功能；停用时立即关闭全部活动会话、子进程树与外围能力租约。 */
@@ -393,40 +390,33 @@ export class AcpService extends TypertRemoteService {
     request: SaveAcpProfileRequest,
   ): Promise<AcpEngineProfile> {
     this.authorize(windowToken)
-    return this.mutate(async () => {
-      const before = request.id
-        ? (await this.storage.loadProfiles()).find(item => item.id === request.id)
-        : undefined
-      const saved = await this.storage.saveProfile(request)
-      const launchChanged = hasLaunchConfigChanged(before, saved)
-      if (launchChanged || saved.disabled) {
-        if (launchChanged) {
-          this.probeCache.delete(saved.id)
-          this.quotaCache.invalidate(saved.id)
-        }
-        await this.closeSessionsForProfile(saved.id)
-        await this.enginePool.disposeProfile(saved.id)
-      }
-      return saved
-    })
+    return this.mutate(() =>
+      saveOwnedAcpProfile({
+        request,
+        storage: this.storage,
+        probeCache: this.probeCache,
+        quotaCache: this.quotaCache,
+        enginePool: this.enginePool,
+        closeProfileSessions: profileId => this.closeSessionsForProfile(profileId),
+      }),
+    )
   }
 
   /** 删除指定自定义 ACP 引擎配置，并先关闭该引擎下的活动会话。 */
   @Remote
   async removeProfile(windowToken: string, id: string, revision: number): Promise<boolean> {
     this.authorize(windowToken)
-    return this.mutate(async () => {
-      assertProfileId(id)
-      if (id === BUILTIN_ANTIGRAVITY_ID) {
-        throw new Error('内置 Antigravity 预设不可删除')
-      }
-      await this.closeSessionsForProfile(id)
-      await this.enginePool.disposeProfile(id)
-      await this.storage.removeProfile(id, revision)
-      this.probeCache.delete(id)
-      this.quotaCache.invalidate(id)
-      return true
-    })
+    return this.mutate(() =>
+      removeOwnedAcpProfile({
+        id,
+        revision,
+        storage: this.storage,
+        probeCache: this.probeCache,
+        quotaCache: this.quotaCache,
+        enginePool: this.enginePool,
+        closeProfileSessions: profileId => this.closeSessionsForProfile(profileId),
+      }),
+    )
   }
 
   /** 读取指定项目与引擎下由 MyDSH 自己记录的本地 ACP 历史会话，不拉取外部引擎的 `session/list`。 */
@@ -491,37 +481,35 @@ export class AcpService extends TypertRemoteService {
     })
   }
 
-  /** 向指定活动 ACP 会话发送或排队用户文本提示与可选图片附件。 */
-  @Remote
-  prompt(
+  /** 校验权限并异步向活动 ACP 会话派发普通或插队提示词。 */
+  private dispatchPrompt(
     windowToken: string,
     sessionId: string,
-    text: string,
-    images?: AcpImageAttachment[],
+    payload: {
+      readonly text: string
+      readonly images?: AcpImageAttachment[] | undefined
+      readonly steer: boolean
+    },
   ): boolean {
     this.authorize(windowToken)
-    const normalizedImages = assertAcpPromptPayload(text, images)
+    const normalizedImages = assertAcpPromptPayload(payload.text, payload.images)
     const client = this.requireSession(sessionId)
     client.assertCanAcceptPrompt()
     // 异步驱动或入队 prompt 轮次，流式输出与结算经 `mydshAcp/events` 推送，不阻塞单次 RPC 窗口。
-    void client.prompt(text, normalizedImages, false).catch(() => undefined)
+    void client.prompt(payload.text, normalizedImages, payload.steer).catch(() => undefined)
     return true
+  }
+
+  /** 向指定活动 ACP 会话发送或排队用户文本提示与可选图片附件。 */
+  @Remote
+  prompt(windowToken: string, sessionId: string, text: string, images?: AcpImageAttachment[]) {
+    return this.dispatchPrompt(windowToken, sessionId, { text, images, steer: false })
   }
 
   /** 插队发送用户提示词：中止当前正在运行的轮次并立即执行本条消息。 */
   @Remote
-  steerPrompt(
-    windowToken: string,
-    sessionId: string,
-    text: string,
-    images?: AcpImageAttachment[],
-  ): boolean {
-    this.authorize(windowToken)
-    const normalizedImages = assertAcpPromptPayload(text, images)
-    const client = this.requireSession(sessionId)
-    client.assertCanAcceptPrompt()
-    void client.prompt(text, normalizedImages, true).catch(() => undefined)
-    return true
+  steerPrompt(windowToken: string, sessionId: string, text: string, images?: AcpImageAttachment[]) {
+    return this.dispatchPrompt(windowToken, sessionId, { text, images, steer: true })
   }
 
   /** 对指定活动 ACP 会话的待发队列单条项目执行移除、编辑或插队发送。 */
@@ -659,6 +647,23 @@ export class AcpService extends TypertRemoteService {
     this.authorize(windowToken)
     await this.closeOwned()
     return true
+  }
+
+  /** 列出全部可供跨引擎引用的活动与历史 ACP 会话摘要（只读本地索引，不启动外部进程）。 */
+  listReadableSessions(): Promise<AcpReadableSessionSummary[]> {
+    return listReadableAcpSessions({ sessions: this.sessions, storage: this.storage })
+  }
+
+  /** 按活动 ID 或稳定 `(profileId, remoteSessionId)` 读取本地 ACP 时间轴快照。 */
+  readSessionTimelineByRef(
+    target:
+      | { readonly kind: 'acp-live'; readonly liveSessionId: string }
+      | { readonly kind: 'acp'; readonly profileId: string; readonly remoteSessionId: string },
+  ): Promise<AcpReadableSessionData | null> {
+    return readReadableAcpSession(
+      { sessions: this.sessions, storage: this.storage, snapshotStore: this.snapshotStore },
+      target,
+    )
   }
 
   /** 订阅单个活动 ACP 会话的事件流（首帧完整快照 + 后续增量，有界队列防背压 OOM）。 */

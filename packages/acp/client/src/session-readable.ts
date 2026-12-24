@@ -1,0 +1,258 @@
+/**
+ * ACP 会话只读目录与时间轴读取辅助模块：供跨引擎会话引用与交接服务复用。
+ * 运行在后台 Runtime；仅读取内存活动会话、本地历史索引与时间轴快照缓存，不启动任何外部进程。
+ */
+import type {
+  AcpEngineProfile,
+  AcpProbeResult,
+  AcpStatusSnapshot,
+  AcpTimelineItem,
+  SaveAcpProfileRequest,
+} from '../types.d.ts'
+import type { LiveAcpSessionClient } from './client.ts'
+import type { AcpEnginePool } from './engine-pool.ts'
+import {
+  assertProfileId,
+  BUILTIN_ANTIGRAVITY_ID,
+  hasLaunchConfigChanged,
+  type AcpStorage,
+} from './profiles.ts'
+import type { AcpAccountQuotaCache } from './quota.ts'
+import type { AcpSnapshotStore } from './session-snapshots.ts'
+
+/** 保存 ACP 引擎配置并在启动参数变动或停用时回收缓存与关联会话。 */
+export async function saveOwnedAcpProfile(options: {
+  readonly request: SaveAcpProfileRequest
+  readonly storage: AcpStorage
+  readonly probeCache: Map<string, AcpProbeResult>
+  readonly quotaCache: AcpAccountQuotaCache
+  readonly enginePool: AcpEnginePool
+  readonly closeProfileSessions: (profileId: string) => Promise<void>
+}): Promise<AcpEngineProfile> {
+  const { request, storage, probeCache, quotaCache, enginePool, closeProfileSessions } = options
+  const before = request.id
+    ? (await storage.loadProfiles()).find(item => item.id === request.id)
+    : undefined
+  const saved = await storage.saveProfile(request)
+  const launchChanged = hasLaunchConfigChanged(before, saved)
+  if (launchChanged || saved.disabled) {
+    if (launchChanged) {
+      probeCache.delete(saved.id)
+      quotaCache.invalidate(saved.id)
+    }
+    await closeProfileSessions(saved.id)
+    await enginePool.disposeProfile(saved.id)
+  }
+  return saved
+}
+
+/** 删除自定义 ACP 引擎配置并回收关联会话与探测/额度缓存。 */
+export async function removeOwnedAcpProfile(options: {
+  readonly id: string
+  readonly revision: number
+  readonly storage: AcpStorage
+  readonly probeCache: Map<string, AcpProbeResult>
+  readonly quotaCache: AcpAccountQuotaCache
+  readonly enginePool: AcpEnginePool
+  readonly closeProfileSessions: (profileId: string) => Promise<void>
+}): Promise<boolean> {
+  const { id, revision, storage, probeCache, quotaCache, enginePool, closeProfileSessions } =
+    options
+  assertProfileId(id)
+  if (id === BUILTIN_ANTIGRAVITY_ID) {
+    throw new Error('内置 Antigravity 预设不可删除')
+  }
+  await closeProfileSessions(id)
+  await enginePool.disposeProfile(id)
+  await storage.removeProfile(id, revision)
+  probeCache.delete(id)
+  quotaCache.invalidate(id)
+  return true
+}
+
+/** 聚合 ACP 引擎配置、探测缓存、额度缓存、去重本地历史与活动会话快照。 */
+export async function loadAcpStatusSnapshot(options: {
+  readonly storage: AcpStorage
+  readonly probeCache: ReadonlyMap<string, AcpProbeResult>
+  readonly quotaCache: AcpAccountQuotaCache
+  readonly sessions: ReadonlyMap<string, LiveAcpSessionClient>
+}): Promise<AcpStatusSnapshot> {
+  const { storage, probeCache, quotaCache, sessions } = options
+  const [{ enabled, profiles }, catalogs, localHistory, deletedKeys] = await Promise.all([
+    storage.loadProfilesSnapshot(),
+    storage.loadCatalogs(),
+    storage.loadHistory(),
+    storage.loadDeletedKeys(),
+  ])
+  const history = localHistory
+    .filter(item => !deletedKeys.has(`${item.profileId}:${item.remoteSessionId}`))
+    .toSorted((left, right) => right.updatedAt - left.updatedAt)
+  return {
+    enabled,
+    profiles,
+    probes: profiles
+      .map(profile => probeCache.get(profile.id))
+      .filter((item): item is AcpProbeResult => item !== undefined),
+    catalogs,
+    quotas: quotaCache.listCached(profiles.map(profile => profile.id)),
+    history,
+    sessions: [...sessions.values()].map(client => client.getSummary()),
+  }
+}
+
+/** 统一关闭并清理 ACP 服务名下全部活动会话、安装/登录任务、防抖落盘器与引擎连接池。 */
+export async function disposeOwnedAcpResources(options: {
+  readonly cancelPendingTasks: () => void
+  readonly openingSessions: Map<string, unknown>
+  readonly sessions: Map<string, LiveAcpSessionClient>
+  readonly scheduleSnapshotSave: (client: LiveAcpSessionClient) => void
+  readonly flushHistory: () => Promise<void>
+  readonly flushSnapshots: () => Promise<void>
+  readonly disposeEnginePool: () => Promise<void>
+}): Promise<void> {
+  options.cancelPendingTasks()
+  options.openingSessions.clear()
+  const active = [...options.sessions.values()]
+  for (const client of active) options.scheduleSnapshotSave(client)
+  options.sessions.clear()
+  await Promise.allSettled(active.map(client => client.close()))
+  await Promise.allSettled([options.flushHistory(), options.flushSnapshots()])
+  await options.disposeEnginePool()
+}
+
+/** 跨引擎会话选择器所需的单条 ACP 会话只读摘要。 */
+export interface AcpReadableSessionSummary {
+  readonly refId: string
+  readonly liveId?: string
+  readonly profileId: string
+  readonly profileName: string
+  readonly remoteSessionId: string | null
+  readonly title: string
+  readonly cwd: string
+  readonly updatedAt: number
+}
+
+/** 按引用标识读取出的单条 ACP 会话时间轴与基础元数据。 */
+export interface AcpReadableSessionData {
+  readonly refId: string
+  readonly title: string
+  readonly cwd: string
+  readonly profileName: string
+  readonly updatedAt: number
+  readonly timeline: readonly AcpTimelineItem[]
+}
+
+/** 汇总所有内存活动 ACP 会话与本地落盘历史条目，按最近活跃时间倒序去重返回。 */
+export async function listReadableAcpSessions(options: {
+  readonly sessions: ReadonlyMap<string, LiveAcpSessionClient>
+  readonly storage: AcpStorage
+}): Promise<AcpReadableSessionSummary[]> {
+  const { sessions, storage } = options
+  const profiles = await storage.loadProfiles().catch(() => [])
+  const profileNameById = new Map(profiles.map(item => [item.id, item.name]))
+  const results: AcpReadableSessionSummary[] = []
+  const seenRemoteKeys = new Set<string>()
+
+  for (const client of sessions.values()) {
+    const summary = client.getSummary()
+    const remoteId = summary.remoteSessionId
+    const refId = remoteId ? `acp:${summary.profileId}:${remoteId}` : `acp-live:${summary.id}`
+    if (remoteId) seenRemoteKeys.add(`${summary.profileId}:${remoteId}`)
+    results.push({
+      refId,
+      liveId: summary.id,
+      profileId: summary.profileId,
+      profileName: summary.profileName,
+      remoteSessionId: remoteId,
+      title: summary.title,
+      cwd: summary.cwd,
+      updatedAt: summary.updatedAt,
+    })
+  }
+
+  const history = await storage.loadHistory().catch(() => [])
+  for (const item of history) {
+    const key = `${item.profileId}:${item.remoteSessionId}`
+    if (seenRemoteKeys.has(key)) continue
+    seenRemoteKeys.add(key)
+    results.push({
+      refId: `acp:${item.profileId}:${item.remoteSessionId}`,
+      profileId: item.profileId,
+      profileName: profileNameById.get(item.profileId) ?? item.profileId,
+      remoteSessionId: item.remoteSessionId,
+      title: item.title,
+      cwd: item.cwd,
+      updatedAt: item.updatedAt,
+    })
+  }
+
+  return results.toSorted((left, right) => right.updatedAt - left.updatedAt)
+}
+
+/** 根据活动 ID 或 `(profileId, remoteSessionId)` 读取本地 ACP 时间轴快照。 */
+export async function readReadableAcpSession(
+  options: {
+    readonly sessions: ReadonlyMap<string, LiveAcpSessionClient>
+    readonly storage: AcpStorage
+    readonly snapshotStore: AcpSnapshotStore
+  },
+  target:
+    | { readonly kind: 'acp-live'; readonly liveSessionId: string }
+    | { readonly kind: 'acp'; readonly profileId: string; readonly remoteSessionId: string },
+): Promise<AcpReadableSessionData | null> {
+  const { sessions, storage, snapshotStore } = options
+  if (target.kind === 'acp-live') {
+    const live = sessions.get(target.liveSessionId)
+    if (!live) return null
+    const summary = live.getSummary()
+    const snapshot = live.getSnapshot()
+    const refId = summary.remoteSessionId
+      ? `acp:${summary.profileId}:${summary.remoteSessionId}`
+      : `acp-live:${summary.id}`
+    return {
+      refId,
+      title: summary.title,
+      cwd: summary.cwd,
+      profileName: summary.profileName,
+      updatedAt: summary.updatedAt,
+      timeline: snapshot.timeline,
+    }
+  }
+
+  for (const client of sessions.values()) {
+    const summary = client.getSummary()
+    if (
+      summary.profileId === target.profileId &&
+      summary.remoteSessionId === target.remoteSessionId
+    ) {
+      const snapshot = client.getSnapshot()
+      return {
+        refId: `acp:${target.profileId}:${target.remoteSessionId}`,
+        title: summary.title,
+        cwd: summary.cwd,
+        profileName: summary.profileName,
+        updatedAt: summary.updatedAt,
+        timeline: snapshot.timeline,
+      }
+    }
+  }
+
+  const [cached, history, profiles] = await Promise.all([
+    snapshotStore.load(target.profileId, target.remoteSessionId),
+    storage.loadHistory().catch(() => []),
+    storage.loadProfiles().catch(() => []),
+  ])
+  const historyMeta = history.find(
+    item => item.profileId === target.profileId && item.remoteSessionId === target.remoteSessionId,
+  )
+  if (!cached && !historyMeta) return null
+  const profileName = profiles.find(item => item.id === target.profileId)?.name ?? target.profileId
+  return {
+    refId: `acp:${target.profileId}:${target.remoteSessionId}`,
+    title: cached?.title ?? historyMeta?.title ?? target.remoteSessionId,
+    cwd: historyMeta?.cwd ?? '',
+    profileName,
+    updatedAt: cached?.updatedAt ?? historyMeta?.updatedAt ?? 0,
+    timeline: cached?.timeline ?? [],
+  }
+}

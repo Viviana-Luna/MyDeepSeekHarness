@@ -286,6 +286,21 @@ export interface DesktopNotificationsApi {
   ): () => void
 }
 
+export interface DesktopSessionHandoffApi {
+  listCandidates(
+    query?: string,
+    excludeRefId?: string | null,
+    currentCwd?: string | null,
+  ): Promise<readonly import('../../../shared/session-handoff.ts').DesktopSessionRefCandidate[]>
+  readSnapshot(
+    refId: string,
+    options?: import('../../../shared/session-handoff.ts').DesktopSessionReadOptions,
+  ): Promise<import('../../../shared/session-handoff.ts').DesktopSessionSnapshotRead>
+  buildHandoff(
+    request: import('../../../shared/session-handoff.ts').DesktopHandoffBuildRequest,
+  ): Promise<import('../../../shared/session-handoff.ts').DesktopHandoffBuildResult>
+}
+
 export interface DesktopWindowApi {
   read(): Promise<import('../../../shared/window.ts').DesktopWindowState>
   act(action: import('../../../shared/window.ts').DesktopWindowAction): Promise<void>
@@ -377,6 +392,7 @@ export interface DesktopBridge {
   terminal?: DesktopTerminalApi
   jobs?: DesktopJobsApi
   notifications?: DesktopNotificationsApi
+  sessionHandoff?: DesktopSessionHandoffApi
   onTabAction?: (
     listener: (event: {
       action:
