@@ -17,6 +17,7 @@
   name: '@mydsh/presets/coding-tools'
   config:
     flavor: pi
+    isolateInheritedTools: true
 - id: win32-fs-search
   name: '@deepseek-ai/dsh-tool-fs-search'
   disabled: !!js process.platform !== 'win32'

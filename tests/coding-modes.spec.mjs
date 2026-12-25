@@ -3,17 +3,28 @@ import { apply, replaceTextEdits } from '../packages/preset/mydsh-presets/coding
 import { AgentPresetRegistry } from '../packages/preset/agent-preset-registry/lib/index.js'
 import { parsePatch, applyPatchText } from '../packages/preset/mydsh-presets/patch-format.js'
 
-async function fixture(flavor, extra = {}) {
+async function fixture(flavor, extra = {}, options = {}) {
   const definitions = new Map(),
     content = new Map([['code.txt', 'one\r\ntwo\r\nthree\r\n']])
   const writes = []
+  const listeners = new Map()
+  const globalTools = [...(options.globalTools ?? [])]
   const ctx = {
     inject: vi.fn(),
+    on: vi.fn((event, handler) => {
+      const set = listeners.get(event) ?? new Set()
+      set.add(handler)
+      listeners.set(event, set)
+      return () => {
+        set.delete(handler)
+      }
+    }),
     tools: {
       register: definition => {
         definitions.set(definition.name, definition)
       },
-      restrict: vi.fn(),
+      getAll: vi.fn(() => globalTools),
+      restrict: vi.fn(() => vi.fn()),
     },
     systemPrompt: { getSectionOrder: () => 0, section: vi.fn() },
     shell: {},
@@ -48,7 +59,16 @@ async function fixture(flavor, extra = {}) {
     },
   }
   await apply(ctx, { flavor, ...extra })
-  return { ctx, definitions, content, writes }
+  return {
+    ctx,
+    definitions,
+    content,
+    writes,
+    globalTools,
+    fire(event) {
+      for (const handler of listeners.get(event) ?? []) handler()
+    },
+  }
 }
 
 describe('MyDSH 编码模式的工具契约', () => {
@@ -65,6 +85,34 @@ describe('MyDSH 编码模式的工具契约', () => {
       definitions.get(process.platform === 'win32' ? 'powershell' : 'bash').parameters.properties
         .timeout.description,
     ).toContain('秒')
+  })
+
+  it('极简模式启用继承隔离时会动态拒绝全局业务工具，且不屏蔽自身核心工具', async () => {
+    const { ctx, globalTools, fire } = await fixture(
+      'pi',
+      { isolateInheritedTools: true },
+      {
+        globalTools: [
+          { name: 'read_session' },
+          { name: 'github_list_prs' },
+          { name: 'read' },
+          ...(process.platform === 'win32' ? [{ name: 'glob' }] : []),
+        ],
+      },
+    )
+    expect(ctx.tools.restrict).toHaveBeenCalledTimes(1)
+    expect(ctx.tools.restrict).toHaveBeenLastCalledWith({
+      deny: ['github_list_prs', 'read_session'],
+    })
+    // 同一集合重复触发 tools/change 不得重入重建掩码；新增晚注册全局工具后应同步更新 deny 列表。
+    fire('tools/change')
+    expect(ctx.tools.restrict).toHaveBeenCalledTimes(1)
+    globalTools.push({ name: 'acp_subagent' })
+    fire('tools/change')
+    expect(ctx.tools.restrict).toHaveBeenCalledTimes(2)
+    expect(ctx.tools.restrict).toHaveBeenLastCalledWith({
+      deny: ['acp_subagent', 'github_list_prs', 'read_session'],
+    })
   })
 
   it('标准模式编码底座在四工具之上支持后台 Shell 与 update_plan，且不暴露 apply_patch', async () => {

@@ -29,6 +29,7 @@ export const Config = z.object({
   flavor: z.union(['codex', 'pi']).required(),
   enableRunInBackground: z.boolean(),
   includePlan: z.boolean(),
+  isolateInheritedTools: z.boolean(),
 })
 
 /** 保留原工具的输出校验、可重放展示、取消信号和调用会话，只转换参数名称。 */
@@ -403,11 +404,45 @@ async function registerCodexTools(ctx, files, shell) {
   )
 }
 
+/** 极简模式屏蔽全局层继承的业务工具（含晚于预设挂载的插件工具），只保留极简预设自身注册的核心代码工具。 */
+function installInheritedToolIsolation(ctx, allowedOwnNames) {
+  let activeKey = ''
+  let disposeRestriction = null
+  const sync = () => {
+    let globalTools = []
+    try {
+      globalTools = ctx.tools.getAll?.() ?? []
+    } catch {
+      return
+    }
+    const denied = globalTools
+      .map(tool => tool.name)
+      .filter(toolName => !allowedOwnNames.has(toolName))
+      .toSorted()
+    const nextKey = denied.join('\0')
+    if (nextKey === activeKey) return
+    activeKey = nextKey
+    disposeRestriction?.()
+    disposeRestriction = denied.length > 0 ? ctx.tools.restrict({ deny: denied }) : null
+  }
+  sync()
+  const stopListening = typeof ctx.on === 'function' ? ctx.on('tools/change', sync) : undefined
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => {
+      stopListening?.()
+      activeKey = ''
+      disposeRestriction?.()
+      disposeRestriction = null
+    })
+  }
+}
+
 /** 根据预设风格注册 pi 或 codex 编码工具集。 */
 export async function apply(ctx, config) {
   const pi = config.flavor === 'pi'
   const allowBackground = config.enableRunInBackground ?? !pi
-  // 四种工具属于预设作用域；对该作用域设置空白名单会同时隐藏它们在 Agent 中的继承视图。
+  // 四种工具属于预设作用域；对该作用域设置空白名单会同时隐藏它们在 Agent 中的继承视图，
+  // 因此极简模式通过精确 deny 全局继承工具来收紧暴露面，保留预设自身注册的核心工具。
   const files = createFileToolDefinitions(ctx, { readLimit: 2000, readMaxBytes: 50 * 1024 })
   const shellName = process.platform === 'win32' ? 'powershell' : 'bash'
   let shell
@@ -422,6 +457,14 @@ export async function apply(ctx, config) {
   if (!shell) throw new Error('编码模式缺少 Shell 工具')
   if (pi) {
     await registerPiTools({ ctx, config, files, shell, shellName })
+    if (config.isolateInheritedTools === true) {
+      const ownNames = new Set(['read', 'edit', 'write', shellName])
+      if (process.platform === 'win32') {
+        ownNames.add('glob')
+        ownNames.add('grep')
+      }
+      installInheritedToolIsolation(ctx, ownNames)
+    }
     return
   }
   await registerCodexTools(ctx, files, shell)
