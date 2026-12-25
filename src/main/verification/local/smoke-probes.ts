@@ -358,6 +358,10 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && searchTrigger.getBoundingClientRect().height <= 29
       const sessionCostRemoved = costCard === null
       const expectedToolsRightOffset = restoredShell.dataset.sessionTabsVisible === 'true' ? 9 : 13
+      const directCanvasScrollView = mainIsland instanceof HTMLElement
+        && mainIsland.dataset.canvasDirect === 'true'
+        && mainIsland.querySelector('[data-conversation-frame="true"][data-composer-overlay="true"] > div > .workspace-view') !== null
+      const expectedWorkspaceViewTop = directCanvasScrollView ? 0 : mainRect.top + 1
       const workspaceHeaderRemoved = mainIsland instanceof HTMLElement
         && mainIsland.querySelector('.task-header') === null
         && mainIsland.querySelector('.workspace-view') instanceof HTMLElement
@@ -367,7 +371,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
           mainIsland.querySelector('.conversation-tools').getBoundingClientRect().right,
           mainRect.right - expectedToolsRightOffset,
         )
-        && near(mainIsland.querySelector('.workspace-view').getBoundingClientRect().top, mainRect.top + 1)
+        && near(mainIsland.querySelector('.workspace-view').getBoundingClientRect().top, expectedWorkspaceViewTop)
       return {
         title: document.title,
         renderer: location.protocol === 'file:',

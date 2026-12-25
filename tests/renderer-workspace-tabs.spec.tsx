@@ -131,7 +131,7 @@ function makeWorkTab(
 }
 
 type TabActionEvent = {
-  action: 'close' | 'overview' | 'save' | 'new-session' | 'new-terminal' | 'new-browser'
+  action: 'close' | 'save' | 'new-session' | 'new-terminal' | 'new-browser'
 }
 
 function stubTabActionBridge() {
@@ -183,12 +183,14 @@ describe('统一工作标签导航', () => {
     expect(mocks.selectSession).not.toHaveBeenCalled()
   })
 
-  it('平铺选择标签弹窗按工作区分组并提供整组关闭入口', () => {
+  it('标签右键菜单提供关闭当前项目全部标签入口，且不再渲染平铺选择标签弹窗', () => {
     mocks.navigationCollapsed = true
     render(<Topbar visible />)
     fireEvent.keyDown(window, { key: 'o', ctrlKey: true, shiftKey: true })
-    expect(screen.getByRole('textbox', { name: '搜索工作标签' })).toBeTruthy()
-    const closeGroupButton = screen.getByRole('button', { name: '关闭 项目 的全部标签' })
+    expect(screen.queryByRole('textbox', { name: '搜索工作标签' })).toBeNull()
+    const tabShell = screen.getByRole('tab', { name: 'demo.ts' }).closest('.session-tab-shell')!
+    fireEvent.contextMenu(tabShell)
+    const closeGroupButton = screen.getByRole('menuitem', { name: '关闭当前项目全部标签' })
     fireEvent.click(closeGroupButton)
     expect(mocks.closeProjectTabs).toHaveBeenCalledWith(['chat'], expect.any(Function))
   })
@@ -382,50 +384,7 @@ describe('统一工作标签导航', () => {
     expect(frame.dataset.closeWidthLocked).toBeUndefined()
   })
 
-  it('单标签自动隐藏顶栏条件与共享分组计算一致，并计入窗口级 SSH 标签', () => {
-    const projects = [
-      { id: 'p1', name: '项目甲' },
-      { id: 'p2', name: '项目乙' },
-    ]
-    const empty = resolveWorkTabGroups([], projects, 'p1')
-    expect(empty.activeGroup?.id).toBe('p1')
-    expect(empty.groupTabs).toHaveLength(0)
-    expect(shouldShowSessionTabs(false, empty.groupTabs.length)).toBe(false)
-    expect(shouldShowSessionTabs(true, empty.groupTabs.length)).toBe(false)
-
-    const singleCases: readonly [WorkTab['kind'], string, boolean][] = [
-      ['session', 'c1', false],
-      ['file', 'file:p1:README.md', false],
-      ['diff', 'diff:p1:working:README.md', false],
-      ['acp', 'acp:1', false],
-      ['terminal', 'terminal:a:1', true],
-      ['browser', 'browser:b1', true],
-    ]
-    for (const [kind, id, expectedVisible] of singleCases) {
-      const grouped = resolveWorkTabGroups(
-        [makeWorkTab({ id, kind, projectId: 'p1', active: true })],
-        projects,
-        'p1',
-      )
-      expect(grouped.groupTabs).toHaveLength(1)
-      expect(shouldShowSessionTabs(false, grouped.groupTabs)).toBe(expectedVisible)
-      expect(shouldShowSessionTabs(true, grouped.groupTabs)).toBe(expectedVisible)
-    }
-
-    const withSsh = resolveWorkTabGroups(
-      [
-        makeWorkTab({ id: 'c1', kind: 'session', projectId: 'p1', active: true }),
-        makeWorkTab({ id: 'ssh:prod', kind: 'ssh', projectId: 'unassigned' }),
-      ],
-      projects,
-      'p1',
-    )
-    expect(withSsh.groupTabs).toHaveLength(2)
-    expect(shouldShowSessionTabs(false, withSsh.groupTabs.length)).toBe(true)
-    expect(shouldShowSessionTabs(true, withSsh.groupTabs.length)).toBe(true)
-  })
-
-  it('单标签与多标签状态下均不渲染浮动操作胶囊或顶栏右侧平铺与新建按钮，并支持快捷键唤起总览', () => {
+  it('单标签与多标签状态下均不渲染浮动操作胶囊、平铺总览弹窗或新建按钮，并支持快捷键保存与新建', () => {
     const view = render(<Topbar visible={false} />)
     const header = document.querySelector<HTMLElement>('.session-chrome')
     const frame = document.querySelector<HTMLElement>('.session-tabs-frame')
@@ -437,11 +396,9 @@ describe('统一工作标签导航', () => {
 
     fireEvent.keyDown(window, { key: 's', ctrlKey: true })
     expect(mocks.saveFile).toHaveBeenCalledWith(undefined, 'src/demo.ts')
-    expect(screen.queryByRole('textbox', { name: '搜索工作标签' })).toBeNull()
 
     fireEvent.keyDown(window, { key: 't', ctrlKey: true })
     expect(mocks.createSession).toHaveBeenCalledWith('project')
-    expect(screen.queryByRole('textbox', { name: '搜索工作标签' })).toBeNull()
 
     const previousPlatform = document.documentElement.dataset.platform
     document.documentElement.dataset.platform = 'darwin'
@@ -457,7 +414,7 @@ describe('统一工作标签导航', () => {
     }
 
     fireEvent.keyDown(window, { key: 'o', ctrlKey: true, shiftKey: true })
-    expect(screen.getByRole('textbox', { name: '搜索工作标签' })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: '搜索工作标签' })).toBeNull()
 
     view.rerender(<Topbar visible />)
     expect(document.querySelector('[data-floating-tab-actions="true"]')).toBeNull()
@@ -480,9 +437,6 @@ describe('统一工作标签导航', () => {
       expect(document.querySelector('[data-floating-tab-actions="true"]')).toBeNull()
       expect(screen.queryByRole('button', { name: '平铺选择标签' })).toBeNull()
       expect(screen.queryByRole('button', { name: '新建工作标签' })).toBeNull()
-
-      bridge.emit({ action: 'overview' })
-      expect(screen.getByRole('textbox', { name: '搜索工作标签' })).toBeTruthy()
 
       bridge.emit({ action: 'new-session' })
       expect(mocks.createSession).toHaveBeenCalledWith('project')

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
- * 项目选择器会话预览模型、微徽标、展开预览菜单与应用内双通道通知栈回归测试：
- * - 验证 `buildProjectPreviewModel` 聚合 Work 空间与代码项目的原生/ACP 会话、按优先级排序并计算全局徽标；
+ * 项目选择器会话预览模型、微徽标与工作区悬停右侧浮层回归测试：
+ * - 验证 `buildProjectPreviewModel` 聚合 Work 空间与代码项目的原生/ACP 会话、按优先级排序并计算全局徽标与出错计数；
  * - 验证 `isViewingNotificationTarget` 与 `shouldSendOsNotification` 免打扰与系统通知路由策略；
- * - 验证 `InAppNotificationStack` 渲染、跳转导航与就地「允许本次 / 拒绝」审批动作；
- * - 验证 `ProjectSelectorBadge` 与 `ProjectFocusPreviewMenu` 渲染内嵌会话、点击跳转与快捷审批。
+ * - 验证 `ProjectSelectorBadge` 与 `ProjectFocusPreviewMenu` 主菜单仅显示工作区及运行汇总，悬停或按右方向键在右侧浮层展示活跃会话详情与就地审批。
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
@@ -12,10 +11,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectSummary } from '../src/renderer/src/domain/project.ts'
 import type { SessionSummary } from '../src/renderer/src/domain/session.ts'
 import type { AcpLiveSessionMeta } from '../src/renderer/src/features/acp/acp-session-store.ts'
-import {
-  InAppNotificationStack,
-  type InAppNotificationItem,
-} from '../src/renderer/src/features/notifications/InAppNotificationStack.tsx'
 import {
   buildProjectPreviewModel,
   isViewingNotificationTarget,
@@ -145,6 +140,8 @@ describe('会话预览聚合模型与双通道通知路由纯函数', () => {
     expect(model.groups).toHaveLength(2)
     // 无活跃/待处理/出错/未读会话的空间保持紧凑，不强行捞出空闲历史会话占位。
     expect(model.groups[0]?.sessions).toEqual([])
+    expect(model.groups[0]?.errorCount).toBe(0)
+    expect(model.groups[1]?.errorCount).toBe(0)
 
     const alphaSessions = model.groups[1]!.sessions
     expect(alphaSessions.map(item => item.key)).toEqual([
@@ -224,6 +221,28 @@ describe('会话预览聚合模型与双通道通知路由纯函数', () => {
     expect(
       unreadModel.groups[0]?.sessions.map(item => [item.sessionId, item.phaseSummary]),
     ).toEqual([['sess-done-unread', '刚完成回复']])
+
+    const errorModel = buildProjectPreviewModel({
+      workProject: null,
+      projects: [project],
+      selectedProjectId: 'proj-quiet',
+      sessions: [sessions[1]!],
+      unreadSessionIds: [],
+      awaitingResponseSessionIds: [],
+      pendingInteractionsBySession: {},
+      nativeActivities: {
+        'sess-done-unread': {
+          sessionId: 'sess-done-unread',
+          phase: 'error',
+          detail: '模型连接超时',
+          updatedAt: 2200,
+        },
+      },
+      acpLiveSessions: [],
+    })
+    expect(errorModel.groups[0]?.errorCount).toBe(1)
+    expect(errorModel.groups[0]?.sessions[0]?.statusKind).toBe('error')
+    expect(errorModel.groups[0]?.sessions[0]?.phaseSummary).toBe('模型连接超时')
   })
 
   it('正确判定前台免打扰、ACP 快捷审批选项与系统原生通知策略', () => {
@@ -272,63 +291,58 @@ describe('会话预览聚合模型与双通道通知路由纯函数', () => {
   })
 })
 
-describe('InAppNotificationStack 与 ProjectFocusPreviewMenu 交互行为', () => {
-  it('应用内通知浮层支持点击直达、关闭与就地「允许本次 / 拒绝」审批', () => {
-    const onNavigate = vi.fn()
-    const onDismiss = vi.fn()
-    const onQuickApproval = vi.fn()
-    const items: InAppNotificationItem[] = [
-      {
-        id: 'approval:s1:k1',
-        tone: 'approval',
-        title: '待提权审批：bash',
-        body: '重构任务 · 执行脚本',
-        spaceName: 'Alpha',
-        target: { kind: 'session', sessionId: 's1', projectId: 'proj-alpha' },
-        quickApproval: {
-          kind: 'native',
-          sessionId: 's1',
-          interactionKey: 'k1',
-          toolName: 'bash',
-        },
-        createdAt: 1000,
-      },
-    ]
-
-    render(
-      <InAppNotificationStack
-        items={items}
-        busyApprovalId={null}
-        onNavigate={onNavigate}
-        onDismiss={onDismiss}
-        onQuickApproval={onQuickApproval}
-      />,
-    )
-
-    expect(screen.getByText('待提权审批：bash')).toBeTruthy()
-    expect(screen.getByText('Alpha')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: '允许本次' }))
-    expect(onQuickApproval).toHaveBeenCalledWith(items[0], 'allow-once')
-
-    fireEvent.click(screen.getByRole('button', { name: '拒绝' }))
-    expect(onQuickApproval).toHaveBeenCalledWith(items[0], 'reject')
-
-    fireEvent.click(screen.getByRole('button', { name: '前往查看' }))
-    expect(onNavigate).toHaveBeenCalledWith(items[0]!.target, items[0]!.id)
-
-    fireEvent.click(screen.getByRole('button', { name: '关闭通知' }))
-    expect(onDismiss).toHaveBeenCalledWith(items[0]!.id)
-  })
-
-  it('项目选择器微徽标显示计数与点态，展开面板支持内嵌会话直达与就地审批', async () => {
+describe('ProjectFocusPreviewMenu 交互行为', () => {
+  it('项目选择器主菜单仅展示工作区与运行汇总，悬停或按右方向键时从右侧浮层展示活跃会话与就地审批', async () => {
     const anchorRef = createRef<HTMLButtonElement>()
     const onSelectProject = vi.fn()
     const onSelectSession = vi.fn()
     const onQuickApproval = vi.fn(async () => undefined)
     const onDismiss = vi.fn()
+    const groupsWithActive = [
+      {
+        projectId: 'proj-alpha',
+        name: 'Alpha',
+        subtitle: 'E:/Projects/Alpha',
+        isWork: false,
+        active: true,
+        pendingCount: 1,
+        runningCount: 1,
+        errorCount: 1,
+        unreadCount: 0,
+        sessions: [
+          {
+            key: 'session:s1',
+            kind: 'session' as const,
+            sessionId: 's1',
+            projectId: 'proj-alpha',
+            title: '数据库迁移',
+            statusKind: 'approval' as const,
+            phaseSummary: '待审批：bash',
+            updatedAt: 2000,
+            quickApproval: {
+              kind: 'native' as const,
+              sessionId: 's1',
+              interactionKey: 'k1',
+              toolName: 'bash',
+            },
+          },
+        ],
+      },
+      {
+        projectId: 'proj-quiet',
+        name: 'Quiet',
+        subtitle: 'E:/Projects/Quiet',
+        isWork: false,
+        active: false,
+        pendingCount: 0,
+        runningCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        sessions: [],
+      },
+    ]
 
-    render(
+    const view = render(
       <div>
         <button ref={anchorRef} type="button">
           Alpha
@@ -338,36 +352,7 @@ describe('InAppNotificationStack 与 ProjectFocusPreviewMenu 交互行为', () =
           open
           anchorRef={anchorRef}
           workspaceCapability="available"
-          groups={[
-            {
-              projectId: 'proj-alpha',
-              name: 'Alpha',
-              subtitle: 'E:/Projects/Alpha',
-              isWork: false,
-              active: true,
-              pendingCount: 1,
-              runningCount: 0,
-              unreadCount: 0,
-              sessions: [
-                {
-                  key: 'session:s1',
-                  kind: 'session',
-                  sessionId: 's1',
-                  projectId: 'proj-alpha',
-                  title: '数据库迁移',
-                  statusKind: 'approval',
-                  phaseSummary: '待审批：bash',
-                  updatedAt: 2000,
-                  quickApproval: {
-                    kind: 'native',
-                    sessionId: 's1',
-                    interactionKey: 'k1',
-                    toolName: 'bash',
-                  },
-                },
-              ],
-            },
-          ]}
+          groups={groupsWithActive}
           onSelectProject={onSelectProject}
           onSelectSession={onSelectSession}
           onQuickApproval={onQuickApproval}
@@ -379,11 +364,37 @@ describe('InAppNotificationStack 与 ProjectFocusPreviewMenu 交互行为', () =
     )
 
     expect(screen.getByText('9+')).toBeTruthy()
+    // 主菜单仅展示工作区与运行汇总，不直接内嵌具体会话卡片。
+    expect(screen.getByText('1 待确认')).toBeTruthy()
+    expect(screen.getByText('1 运行中')).toBeTruthy()
+    expect(screen.getByText('1 出错')).toBeTruthy()
+    expect(screen.queryByText('数据库迁移')).toBeNull()
+
+    // 悬停无活跃会话的工作区不会弹出右侧浮层。
+    const quietRow = screen.getByRole('menuitemradio', { name: /Quiet/ })
+    fireEvent.mouseEnter(quietRow)
+    expect(screen.queryByRole('menu', { name: /活跃会话详情/ })).toBeNull()
+
+    // 悬停包含活跃会话的工作区时，在右侧展开次级详情浮层。
+    const alphaRow = screen.getByRole('menuitemradio', { name: /Alpha/ })
+    fireEvent.mouseEnter(alphaRow)
+    const flyout = screen.getByRole('menu', { name: 'Alpha 活跃会话详情' })
+    expect(flyout).toBeTruthy()
+    expect(alphaRow.getAttribute('data-flyout-open')).toBe('true')
     expect(screen.getByText('数据库迁移')).toBeTruthy()
     expect(screen.getByText('待审批：bash')).toBeTruthy()
 
-    // 就地审批不关闭预览菜单，也不误触发会话跳转。
-    fireEvent.click(screen.getByRole('button', { name: '允许本次' }))
+    // 就地审批支持键盘 menuitem 遍历且不关闭主菜单或右侧浮层，也不误触发会话跳转。
+    const sessionRow = screen.getByRole('menuitem', { name: /数据库迁移/ })
+    const rejectItem = screen.getByRole('menuitem', { name: '拒绝' })
+    const allowItem = screen.getByRole('menuitem', { name: '允许本次' })
+    sessionRow.focus()
+    fireEvent.keyDown(flyout, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(rejectItem)
+    fireEvent.keyDown(flyout, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(allowItem)
+
+    fireEvent.click(allowItem)
     await waitFor(() => {
       expect(onQuickApproval).toHaveBeenCalledWith(
         expect.objectContaining({ kind: 'native', sessionId: 's1', interactionKey: 'k1' }),
@@ -392,12 +403,78 @@ describe('InAppNotificationStack 与 ProjectFocusPreviewMenu 交互行为', () =
     })
     expect(onDismiss).not.toHaveBeenCalled()
     expect(onSelectSession).not.toHaveBeenCalled()
+    expect(screen.getByRole('menu', { name: 'Alpha 活跃会话详情' })).toBeTruthy()
 
-    // 点击会话行直达对应会话并关闭菜单。
+    // 在右侧浮层内按左方向键可收起浮层并把焦点还回对应工作区行，按右方向键再次打开。
+    fireEvent.keyDown(flyout, { key: 'ArrowLeft' })
+    expect(screen.queryByRole('menu', { name: 'Alpha 活跃会话详情' })).toBeNull()
+    expect(document.activeElement).toBe(alphaRow)
+
+    fireEvent.keyDown(alphaRow, { key: 'ArrowRight' })
+    expect(screen.getByRole('menu', { name: 'Alpha 活跃会话详情' })).toBeTruthy()
+
+    // 点击右侧浮层里的会话行直达对应会话并关闭菜单。
     fireEvent.click(screen.getByText('数据库迁移'))
     expect(onDismiss).toHaveBeenCalledTimes(1)
     expect(onSelectSession).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'session', sessionId: 's1' }),
     )
+
+    // 当活跃会话全部结束后，右侧浮层自动收起、清除陈旧状态并将焦点归还工作区行，且后续会话重新活跃时不会凭旧状态突然抢焦。
+    const reopenedFlyout = screen.getByRole('menu', { name: 'Alpha 活跃会话详情' })
+    screen.getByRole('menuitem', { name: '拒绝' }).focus()
+    expect(reopenedFlyout.contains(document.activeElement)).toBe(true)
+    view.rerender(
+      <div>
+        <button ref={anchorRef} type="button">
+          Alpha
+          <ProjectSelectorBadge summary={{ pendingCount: 0, runningCount: 0, unreadCount: 0 }} />
+        </button>
+        <ProjectFocusPreviewMenu
+          open
+          anchorRef={anchorRef}
+          workspaceCapability="available"
+          groups={[
+            {
+              ...groupsWithActive[0]!,
+              pendingCount: 0,
+              runningCount: 0,
+              errorCount: 0,
+              sessions: [],
+            },
+            groupsWithActive[1]!,
+          ]}
+          onSelectProject={onSelectProject}
+          onSelectSession={onSelectSession}
+          onQuickApproval={onQuickApproval}
+          onCreateProject={vi.fn()}
+          onOpenProjectManagement={vi.fn()}
+          onDismiss={onDismiss}
+        />
+      </div>,
+    )
+    expect(screen.queryByRole('menu', { name: 'Alpha 活跃会话详情' })).toBeNull()
+    expect(document.activeElement).toBe(alphaRow)
+    view.rerender(
+      <div>
+        <button ref={anchorRef} type="button">
+          Alpha
+          <ProjectSelectorBadge summary={{ pendingCount: 1, runningCount: 1, unreadCount: 0 }} />
+        </button>
+        <ProjectFocusPreviewMenu
+          open
+          anchorRef={anchorRef}
+          workspaceCapability="available"
+          groups={groupsWithActive}
+          onSelectProject={onSelectProject}
+          onSelectSession={onSelectSession}
+          onQuickApproval={onQuickApproval}
+          onCreateProject={vi.fn()}
+          onOpenProjectManagement={vi.fn()}
+          onDismiss={onDismiss}
+        />
+      </div>,
+    )
+    expect(screen.queryByRole('menu', { name: 'Alpha 活跃会话详情' })).toBeNull()
   })
 })

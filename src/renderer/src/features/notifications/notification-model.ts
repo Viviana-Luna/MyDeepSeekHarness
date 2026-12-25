@@ -52,6 +52,7 @@ export interface ProjectPreviewGroup {
   readonly active: boolean
   readonly pendingCount: number
   readonly runningCount: number
+  readonly errorCount: number
   readonly unreadCount: number
   readonly sessions: readonly ProjectPreviewSessionItem[]
 }
@@ -266,6 +267,7 @@ export function buildProjectPreviewModel(input: {
       item => item.statusKind === 'approval' || item.statusKind === 'question',
     ).length
     const runningCount = combined.filter(item => item.statusKind === 'running').length
+    const errorCount = combined.filter(item => item.statusKind === 'error').length
     const unreadCount = combined.filter(item => item.statusKind === 'unread').length
     totalPending += pendingCount
     totalRunning += runningCount
@@ -278,6 +280,7 @@ export function buildProjectPreviewModel(input: {
       active: input.selectedProjectId === space.id,
       pendingCount,
       runningCount,
+      errorCount,
       unreadCount,
       sessions: selectSpacePreviewSessions(combined),
     }

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 import { shallowEqual, useWorkspaceSelector } from '../../hooks/useWorkspaceSelector.ts'
 import type { GitReviewRequest } from '../../../../shared/git-review.ts'
 import { useGitAiFlow } from './useGitAiFlow.ts'
@@ -100,9 +101,11 @@ export function SourceControlProvider({ children }: { children: ReactNode }) {
   )
   const closeDiff = useCallback(
     (id: string) => {
+      const closedIndex = openedDiffs.findIndex(item => diffKey(item) === id)
+      const adjacent = resolveAdjacentItemAfterClose(openedDiffs, closedIndex)
       const remaining = openedDiffs.filter(item => diffKey(item) !== id)
       setOpenedDiffs(remaining)
-      if (selectedDiff && diffKey(selectedDiff) === id) setSelectedDiff(remaining.at(-1) ?? null)
+      if (selectedDiff && diffKey(selectedDiff) === id) setSelectedDiff(adjacent ?? null)
     },
     [openedDiffs, selectedDiff],
   )

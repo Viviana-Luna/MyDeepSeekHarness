@@ -436,18 +436,15 @@
   outline-offset: -2px;
 }
 
-/* macOS 收起侧栏或超窄视口下，在顶行最左端为原生红绿灯提供同款 72×32px 液态玻璃底托胶囊（四边对称留白 10px）。 */
+/* macOS 收起侧栏或超窄视口下，仅在顶行最左端保留 72×32px 透明避让占位，避免标签栏与原生红绿灯重叠，不绘制底托胶囊。 */
 .mac-traffic-light-capsule {
   display: none;
   flex: none;
   width: 72px;
   height: 32px;
-  border: 1px solid var(--glass-tabbar-border);
-  border-radius: 16px;
-  background: var(--glass-tabbar-sheen), var(--glass-tabbar-bg);
-  backdrop-filter: var(--glass-tabbar-backdrop);
-  -webkit-backdrop-filter: var(--glass-tabbar-backdrop);
-  box-shadow: var(--glass-tabbar-shadow);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   pointer-events: none;
   -webkit-app-region: no-drag;
 }
@@ -527,8 +524,7 @@
     color: var(--accent-contrast, #ffffff);
     box-shadow: none;
   }
-  .window-controls-capsule,
-  .mac-traffic-light-capsule {
+  .window-controls-capsule {
     border-color: var(--line-strong);
     background: var(--surface-raised);
     box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.24));
@@ -582,8 +578,7 @@
     background: CanvasText;
   }
   .window-controls,
-  .window-controls-capsule,
-  .mac-traffic-light-capsule {
+  .window-controls-capsule {
     border-color: ButtonText;
     background: ButtonFace;
     color: ButtonText;

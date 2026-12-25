@@ -25,6 +25,7 @@ import type {
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
   DesktopOsNotificationMode,
+  DesktopToastPosition,
 } from '../../shared/appearance.ts'
 import { sameShortcutOverrides, type DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 import { migrateLegacyDesktopSettingsFiles } from './desktop-settings-migration.ts'
@@ -62,6 +63,7 @@ export type {
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
   DesktopOsNotificationMode,
+  DesktopToastPosition,
 } from '../../shared/appearance.ts'
 export type { DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 export {
@@ -114,6 +116,7 @@ export interface DesktopSettingsSnapshot {
   notifyOnApproval: boolean
   notifyOnComplete: boolean
   osNotificationMode: DesktopOsNotificationMode
+  toastPosition: DesktopToastPosition
   shortcuts: DesktopShortcutOverrides
   islandGap: number
   accentColor: string

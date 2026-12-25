@@ -22,12 +22,12 @@ import { useComposerDockShellFlags } from '../composer/useComposerDockShellFlags
 import {
   AcpComposerDockHeader,
   AcpComposerQuotaReadings,
+  resolveAcpComposerSelections,
   useAcpQueueRecall,
   type AcpDraftSetter,
 } from './AcpComposerDockParts.tsx'
 import { AcpComposerAttachmentsList, AcpComposerFooter } from './AcpComposerParts.tsx'
 import { useAcp } from './AcpProvider.tsx'
-import { resolveAcpCommands } from './acp-commands.ts'
 import type { AcpPlanItem } from './acp-plan-utils.ts'
 import type {
   AcpPermissionRequest,
@@ -63,49 +63,6 @@ function resolvePlaceholder(input: {
       : 'Enter 加入队列，Ctrl+Enter 插队发送…'
   }
   return `给 ${input.engineName} 发送消息，输入 / 查看斜杠命令，Shift + Enter 换行…`
-}
-
-function resolveComposerSelections(
-  acp: ReturnType<typeof useAcp>,
-  summary: AcpSessionSummary | undefined,
-) {
-  const activeProfileId = summary?.profileId ?? acp.selectedProfileId
-  const activeProfile = acp.profiles.find(item => item.id === activeProfileId) ?? acp.profiles[0]
-  const catalog = activeProfile ? acp.catalogs[activeProfile.id] : undefined
-  const availableModes = summary ? summary.availableModes : (catalog?.availableModes ?? [])
-  const currentModeId = summary
-    ? summary.currentModeId
-    : (acp.draftModeId ?? catalog?.defaultModeId ?? null)
-  const availableModels = summary ? summary.availableModels : (catalog?.availableModels ?? [])
-  const currentModelId = summary
-    ? summary.currentModelId
-    : (acp.draftModelId ?? catalog?.defaultModelId ?? null)
-  const availableThoughtLevels = summary
-    ? (summary.availableThoughtLevels ?? [])
-    : (catalog?.availableThoughtLevels ?? [])
-  const currentThoughtLevelId = summary
-    ? (summary.currentThoughtLevelId ?? null)
-    : (acp.draftThoughtLevelId ?? catalog?.defaultThoughtLevelId ?? null)
-  const defaultThoughtLevelId = catalog?.defaultThoughtLevelId ?? currentThoughtLevelId
-  const turbo = summary ? Boolean(summary.turbo) : acp.draftTurbo
-  const { commands: availableCommands, source: commandSource } = resolveAcpCommands({
-    profile: activeProfile,
-    summary,
-    catalog,
-  })
-  return {
-    engineName: activeProfile?.name ?? 'ACP 引擎',
-    availableModes,
-    currentModeId,
-    availableModels,
-    currentModelId,
-    availableThoughtLevels,
-    currentThoughtLevelId,
-    defaultThoughtLevelId,
-    availableCommands,
-    commandSource,
-    turbo,
-  }
 }
 
 const EMPTY_PERMISSIONS: readonly AcpPermissionRequest[] = []
@@ -226,7 +183,7 @@ function AcpComposerPalettes({
 function AcpComposerInputCard(props: {
   readonly sessionId: string | null
   readonly summary: AcpSessionSummary | undefined
-  readonly selections: ReturnType<typeof resolveComposerSelections>
+  readonly selections: ReturnType<typeof resolveAcpComposerSelections>
   readonly hostReady: boolean
   readonly isClosed: boolean
   readonly isDraft: boolean
@@ -399,7 +356,7 @@ function useAcpComposerModel(props: AcpComposerProps) {
   const isDraft = sessionId === null || summary === undefined
   const isRunning = summary?.status === 'running'
   const isClosed = summary?.status === 'closed'
-  const selections = resolveComposerSelections(acp, summary)
+  const selections = resolveAcpComposerSelections(acp, summary)
   const isInstalling =
     isDraft && acp.installingProfileId === (summary?.profileId ?? acp.selectedProfileId)
   const inputDisabled =

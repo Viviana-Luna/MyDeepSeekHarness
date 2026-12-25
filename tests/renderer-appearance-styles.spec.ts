@@ -147,13 +147,36 @@ describe('renderer 外观样式表契约', () => {
     expect(convCss).toContain('--progressive-blur-horizontal-mask:')
     expect(convCss).toContain('mask-composite: intersect;')
     expect(convCss).toContain("data-information-collapsed='true'")
-    // 直出画布的上下缘渐隐遮罩不再叠加 backdrop-filter，避免与上方液态玻璃输入卡片和侧栏叠层在局部重绘时闪烁。
+    // 直出画布的窗口上下边缘默认启用纯光学渐进模糊（横向紧贴侧栏外沿向内羽化、不探入玻璃侧栏下方），仅 Windows 回退无 backdrop-filter 的同几何羽化渐隐。
     expect(convCss).toMatch(
-      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.frame\[data-composer-overlay\]::after\s*\{[^{}]*backdrop-filter:\s*none;/,
+      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.frame\s*\{[^{}]*--progressive-blur-bg:\s*transparent;[^{}]*--progressive-blur-backdrop:\s*blur\(/,
     )
     expect(convCss).toMatch(
-      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.topProgressiveBlur\s*\{[^{}]*backdrop-filter:\s*none;/,
+      /:global\(:root\[data-platform='win32'\]\s+\.main-island\[data-canvas-direct='true'\]\)\s+\.frame\s*\{[^{}]*--progressive-blur-backdrop:\s*none;/,
     )
+    expect(convCss).toMatch(
+      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.frame\[data-composer-overlay\]::after\s*\{[^{}]*backdrop-filter:\s*var\(--progressive-blur-backdrop\);/,
+    )
+    expect(convCss).toMatch(
+      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.topProgressiveBlur\s*\{[^{}]*backdrop-filter:\s*var\(--progressive-blur-backdrop\);[^{}]*mask-image:\s*var\(--progressive-blur-top-vertical-mask\),\s*var\(--progressive-blur-horizontal-mask\);/,
+    )
+    expect(convCss).toMatch(
+      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.frame\[data-composer-overlay\]\s*>\s*\.content\s*\{[^{}]*margin-top:\s*calc\(-1\s*\*\s*var\(--workspace-top,\s*48px\)\s*-\s*1px\);/,
+    )
+    expect(convCss).toMatch(
+      /:global\(\.main-island\[data-canvas-direct='true'\]\)\s+\.topWindowDragStrip\s*\{[^{}]*top:\s*calc\(-1\s*\*\s*var\(--workspace-top,\s*48px\)\s*-\s*1px\);/,
+    )
+    expect(convCss).toMatch(
+      /:global\(\.app-shell\[data-session-tabs-visible='true'\]\s+\.main-island\[data-canvas-direct='true'\]\)\s+\.topWindowDragStrip\s*\{[^{}]*top:\s*calc\(-1\s*\*\s*var\(--window-gap,\s*8px\)\s*-\s*1px\);[^{}]*height:\s*calc\(var\(--window-gap,\s*8px\)\s*\+\s*1px\);/,
+    )
+    const workspacePage = readFileSync('src/renderer/src/pages/workspace/index.tsx', 'utf8')
+    expect(workspacePage.indexOf('<MainPanel />')).toBeGreaterThan(-1)
+    expect(workspacePage.indexOf('<Topbar')).toBeGreaterThan(workspacePage.indexOf('<MainPanel />'))
+    expect(workspacePage).toContain('data-framed-top-flush={framedTopFlush || undefined}')
+
+    const layoutCss = readFileSync('src/renderer/src/styles/layout.css', 'utf8')
+    expect(layoutCss).toContain(".app-shell[data-framed-top-flush='true']")
+    expect(layoutCss).toContain('--workspace-row: 1 / -1;')
     expect(convContrast).toContain('.replyText')
     const convReducedMotion = extractMediaBlocks(convCss, '@media (prefers-reduced-motion: reduce)')
     expect(convReducedMotion).toContain('.replyActivity::before')
@@ -212,5 +235,85 @@ describe('renderer 外观样式表契约', () => {
     expect(extractMediaBlocks(settingsCss, '@media (forced-colors: active)')).toContain(
       '.settings-glass-tabs__indicator',
     )
+  })
+
+  it('遵守光学材质分层、无 Backdrop Root 切换动画与 WebGL2 滚动边界约束', () => {
+    const tokens = readFileSync('src/renderer/src/styles/tokens.css', 'utf8')
+    const convCss = readFileSync(
+      'src/renderer/src/features/conversation/ConversationView.module.css',
+      'utf8',
+    )
+    const workTabPanels = readFileSync(
+      'src/renderer/src/features/workspace-tabs/WorkTabPanels.tsx',
+      'utf8',
+    )
+    const workspacePage = readFileSync('src/renderer/src/pages/workspace/index.tsx', 'utf8')
+    const mainPanel = readFileSync(
+      'src/renderer/src/pages/workspace/components/mainpanel/index.tsx',
+      'utf8',
+    )
+    const glassSurface = readFileSync('src/renderer/src/shared/ui/GlassControlSurface.tsx', 'utf8')
+    const convView = readFileSync(
+      'src/renderer/src/features/conversation/ConversationView.tsx',
+      'utf8',
+    )
+    const acpRows = readFileSync('src/renderer/src/features/acp/AcpMessageRows.tsx', 'utf8')
+    const overlayScrollbar = readFileSync(
+      'src/renderer/src/features/conversation/OverlayScrollbar.tsx',
+      'utf8',
+    )
+
+    // 稀疏助手卡片模糊半径收敛在 16px~20px 区间
+    for (const match of tokens.matchAll(/--assistant-card-backdrop:\s*blur\((\d+)px\)/gu)) {
+      const radius = Number(match[1])
+      expect(radius).toBeGreaterThanOrEqual(16)
+      expect(radius).toBeLessThanOrEqual(20)
+    }
+
+    // 高频密排滚动行严禁逐行挂载 backdrop-filter
+    const denseRowBlocks = [
+      /\.messageActions\s*\{([^}]*)\}/u,
+      /\.processToggle\s*\{([^}]*)\}/u,
+      /\.thinking,\s*\.toolDisclosure,\s*\.contextDisclosure,\s*\.commandDisclosure\s*\{([^}]*)\}/u,
+      /\.thinking\[open\][^{]*\{([^}]*)\}/u,
+      /\.replyActivity\s*\{([^}]*)\}/u,
+    ]
+    for (const pattern of denseRowBlocks) {
+      const match = pattern.exec(convCss)
+      expect(match, `未找到密排行规则：${String(pattern)}`).not.toBeNull()
+      expect(match![1]).not.toContain('backdrop-filter')
+    }
+
+    // 运行中行外框入场动效仅用纯位移，不创建 Backdrop Root；流式正文淡入仅作用于内部前景文本
+    const enterMatch = /@keyframes conversation-enter\s*\{([\s\S]*?)\n\}/u.exec(convCss)
+    expect(enterMatch).not.toBeNull()
+    expect(enterMatch![1]).not.toContain('opacity')
+    expect(enterMatch![1]).not.toContain('filter')
+    expect(convCss).toContain('@keyframes conversation-text-enter')
+
+    // 标签页、主区与右栏面板切换动画禁止对玻璃祖先施加 opacity < 1
+    expect(workTabPanels).not.toMatch(/opacity:\s*0\.\d+/u)
+    const verticalSlideBlock = workspacePage.slice(
+      workspacePage.indexOf('function useVerticalViewSlide'),
+      workspacePage.indexOf('function useProjectSwitchSettle'),
+    )
+    expect(verticalSlideBlock).not.toContain('opacity:')
+    const rightTransitionBlock = mainPanel.slice(
+      mainPanel.indexOf('function useRightIslandTabTransition'),
+      mainPanel.indexOf('export function MainPanel'),
+    )
+    expect(rightTransitionBlock).not.toContain('opacity:')
+
+    // 对话流用户气泡禁用 WebGL2 GlassLayer，固定紧凑控件改用无全局 scroll 监听的 tinted 材质
+    expect(glassSurface).toContain('material="tinted"')
+    expect(glassSurface).not.toContain('material="clear"')
+    expect(glassSurface).not.toContain('GlassBubbleLayer')
+    expect(convView).not.toContain('GlassBubbleLayer')
+    expect(convView).not.toContain('data-glass-host')
+    expect(acpRows).not.toContain('GlassBubbleLayer')
+    expect(acpRows).not.toContain('data-glass-host')
+
+    // 浮层滚动条禁止在包裹虚拟列表的外框上监听 subtree: true
+    expect(overlayScrollbar).not.toMatch(/\.observe\([^)]*subtree:\s*true/u)
   })
 })

@@ -169,18 +169,12 @@ async function verifyShortcutSave(state: LocalVerifyState, readmePath: string): 
     shortcutDraftReady &&
     (await waitForCondition(() => readFileSync(readmePath, 'utf8') === shortcutReadme, 10_000))
   const shortcutClean = shortcutDiskSaved && (await waitForCleanEditor(state))
-  const overviewNotOpened =
-    shortcutClean &&
-    ((await state.bridge.win.webContents.executeJavaScript(
-      `document.querySelector('.tab-overview')?.checkVisibility?.() !== true`,
-    )) as boolean)
   console.log('desktop-shell-verify-local: file-shortcut-save', {
     shortcutDraftReady,
     shortcutDiskSaved,
     shortcutClean,
-    overviewNotOpened,
   })
-  return overviewNotOpened
+  return shortcutClean
 }
 
 async function verifyManualSaveAndConflict(

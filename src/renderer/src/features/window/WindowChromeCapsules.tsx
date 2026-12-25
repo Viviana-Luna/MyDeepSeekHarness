@@ -1,7 +1,7 @@
 /**
  * 顶栏两端常驻的平台窗口控制胶囊：
  * - Windows：窗口右上角液态玻璃三键胶囊（最小化、最大化/还原/退出全屏、关闭）；
- * - macOS：左侧栏收起或超窄视口时在顶行最左端渲染与标签栏同源的红绿灯液态玻璃底托胶囊（原生红绿灯浮于其上）。
+ * - macOS：左侧栏收起或超窄视口时在顶行最左端提供透明红绿灯避让占位（不绘制底托胶囊）。
  * 运行在 renderer；复用 `WindowControls.tsx` 的共享窗口状态订阅，不持有额外 IPC 监听。
  */
 import { useState } from 'react'
@@ -107,8 +107,8 @@ export function WindowControlsCapsule() {
 }
 
 /**
- * macOS 顶行左上角原生红绿灯液态玻璃底托胶囊：
- * 仅在侧栏收起或超窄视口（且非全屏）时显示，为浮于其上的原生红绿灯提供与标签栏一致的 Safari 胶囊视觉锚点与避让占位。
+ * macOS 顶行左上角原生红绿灯透明避让占位：
+ * 仅在侧栏收起或超窄视口（且非全屏）时显示，为浮于其上的原生红绿灯预留顶行安全区，不绘制底托胶囊。
  */
 export function MacTrafficLightCapsule({
   navigationCollapsed,

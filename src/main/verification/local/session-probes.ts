@@ -356,7 +356,21 @@ export const EXPANDED_SESSION_CHROME_PROBE = `(() => {
   if (!(chrome instanceof HTMLElement) || !(frame instanceof HTMLElement) || !(lens instanceof HTMLElement) || !(bar instanceof HTMLElement) || !(items instanceof HTMLElement)) return false
   const rect = lens.getBoundingClientRect(), barRect = bar.getBoundingClientRect(), chromeRect = chrome.getBoundingClientRect()
   const border = getComputedStyle(lens)
+  const mainIsland = document.querySelector('.main-island:not([hidden])')
+  const visibleTabs = [...bar.querySelectorAll('.session-tab')]
+  const visibleConversationDragStrips = [...document.querySelectorAll('[data-conversation-drag-strip="true"]')]
+    .filter(strip => {
+      if (!(strip instanceof HTMLElement)) return false
+      const stripRect = strip.getBoundingClientRect()
+      return stripRect.width > 0 && stripRect.height > 0
+    })
   return chrome.dataset.tabsVisible === 'true' && frame.getAttribute('aria-hidden') === 'false' && !frame.inert && chrome.offsetHeight === 32
+    && (mainIsland === null || (mainIsland.compareDocumentPosition(chrome) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)
+    && visibleConversationDragStrips.every(strip => {
+      const stripRect = strip.getBoundingClientRect()
+      return stripRect.top >= chromeRect.bottom - 1
+        && (strip.compareDocumentPosition(chrome) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    })
     && search instanceof HTMLButtonElement && document.querySelector('.project-focus').contains(search)
     && document.querySelectorAll('.session-search-trigger').length === 1
     && search.getBoundingClientRect().right < barRect.left
@@ -370,7 +384,16 @@ export const EXPANDED_SESSION_CHROME_PROBE = `(() => {
     && getComputedStyle(bar).getPropertyValue('-webkit-app-region') === 'drag'
     && getComputedStyle(items).getPropertyValue('-webkit-app-region') === 'no-drag'
     && items.offsetHeight === 26 && items.contains(active)
-    && getComputedStyle(active).getPropertyValue('-webkit-app-region') !== 'drag'
+    && visibleTabs.length >= 2
+    && visibleTabs.every(tab => {
+      if (!(tab instanceof HTMLElement)) return false
+      const tabRect = tab.getBoundingClientRect()
+      const hit = tabRect.left >= barRect.left && tabRect.right <= barRect.right
+        ? document.elementFromPoint(tabRect.left + tabRect.width / 2, tabRect.top + tabRect.height / 2)
+        : tab
+      return getComputedStyle(tab).getPropertyValue('-webkit-app-region') !== 'drag'
+        && hit !== null && tab.contains(hit)
+    })
 })()`
 
 /** 验证 900px 窄窗口下会话透镜仍准确对齐当前激活标签。 */
@@ -442,11 +465,12 @@ export const TAB_STRIP_OVERFLOW_START_PROBE = `(async () => {
     const right = document.querySelector('.session-tab-scroll--right')
     const tabs = [...document.querySelectorAll('.session-tab-shell')]
     if (strip.scrollWidth > strip.clientWidth && !right.hidden) {
-      strip.scrollLeft = 0
+      if (strip.scrollLeft > 0) strip.scrollLeft = 0
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      return left.disabled && !right.disabled && tabs.every(tab => tab.getBoundingClientRect().width >= 96)
+      const ready = left.disabled && !right.disabled && tabs.every(tab => tab.getBoundingClientRect().width >= 96)
         && getComputedStyle(strip).borderLeftWidth === '0px'
         && getComputedStyle(document.querySelector('.session-tabs-frame')).borderRadius === '16px'
+      if (ready) return true
     }
   }
   return false
@@ -492,7 +516,7 @@ export function buildSingleTabImmersionProbe(
       const shell = document.querySelector('.app-shell')
       const main = document.querySelector('.main-island')
       const floating = document.querySelector('[data-floating-tab-actions="true"]')
-      const overviewButtons = document.querySelectorAll('[aria-label="平铺选择标签"]')
+      const overviewButtons = document.querySelectorAll('[aria-label="平铺选择标签"], [data-tab-overview-trigger="true"]')
       const newTabButtons = document.querySelectorAll('[aria-label="新建工作标签"]')
       const dragStrip = document.querySelector('[data-window-drag-strip="true"]')
       const blur = main?.querySelector('[data-top-progressive-blur="true"]')
@@ -520,7 +544,8 @@ export function buildSingleTabImmersionProbe(
         && winCapsuleReady
         && blur instanceof HTMLElement && getComputedStyle(blur).pointerEvents === 'none'
         && (document.activeElement === document.querySelector('.session-search-trigger')
-          || document.activeElement === document.querySelector('[data-window-menu-trigger="true"]'))
+          || document.activeElement === document.querySelector('[data-window-menu-trigger="true"]')
+          || document.activeElement === document.querySelector('.project-selector'))
         && document.querySelector('.main-island .composer-card') !== null
       if (ready) return true
       await new Promise(resolve => setTimeout(resolve, 25))

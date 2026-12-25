@@ -5,88 +5,61 @@
  */
 import { randomUUID } from 'node:crypto'
 import type {
-  AcpEngineProfile,
   AcpImageAttachment,
   AcpInteractionAnswerItem,
   AcpQueuedPromptPayload,
   AcpSessionDetailSnapshot,
   AcpSessionEvent,
   AcpSessionSummary,
-  AcpToolDomain,
 } from '../types.d.ts'
 import type { AcpBridgeAgentHandle } from './bridge-agent.ts'
 import {
   AcpPermissionQueue,
   buildSessionMetadataPatch,
   dispatchNormalizedAcpUpdate,
-  formatAcpClientStartError,
   openRemoteAcpSession,
   runSingleAcpPromptTurn,
-  SESSION_OP_TIMEOUT_MS,
-  wireStandaloneAcpTransport,
+  updateRemoteAcpOption,
   type AcpMcpServerEntry,
 } from './client-session-ops.ts'
+import {
+  attachAcpClientTransport,
+  disposeAcpRuntimeResources,
+  handleAcpStartFailure,
+  runPendingAcpWorkspaceRebind,
+  sendOptionalRemoteClose,
+} from './workspace-rebind.ts'
+import type { AcpScopedLeaseHandle, CreateAcpSessionClientOptions } from './client-types.ts'
 import type { AcpConnectionSessionHandler, AcpEngineConnection } from './engine-pool.ts'
 import { AcpElicitationQueue } from './elicitation.ts'
-import { buildInitializeParams, INITIALIZE_TIMEOUT_MS, isAcpAuthenticationError } from './probe.ts'
-import { buildLaunchArgs } from './profiles.ts'
-import { spawnAcpProcess, type ManagedAcpProcess } from './process-runner.ts'
+import { isAcpAuthenticationError } from './probe.ts'
+import type { ManagedAcpProcess } from './process-runner.ts'
 import { AcpPromptQueue } from './prompt-queue.ts'
-import { JsonRpcStdioTransport } from './protocol.ts'
+import type { JsonRpcStdioTransport } from './protocol.ts'
 import { AcpTimelineStore } from './timeline-store.ts'
+import {
+  AcpSelectionState,
+  type AcpControlRpcRequest,
+  type AcpSelectionMask,
+} from './session-restore.ts'
 import {
   buildCachedSessionSnapshot,
   buildInitialSessionSummary,
   type CachedAcpSessionSnapshot,
 } from './session-snapshots.ts'
 import { pickTurboTargetMode } from './turbo-policy.ts'
-import {
-  normalizeSessionUpdate,
-  parseInitializeResult,
-  parseSessionMetadata,
-  type NormalizedSessionUpdate,
-  type ParsedInitializeResult,
-  type ParsedSessionMetadata,
+import type {
+  NormalizedSessionUpdate,
+  ParsedInitializeResult,
+  ParsedSessionMetadata,
 } from './update-normalizer.ts'
 
-/** 受控域租约句柄的最小结构接口（与 `@mydsh/cli-bridge` 保持松耦合）。 */
-export interface AcpScopedLeaseHandle {
-  readonly token: string
-  revoke(): void
-}
-
 export type { AcpMcpServerEntry } from './client-session-ops.ts'
-
-/** 延迟解析出的活动会话底层连接与 MCP 桥接资源集合。 */
-export interface AcpSessionResources {
-  readonly connection: AcpEngineConnection
-  readonly mcpServers: readonly AcpMcpServerEntry[]
-  readonly bridgeAgent?: AcpBridgeAgentHandle
-  readonly scopedLease?: AcpScopedLeaseHandle
-}
-
-/** 创建活动 ACP 会话实例所需参数。 */
-export interface CreateAcpSessionClientOptions {
-  readonly id: string
-  readonly profile: AcpEngineProfile
-  readonly projectId: string
-  readonly workspaceId: string | null
-  readonly cwd: string
-  readonly enabledDomains: readonly AcpToolDomain[]
-  readonly resumeRemoteSessionId?: string | null
-  readonly initialTitle?: string | null
-  readonly initialUpdatedAt?: number | null
-  readonly cachedSnapshot?: CachedAcpSessionSnapshot | null
-  readonly connection?: AcpEngineConnection
-  readonly mcpServers?: readonly AcpMcpServerEntry[]
-  readonly bridgeAgent?: AcpBridgeAgentHandle
-  readonly scopedLease?: AcpScopedLeaseHandle
-  readonly resolveResources?: (signal: AbortSignal) => Promise<AcpSessionResources>
-  readonly onSummaryChanged?: (summary: AcpSessionSummary) => void
-  readonly onSnapshotDirty?: (client: LiveAcpSessionClient) => void
-  readonly onAuthFailure?: () => void
-  readonly onClosed?: (sessionId: string) => void
-}
+export type {
+  AcpScopedLeaseHandle,
+  AcpSessionResources,
+  CreateAcpSessionClientOptions,
+} from './client-types.ts'
 
 /** 持有单个外部 ACP 子进程及其会话状态、事件订阅与双通道交互队列的客户端。 */
 export class LiveAcpSessionClient {
@@ -115,10 +88,12 @@ export class LiveAcpSessionClient {
   private registeredRemoteId: string | null = null
   private transport: JsonRpcStdioTransport | undefined
   private initInfo: ParsedInitializeResult | undefined
-  private modelConfigId: string | null = null
-  private thoughtLevelConfigId: string | null = null
-  private modeConfigId: string | null = null
+  private readonly selection: AcpSelectionState
   private summary: AcpSessionSummary
+  private activeCwd: string
+  private additionalDirectories: readonly string[]
+  private workspaceRebindPending = false
+  private workspaceTargetRevision = 0
   private turbo = false
   private hasSubmittedPrompt: boolean
   private startPromise: Promise<AcpSessionSummary> | null = null
@@ -132,23 +107,13 @@ export class LiveAcpSessionClient {
     this.mcpServers = options.mcpServers ?? []
     this.bridgeAgent = options.bridgeAgent
     this.scopedLease = options.scopedLease
+    this.activeCwd = options.cwd
+    this.additionalDirectories = options.additionalDirectories
+      ? [...options.additionalDirectories]
+      : []
     this.hasSubmittedPrompt = Boolean(options.resumeRemoteSessionId)
-    this.summary = buildInitialSessionSummary({
-      id: options.id,
-      profile: options.profile,
-      projectId: options.projectId,
-      workspaceId: options.workspaceId,
-      cwd: options.cwd,
-      enabledDomains: options.enabledDomains,
-      ...(options.resumeRemoteSessionId !== undefined
-        ? { resumeRemoteSessionId: options.resumeRemoteSessionId }
-        : {}),
-      ...(options.initialTitle !== undefined ? { initialTitle: options.initialTitle } : {}),
-      ...(options.initialUpdatedAt !== undefined
-        ? { initialUpdatedAt: options.initialUpdatedAt }
-        : {}),
-      ...(options.cachedSnapshot !== undefined ? { cachedSnapshot: options.cachedSnapshot } : {}),
-    })
+    this.selection = new AcpSelectionState(options)
+    this.summary = buildInitialSessionSummary(options)
     if (options.cachedSnapshot && options.cachedSnapshot.timeline.length > 0) {
       this.timeline.hydrate(options.cachedSnapshot.timeline)
     }
@@ -179,7 +144,7 @@ export class LiveAcpSessionClient {
 
   /** 返回当前会话摘要的不可变副本。 */
   getSummary(): AcpSessionSummary {
-    return structuredClone(this.summary)
+    return this.selection.maskSummary(structuredClone(this.summary))
   }
 
   /** 返回包含时间轴与双通道待决交互的完整会话快照。 */
@@ -224,13 +189,27 @@ export class LiveAcpSessionClient {
   }
 
   private async runStart(signal: AbortSignal): Promise<AcpSessionSummary> {
+    const restoreTarget = this.selection.beginInitialRestore()
     try {
       await this.attachTransport(signal)
-      const { meta, replayed } = await this.openRemoteSession(this.transport!, signal)
+      const { meta, replayed, loadedCwd } = await this.openRemoteSession(this.transport!, signal)
       // `session/load` 回放历史流块后会以 streaming=true 结尾，必须立即收口避免旧消息残留光标。
       this.timeline.finishStreaming()
-      this.applyMetadata(meta)
+      if (loadedCwd !== this.activeCwd && !this.workspaceRebindPending) {
+        // 回退至旧目录恢复成功时同步真实生效 cwd，避免界面与持久化记录偏离导致二次打开失败。
+        this.activeCwd = loadedCwd
+        this.bridgeAgent?.setCwd(loadedCwd)
+      }
+      this.applyMetadata(meta, { silent: restoreTarget !== null })
+      if (meta.remoteSessionId) {
+        this.summary = { ...this.summary, remoteSessionId: meta.remoteSessionId }
+      }
+      if (restoreTarget) {
+        await this.restoreSelection(restoreTarget, signal)
+        this.selection.clearMask()
+      }
       this.updateSummary({
+        cwd: this.activeCwd,
         remoteSessionId: meta.remoteSessionId ?? this.summary.remoteSessionId,
         status: 'idle',
         error: null,
@@ -238,76 +217,53 @@ export class LiveAcpSessionClient {
       if (replayed && this.listeners.size > 0) {
         this.emit({ type: 'snapshot', snapshot: this.getSnapshot() })
       }
-      if (this.hasSubmittedPrompt && this.timeline.length > 0) {
-        this.options.onSnapshotDirty?.(this)
-      }
+      this.markSnapshotDirtyIfReady()
       return this.getSummary()
     } catch (error) {
-      const { authRequired, message } = formatAcpClientStartError(
+      this.selection.clearMask()
+      return handleAcpStartFailure({
         error,
-        this.options.profile,
-        this.initInfo?.authMethods,
-      )
-      if (this.detached && !this.closed) {
-        await this.releaseRuntimeResources()
-        this.timeline.append({
-          kind: 'notice',
-          id: randomUUID(),
-          tone: 'error',
-          text: `恢复 ACP 会话失败：${message}`,
-          ...(authRequired ? { authRequired: true } : {}),
-          createdAt: Date.now(),
-        })
-        this.updateSummary({ status: 'error', error: message })
-        return this.getSummary()
-      }
-      this.updateSummary({ status: 'error', error: message })
-      await this.close()
-      const wrapped = new Error(message, { cause: error }) as Error & { code?: number }
-      if (authRequired) wrapped.code = -32000
-      throw wrapped
+        profile: this.options.profile,
+        authMethods: this.initInfo?.authMethods,
+        detached: this.detached,
+        isClosed: () => this.closed,
+        timeline: this.timeline,
+        releaseRuntimeResources: () => this.releaseRuntimeResources(),
+        updateSummary: patch => this.updateSummary(patch),
+        getSummary: () => this.getSummary(),
+        close: () => this.close(),
+      })
     }
   }
 
   private async attachTransport(signal: AbortSignal): Promise<void> {
-    if (this.options.resolveResources) {
-      const resources = await this.options.resolveResources(signal)
-      if (this.closed) {
-        resources.scopedLease?.revoke()
-        await resources.bridgeAgent?.dispose().catch(() => undefined)
-        throw new Error('ACP 会话已关闭')
-      }
-      this.mcpServers = resources.mcpServers
-      this.bridgeAgent = resources.bridgeAgent
-      this.scopedLease = resources.scopedLease
-      this.connection = resources.connection
-      this.transport = resources.connection.transport
-      this.initInfo = resources.connection.initInfo
-      this.connectionHandler = this.createConnectionHandler()
-      return
-    }
-    if (this.options.connection) {
-      this.connection = this.options.connection
-      this.transport = this.connection.transport
-      this.initInfo = this.connection.initInfo
-      this.connectionHandler = this.createConnectionHandler()
-      return
-    }
-    const proc = await spawnAcpProcess({
-      command: this.options.profile.command,
-      args: buildLaunchArgs(this.options.profile),
-      cwd: this.options.cwd,
-      builtin: this.options.profile.builtin,
-    })
-    this.proc = proc
-    const transport = new JsonRpcStdioTransport(proc.stdin, proc.stdout)
-    this.transport = transport
-    this.wireTransport(transport, proc)
-    const initRaw = await transport.request('initialize', buildInitializeParams(), {
-      timeoutMs: INITIALIZE_TIMEOUT_MS,
+    const attached = await attachAcpClientTransport({
+      options: this.options,
+      activeCwd: this.activeCwd,
+      callbacks: {
+        isClosed: () => this.closed,
+        onUpdate: update => this.applyUpdate(update),
+        onPermissionRequest: (params, reqSignal) =>
+          this.permissions.request({
+            params,
+            signal: reqSignal,
+            closed: this.closed,
+            turbo: this.turbo,
+          }),
+        onElicitationRequest: (params, reqSignal) =>
+          this.elicitations.request({ params, signal: reqSignal, closed: this.closed }),
+        onFatalError: detail => this.failSession(detail),
+      },
       signal,
     })
-    this.initInfo = parseInitializeResult(initRaw)
+    if (attached.proc) this.proc = attached.proc
+    if (attached.connection) this.connection = attached.connection
+    if (attached.connectionHandler) this.connectionHandler = attached.connectionHandler
+    if (attached.mcpServers) this.mcpServers = attached.mcpServers
+    if (attached.bridgeAgent) this.bridgeAgent = attached.bridgeAgent
+    if (attached.scopedLease) this.scopedLease = attached.scopedLease
+    this.transport = attached.transport
+    this.initInfo = attached.initInfo
   }
 
   private async ensureReady(): Promise<void> {
@@ -358,6 +314,68 @@ export class LiveAcpSessionClient {
     this.updateSummary({ error: null }, { persist: false })
   }
 
+  /** 工作区挂载路径变动后更新本会话目标路径，并在下一轮对话前静默向远端引擎重绑挂载目录。 */
+  updateWorkspaceTarget(target: {
+    readonly cwd: string
+    readonly workspaceId: string | null
+    readonly additionalDirectories: readonly string[]
+  }): void {
+    if (this.closed) return
+    const nextDirs = [...target.additionalDirectories]
+    const sameCwd = this.activeCwd === target.cwd
+    const sameDirs =
+      this.additionalDirectories.length === nextDirs.length &&
+      this.additionalDirectories.every((dir, index) => dir === nextDirs[index])
+    if (sameCwd && sameDirs && this.summary.workspaceId === target.workspaceId) return
+    this.activeCwd = target.cwd
+    this.additionalDirectories = nextDirs
+    this.bridgeAgent?.setCwd(target.cwd)
+    if (!sameCwd || !sameDirs) {
+      this.workspaceTargetRevision += 1
+      this.workspaceRebindPending = true
+    }
+    this.updateSummary({ cwd: target.cwd, workspaceId: target.workspaceId })
+  }
+
+  private async rebindWorkspaceIfPending(): Promise<void> {
+    if (!this.workspaceRebindPending) return
+    const target = this.selection.captureRebindTarget(this.summary)
+    try {
+      await runPendingAcpWorkspaceRebind({
+        isPending: () => this.workspaceRebindPending,
+        isClosed: () => this.closed,
+        getRevision: () => this.workspaceTargetRevision,
+        clearPendingIfRevision: rev => {
+          if (this.workspaceTargetRevision === rev) this.workspaceRebindPending = false
+        },
+        getContext: () => ({
+          transport: this.transport,
+          initInfo: this.initInfo,
+          remoteSessionId: this.summary.remoteSessionId,
+          cwd: this.activeCwd,
+          additionalDirectories: this.additionalDirectories,
+          mcpServers: this.mcpServers,
+        }),
+        timeline: this.timeline,
+        signal: this.lifecycleAbort.signal,
+        beforeAttempt: () => this.selection.armRebindAttempt(target),
+        applyMetadata: async meta => {
+          this.applyMetadata(meta, { silent: target !== null })
+          if (target) {
+            await this.restoreSelection(target, this.lifecycleAbort.signal)
+            this.selection.clearMask()
+            this.updateSummary({})
+          }
+        },
+        emitSnapshot: () => {
+          if (this.listeners.size > 0) this.emit({ type: 'snapshot', snapshot: this.getSnapshot() })
+        },
+      })
+    } finally {
+      this.selection.clearMask()
+    }
+  }
+
   private executeSinglePrompt(
     text: string,
     images: readonly AcpImageAttachment[],
@@ -369,6 +387,7 @@ export class LiveAcpSessionClient {
       images,
       hasMoreQueued,
       ensureReady: () => this.ensureReady(),
+      beforePrompt: () => this.rebindWorkspaceIfPending(),
       isClosed: () => this.closed,
       getTransport: () => this.transport,
       getSummary: () => this.summary,
@@ -383,11 +402,7 @@ export class LiveAcpSessionClient {
         this.promptQueue.pause()
         this.options.onAuthFailure?.()
       },
-      onSnapshotDirty: () => {
-        if (this.hasSubmittedPrompt && this.timeline.length > 0) {
-          this.options.onSnapshotDirty?.(this)
-        }
-      },
+      onSnapshotDirty: () => this.markSnapshotDirtyIfReady(),
       signal: this.lifecycleAbort.signal,
     })
   }
@@ -424,61 +439,72 @@ export class LiveAcpSessionClient {
     return this.bridgeAgent?.respondInteraction(interactionId, cancelled, answers) ?? false
   }
 
-  /** 切换当前 ACP 会话的模型。 */
-  async setModel(modelId: string): Promise<AcpSessionSummary> {
-    await this.ensureReady()
+  private markSnapshotDirtyIfReady(): void {
+    if (!this.closed && this.hasSubmittedPrompt && this.timeline.length > 0) {
+      this.options.onSnapshotDirty?.(this)
+    }
+  }
+
+  private async sendControlDirect(
+    request: AcpControlRpcRequest,
+    signal: AbortSignal,
+  ): Promise<ParsedSessionMetadata> {
     if (this.closed || !this.transport || !this.summary.remoteSessionId) {
       throw new Error('ACP 会话不可用')
     }
-    const method = this.modelConfigId ? 'session/set_config_option' : 'session/set_model'
-    const params = this.modelConfigId
-      ? { sessionId: this.summary.remoteSessionId, configId: this.modelConfigId, value: modelId }
-      : { sessionId: this.summary.remoteSessionId, modelId }
-    const raw = await this.transport.request(method, params, {
-      timeoutMs: SESSION_OP_TIMEOUT_MS,
-      signal: this.lifecycleAbort.signal,
+    return updateRemoteAcpOption({
+      transport: this.transport,
+      method: request.method,
+      params: { sessionId: this.summary.remoteSessionId, ...request.params },
+      signal,
     })
-    this.applyMetadata(parseSessionMetadata(raw))
+  }
+
+  private async applyRemoteControl(
+    buildRequest: () => AcpControlRpcRequest,
+  ): Promise<ParsedSessionMetadata> {
+    await this.ensureReady()
+    const parsed = await this.sendControlDirect(buildRequest(), this.lifecycleAbort.signal)
+    this.applyMetadata(parsed)
+    return parsed
+  }
+
+  private restoreSelection(target: AcpSelectionMask, signal: AbortSignal): Promise<void> {
+    return this.selection.restore(target, {
+      isClosed: () => this.closed,
+      getSummary: () => this.summary,
+      sendControlDirect: (req, sig) => this.sendControlDirect(req, sig),
+      applyMetadataSilent: meta => this.applyMetadata(meta, { silent: true }),
+      setSummarySilent: patch => {
+        this.summary = { ...this.summary, ...patch }
+      },
+      signal,
+    })
+  }
+
+  /** 切换当前 ACP 会话的模型。 */
+  async setModel(modelId: string): Promise<AcpSessionSummary> {
+    this.selection.noteModelChange()
+    await this.applyRemoteControl(() => this.selection.buildModelRequest(modelId))
     this.updateSummary({ currentModelId: modelId })
+    this.markSnapshotDirtyIfReady()
     return this.getSummary()
   }
 
   /** 切换当前 ACP 会话的模型推理强度。 */
   async setThoughtLevel(thoughtLevelId: string): Promise<AcpSessionSummary> {
-    await this.ensureReady()
-    if (this.closed || !this.transport || !this.summary.remoteSessionId) {
-      throw new Error('ACP 会话不可用')
-    }
-    const raw = await this.transport.request(
-      'session/set_config_option',
-      {
-        sessionId: this.summary.remoteSessionId,
-        configId: this.thoughtLevelConfigId ?? 'thought_level',
-        value: thoughtLevelId,
-      },
-      { timeoutMs: SESSION_OP_TIMEOUT_MS, signal: this.lifecycleAbort.signal },
+    this.selection.noteThoughtLevelChange()
+    const parsed = await this.applyRemoteControl(() =>
+      this.selection.buildThoughtLevelRequest(thoughtLevelId),
     )
-    const parsed = parseSessionMetadata(raw)
-    this.applyMetadata(parsed)
     this.updateSummary({ currentThoughtLevelId: parsed.currentThoughtLevelId ?? thoughtLevelId })
+    this.markSnapshotDirtyIfReady()
     return this.getSummary()
   }
 
   /** 切换当前 ACP 会话的操作模式。 */
   async setMode(modeId: string): Promise<AcpSessionSummary> {
-    await this.ensureReady()
-    if (this.closed || !this.transport || !this.summary.remoteSessionId) {
-      throw new Error('ACP 会话不可用')
-    }
-    const method = this.modeConfigId ? 'session/set_config_option' : 'session/set_mode'
-    const params = this.modeConfigId
-      ? { sessionId: this.summary.remoteSessionId, configId: this.modeConfigId, value: modeId }
-      : { sessionId: this.summary.remoteSessionId, modeId }
-    const raw = await this.transport.request(method, params, {
-      timeoutMs: SESSION_OP_TIMEOUT_MS,
-      signal: this.lifecycleAbort.signal,
-    })
-    this.applyMetadata(parseSessionMetadata(raw))
+    await this.applyRemoteControl(() => this.selection.buildModeRequest(modeId))
     this.updateSummary({ currentModeId: modeId })
     return this.getSummary()
   }
@@ -508,27 +534,23 @@ export class LiveAcpSessionClient {
   }
 
   private async releaseRuntimeResources(): Promise<void> {
-    const conn = this.connection
-    const handler = this.connectionHandler
-    const transport = this.transport
-    const proc = this.proc
+    const resources = {
+      connection: this.connection,
+      connectionHandler: this.connectionHandler,
+      registeredRemoteId: this.registeredRemoteId,
+      scopedLease: this.scopedLease,
+      bridgeAgent: this.bridgeAgent,
+      transport: this.transport,
+      proc: this.proc,
+    }
     this.connection = undefined
     this.connectionHandler = undefined
+    this.registeredRemoteId = null
+    this.scopedLease = undefined
+    this.bridgeAgent = undefined
     this.transport = undefined
     this.proc = undefined
-    if (conn && handler && this.registeredRemoteId) {
-      conn.unregisterSession(this.registeredRemoteId, handler)
-      this.registeredRemoteId = null
-    }
-    this.scopedLease?.revoke()
-    this.scopedLease = undefined
-    const bridge = this.bridgeAgent
-    this.bridgeAgent = undefined
-    await bridge?.dispose().catch(() => undefined)
-    if (!conn) {
-      transport?.close('ACP 会话已关闭')
-      await proc?.close()
-    }
+    await disposeAcpRuntimeResources(resources)
   }
 
   /** 完整关闭当前 ACP 会话：释放全部交互、租约、桥接 Agent，独立进程模式同时关闭进程树。 */
@@ -540,34 +562,13 @@ export class LiveAcpSessionClient {
       this.closed = true
       this.lifecycleAbort.abort(new Error('ACP 会话已关闭'))
       this.promptQueue.dispose()
-      if (this.initInfo?.supportsClose && this.transport && this.summary.remoteSessionId) {
-        await this.transport
-          .request(
-            'session/close',
-            { sessionId: this.summary.remoteSessionId },
-            { timeoutMs: 2_000 },
-          )
-          .catch(() => undefined)
-      }
+      await sendOptionalRemoteClose(this.initInfo, this.transport, this.summary.remoteSessionId)
       await this.releaseRuntimeResources()
       this.timeline.finishStreaming()
       this.updateSummary({ status: 'closed' }, { persist: false })
       this.options.onClosed?.(this.summary.id)
     })()
     return this.closing
-  }
-
-  private createConnectionHandler(): AcpConnectionSessionHandler {
-    return {
-      onUpdate: params => {
-        if (!this.closed) this.applyUpdate(normalizeSessionUpdate(params))
-      },
-      onPermissionRequest: (params, signal) => this.handlePermissionRequest(params, signal),
-      onElicitationRequest: (params, signal) => this.handleElicitationRequest(params, signal),
-      onConnectionLost: detail => {
-        if (!this.closed) this.failSession(detail)
-      },
-    }
   }
 
   private failSession(detail: string): void {
@@ -591,14 +592,21 @@ export class LiveAcpSessionClient {
     this.connection.registerSession(remoteSessionId, this.connectionHandler)
   }
 
-  private openRemoteSession(
+  private async openRemoteSession(
     transport: JsonRpcStdioTransport,
     signal?: AbortSignal,
-  ): Promise<{ readonly meta: ParsedSessionMetadata; readonly replayed: boolean }> {
-    return openRemoteAcpSession({
+  ): Promise<{
+    readonly meta: ParsedSessionMetadata
+    readonly replayed: boolean
+    readonly loadedCwd: string
+  }> {
+    const startRevision = this.workspaceTargetRevision
+    const result = await openRemoteAcpSession({
       transport,
       initInfo: this.initInfo,
-      cwd: this.options.cwd,
+      cwd: this.activeCwd,
+      additionalDirectories: this.additionalDirectories,
+      ...(this.options.fallbackCwd !== undefined ? { fallbackCwd: this.options.fallbackCwd } : {}),
       mcpServers: this.mcpServers,
       resumeRemoteSessionId: this.options.resumeRemoteSessionId,
       cachedSnapshot: this.options.cachedSnapshot,
@@ -608,40 +616,24 @@ export class LiveAcpSessionClient {
       registerOnSharedConnection: id => this.registerOnSharedConnection(id),
       ...(signal ? { signal } : {}),
     })
+    if (this.workspaceTargetRevision === startRevision) {
+      this.workspaceRebindPending = false
+    }
+    return result
   }
 
-  private wireTransport(transport: JsonRpcStdioTransport, proc: ManagedAcpProcess): void {
-    wireStandaloneAcpTransport({
-      transport,
-      proc,
-      isClosed: () => this.closed,
-      onUpdate: update => this.applyUpdate(update),
-      onPermissionRequest: (params, signal) => this.handlePermissionRequest(params, signal),
-      onElicitationRequest: (params, signal) => this.handleElicitationRequest(params, signal),
-      onUnexpectedExit: detail => this.failSession(detail),
-    })
-  }
-
-  private handlePermissionRequest(
-    params: unknown,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    return this.permissions.request({ params, signal, closed: this.closed, turbo: this.turbo })
-  }
-
-  private handleElicitationRequest(
-    params: unknown,
-    signal: AbortSignal,
-  ): Promise<Record<string, unknown>> {
-    return this.elicitations.request({ params, signal, closed: this.closed })
-  }
-
-  private applyMetadata(meta: ParsedSessionMetadata): void {
-    if (meta.modelConfigId) this.modelConfigId = meta.modelConfigId
-    if (meta.thoughtLevelConfigId) this.thoughtLevelConfigId = meta.thoughtLevelConfigId
-    if (meta.modeConfigId) this.modeConfigId = meta.modeConfigId
+  private applyMetadata(
+    meta: ParsedSessionMetadata,
+    options?: { readonly silent?: boolean },
+  ): void {
+    this.selection.absorbMetadata(meta)
     const patch = buildSessionMetadataPatch(this.summary, meta)
-    if (Object.keys(patch).length > 0) this.updateSummary(patch)
+    if (Object.keys(patch).length === 0) return
+    if (options?.silent || this.selection.isMasked()) {
+      this.summary = { ...this.summary, ...patch }
+      return
+    }
+    this.updateSummary(patch)
   }
 
   private applyUpdate(update: NormalizedSessionUpdate): void {

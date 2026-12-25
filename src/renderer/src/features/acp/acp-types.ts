@@ -259,6 +259,8 @@ export interface AcpHistorySessionItem {
   readonly projectId: string
   readonly workspaceId: string | null
   readonly cwd: string
+  readonly modelId?: string | null
+  readonly thoughtLevelId?: string | null
   readonly title: string
   readonly source: 'remote' | 'local'
   readonly updatedAt: number

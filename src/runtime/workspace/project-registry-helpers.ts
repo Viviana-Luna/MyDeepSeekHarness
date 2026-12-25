@@ -79,11 +79,12 @@ function parseStoredProject(
   entry: unknown,
 ): { readonly project: DesktopManagedProject; readonly legacySessionMigration: boolean } | null {
   if (!isRecord(entry)) return null
+  const trimmedName = typeof entry.name === 'string' ? entry.name.trim() : ''
   if (
     typeof entry.id !== 'string' ||
     !entry.id.trim() ||
-    typeof entry.name !== 'string' ||
-    !entry.name.trim() ||
+    !trimmedName ||
+    trimmedName.length > MAX_PROJECT_NAME_LENGTH ||
     !Array.isArray(entry.paths)
   ) {
     return null
@@ -91,22 +92,24 @@ function parseStoredProject(
   const seen = new Set<string>()
   const paths: string[] = []
   for (const candidate of entry.paths) {
-    if (typeof candidate !== 'string' || !candidate.trim() || !isAbsolute(candidate.trim()))
-      continue
+    if (typeof candidate !== 'string') continue
     const trimmed = candidate.trim()
+    if (!trimmed || trimmed.length > 4_096 || trimmed.includes('\0') || !isAbsolute(trimmed)) {
+      continue
+    }
     const key = comparePathKey(trimmed)
     if (seen.has(key)) continue
     seen.add(key)
     paths.push(trimmed)
     if (paths.length >= MAX_PROJECT_PATHS) break
   }
-  if (paths.length === 0) return null
+  if (entry.paths.length > 0 && paths.length === 0) return null
   const now = new Date().toISOString()
   const hasExplicitSessionIds = Array.isArray(entry.sessionIds)
   return {
     project: {
       id: entry.id.trim(),
-      name: entry.name.trim(),
+      name: trimmedName,
       paths,
       sessionIds: hasExplicitSessionIds ? parseSessionIdList(entry.sessionIds) : [],
       createdAt: typeof entry.createdAt === 'string' && entry.createdAt ? entry.createdAt : now,
@@ -267,4 +270,133 @@ export function isSameNameTaken(
   return projects.some(
     project => project.id !== excludeProjectId && project.name.trim().toLowerCase() === lowered,
   )
+}
+
+function projectMatchesCanonicalKey(project: DesktopManagedProject, targetKey: string): boolean {
+  return project.paths.some(
+    path => comparePathKey(path) === targetKey || resolveCanonicalKeySync(path) === targetKey,
+  )
+}
+
+function collectDistinctSiblings(
+  projects: readonly DesktopManagedProject[],
+  targetKey: string,
+): string[] {
+  const seen = new Set<string>([targetKey])
+  const siblings: string[] = []
+  for (const project of projects) {
+    for (const path of project.paths) {
+      const rawKey = comparePathKey(path)
+      const canonicalKey = resolveCanonicalKeySync(path)
+      if (seen.has(rawKey) || seen.has(canonicalKey)) continue
+      seen.add(rawKey)
+      seen.add(canonicalKey)
+      siblings.push(path)
+    }
+  }
+  return siblings
+}
+
+/** 会话运行时解析出的所属逻辑工作区挂载目录视图（支持 0 路径隔离态与多路径动态挂载）。 */
+export interface WorkspaceMountContext {
+  readonly projectId: string
+  readonly projectName: string
+  readonly primaryPath: string | null
+  readonly mountedPaths: readonly string[]
+  readonly unmounted: boolean
+}
+
+/**
+ * 按会话归属优先、目录路径兜底解析工作区挂载上下文：
+ * - 若会话明确归属某个 0 路径受管工作区，返回 `unmounted: true`（无本地路径写入权限）；
+ * - 若归属多路径受管工作区，返回当前全部挂载目录（首项为主路径）；
+ * - 若不属于任何受管工作区（如内置 Work 空间），返回 `null` 沿用默认策略。
+ */
+export function resolveWorkspaceMountContextFromProjects(
+  projects: readonly DesktopManagedProject[],
+  cwd: string,
+  sessionId?: string,
+): WorkspaceMountContext | null {
+  if (projects.length === 0) return null
+  if (sessionId !== undefined && sessionId !== '') {
+    const exactOwner = projects.find(project => project.sessionIds.includes(sessionId))
+    if (exactOwner !== undefined) {
+      return {
+        projectId: exactOwner.id,
+        projectName: exactOwner.name,
+        primaryPath: exactOwner.paths[0] ?? null,
+        mountedPaths: [...exactOwner.paths],
+        unmounted: exactOwner.paths.length === 0,
+      }
+    }
+  }
+  if (!cwd) return null
+  const targetKey = resolveCanonicalKeySync(cwd)
+  const matched = projects.filter(project => projectMatchesCanonicalKey(project, targetKey))
+  // 多个项目共享同一目录且无法按 sessionId 唯一归属时 fail-closed，避免跨项目泄漏兄弟目录写权限。
+  if (matched.length !== 1) return null
+  const primary = matched[0]!
+  return {
+    projectId: primary.id,
+    projectName: primary.name,
+    primaryPath: cwd,
+    mountedPaths: [cwd, ...collectDistinctSiblings([primary], targetKey)],
+    unmounted: false,
+  }
+}
+
+/** 按目录与可选会话标识从项目快照解析同项目兄弟路径，共享目录时优先按会话归属隔离。 */
+export function resolveSiblingPathsFromProjects(
+  projects: readonly DesktopManagedProject[],
+  cwd: string,
+  sessionId?: string,
+): readonly string[] {
+  if (!cwd || projects.length === 0) return []
+  const targetKey = resolveCanonicalKeySync(cwd)
+  if (sessionId !== undefined && sessionId !== '') {
+    const exactOwner = projects.find(project => project.sessionIds.includes(sessionId))
+    if (exactOwner !== undefined) {
+      if (exactOwner.paths.length === 0) return []
+      return collectDistinctSiblings([exactOwner], targetKey)
+    }
+  }
+  const matched = projects.filter(project => projectMatchesCanonicalKey(project, targetKey))
+  // 多个项目共享同一目录且缺少有效会话归属时拒绝合并放行其他项目的兄弟目录。
+  if (matched.length !== 1) return []
+  return collectDistinctSiblings(matched, targetKey)
+}
+
+/** 将会话归属到指定项目并从其他项目的 `sessionIds` 解绑，返回更新后的项目快照。 */
+export function bindSessionToProject(input: {
+  readonly projects: readonly DesktopManagedProject[]
+  readonly targetProjectId: string
+  readonly sessionId: string
+  readonly sourceSessionId?: string | undefined
+}): DesktopManagedProject[] {
+  const { projects, targetProjectId, sessionId, sourceSessionId } = input
+  if (!projects.some(project => project.id === targetProjectId)) {
+    return projects.map(cloneManagedProject)
+  }
+  const now = new Date().toISOString()
+  const next: DesktopManagedProject[] = []
+  for (const project of projects) {
+    if (project.id === targetProjectId) {
+      next.push({
+        ...project,
+        sessionIds: insertProjectSessionId(project.sessionIds, sessionId, sourceSessionId),
+        updatedAt: now,
+      })
+      continue
+    }
+    if (!project.sessionIds.includes(sessionId)) {
+      next.push(project)
+      continue
+    }
+    next.push({
+      ...project,
+      sessionIds: project.sessionIds.filter(id => id !== sessionId),
+      updatedAt: now,
+    })
+  }
+  return next
 }

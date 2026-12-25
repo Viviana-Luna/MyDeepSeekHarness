@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
 /** 根据运行时宿主上下文解析 ACP 私有数据目录与受保护引擎配置文件路径。 */
 export function resolveAcpStoragePaths(ctx: {
@@ -36,7 +37,12 @@ import type {
   AcpToolDomain,
   SaveAcpProfileRequest,
 } from '../types.d.ts'
-import { mergeCatalogWithPrevious, parseStoredCatalog } from './catalog-storage.ts'
+import {
+  matchesProjectHistory,
+  mergeCatalogWithPrevious,
+  parseStoredCatalog,
+  parseStoredHistory,
+} from './catalog-storage.ts'
 
 export { catalogFromProbeResult, catalogFromSessionSummary } from './catalog-storage.ts'
 
@@ -233,31 +239,6 @@ function parseStoredProfile(raw: unknown): AcpEngineProfile | null {
     }
   } catch {
     return null
-  }
-}
-
-function parseStoredHistory(raw: unknown): AcpHistorySessionItem | null {
-  if (!isRecord(raw)) return null
-  if (
-    typeof raw.remoteSessionId !== 'string' ||
-    !raw.remoteSessionId ||
-    typeof raw.profileId !== 'string' ||
-    typeof raw.projectId !== 'string' ||
-    typeof raw.cwd !== 'string' ||
-    typeof raw.title !== 'string' ||
-    typeof raw.updatedAt !== 'number'
-  ) {
-    return null
-  }
-  return {
-    remoteSessionId: raw.remoteSessionId,
-    profileId: raw.profileId,
-    projectId: raw.projectId,
-    workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : null,
-    cwd: raw.cwd,
-    title: raw.title,
-    source: 'local',
-    updatedAt: raw.updatedAt,
   }
 }
 
@@ -502,15 +483,49 @@ export class AcpStorage {
     if (!trimmedTitle || PLACEHOLDER_TITLES.has(trimmedTitle)) return Promise.resolve()
     return this.runSerialized(this.historyFile, async () => {
       const existing = await this.loadHistory()
+      const previous = existing.find(
+        item =>
+          item.profileId === entry.profileId && item.remoteSessionId === entry.remoteSessionId,
+      )
+      const preservedSourceCwd =
+        entry.sourceCwd ??
+        previous?.sourceCwd ??
+        (previous &&
+        normalizeComparableAcpPath(previous.cwd) !== normalizeComparableAcpPath(entry.cwd)
+          ? previous.cwd
+          : undefined)
+      const preservedModelId = entry.modelId !== undefined ? entry.modelId : previous?.modelId
+      const preservedThoughtLevelId =
+        entry.thoughtLevelId !== undefined ? entry.thoughtLevelId : previous?.thoughtLevelId
       const filtered = existing.filter(
         item =>
           !(item.profileId === entry.profileId && item.remoteSessionId === entry.remoteSessionId),
       )
-      const next = [{ ...entry, title: trimmedTitle, source: 'local' as const }, ...filtered]
+      const storedEntry: AcpHistorySessionItem = {
+        ...entry,
+        ...(preservedSourceCwd ? { sourceCwd: preservedSourceCwd } : {}),
+        ...(preservedModelId !== undefined ? { modelId: preservedModelId } : {}),
+        ...(preservedThoughtLevelId !== undefined
+          ? { thoughtLevelId: preservedThoughtLevelId }
+          : {}),
+        title: trimmedTitle,
+        source: 'local',
+      }
+      const next = [storedEntry, ...filtered]
         .toSorted((left, right) => right.updatedAt - left.updatedAt)
         .slice(0, MAX_HISTORY_ENTRIES)
       await this.writeCachedJson(this.historyFile, { version: 1, sessions: next })
     })
+  }
+
+  /** 按项目 ID（及可选的独占旧路径）列出归属该项目的本地 ACP 历史条目，用于删除前准备清理清单。 */
+  async listHistoryForProject(
+    projectId: string,
+    legacyUnsharedCwds: readonly string[] = [],
+  ): Promise<AcpHistorySessionItem[]> {
+    const existing = await this.loadHistory()
+    const legacyKeys = new Set(legacyUnsharedCwds.map(normalizeComparableAcpPath))
+    return existing.filter(item => matchesProjectHistory(item, projectId, legacyKeys))
   }
 
   /** 从本地历史索引中移除指定 ACP 会话记录。 */
@@ -522,6 +537,54 @@ export class AcpStorage {
       )
       if (next.length === existing.length) return
       await this.writeCachedJson(this.historyFile, { version: 1, sessions: next })
+    })
+  }
+
+  /** 将归属指定项目的全部本地 ACP 历史记录迁移到目标工作空间（如删除项目时迁入 Work），同时保留原目录作回退。 */
+  migrateHistoryProject(input: {
+    readonly fromProjectId: string
+    readonly toProjectId: string
+    readonly toWorkspaceId: string | null
+    readonly toCwd: string
+    readonly legacyUnsharedCwds?: readonly string[]
+  }): Promise<void> {
+    return this.runSerialized(this.historyFile, async () => {
+      const existing = await this.loadHistory()
+      const legacyKeys = new Set((input.legacyUnsharedCwds ?? []).map(normalizeComparableAcpPath))
+      const next: AcpHistorySessionItem[] = []
+      let changed = false
+      for (const item of existing) {
+        if (!matchesProjectHistory(item, input.fromProjectId, legacyKeys)) {
+          next.push(item)
+          continue
+        }
+        changed = true
+        next.push({
+          ...item,
+          sourceCwd: item.sourceCwd ?? item.cwd,
+          projectId: input.toProjectId,
+          workspaceId: input.toWorkspaceId,
+          cwd: input.toCwd,
+        })
+      }
+      if (!changed) return
+      await this.writeCachedJson(this.historyFile, { version: 1, sessions: next })
+    })
+  }
+
+  /** 移除归属指定项目的全部本地 ACP 历史记录并返回被移除条目列表。 */
+  removeHistoryForProject(
+    projectId: string,
+    legacyUnsharedCwds: readonly string[] = [],
+  ): Promise<AcpHistorySessionItem[]> {
+    return this.runSerialized(this.historyFile, async () => {
+      const existing = await this.loadHistory()
+      const legacyKeys = new Set(legacyUnsharedCwds.map(normalizeComparableAcpPath))
+      const removed = existing.filter(item => matchesProjectHistory(item, projectId, legacyKeys))
+      if (removed.length === 0) return []
+      const next = existing.filter(item => !matchesProjectHistory(item, projectId, legacyKeys))
+      await this.writeCachedJson(this.historyFile, { version: 1, sessions: next })
+      return removed
     })
   }
 

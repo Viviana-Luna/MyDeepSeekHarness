@@ -86,6 +86,15 @@ export const DESKTOP_OS_NOTIFICATION_MODES = ['background', 'always', 'off'] as 
 /** 操作系统原生通知触发策略类型。 */
 export type DesktopOsNotificationMode = (typeof DESKTOP_OS_NOTIFICATION_MODES)[number]
 
+/** 应用内液态玻璃通知弹窗的可选停靠位置列表。 */
+export const DESKTOP_TOAST_POSITIONS = ['top-left', 'top-center', 'top-right'] as const
+
+/** 应用内通知弹窗停靠位置类型。 */
+export type DesktopToastPosition = (typeof DESKTOP_TOAST_POSITIONS)[number]
+
+/** 应用内通知弹窗的默认停靠位置（与顶部系统栏下方右上角对齐）。 */
+export const DEFAULT_DESKTOP_TOAST_POSITION: DesktopToastPosition = 'top-right'
+
 /** 关闭主窗口确认弹窗回传给主进程的决策载荷。 */
 export interface DesktopClosePromptDecision {
   readonly action: 'tray' | 'quit' | 'cancel'

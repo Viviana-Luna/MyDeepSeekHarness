@@ -8,7 +8,11 @@ import {
   type ProjectSummary,
 } from '../src/renderer/src/domain/project.ts'
 import type { AcpLiveSessionState } from '../src/renderer/src/features/acp/acp-types.ts'
-import { resolveAcpSessionForProjectScope } from '../src/renderer/src/features/acp/useAcpProjectScope.ts'
+import { buildProjectAcpEntries } from '../src/renderer/src/pages/workspace/components/leftpanel/chat-leftpanel/ChatLeftAcpItems.tsx'
+import {
+  resolveAcpHistoryTarget,
+  resolveAcpSessionForProjectScope,
+} from '../src/renderer/src/features/acp/useAcpProjectScope.ts'
 import { resolveWorkspaceProject } from '../src/renderer/src/features/project-workspace/workspace-project.ts'
 import { WorkspaceStore } from '../src/renderer/src/models/workspace/store.ts'
 import type { DesktopBridge } from '../src/renderer/src/platform/contracts.ts'
@@ -275,5 +279,170 @@ describe('ACP 模式顶部项目切换隔离', () => {
         sessionOrder: ['acp-1', 'acp-2'],
       }),
     ).toBeNull()
+  })
+
+  it('resolveAcpHistoryTarget 自动修复目录变更后的过期 workspaceId、保留多路径原工作区并归一化旧路径项目 ID', () => {
+    const movedProject: ProjectSummary = {
+      source: 'workspace',
+      id: 'managed-moved',
+      managedProjectId: 'managed-moved',
+      name: 'MyDeepSeekHarness',
+      cwd: '/Users/luna/project/MyDeepSeekHarness',
+      displayPath: '~/project/MyDeepSeekHarness',
+      workspaceId: 'ws-new',
+      paths: [
+        {
+          cwd: '/Users/luna/project/MyDeepSeekHarness',
+          displayPath: '~/project/MyDeepSeekHarness',
+          name: 'MyDeepSeekHarness',
+          workspaceId: 'ws-new',
+          isPrimary: true,
+        },
+      ],
+      sessionIds: [],
+      sessionCount: 0,
+      lastActivity: 0,
+    }
+    const multiProject: ProjectSummary = {
+      source: 'workspace',
+      id: 'managed-multi',
+      managedProjectId: 'managed-multi',
+      name: 'MultiRepo',
+      cwd: '/work/repo-b',
+      displayPath: '/work/repo-a 等 2 个路径',
+      workspaceId: 'ws-b',
+      paths: [
+        {
+          cwd: '/work/repo-a',
+          displayPath: '/work/repo-a',
+          name: 'repo-a',
+          workspaceId: 'ws-a',
+          isPrimary: true,
+        },
+        {
+          cwd: '/work/repo-b',
+          displayPath: '/work/repo-b',
+          name: 'repo-b',
+          workspaceId: 'ws-b',
+          isPrimary: false,
+        },
+      ],
+      sessionIds: [],
+      sessionCount: 0,
+      lastActivity: 0,
+    }
+    const workSpace: ProjectSummary = {
+      source: 'legacy',
+      isWork: true,
+      id: WORK_PROJECT_ID,
+      name: 'Work',
+      cwd: '/work/.mydsh-work',
+      displayPath: '/work/.mydsh-work',
+      sessionCount: 0,
+      lastActivity: 0,
+    }
+    const spaces = [workSpace, movedProject, multiProject]
+
+    // 1. 项目换路径后旧记录仍持有已删除的 ws-old 与旧 cwd：回退到当前有效 ws-new。
+    expect(
+      resolveAcpHistoryTarget(
+        {
+          projectId: 'managed-moved',
+          workspaceId: 'ws-old-deleted',
+          cwd: '/Users/luna/MyProject/MyDeepSeekHarness',
+        },
+        spaces,
+      ),
+    ).toEqual({ projectId: 'managed-moved', workspaceId: 'ws-new' })
+
+    // 2. 多路径项目中活跃路径为 repo-b，但历史会话属于 repo-a：保留 repo-a 对应的 ws-a。
+    expect(
+      resolveAcpHistoryTarget(
+        {
+          projectId: 'managed-multi',
+          workspaceId: 'ws-a',
+          cwd: '/work/repo-a',
+        },
+        spaces,
+      ),
+    ).toEqual({ projectId: 'managed-multi', workspaceId: 'ws-a' })
+
+    // 3. 旧版按 cwd 编码的 projectId（project:%2F...）按 cwd 自动归一化到当前受管项目 ID 与工作区 ID。
+    expect(
+      resolveAcpHistoryTarget(
+        {
+          projectId: projectIdForCwd('/Users/luna/project/MyDeepSeekHarness'),
+          workspaceId: 'ws-stale',
+          cwd: '/Users/luna/project/MyDeepSeekHarness',
+        },
+        spaces,
+      ),
+    ).toEqual({ projectId: 'managed-moved', workspaceId: 'ws-new' })
+
+    // 4. Work 空间（legacy 来源）归一化为 project:work 且 workspaceId 为 null。
+    expect(
+      resolveAcpHistoryTarget(
+        {
+          projectId: WORK_PROJECT_ID,
+          workspaceId: 'ws-old-work',
+          cwd: '/work/.mydsh-work',
+        },
+        spaces,
+      ),
+    ).toEqual({ projectId: WORK_PROJECT_ID, workspaceId: null })
+
+    // 5. 0 路径空工作区与 Work 共享底层中性目录，ACP 侧栏归属与历史目标解析严格按 projectId 隔离。
+    const unmountedProject: ProjectSummary = {
+      source: 'workspace',
+      id: 'managed-unmounted',
+      managedProjectId: 'managed-unmounted',
+      name: '零路径工作区',
+      cwd: '',
+      displayPath: '未挂载本地路径',
+      workspaceId: 'ws-work',
+      paths: [],
+      sessionIds: [],
+      sessionCount: 0,
+      lastActivity: 0,
+    }
+    expect(
+      resolveAcpHistoryTarget(
+        {
+          projectId: 'managed-unmounted',
+          workspaceId: 'ws-work',
+          cwd: '/work/.mydsh-work',
+        },
+        [workSpace, unmountedProject],
+      ),
+    ).toEqual({ projectId: 'managed-unmounted', workspaceId: null })
+
+    const sharedHistory = [
+      {
+        remoteSessionId: 'r-unmounted',
+        profileId: 'builtin-antigravity',
+        projectId: 'managed-unmounted',
+        workspaceId: null,
+        cwd: '/work/.mydsh-work',
+        title: '零路径 ACP',
+        source: 'local' as const,
+        updatedAt: 2000,
+      },
+      {
+        remoteSessionId: 'r-work',
+        profileId: 'builtin-antigravity',
+        projectId: WORK_PROJECT_ID,
+        workspaceId: null,
+        cwd: '/work/.mydsh-work',
+        title: 'Work ACP',
+        source: 'local' as const,
+        updatedAt: 1000,
+      },
+    ]
+    expect(buildProjectAcpEntries(unmountedProject, [], sharedHistory).map(e => e.title)).toEqual([
+      '零路径 ACP',
+    ])
+    expect(buildProjectAcpEntries(workSpace, [], sharedHistory).map(e => e.title)).toEqual([
+      'Work ACP',
+    ])
   })
 })

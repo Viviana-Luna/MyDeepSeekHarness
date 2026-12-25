@@ -149,7 +149,11 @@ static void syncNativeSnapStyle(ResizeWindow& resize, bool snappable) noexcept {
 }
 
 static void adjustMaximizedClientRect(HWND window, RECT& rect) noexcept {
-  HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+  // 跨显示器最大化触发 WM_NCCALCSIZE 时窗口坐标尚未更新，优先按拟议 rect 解析目标显示器。
+  HMONITOR monitor = !IsRectEmpty(&rect)
+      ? MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST)
+      : nullptr;
+  if (!monitor) monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
   MONITORINFO info{};
   info.cbSize = sizeof(info);
   if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
@@ -262,14 +266,33 @@ static bool resizeCursor(const ResizeWindow& resize) noexcept {
   return true;
 }
 
+static bool isPhantomNonClientCaptionHit(LRESULT hit) noexcept {
+  return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE || hit == HTHELP
+      || hit == HTSYSMENU || hit == HTBORDER;
+}
+
+static bool isTopResizeHit(LRESULT hit) noexcept {
+  return hit == HTTOP || hit == HTTOPLEFT || hit == HTTOPRIGHT;
+}
+
 static LRESULT hitThroughSubclass(HWND window, WPARAM wParam, LPARAM lParam, const ResizeWindow& resize) noexcept {
   auto hit = resizeHit(resize.window, lParam, resize);
   if (hit != HTNOWHERE) return hit;
   hit = DefSubclassProc(window, WM_NCHITTEST, wParam, lParam);
+  if (isPhantomNonClientCaptionHit(hit)) {
+    // 启用 WS_CAPTION | WS_SYSMENU + DwmExtendFrameIntoClientArea 后，DwmDefWindowProc 会抢占右上角
+    // 隐形系统按钮区与左上角系统菜单区；真实 HTML 按钮已由子窗口以 HTCLIENT 截留，
+    // 落到顶层父窗口的伪非客户区命中直接归还给 HTCAPTION 承接原生拖动与双击最大化。
+    return (resize.snappable && !IsIconic(resize.window)) ? HTCAPTION : HTCLIENT;
+  }
   if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT) {
-    // 禁用缩放、最大化或全屏时屏蔽 Electron 内置缩放区；普通态已越过自定义 3 DIP 窄缩放边，
+    if (IsZoomed(resize.window)) {
+      // 最大化态关闭缩放但保留顶边 HTCAPTION，支持 Windows 贴边向下拖出还原。
+      return (resize.snappable && isTopResizeHit(hit)) ? HTCAPTION : HTCLIENT;
+    }
+    // 禁用缩放或全屏时屏蔽 Electron 内置缩放区；普通态已越过自定义 3 DIP 窄缩放边，
     // Electron 内置 5 DIP 缩放边会抢先截走 3..5 DIP 外缘画布留白，归还给 HTCAPTION 以支持边缘拖动窗口。
-    if (!resize.enabled || resize.radius == 0 || IsZoomed(resize.window) || IsIconic(resize.window)) {
+    if (!resize.enabled || resize.radius == 0 || IsIconic(resize.window)) {
       return HTCLIENT;
     }
     return HTCAPTION;
@@ -317,17 +340,26 @@ static LRESULT CALLBACK resizeProcedure(HWND window, UINT message, WPARAM wParam
   auto resize = reinterpret_cast<ResizeWindow*>(data);
   if (message == WM_NCDESTROY) {
     auto owner = resize->owner;
+    // 窗口进入最终销毁阶段，不再在析构里回写样式位或触发 SWP_FRAMECHANGED。
+    resize->snapStyleManaged = false;
     RemoveWindowSubclass(window, resizeProcedure, id);
     owner->resizeWindows.erase(window);
     owner->backgrounds.erase(window);
     return DefSubclassProc(window, message, wParam, lParam);
   }
-  if (message == WM_NCCALCSIZE && wParam == TRUE) {
+  if (message == WM_NCCALCSIZE) {
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     if ((style & (WS_THICKFRAME | WS_CAPTION)) != 0) {
       // 保留原生厚边框样式以启用 Windows Aero Snap，同时让客户区铺满整窗；最大化态按监视器工作区收边防止 8px 溢出。
-      auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-      if (IsZoomed(window)) adjustMaximizedClientRect(window, params->rgrc[0]);
+      if (wParam != FALSE) {
+        if (lParam != 0) {
+          auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
+          if (IsZoomed(window)) adjustMaximizedClientRect(window, params->rgrc[0]);
+        }
+      } else if (lParam != 0) {
+        auto* rect = reinterpret_cast<RECT*>(lParam);
+        if (IsZoomed(window)) adjustMaximizedClientRect(window, *rect);
+      }
       return 0;
     }
   }

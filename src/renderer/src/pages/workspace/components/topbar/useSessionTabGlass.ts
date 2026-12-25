@@ -10,6 +10,7 @@ import {
   computeTabLensPaint,
   computeTabStripScrollState,
   handleTabStripWheel,
+  readAncestorTranslateX,
   revealTabInStrip,
   stepTabLensMotion,
   TAB_MAP_RESIZE_DEBOUNCE_MS,
@@ -142,13 +143,13 @@ export function useSessionTabGlass(
     const wheel = (event: WheelEvent) => {
       handleTabStripWheel(strip, event)
     }
-    const reveal = (tab: HTMLElement) => {
-      revealTabInStrip(strip, tab)
+    const reveal = (tab: HTMLElement, translateX = 0) => {
+      revealTabInStrip(strip, tab, translateX)
     }
     const focus = (event: FocusEvent) => {
       if (event.target instanceof HTMLElement) {
         const tab = event.target.closest<HTMLElement>('.session-tab-shell')
-        if (tab !== null) reveal(tab)
+        if (tab !== null) reveal(tab, readAncestorTranslateX(tab, root))
       }
     }
     const units = () => [...root.querySelectorAll<HTMLElement>('[data-tab-unit]')]
@@ -307,15 +308,19 @@ export function useSessionTabGlass(
       const groupChanged = lastGroupKey !== null && groupKey !== null && groupKey !== lastGroupKey
       lastGroupKey = groupKey
       // Windows 分数缩放下 offsetWidth/offsetLeft 会取整；静止几何使用同一套浮点坐标，
-      // 否则末端半像素误差会被误认为持续挤压，透镜无法完全恢复。
-      const activeBounds = (active.parentElement ?? active).getBoundingClientRect()
+      // 同时剥离 useTabBarMotion 在 [data-tab-unit] 上播放的 WAAPI translate3d FLIP 位移，
+      // 防止补位动画中途触发 sync / ResizeObserver 时把透镜目标永久锁在半途错位处。
+      const activeShell = active.parentElement ?? active
+      const activeTranslateX = readAncestorTranslateX(activeShell, root)
+      const activeBounds = activeShell.getBoundingClientRect()
+      const rootBounds = root.getBoundingClientRect()
       const nextWidth = activeBounds.width
       const nextContentWidth = filtered.getBoundingClientRect().width
       const shapeResized = Math.abs(targetWidth - nextWidth) > 0.05
       const resized = shapeResized || contentWidth !== nextContentWidth
       targetWidth = nextWidth
       contentWidth = Math.max(1, nextContentWidth)
-      target = activeBounds.left + activeBounds.width / 2 - root.getBoundingClientRect().left
+      target = activeBounds.left - activeTranslateX + activeBounds.width / 2 - rootBounds.left
       const singleTab = tabs().length === 1
       const snapped = lastId === null || groupChanged || skipMotion || (shapeResized && singleTab)
       if (snapped) {
@@ -343,7 +348,7 @@ export function useSessionTabGlass(
       }
       skipMotion = false
       if (id !== lastId || resized) {
-        reveal(active.parentElement ?? active)
+        reveal(activeShell, activeTranslateX)
       }
       lastId = id
       if ((snapped || (fromResize && frame === 0)) && !isReduced()) {
@@ -547,6 +552,7 @@ export function useSessionTabGlass(
     observer.observe(filtered)
     observer.observe(strip)
     strip.addEventListener('scroll', refreshScrollState, { passive: true })
+    strip.addEventListener('scrollend', refreshScrollState, { passive: true })
     scrollSurface.addEventListener('wheel', wheel, { passive: false })
     strip.addEventListener('focusin', focus)
     reduced.addEventListener('change', wake)
@@ -569,6 +575,7 @@ export function useSessionTabGlass(
       cancelAnimationFrame(dragFrame)
       reduced.removeEventListener('change', wake)
       strip.removeEventListener('scroll', refreshScrollState)
+      strip.removeEventListener('scrollend', refreshScrollState)
       scrollSurface.removeEventListener('wheel', wheel)
       strip.removeEventListener('focusin', focus)
       strip.removeEventListener('pointerdown', down)

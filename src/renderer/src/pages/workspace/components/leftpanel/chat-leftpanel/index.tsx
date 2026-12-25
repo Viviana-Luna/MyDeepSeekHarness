@@ -479,7 +479,11 @@ export function ChatLeftPanel() {
     )
     let count = 0
     for (const id of snapshot.archivedSessionIds ?? []) {
-      if (projectIds.has(id) || projectContainsPath(focusedProject, archivedById.get(id)?.cwd)) {
+      if (
+        projectIds.has(id) ||
+        (focusedProject.managedProjectId === undefined &&
+          projectContainsPath(focusedProject, archivedById.get(id)?.cwd))
+      ) {
         count += 1
       }
     }
@@ -545,8 +549,11 @@ export function ChatLeftPanel() {
           acp?.selectSession(sessionId)
           store.setView('acp')
         }
-        if (target?.projectId && target.projectId !== 'unassigned') {
-          workspace.navigateProjectTab(target.projectId, activate)
+        const targetProjectId =
+          spaceProject?.id ??
+          (target?.projectId && target.projectId !== 'unassigned' ? target.projectId : null)
+        if (targetProjectId) {
+          workspace.navigateProjectTab(targetProjectId, activate)
         } else {
           activate()
         }
@@ -555,8 +562,11 @@ export function ChatLeftPanel() {
         const activate = () => {
           void acp?.openHistorySession(item)
         }
-        if (item.projectId && item.projectId !== 'unassigned') {
-          workspace.navigateProjectTab(item.projectId, activate)
+        const targetProjectId =
+          spaceProject?.id ??
+          (item.projectId && item.projectId !== 'unassigned' ? item.projectId : null)
+        if (targetProjectId) {
+          workspace.navigateProjectTab(targetProjectId, activate)
         } else {
           activate()
         }

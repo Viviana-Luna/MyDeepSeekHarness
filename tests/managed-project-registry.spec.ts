@@ -151,13 +151,113 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     expect(registry.resolveSiblingPaths(repoBackend)).toEqual([repoFrontend])
     expect(registry.resolveSiblingPaths(repoOther)).toEqual([])
 
-    // 禁止把已被其他项目占用的路径或 Work 目录加入新项目。
-    await expect(
-      registry.create({ name: '冲突项目', paths: [repoBackend], workDirectory: workDir }),
-    ).rejects.toThrow('MyHoney')
+    // 禁止把内置 Work 目录加入代码项目，同时禁止同一项目内重复添加同一路径。
     await expect(
       registry.create({ name: 'Work拷贝', paths: [workDir], workDirectory: workDir }),
     ).rejects.toThrow('Work')
+    await expect(
+      registry.create({
+        name: '同项目重复',
+        paths: [repoBackend, repoBackend],
+        workDirectory: workDir,
+      }),
+    ).rejects.toThrow('项目路径重复')
+
+    // 允许不同项目共享同一本地目录路径，且各自持有独立名称与会话列表。
+    const sharedProject = await registry.create({
+      name: '共享后端项目',
+      paths: [repoBackend],
+      workDirectory: workDir,
+    })
+    expect(sharedProject.paths).toEqual([repoBackend])
+  })
+
+  it('多个项目共享同一目录时按引用计数保留底层工作区，并按目标项目隔离会话归属与沙箱兄弟路径', async () => {
+    const hosts = createFakeHosts()
+    const registry = new ManagedProjectRegistry({
+      dataDirectory: dataDir,
+      workspaceHost: hosts.workspaceHost,
+      sessionHost: hosts.sessionHost,
+    })
+    const projectA = await registry.create({
+      name: '项目甲',
+      paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+    const projectB = await registry.create({
+      name: '项目乙',
+      paths: [repoBackend, repoOther],
+      workDirectory: workDir,
+    })
+    expect(projectB.paths).toEqual([repoBackend, repoOther])
+    expect(hosts.workspaces.map(item => item.path).filter(p => p === repoBackend)).toHaveLength(1)
+
+    // 先由路径钩子落位，再由显式 attachSession 修正到实际创建会话的目标项目。
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoBackend,
+      sessionId: 'sess-in-a',
+      workDirectory: workDir,
+    })
+    await registry.attachSession({
+      projectId: projectA.id,
+      sessionId: 'sess-in-a',
+      workDirectory: workDir,
+    })
+    await registry.attachSessionForWorkspacePath({
+      workspacePath: repoBackend,
+      sessionId: 'sess-in-b',
+      workDirectory: workDir,
+    })
+    await registry.attachSession({
+      projectId: projectB.id,
+      sessionId: 'sess-in-b',
+      workDirectory: workDir,
+    })
+
+    // 传入 sessionId 时只放行该会话所属项目的兄弟目录，不串到共享同一目录的另一个项目。
+    expect(registry.resolveSiblingPaths(repoBackend, 'sess-in-a')).toEqual([repoFrontend])
+    expect(registry.resolveSiblingPaths(repoBackend, 'sess-in-b')).toEqual([repoOther])
+    // 多个项目共享同一目录且未指定有效 sessionId 时必须 fail-closed，绝不合并放行跨项目兄弟目录。
+    expect(registry.resolveSiblingPaths(repoBackend)).toEqual([])
+    expect(registry.resolveWorkspaceMountContext(repoBackend)).toBeNull()
+
+    // 项目甲移除共享路径时，项目乙仍引用该路径，底层工作区必须保留且项目乙会话不受影响。
+    hosts.storedHeaders.push(
+      { id: 'sess-in-a', cwd: repoBackend },
+      { id: 'sess-in-b', cwd: repoBackend },
+    )
+    await registry.update({
+      projectId: projectA.id,
+      paths: [repoFrontend],
+      workDirectory: workDir,
+    })
+    expect(hosts.workspaces.map(item => item.path)).toContain(repoBackend)
+    expect(hosts.relocated).toEqual([
+      expect.objectContaining({ sessionId: 'sess-in-a', targetCwd: repoFrontend }),
+    ])
+
+    // 再次允许项目甲把共享路径加回来，并验证删除项目甲不会移除项目乙仍在使用的共享工作区。
+    await registry.update({
+      projectId: projectA.id,
+      paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+    await registry.delete({
+      projectId: projectA.id,
+      sessionAction: 'delete-sessions',
+      workDirectory: workDir,
+    })
+    expect(hosts.workspaces.map(item => item.path)).toContain(repoBackend)
+    expect(hosts.deletedSessionIds).toEqual(['sess-in-a'])
+
+    // 当最后一个引用该共享路径的项目也被删除时，底层工作区随之一并清理。
+    await registry.delete({
+      projectId: projectB.id,
+      sessionAction: 'delete-sessions',
+      workDirectory: workDir,
+    })
+    expect(hosts.workspaces.map(item => item.path)).not.toContain(repoBackend)
+    expect(hosts.deletedSessionIds).toEqual(['sess-in-a', 'sess-in-b'])
   })
 
   it('编辑项目移除路径时同步清理底层工作区，再次列表不会回魂旧路径', async () => {
@@ -461,5 +561,101 @@ describe('ManagedProjectRegistry 多路径项目注册表', () => {
     await expect(resolveDroppedDirectoriesRequest({ invalid: true })).rejects.toThrow(
       '拖入目录解析请求无效',
     )
+  })
+
+  it('支持 0 路径空工作区全生命周期：空挂载隔离、挂载后自动迁入主路径、全卸载后停靠隔离区与钩子联动', async () => {
+    const hosts = createFakeHosts()
+    const pathUpdateEvents: Array<{ id: string; paths: readonly string[] }> = []
+    const deleteEvents: Array<{ projectId: string; action: string }> = []
+    const registry = new ManagedProjectRegistry({
+      dataDirectory: dataDir,
+      workspaceHost: hosts.workspaceHost,
+      sessionHost: hosts.sessionHost,
+      onProjectPathsUpdated: updated => {
+        pathUpdateEvents.push({ id: updated.id, paths: updated.paths })
+      },
+      onProjectDeleted: (projectId, action) => {
+        deleteEvents.push({ projectId, action })
+      },
+    })
+
+    // 未挂载任何路径时必须显式填写工作区名称。
+    await expect(
+      registry.create({ name: '   ', paths: [], workDirectory: workDir }),
+    ).rejects.toThrow('项目名称不能为空')
+
+    // 创建 0 路径工作区：不创建底层代码路径工作区，且挂载上下文明确标记 unmounted=true。
+    const emptyWorkspace = await registry.create({
+      name: '零路径研究区',
+      paths: [],
+      workDirectory: workDir,
+    })
+    expect(emptyWorkspace.paths).toEqual([])
+    expect(hosts.workspaces).toHaveLength(0)
+
+    await registry.attachSession({
+      projectId: emptyWorkspace.id,
+      sessionId: 'sess-unmounted-1',
+      workDirectory: workDir,
+    })
+    expect(registry.resolveWorkspaceMountContext(workDir, 'sess-unmounted-1')).toEqual({
+      projectId: emptyWorkspace.id,
+      projectName: '零路径研究区',
+      primaryPath: null,
+      mountedPaths: [],
+      unmounted: true,
+    })
+
+    // 挂载多路径后：已停靠在 Work 隔离区的会话自动迁移至主路径，挂载上下文动态反映全部路径。
+    hosts.storedHeaders.push({ id: 'sess-unmounted-1', cwd: workDir })
+    const mounted = await registry.update({
+      projectId: emptyWorkspace.id,
+      paths: [repoFrontend, repoBackend],
+      workDirectory: workDir,
+    })
+    expect(mounted.paths).toEqual([repoFrontend, repoBackend])
+    expect(pathUpdateEvents).toEqual([
+      { id: emptyWorkspace.id, paths: [repoFrontend, repoBackend] },
+    ])
+    expect(hosts.relocated).toEqual([
+      expect.objectContaining({ sessionId: 'sess-unmounted-1', targetCwd: repoFrontend }),
+    ])
+    expect(registry.resolveWorkspaceMountContext(workDir, 'sess-unmounted-1')).toEqual({
+      projectId: emptyWorkspace.id,
+      projectName: '零路径研究区',
+      primaryPath: repoFrontend,
+      mountedPaths: [repoFrontend, repoBackend],
+      unmounted: false,
+    })
+
+    // 将路径全部卸载回 0 路径：会话仍归属该工作区并停靠回中性隔离区，挂载上下文回落 unmounted=true。
+    hosts.storedHeaders[0] = { id: 'sess-unmounted-1', cwd: repoFrontend }
+    const unmountedAgain = await registry.update({
+      projectId: emptyWorkspace.id,
+      paths: [],
+      workDirectory: workDir,
+    })
+    expect(unmountedAgain.paths).toEqual([])
+    expect(unmountedAgain.sessionIds).toEqual(['sess-unmounted-1'])
+    expect(hosts.relocated.at(-1)).toMatchObject({
+      sessionId: 'sess-unmounted-1',
+      targetCwd: workDir,
+    })
+    expect(hosts.workspaces.map(item => item.path)).toEqual([workDir])
+    expect(registry.resolveWorkspaceMountContext(workDir, 'sess-unmounted-1')).toEqual({
+      projectId: emptyWorkspace.id,
+      projectName: '零路径研究区',
+      primaryPath: null,
+      mountedPaths: [],
+      unmounted: true,
+    })
+
+    // 删除工作区时触发 onProjectDeleted 联动钩子。
+    await registry.delete({
+      projectId: emptyWorkspace.id,
+      sessionAction: 'move-to-work',
+      workDirectory: workDir,
+    })
+    expect(deleteEvents).toEqual([{ projectId: emptyWorkspace.id, action: 'move-to-work' }])
   })
 })

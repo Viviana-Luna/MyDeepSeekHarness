@@ -17,10 +17,20 @@ import {
 const settle = (win: BrowserWindow) =>
   win.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 250))')
 /**
- * 通过左上角开关菜单打开一个浏览器标签，返回浏览器请求使用的标签标识。
+ * 通过工作台菜单或 macOS 原生菜单动作打开一个浏览器标签，返回浏览器请求使用的标签标识。
  * 顶部标签的 data-session-tab 形如 `browser:<标识>`，浏览器控制器只接收冒号后的部分。
  */
 async function openBrowserTab(win: BrowserWindow): Promise<string> {
+  if (process.platform === 'darwin') {
+    win.webContents.send('mydsh:workspace:tab-action', { action: 'new-browser' })
+    const tabId = (await win.webContents.executeJavaScript(`(async () => {
+      const wait = async predicate => { for (let i = 0; i < 80; i++) { const value = predicate(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 50)) } return null }
+      const tab = await wait(() => document.querySelector('[data-work-tab="browser"]'))
+      return tab?.dataset.sessionTab?.replace(/^browser:/, '') ?? null
+    })()`)) as string | null
+    if (tabId === null) throw new Error('无法通过桌面菜单动作打开浏览器')
+    return tabId
+  }
   await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
   const tabId = (await win.webContents.executeJavaScript(`(async () => {
     const wait = async predicate => { for (let i = 0; i < 80; i++) { const value = predicate(); if (value) return value; await new Promise(resolve => setTimeout(resolve, 50)) } return null }

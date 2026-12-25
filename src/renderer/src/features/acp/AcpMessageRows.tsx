@@ -5,7 +5,6 @@
  */
 import { ChevronRight, Search, Sparkles } from 'lucide-react'
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
-import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { ImagePreviewLightbox } from '../../shared/ui/ImagePreviewLightbox.tsx'
 import convStyles from '../conversation/ConversationView.module.css'
 import { MessageMarkdown } from '../conversation/MessageMarkdown.tsx'
@@ -201,8 +200,7 @@ const AcpUserRow = memo(function AcpUserRow({
       data-conversation-turn={turn}
       onContextMenu={onContextMenu ? event => onContextMenu(event, item.text) : undefined}
     >
-      <div className={convStyles.messageBody} data-glass-host="">
-        <GlassBubbleLayer />
+      <div className={convStyles.messageBody}>
         {images.length > 0 && (
           <div
             className={`acp-user-images${images.length > 1 ? ' acp-user-images--grid' : ''}`}
@@ -477,7 +475,7 @@ export function renderFlatAcpRow(input: {
         item={item}
         projectCwd={projectCwd}
         collapsed={collapsedPlanIds ? collapsedPlanIds.has(item.id) : undefined}
-        onToggleCollapsed={onTogglePlan ? () => onTogglePlan(item.id) : undefined}
+        onTogglePlan={onTogglePlan}
         onOpenFile={onOpenFile}
       />
     )

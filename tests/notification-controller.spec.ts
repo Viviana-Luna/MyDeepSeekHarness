@@ -235,17 +235,20 @@ describe('DesktopSettingsStore 通知开关与策略持久化', () => {
       notifyOnApproval: true,
       notifyOnComplete: true,
       osNotificationMode: 'background',
+      toastPosition: 'top-right',
     })
 
     const updated = store.update({
       notifyOnComplete: false,
       osNotificationMode: 'always',
+      toastPosition: 'top-left',
     })
     expect(updated).toMatchObject({
       notificationsEnabled: true,
       notifyOnApproval: true,
       notifyOnComplete: false,
       osNotificationMode: 'always',
+      toastPosition: 'top-left',
     })
 
     // 重新加载后保持持久化结果。
@@ -253,10 +256,14 @@ describe('DesktopSettingsStore 通知开关与策略持久化', () => {
     expect(reloaded.read()).toMatchObject({
       notifyOnComplete: false,
       osNotificationMode: 'always',
+      toastPosition: 'top-left',
     })
 
     // 拒绝非法策略值。
     expect(() => reloaded.update({ osNotificationMode: 'invalid' })).toThrow(
+      DesktopSettingsValidationError,
+    )
+    expect(() => reloaded.update({ toastPosition: 'bottom-right' })).toThrow(
       DesktopSettingsValidationError,
     )
     expect(() => reloaded.update({ notificationsEnabled: 'yes' })).toThrow(
@@ -291,5 +298,6 @@ describe('DesktopSettingsStore 通知开关与策略持久化', () => {
     expect(legacySnapshot.warning).toBeUndefined()
     expect(legacySnapshot.notificationsEnabled).toBe(true)
     expect(legacySnapshot.osNotificationMode).toBe('background')
+    expect(legacySnapshot.toastPosition).toBe('top-right')
   })
 })

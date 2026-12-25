@@ -18,6 +18,7 @@ import {
   type StartNewAcpSessionOptions,
 } from './acp-session-launch.ts'
 import type { AcpSessionStore } from './acp-session-store.ts'
+import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 import {
   formatAcpError,
   isAcpAuthErrorMessage,
@@ -47,6 +48,12 @@ export interface AcpActionDeps {
     readonly projectId: string
     readonly workspaceId: string | null
   } | null
+  readonly resolveHistoryTarget?: (
+    item: Pick<AcpHistorySessionItem, 'projectId' | 'workspaceId' | 'cwd'>,
+  ) => {
+    readonly projectId: string
+    readonly workspaceId: string | null
+  }
   readonly refreshStatus: () => Promise<void>
   readonly probeProfile: (profileId: string) => Promise<AcpProbeResult | null>
   readonly setSelectedProfileId: Dispatch<SetStateAction<string>>
@@ -105,7 +112,15 @@ function useAcpHistoryOpenAction(
   deps: AcpActionDeps,
   registerOpenedSession: (summary: AcpSessionSummary) => void,
 ) {
-  const { profiles, sessionStore, setActiveSessionId, setBusy, setError, onActivateAcpView } = deps
+  const {
+    profiles,
+    sessionStore,
+    resolveHistoryTarget,
+    setActiveSessionId,
+    setBusy,
+    setError,
+    onActivateAcpView,
+  } = deps
   return useCallback(
     async (item: AcpHistorySessionItem) => {
       // 该历史会话若已在当前窗口处于健康打开态，直接零延迟切到对应标签；若之前因报错断开则允许重新拉起。
@@ -128,14 +143,17 @@ function useAcpHistoryOpenAction(
         return
       }
       const profile = profiles.find(entry => entry.id === item.profileId)
+      const resolvedTarget = resolveHistoryTarget
+        ? resolveHistoryTarget(item)
+        : { projectId: item.projectId, workspaceId: item.workspaceId }
       setBusy(true)
       setError(null)
       try {
         const summary = await openAcpHistorySession({
           profileId: item.profileId,
           remoteSessionId: item.remoteSessionId,
-          projectId: item.projectId,
-          workspaceId: item.workspaceId,
+          projectId: resolvedTarget.projectId,
+          workspaceId: resolvedTarget.workspaceId,
           title: item.title,
           enabledDomains: profile?.defaultDomains ?? ['database', 'ssh'],
           updatedAt: item.updatedAt,
@@ -151,6 +169,7 @@ function useAcpHistoryOpenAction(
       onActivateAcpView,
       profiles,
       registerOpenedSession,
+      resolveHistoryTarget,
       sessionStore,
       setActiveSessionId,
       setBusy,
@@ -276,6 +295,8 @@ function toLocalHistoryEntry(summary: AcpSessionSummary): AcpHistorySessionItem 
     projectId: summary.projectId,
     workspaceId: summary.workspaceId,
     cwd: summary.cwd,
+    ...(summary.currentModelId ? { modelId: summary.currentModelId } : {}),
+    ...(summary.currentModelId ? { thoughtLevelId: summary.currentThoughtLevelId ?? null } : {}),
     title: trimmedTitle,
     source: 'local',
     updatedAt: summary.updatedAt,
@@ -328,16 +349,19 @@ function useAcpSelectCloseActions(deps: AcpActionDeps) {
         if (historyItem) {
           setHistory(prev => upsertLocalHistoryEntry(prev, historyItem))
         }
-        const nextOrder = sessionOrderRef.current.filter(id => id !== sessionId)
-        const sameProjectOrder = closedProjectId
-          ? nextOrder.filter(id => allBefore[id]?.summary.projectId === closedProjectId)
-          : nextOrder
+        const currentOrder = sessionOrderRef.current
+        const sameProjectBefore = closedProjectId
+          ? currentOrder.filter(id => allBefore[id]?.summary.projectId === closedProjectId)
+          : currentOrder
+        const closedIndex = sameProjectBefore.indexOf(sessionId)
+        const adjacentSessionId = resolveAdjacentItemAfterClose(sameProjectBefore, closedIndex)
+        const nextOrder = currentOrder.filter(id => id !== sessionId)
         sessionOrderRef.current = nextOrder
         sessionStore.setOrder(nextOrder)
         sessionStore.updateSession(sessionId, () => undefined)
         setSessionOrder(prev => prev.filter(id => id !== sessionId))
         setActiveSessionId(current =>
-          current !== sessionId ? current : (sameProjectOrder.at(-1) ?? null),
+          current !== sessionId ? current : (adjacentSessionId ?? null),
         )
         onRemoveWorkTab(`acp:${sessionId}`)
       } catch (cause) {

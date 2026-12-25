@@ -50,11 +50,20 @@ export async function verifyWorkspaceTabs(
       `document.querySelector('.workbench-surface[data-workbench-split]')&&document.querySelectorAll('.work-tab-panel:not([hidden])').length===2`,
     )
   }
-  const openOverview = async () => {
-    await click('[data-window-menu-trigger="true"]')
-    await chooseMenu('平铺选择标签')
+  const closeActiveGroupViaContextMenu = async () => {
+    await js(
+      `(()=>{const shell=document.querySelector('.session-tab-shell');if(!(shell instanceof HTMLElement))throw new Error('未找到顶部标签以触发右键关闭整组');const rect=shell.getBoundingClientRect();shell.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:Math.round(rect.left+rect.width/2),clientY:Math.round(rect.top+rect.height/2)}))})()`,
+    )
+    await chooseMenu('关闭当前项目全部标签')
   }
   const createWorkTab = async (kind: 'terminal' | 'browser') => {
+    if (process.platform === 'darwin') {
+      await wait(`document.querySelector('[data-window-menu-trigger="true"]') === null`)
+      win.webContents.send('mydsh:workspace:tab-action', {
+        action: kind === 'terminal' ? 'new-terminal' : 'new-browser',
+      })
+      return
+    }
     await click('[data-window-menu-trigger="true"]')
     await chooseMenu(kind === 'terminal' ? '新终端' : '新浏览器')
   }
@@ -66,7 +75,7 @@ export async function verifyWorkspaceTabs(
   await wait(`document.querySelector('.app-shell')`)
   // 启动初始态仅有 0 或 1 个标签且侧栏展开：验证自动收起标签胶囊（顶栏常驻承载窗口胶囊）、无冗余浮动胶囊且保留顶部渐进模糊。
   await wait(
-    `document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='false'&&document.querySelector('.session-tabs-frame')?.getAttribute('aria-hidden')==='true'&&document.querySelector('.session-tabs-frame')?.inert===true&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0&&document.querySelector('.main-island [data-top-progressive-blur="true"]')!==null`,
+    `document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='false'&&document.querySelector('.session-tabs-frame')?.getAttribute('aria-hidden')==='true'&&document.querySelector('.session-tabs-frame')?.inert===true&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"], [data-tab-overview-trigger="true"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0&&document.querySelector('.main-island [data-top-progressive-blur="true"]')!==null`,
   )
   const sessions = (await js(`(async()=>{
     const {workspace}=await window.dshDesktop.host.call('createWorkspace',{path:${JSON.stringify(process.env.MYDSH_VERIFY_PROJECT)}})
@@ -94,7 +103,7 @@ export async function verifyWorkspaceTabs(
     if (index === 1) {
       // 空白「新会话」不占标签栏，打开第 2 个正式会话标签后标签胶囊平滑展开，不渲染冗余浮动胶囊或顶栏右侧平铺/新建按钮。
       await wait(
-        `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-tabs-frame')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-tabs-frame')?.inert===false&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0`,
+        `document.querySelectorAll('.session-tab').length>=2&&document.querySelector('.app-shell')?.dataset.sessionTabsVisible==='true'&&document.querySelector('.session-tabs-frame')?.getAttribute('aria-hidden')==='false'&&document.querySelector('.session-tabs-frame')?.inert===false&&document.querySelector('[data-floating-tab-actions="true"]')===null&&document.querySelectorAll('[aria-label="平铺选择标签"], [data-tab-overview-trigger="true"]').length===0&&document.querySelectorAll('[aria-label="新建工作标签"]').length===0`,
       )
     }
   }
@@ -424,12 +433,7 @@ export async function verifyWorkspaceTabs(
   await wait(
     `document.querySelector('[aria-label="调整分屏比例"]').getAttribute('aria-valuenow')==='50'`,
   )
-  await openOverview()
-  await wait(`document.querySelector('.tab-overview input')`)
-  await fill('.tab-overview input', '第二份')
-  await wait(`document.querySelectorAll('.tab-overview-card').length===1`)
-  await click('.tab-overview-select')
-  await wait(`!document.querySelector('.tab-overview')?.checkVisibility()`)
+  await click(`[data-session-tab=${JSON.stringify(sessions[1])}]`)
   await click('[aria-label="合并分屏"]')
   await wait(`document.querySelectorAll('.work-tab-panel:not([hidden])').length===1`)
   const conversationNavigation = (await js(
@@ -670,17 +674,6 @@ export async function verifyWorkspaceTabs(
       )
     )
       throw new Error('取消拖拽后原生网页没有恢复')
-    await openOverview()
-    await wait(`document.querySelector('.tab-overview')?.checkVisibility()`)
-    if (
-      !(await Promise.all(guests.map(guest => waitForGuestVisibility(guest, false, 2_000)))).every(
-        Boolean,
-      )
-    )
-      throw new Error('原生网页遮挡平铺窗口')
-    await click('.tab-overview .ant-modal-close')
-    await wait(`!document.querySelector('.tab-overview')?.checkVisibility()`)
-    await Promise.all(guests.map(guest => waitForGuestVisibility(guest, true, 2_000)))
     images.push(await capture('verify-workbench-browsers.png'))
   } finally {
     partition.protocol.unhandle('https')
@@ -733,10 +726,6 @@ export async function verifyWorkspaceTabs(
   ])
   images.push(await capture('verify-workbench-accessible.png'))
   await emulateVerificationMedia(win)
-  win.webContents.send('mydsh:workspace:tab-action', { action: 'overview' })
-  await wait(`document.querySelector('.tab-overview')?.checkVisibility()`)
-  await click('.tab-overview .ant-modal-close')
-  await wait(`!document.querySelector('.tab-overview')?.checkVisibility()`)
   await click('[data-view="files"]')
   for (const path of ['README.md', 'package.json']) {
     await wait(
@@ -779,9 +768,7 @@ export async function verifyWorkspaceTabs(
     )
     if (navigationWasExpanded) await click('.panel-divider--navigation .panel-divider__capsule')
     await wait(`document.querySelector('.session-group-switcher')===null`)
-    await openOverview()
-    await wait(`document.querySelector('.tab-overview-group__close')`)
-    await click('.tab-overview-group__close')
+    await closeActiveGroupViaContextMenu()
     await wait(`document.querySelector('.unsaved-dialog[open]')`)
     await click('[aria-label="取消离开文件"]')
     await wait(`!document.querySelector('.unsaved-dialog[open]')`)
@@ -792,9 +779,7 @@ export async function verifyWorkspaceTabs(
     )
       throw new Error('取消整组关闭后标签或文件草稿丢失')
     images.push(await capture('verify-workbench-files.png'))
-    await openOverview()
-    await wait(`document.querySelector('.tab-overview-group__close')`)
-    await click('.tab-overview-group__close')
+    await closeActiveGroupViaContextMenu()
     await wait(`document.querySelector('.unsaved-dialog[open]')`)
     await click('.unsaved-dialog__discard')
     await wait(
@@ -864,7 +849,6 @@ export async function verifyWorkspaceTabs(
     closeGroupCancelled: true,
     closeGroup: true,
     archivedMultiSelect: true,
-    overview: true,
     themes: true,
     accessible: true,
   })

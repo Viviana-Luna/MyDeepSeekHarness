@@ -70,7 +70,8 @@
 
 .acpTrigger[data-active='true'] {
   border-color: var(--mode-lens-border);
-  background: var(--mode-lens);
+  /* 保持纯色底板以供 material="tinted" 的 GlassControlLayer 读取并绘制 WebGL2 光学边缘。 */
+  background: light-dark(#fafbfd, color-mix(in srgb, var(--surface-selected) 88%, white 12%));
   box-shadow: var(--mode-lens-shadow);
   color: var(--text);
 }

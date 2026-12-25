@@ -42,6 +42,7 @@ import {
   wrapRequestArgument,
 } from './host-payload-validators.ts'
 import {
+  parseAttachManagedProjectSessionArgument,
   parseCreateManagedProjectArgument,
   parseDeleteManagedProjectArgument,
   parseReorderManagedProjectArgument,
@@ -102,6 +103,7 @@ export const DSH_HOST_OPERATIONS = [
   'updateManagedProject',
   'reorderManagedProject',
   'reorderManagedProjectSession',
+  'attachManagedProjectSession',
   'deleteManagedProject',
   'getSessionGoal',
   'createSessionGoal',
@@ -345,6 +347,12 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
     {
       endpoint: 'mydshProjects/reorderSession',
       payload: value => ({ args: parseReorderManagedProjectSessionArgument(value) }),
+    },
+  ],
+  attachManagedProjectSession: [
+    {
+      endpoint: 'mydshProjects/attachSession',
+      payload: value => ({ args: parseAttachManagedProjectSessionArgument(value) }),
     },
   ],
   deleteManagedProject: [

@@ -53,13 +53,21 @@ export function resolveWorkTabGroups(
   return { groups, activeGroup, groupTabs, sshTabs }
 }
 
+const CHAT_VIEW_IDS = new Set(['conversation', 'acp', 'trajectory'])
+
 /**
- * 判断顶部工作标签栏是否需要展开：无论左侧栏展开或收起，无标签或仅有单个对话／ACP／文件／Git 差异标签时均自动收起顶栏；
- * 若存在多个标签，或唯一标签为终端、浏览器、SSH 等视图，则展开顶栏以便切换与关闭返回欢迎页。
+ * 判断顶部工作标签栏是否需要展开：
+ * - 无标签时收起顶栏；存在多个标签时始终展开；
+ * - 仅有 1 个标签时：
+ *   - 聊天（`session`）或 `acp` 标签仅在聊天类视图（`conversation` / `acp` / `trajectory`）本身自动收起，
+ *     切到变更、文件、GitHub、SSH、数据库、插件等其他模式时保持显示，方便一键跳回聊天；
+ *   - 文件或 Git 差异单标签仅在各自对应视图（`files` / `changes`）自动收起，切到其他模式时同样显示；
+ *   - 终端、浏览器、SSH、命令观察等视图单标签始终展开，便于切换与关闭返回欢迎页。
  */
 export function shouldShowSessionTabs(
   _navigationCollapsed: boolean,
   activeGroupTabsOrCount: number | readonly Pick<WorkTab, 'kind'>[],
+  activeView?: string,
 ): boolean {
   if (typeof activeGroupTabsOrCount === 'number') {
     return activeGroupTabsOrCount > 1
@@ -67,7 +75,16 @@ export function shouldShowSessionTabs(
   if (activeGroupTabsOrCount.length === 0) return false
   if (activeGroupTabsOrCount.length === 1) {
     const kind = activeGroupTabsOrCount[0]?.kind
-    return kind !== 'session' && kind !== 'acp' && kind !== 'file' && kind !== 'diff'
+    if (kind === 'session' || kind === 'acp') {
+      return activeView !== undefined && !CHAT_VIEW_IDS.has(activeView)
+    }
+    if (kind === 'file') {
+      return activeView !== undefined && activeView !== 'files'
+    }
+    if (kind === 'diff') {
+      return activeView !== undefined && activeView !== 'changes'
+    }
+    return true
   }
   return true
 }

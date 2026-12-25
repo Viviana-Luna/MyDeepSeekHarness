@@ -13,9 +13,15 @@ import type {
   AcpSessionSummary,
 } from '../types.d.ts'
 import { buildAcpPromptBlocks, summarizeTitleFromAcpPrompt } from './image-attachments.ts'
-import { formatAcpAuthRequiredMessage, isAcpAuthenticationError } from './probe.ts'
-import type { ManagedAcpProcess } from './process-runner.ts'
-import type { JsonRpcStdioTransport } from './protocol.ts'
+import {
+  buildInitializeParams,
+  formatAcpAuthRequiredMessage,
+  INITIALIZE_TIMEOUT_MS,
+  isAcpAuthenticationError,
+} from './probe.ts'
+import { buildLaunchArgs } from './profiles.ts'
+import { spawnAcpProcess, type ManagedAcpProcess } from './process-runner.ts'
+import { JsonRpcStdioTransport } from './protocol.ts'
 import {
   isCachedSnapshotFresh,
   mergeModelEfforts,
@@ -26,6 +32,7 @@ import { pickAutoApproveOption } from './turbo-policy.ts'
 import {
   mergeSessionUsage,
   normalizeSessionUpdate,
+  parseInitializeResult,
   parsePermissionRequest,
   parseSessionMetadata,
   parseSessionUsage,
@@ -64,7 +71,8 @@ export function formatAcpClientStartError(
   }
 }
 
-function serializeMcpServers(entries: readonly AcpMcpServerEntry[]) {
+/** 序列化传给 ACP 引擎的 stdio MCP 服务器配置列表。 */
+export function serializeMcpServers(entries: readonly AcpMcpServerEntry[]) {
   return entries.map(item => ({
     name: item.name,
     command: item.command,
@@ -73,11 +81,120 @@ function serializeMcpServers(entries: readonly AcpMcpServerEntry[]) {
   }))
 }
 
+function isInvalidAdditionalDirectoriesError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined
+  if (code === -32602) return true
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /additionalDirectories|unknown\s+field|invalid\s+params|unrecognized\s+key/iu.test(message)
+}
+
+/** 携带可选 `additionalDirectories` 发起会话创建/恢复/加载 RPC，引擎不支持该字段时自动回退标准载荷。 */
+export async function requestSessionWithMounts(input: {
+  readonly transport: JsonRpcStdioTransport
+  readonly method: 'session/new' | 'session/resume' | 'session/load'
+  readonly baseParams: Record<string, unknown>
+  readonly additionalDirectories: readonly string[]
+  readonly signal?: AbortSignal
+}): Promise<unknown> {
+  const opts = {
+    timeoutMs: SESSION_OP_TIMEOUT_MS,
+    ...(input.signal ? { signal: input.signal } : {}),
+  }
+  if (input.additionalDirectories.length === 0) {
+    return input.transport.request(input.method, input.baseParams, opts)
+  }
+  try {
+    return await input.transport.request(
+      input.method,
+      { ...input.baseParams, additionalDirectories: [...input.additionalDirectories] },
+      opts,
+    )
+  } catch (error) {
+    if (input.signal?.aborted || !isInvalidAdditionalDirectoriesError(error)) throw error
+    // 兼容尚未支持 `additionalDirectories` 参数的旧版外部 ACP CLI，自动降级为单 cwd 参数重试。
+    return input.transport.request(input.method, input.baseParams, opts)
+  }
+}
+
+async function loadRemoteAcpSessionWithFallback(input: {
+  readonly transport: JsonRpcStdioTransport
+  readonly resumeId: string
+  readonly cwd: string
+  readonly fallbackCwd: string | null | undefined
+  readonly additionalDirectories: readonly string[]
+  readonly mcpServers: ReturnType<typeof serializeMcpServers>
+  readonly timeline: AcpTimelineStore
+  readonly isClosed: () => boolean
+  readonly registerOnSharedConnection: (remoteSessionId: string) => void
+  readonly signal?: AbortSignal
+}): Promise<{
+  readonly meta: ParsedSessionMetadata
+  readonly replayed: boolean
+  readonly loadedCwd: string
+}> {
+  const { transport, resumeId, cwd, additionalDirectories, mcpServers, timeline, signal } = input
+  timeline.clear()
+  timeline.beginReplay()
+  input.registerOnSharedConnection(resumeId)
+  try {
+    const raw = await requestSessionWithMounts({
+      transport,
+      method: 'session/load',
+      baseParams: { sessionId: resumeId, cwd, mcpServers },
+      additionalDirectories,
+      ...(signal ? { signal } : {}),
+    })
+    timeline.endReplay()
+    return {
+      meta: { ...parseSessionMetadata(raw), remoteSessionId: resumeId },
+      replayed: true,
+      loadedCwd: cwd,
+    }
+  } catch (error) {
+    const canFallback =
+      !input.isClosed() &&
+      !signal?.aborted &&
+      Boolean(input.fallbackCwd) &&
+      input.fallbackCwd !== cwd
+    if (canFallback) {
+      try {
+        // 兼容按旧路径分桶索引历史的外部 CLI：主路径加载失败时退回仍存在的原目录尝试恢复。
+        timeline.clear()
+        const fallbackAdditional = [cwd, ...additionalDirectories].filter(
+          dir => dir !== input.fallbackCwd,
+        )
+        const fallbackRaw = await requestSessionWithMounts({
+          transport,
+          method: 'session/load',
+          baseParams: { sessionId: resumeId, cwd: input.fallbackCwd!, mcpServers },
+          additionalDirectories: fallbackAdditional,
+          ...(signal ? { signal } : {}),
+        })
+        timeline.endReplay()
+        return {
+          meta: { ...parseSessionMetadata(fallbackRaw), remoteSessionId: resumeId },
+          replayed: true,
+          loadedCwd: input.fallbackCwd!,
+        }
+      } catch {
+        // 回退也失败时继续抛出主路径原始错误。
+      }
+    }
+    timeline.endReplay()
+    throw error
+  }
+}
+
 /** 协商建立或恢复远端 ACP 会话：命中新鲜本地缓存且引擎支持时走 `session/resume` 毫秒级秒开，否则静默回放 `session/load` 或新建。 */
 export async function openRemoteAcpSession(input: {
   readonly transport: JsonRpcStdioTransport
   readonly initInfo: ParsedInitializeResult | undefined
   readonly cwd: string
+  readonly additionalDirectories?: readonly string[]
+  readonly fallbackCwd?: string | null
   readonly mcpServers: readonly AcpMcpServerEntry[]
   readonly resumeRemoteSessionId: string | null | undefined
   readonly cachedSnapshot: CachedAcpSessionSnapshot | null | undefined
@@ -86,8 +203,13 @@ export async function openRemoteAcpSession(input: {
   readonly isClosed: () => boolean
   readonly registerOnSharedConnection: (remoteSessionId: string) => void
   readonly signal?: AbortSignal
-}): Promise<{ readonly meta: ParsedSessionMetadata; readonly replayed: boolean }> {
+}): Promise<{
+  readonly meta: ParsedSessionMetadata
+  readonly replayed: boolean
+  readonly loadedCwd: string
+}> {
   const { transport, initInfo, cwd, timeline, signal } = input
+  const additionalDirectories = input.additionalDirectories ?? []
   const mcpServers = serializeMcpServers(input.mcpServers)
   const resumeId = input.resumeRemoteSessionId
   if (
@@ -97,14 +219,17 @@ export async function openRemoteAcpSession(input: {
   ) {
     input.registerOnSharedConnection(resumeId)
     try {
-      const raw = await transport.request(
-        'session/resume',
-        { sessionId: resumeId, cwd, mcpServers },
-        { timeoutMs: SESSION_OP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-      )
+      const raw = await requestSessionWithMounts({
+        transport,
+        method: 'session/resume',
+        baseParams: { sessionId: resumeId, cwd, mcpServers },
+        additionalDirectories,
+        ...(signal ? { signal } : {}),
+      })
       return {
         meta: { ...parseSessionMetadata(raw), remoteSessionId: resumeId },
         replayed: false,
+        loadedCwd: cwd,
       }
     } catch (error) {
       if (input.isClosed() || signal?.aborted) throw error
@@ -113,37 +238,73 @@ export async function openRemoteAcpSession(input: {
     }
   }
   if (resumeId && initInfo?.supportsLoad) {
-    timeline.clear()
-    timeline.beginReplay()
-    input.registerOnSharedConnection(resumeId)
-    try {
-      const raw = await transport.request(
-        'session/load',
-        { sessionId: resumeId, cwd, mcpServers },
-        { timeoutMs: SESSION_OP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-      )
-      timeline.endReplay()
-      return {
-        meta: { ...parseSessionMetadata(raw), remoteSessionId: resumeId },
-        replayed: true,
-      }
-    } catch (error) {
-      timeline.endReplay()
-      throw error
-    }
+    return loadRemoteAcpSessionWithFallback({
+      transport,
+      resumeId,
+      cwd,
+      fallbackCwd: input.fallbackCwd,
+      additionalDirectories,
+      mcpServers,
+      timeline,
+      isClosed: input.isClosed,
+      registerOnSharedConnection: input.registerOnSharedConnection,
+      ...(signal ? { signal } : {}),
+    })
   }
   if (resumeId) {
     throw new Error('当前 ACP 引擎不支持恢复历史会话，请新建会话')
   }
-  const raw = await transport.request(
-    'session/new',
-    { cwd, mcpServers },
-    { timeoutMs: SESSION_OP_TIMEOUT_MS, ...(signal ? { signal } : {}) },
-  )
+  const raw = await requestSessionWithMounts({
+    transport,
+    method: 'session/new',
+    baseParams: { cwd, mcpServers },
+    additionalDirectories,
+    ...(signal ? { signal } : {}),
+  })
   const meta = parseSessionMetadata(raw)
   if (!meta.remoteSessionId) throw new Error('ACP 服务端未返回有效 sessionId')
   input.registerOnSharedConnection(meta.remoteSessionId)
-  return { meta, replayed: false }
+  return { meta, replayed: false, loadedCwd: cwd }
+}
+
+/** 向远端 ACP 会话发送模型、推理强度或操作模式切换 RPC，返回解析后的元数据补丁。 */
+export async function updateRemoteAcpOption(input: {
+  readonly transport: JsonRpcStdioTransport
+  readonly method: string
+  readonly params: Record<string, unknown>
+  readonly signal: AbortSignal
+}): Promise<ParsedSessionMetadata> {
+  const raw = await input.transport.request(input.method, input.params, {
+    timeoutMs: SESSION_OP_TIMEOUT_MS,
+    signal: input.signal,
+  })
+  return parseSessionMetadata(raw)
+}
+
+/** 启动独立 ACP 外部进程、绑定传输事件并完成 `initialize` 握手，返回进程、传输通道与初始化能力摘要。 */
+export async function launchStandaloneAcpTransport(input: {
+  readonly profile: AcpEngineProfile
+  readonly cwd: string
+  readonly signal: AbortSignal
+  readonly wireTransport: (transport: JsonRpcStdioTransport, proc: ManagedAcpProcess) => void
+}): Promise<{
+  readonly proc: ManagedAcpProcess
+  readonly transport: JsonRpcStdioTransport
+  readonly initInfo: ParsedInitializeResult
+}> {
+  const proc = await spawnAcpProcess({
+    command: input.profile.command,
+    args: buildLaunchArgs(input.profile),
+    cwd: input.cwd,
+    builtin: input.profile.builtin,
+  })
+  const transport = new JsonRpcStdioTransport(proc.stdin, proc.stdout)
+  input.wireTransport(transport, proc)
+  const initRaw = await transport.request('initialize', buildInitializeParams(), {
+    timeoutMs: INITIALIZE_TIMEOUT_MS,
+    signal: input.signal,
+  })
+  return { proc, transport, initInfo: parseInitializeResult(initRaw) }
 }
 
 /** 根据远端返回的元数据增量构造摘要补丁，保留既有模型的单模型推理强度与剩余额度。 */
@@ -375,6 +536,7 @@ export interface RunSingleAcpPromptInput {
   readonly images: readonly AcpImageAttachment[]
   readonly hasMoreQueued: () => boolean
   readonly ensureReady: () => Promise<void>
+  readonly beforePrompt?: () => Promise<void>
   readonly isClosed: () => boolean
   readonly getTransport: () => JsonRpcStdioTransport | undefined
   readonly getSummary: () => AcpSessionSummary
@@ -394,6 +556,7 @@ export interface RunSingleAcpPromptInput {
 /** 执行单轮 ACP `session/prompt` 请求，维护时间轴追加、运行状态流转与快照脏标记。 */
 export async function runSingleAcpPromptTurn(input: RunSingleAcpPromptInput): Promise<void> {
   await input.ensureReady()
+  await input.beforePrompt?.()
   const transport = input.getTransport()
   const initialSummary = input.getSummary()
   if (input.isClosed() || !transport || !initialSummary.remoteSessionId) {

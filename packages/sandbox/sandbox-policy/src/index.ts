@@ -60,20 +60,41 @@ function resolveAdditionalWritableRoots(roots: readonly string[] | undefined): r
   return Object.freeze([...new Set(roots)])
 }
 
+/** 运行期由上层宿主提供的逻辑工作区挂载目录视图（支持 0 路径无本地权限与多路径动态读取）。 */
+export interface WorkspaceMountPolicyContext {
+  readonly projectName: string
+  readonly primaryPath: string | null
+  readonly mountedPaths: readonly string[]
+  readonly unmounted: boolean
+}
+
+function renderMountSummary(mountContext: WorkspaceMountPolicyContext | null): string {
+  if (mountContext === null) return ''
+  if (mountContext.unmounted) {
+    return ` Workspace ${JSON.stringify(mountContext.projectName)} currently has no mounted local folders (no local project path permissions). If the task requires accessing local repositories or files, ask the user to mount folders onto this workspace first.`
+  }
+  if (mountContext.mountedPaths.length === 0) return ''
+  return ` Workspace ${JSON.stringify(mountContext.projectName)} mounted directories (primary first): ${JSON.stringify(mountContext.mountedPaths)}.`
+}
+
 /** Render the policy without claiming which capabilities are mounted. */
-function renderPolicyContext(policy: SandboxExecutionPolicy): string {
+function renderPolicyContext(
+  policy: SandboxExecutionPolicy,
+  mountContext: WorkspaceMountPolicyContext | null = null,
+): string {
+  const mountSummary = renderMountSummary(mountContext)
   switch (policy.mode) {
     case 'read-only':
-      return 'Current DSH file policy: read-only. Any available operation enforced by the DSH file sandbox cannot modify files in the standing mode. Do not refuse a required modification from this policy alone: try an available tool normally and follow any denial and escalation guidance it returns.'
+      return `Current DSH file policy: read-only. Any available operation enforced by the DSH file sandbox cannot modify files in the standing mode. Do not refuse a required modification from this policy alone: try an available tool normally and follow any denial and escalation guidance it returns.${mountSummary}`
     case 'workspace-write': {
       const additional = policy.additionalWritableRoots
       const extra = additional === undefined
         ? ''
         : ` Additional project directories also writable under this project: ${JSON.stringify(additional)}.`
-      return `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(policy.workspaceRoot)}.${extra} Some platform temporary areas may also be writable.`
+      return `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(policy.workspaceRoot)}.${extra}${mountSummary} Some platform temporary areas may also be writable.`
     }
     case 'danger-full-access':
-      return 'Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.'
+      return `Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.${mountSummary}`
     /* v8 ignore next 4 -- SandboxMode is a typed same-process closed union; this branch is only the static exhaustiveness guard. */
     default: {
       const mode: never = policy.mode
@@ -157,7 +178,13 @@ export class SandboxPolicyService extends Service {
   /** Independently owned grants for each live Session; never restored from its log. */
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
   /** MyDSH 多路径项目额外根目录提供方集合。 */
-  private readonly workspaceRootsProviders = new Set<(workspaceRoot: string) => readonly string[]>()
+  private readonly workspaceRootsProviders = new Set<
+    (workspaceRoot: string, sessionId?: string) => readonly string[]
+  >()
+  /** MyDSH 逻辑工作区挂载目录上下文提供方集合（用于 0 路径无权限降级与动态读取工作区挂载）。 */
+  private readonly workspaceContextProviders = new Set<
+    (workspaceRoot: string, sessionId?: string) => WorkspaceMountPolicyContext | null
+  >()
   private sandboxModeProjectionHandle!: ProjectionHandle<SandboxMode | null>
 
   constructor(ctx: Context, config: Config) {
@@ -191,10 +218,45 @@ export class SandboxPolicyService extends Service {
         order: scope.systemPrompt.getContextOrder('SANDBOX_POLICY'),
         text: (context) => {
           const session = context.agent?.session
-          return session === undefined ? '' : renderPolicyContext(this.contextPolicy(session))
+          if (session === undefined) return ''
+          const policy = this.contextPolicy(session)
+          // 远程独占执行宿主不使用本机工作区挂载列表，避免把本机目录注入远端提示词。
+          const mountContext = this.isRemoteOnlyHost(session)
+            ? null
+            : this.resolveWorkspaceMountContext(
+                this.sessionWorkspaceRoot(session),
+                this.resolveOwnerSessionId(session),
+              )
+          return renderPolicyContext(policy, mountContext)
         },
       })
     })
+  }
+
+  private isRemoteOnlyHost(session: Session): boolean {
+    return (
+      this.ctx.get('toolExecHosts')?.allowHostSwitch === false &&
+      this.ctx.get('workingDirectory')?.host(session) !== undefined
+    )
+  }
+
+  /** 将子代理或侧分支会话沿 `parentSession` 向上溯源到顶层归属会话，防止绕过工作区隔离或共享路径边界。 */
+  private resolveOwnerSessionId(session: Session | undefined): string | undefined {
+    if (session === undefined) return undefined
+    let current: Session | undefined = session
+    let ownerId: string = session.id
+    const visited = new Set<string>([session.id])
+    const store = this.ctx.get('sessions')
+    for (let depth = 0; depth < 16 && current !== undefined; depth += 1) {
+      const origin = current.header.origin
+      const parentId = current.header.parentSession
+      if ((origin !== 'subagent' && origin !== 'side') || parentId === undefined) break
+      ownerId = parentId
+      if (visited.has(parentId)) break
+      visited.add(parentId)
+      current = store?.get(parentId)
+    }
+    return ownerId
   }
 
   /**
@@ -224,41 +286,106 @@ export class SandboxPolicyService extends Service {
    * @throws `SandboxInvalidRootError` (`SANDBOX_INVALID_ROOT`) when the session's directory is
    *   relative or contains a NUL byte.
    */
-  /** 注册按主根目录解析同项目额外可写路径的提供方，返回注销函数。 */
-  registerWorkspaceRootsProvider(provider: (workspaceRoot: string) => readonly string[]): () => void {
+  /** 注册按主根目录（及可选会话标识）解析同项目额外可写路径的提供方，返回注销函数。 */
+  registerWorkspaceRootsProvider(
+    provider: (workspaceRoot: string, sessionId?: string) => readonly string[],
+  ): () => void {
     this.workspaceRootsProviders.add(provider)
     return () => {
       this.workspaceRootsProviders.delete(provider)
     }
   }
 
+  /** 注册逻辑工作区实时挂载目录上下文提供方，返回注销函数。 */
+  registerWorkspaceContextProvider(
+    provider: (workspaceRoot: string, sessionId?: string) => WorkspaceMountPolicyContext | null,
+  ): () => void {
+    this.workspaceContextProviders.add(provider)
+    return () => {
+      this.workspaceContextProviders.delete(provider)
+    }
+  }
+
+  private resolveWorkspaceMountContext(
+    workspaceRoot: string,
+    sessionId?: string,
+  ): WorkspaceMountPolicyContext | null {
+    for (const provider of this.workspaceContextProviders) {
+      const resolved = provider(workspaceRoot, sessionId)
+      if (resolved !== null) return resolved
+    }
+    return null
+  }
+
+  private collectPhysicalDirectories(candidates: readonly string[]): string[] {
+    const physicalDirs: string[] = []
+    for (const candidate of candidates) {
+      if (!isExecutionWorldPath(candidate)) continue
+      try {
+        const physical = realpathSync.native(candidate)
+        if (!statSync(physical).isDirectory()) continue
+        if (!physicalDirs.includes(physical)) physicalDirs.push(physical)
+      } catch {
+        // 挂载目录可能已被移动或卸载，仅纳入当前存在的物理目录。
+      }
+    }
+    return physicalDirs
+  }
+
   resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
     const { session } = request
-    const workspaceRoot = this.sessionWorkspaceRoot(session)
+    const baseWorkspaceRoot = this.sessionWorkspaceRoot(session)
+    const ownerSessionId = this.resolveOwnerSessionId(session)
     const registrations = session === undefined ? undefined : this.writableRootRegistrations.get(session)
+    const mountContext = this.resolveWorkspaceMountContext(baseWorkspaceRoot, ownerSessionId)
+    const requestedMode =
+      request.mode ?? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
+
+    let workspaceRoot = baseWorkspaceRoot
+    let effectiveMode = requestedMode
     const providerRoots: string[] = []
-    let canonicalWorkspaceRoot = workspaceRoot
+    let canonicalRoot = baseWorkspaceRoot
     try {
-      canonicalWorkspaceRoot = realpathSync.native(workspaceRoot)
+      canonicalRoot = realpathSync.native(baseWorkspaceRoot)
     } catch {
       // 保留原始拼写，避免主目录尚未创建时改变既有路径语义。
     }
-    for (const provider of this.workspaceRootsProviders) {
-      for (const candidate of provider(workspaceRoot)) {
-        if (!isExecutionWorldPath(candidate)) continue
-        // 多路径项目兄弟目录可能已被移动或卸载，仅纳入当前存在的物理目录，避免破坏健康主目录的沙箱启动。
-        let physical: string
-        try {
-          physical = realpathSync.native(candidate)
-          if (!statSync(physical).isDirectory()) continue
-        } catch {
-          continue
-        }
-        if (physical !== workspaceRoot && physical !== canonicalWorkspaceRoot && !providerRoots.includes(physical)) {
-          providerRoots.push(physical)
+    let allowExtraProviderRoots = true
+
+    if (mountContext !== null) {
+      if (mountContext.unmounted) {
+        // 未挂载任何本地路径的工作区不授予本地路径写入权限（等效无路径权限隔离态）。
+        if (effectiveMode === 'workspace-write') effectiveMode = 'read-only'
+        allowExtraProviderRoots = false
+      } else {
+        const physicalMounts = this.collectPhysicalDirectories(mountContext.mountedPaths)
+        if (physicalMounts.length === 0) {
+          // 项目全部挂载目录均已在磁盘上失效时按未挂载降级，防止保留原 baseWorkspaceRoot 写入权。
+          if (effectiveMode === 'workspace-write') effectiveMode = 'read-only'
+          allowExtraProviderRoots = false
+        } else {
+          if (!physicalMounts.includes(canonicalRoot)) {
+            workspaceRoot = physicalMounts[0]!
+            canonicalRoot = workspaceRoot
+          }
+          for (const physical of physicalMounts) {
+            if (physical !== workspaceRoot && physical !== canonicalRoot && !providerRoots.includes(physical)) {
+              providerRoots.push(physical)
+            }
+          }
         }
       }
     }
+    if (allowExtraProviderRoots) {
+      for (const provider of this.workspaceRootsProviders) {
+        for (const physical of this.collectPhysicalDirectories(provider(workspaceRoot, ownerSessionId))) {
+          if (physical !== workspaceRoot && physical !== canonicalRoot && !providerRoots.includes(physical)) {
+            providerRoots.push(physical)
+          }
+        }
+      }
+    }
+
     const additionalWritableRoots = registrations === undefined && providerRoots.length === 0
       ? this.additionalWritableRoots
       : resolveAdditionalWritableRoots([
@@ -267,7 +394,7 @@ export class SandboxPolicyService extends Service {
           ...providerRoots,
         ])
     return {
-      mode: request.mode ?? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode,
+      mode: effectiveMode,
       workspaceRoot,
       ...additionalWritableRoots === undefined ? {} : { additionalWritableRoots },
       ...session === undefined ? {} : { sessionId: session.id },

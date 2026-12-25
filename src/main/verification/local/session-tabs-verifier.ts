@@ -407,7 +407,7 @@ async function verifyNarrowTabStripScrollButtons(state: LocalVerifyState): Promi
   }
 }
 
-/** 验证标签溢出左右翻页按钮、平铺总览与关闭第二个标签回到单标签沉浸态。 */
+/** 验证标签溢出左右翻页按钮与关闭第二个标签回到单标签沉浸态。 */
 export async function verifySessionTabOverflowAndClose(state: LocalVerifyState): Promise<void> {
   if (hasTwoActivePeerTabs(state)) {
     await verifyNarrowTabStripScrollButtons(state)

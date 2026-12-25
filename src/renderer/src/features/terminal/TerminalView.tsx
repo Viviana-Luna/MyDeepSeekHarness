@@ -30,6 +30,7 @@ import {
   useWorkspaceTabs,
   type TerminalCommandRequest,
 } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
+import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 
 type TerminalStatus = 'starting' | 'running' | 'exited' | 'error'
 
@@ -509,20 +510,17 @@ export function TerminalView({
       const closingTerminalId =
         actions.current.get(key)?.detachTerminalId() ?? failedCloseIds.current.get(key) ?? null
       const previousTabs = tabsRef.current
-      const index = previousTabs.findIndex(tab => tab.key === key)
-      const visibleRemaining = previousTabs.filter(
-        tab => tab.key !== key && !closing.current.has(tab.key),
+      const visibleBefore = previousTabs.filter(
+        tab => tab.key === key || !closing.current.has(tab.key),
       )
+      const visibleIndex = visibleBefore.findIndex(tab => tab.key === key)
+      const adjacentTab = resolveAdjacentItemAfterClose(visibleBefore, visibleIndex)
       setClosingKeys(current => {
         const next = new Set(current)
         next.add(key)
         return next
       })
-      setActiveKey(current =>
-        current === key
-          ? (visibleRemaining[Math.min(Math.max(0, index), visibleRemaining.length - 1)]?.key ?? '')
-          : current,
-      )
+      setActiveKey(current => (current === key ? (adjacentTab?.key ?? '') : current))
       try {
         if (closingTerminalId !== null && api !== undefined) {
           await api.close(closingTerminalId)

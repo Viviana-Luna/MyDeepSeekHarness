@@ -1,8 +1,9 @@
 /**
  * 后台原生会话阶段缓存与双通道通知协调器：运行在 renderer。
  * - 订阅主进程转发的原生会话轻量阶段事件，向下提供实时阶段只读字典；
- * - 监听原生与 ACP 会话的待提权/待确认与回复完成/出错跃迁，按免打扰与设置策略路由至应用内浮层及系统原生通知；
- * - 响应系统原生通知点击事件与应用内快捷审批，精准跳转或就地完成授权。
+ * - 监听原生与 ACP 会话的待提权/待确认与回复完成/出错跃迁，按免打扰与设置策略路由至
+ *   基于 `GlassToaster` 的应用内液态玻璃通知栈及系统原生通知；
+ * - 响应系统原生通知点击事件与应用内快捷审批，精准跳转或就地完成授权，并在卸载时清空残留通知。
  */
 import {
   createContext,
@@ -12,10 +13,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from 'react'
+import { DEFAULT_DESKTOP_TOAST_POSITION } from '../../../../shared/appearance.ts'
 import {
   parseDesktopNotificationTarget,
   parseDesktopSessionActivity,
@@ -27,7 +27,15 @@ import { sessionTitle } from '../../domain/session.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { useOptionalAcp, useOptionalAcpLiveSessionsMeta } from '../acp/AcpProvider.tsx'
 import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspaceProvider.tsx'
-import { InAppNotificationStack, type InAppNotificationItem } from './InAppNotificationStack.tsx'
+import {
+  dismissInAppToast,
+  dismissStaleSessionToasts,
+  inAppToaster,
+  pushSessionNotificationToast,
+  SESSION_COMPLETE_TOAST_DURATION_MS,
+  type InAppNotificationItem,
+} from './in-app-toast.ts'
+import { InAppNotificationStack } from './InAppNotificationStack.tsx'
 import {
   isViewingNotificationTarget,
   pickAcpQuickPermissionOptions,
@@ -35,8 +43,6 @@ import {
   type QuickApprovalPayload,
 } from './notification-model.ts'
 
-const MAX_TOASTS = 3
-const AUTO_DISMISS_MS = 6_000
 const EMPTY_ACTIVITIES: Readonly<Record<string, DesktopSessionActivity>> = Object.freeze({})
 
 const NativeActivitiesContext =
@@ -147,9 +153,8 @@ function useNativeSessionNotifications(options: {
   readonly snapshot: ReturnType<typeof useWorkspaceSnapshot>
   readonly activities: Readonly<Record<string, DesktopSessionActivity>>
   readonly emitNotification: EmitNotificationFn
-  readonly setToasts: Dispatch<SetStateAction<readonly InAppNotificationItem[]>>
 }) {
-  const { snapshot, activities, emitNotification, setToasts } = options
+  const { snapshot, activities, emitNotification } = options
   const seenKeysRef = useRef<Set<string> | null>(null)
   const prevRunningRef = useRef<Map<string, boolean> | null>(null)
 
@@ -211,14 +216,8 @@ function useNativeSessionNotifications(options: {
         )
       }
     }
-    setToasts(current => {
-      const next = current.filter(
-        toast =>
-          !toast.id.startsWith('approval:') || currentKeys.has(toast.id.slice('approval:'.length)),
-      )
-      return next.length === current.length ? current : next
-    })
-  }, [emitNotification, resolveProjectId, setToasts, snapshot])
+    dismissStaleSessionToasts('approval:', currentKeys, inAppToaster)
+  }, [emitNotification, resolveProjectId, snapshot])
 
   useEffect(() => {
     const nextRunning = new Map<string, boolean>()
@@ -257,9 +256,8 @@ function useAcpSessionNotifications(options: {
   readonly snapshot: ReturnType<typeof useWorkspaceSnapshot>
   readonly acpMetaList: ReturnType<typeof useOptionalAcpLiveSessionsMeta>
   readonly emitNotification: EmitNotificationFn
-  readonly setToasts: Dispatch<SetStateAction<readonly InAppNotificationItem[]>>
 }) {
-  const { snapshot, acpMetaList, emitNotification, setToasts } = options
+  const { snapshot, acpMetaList, emitNotification } = options
   const seenPermIdsRef = useRef<Set<string> | null>(null)
   const prevRunningRef = useRef<Map<string, boolean> | null>(null)
 
@@ -321,15 +319,25 @@ function useAcpSessionNotifications(options: {
         )
       }
     }
-    setToasts(current => {
-      const next = current.filter(
-        toast =>
-          !toast.id.startsWith('acp-perm:') ||
-          currentPermIds.has(toast.id.slice('acp-perm:'.length)),
-      )
-      return next.length === current.length ? current : next
-    })
-  }, [acpMetaList, emitNotification, setToasts, snapshot])
+    dismissStaleSessionToasts('acp-perm:', currentPermIds, inAppToaster)
+  }, [acpMetaList, emitNotification, snapshot])
+}
+
+function useDismissViewedCompletionToast(options: {
+  readonly activeView: string
+  readonly selectedSessionId: string | null
+  readonly activeAcpSessionId: string | null
+}) {
+  const { activeView, selectedSessionId, activeAcpSessionId } = options
+  // 用户通过侧栏、标签或工作区菜单切回目标会话时，自动关闭对应完成通知，避免遮挡右上角面板入口。
+  useEffect(() => {
+    if (activeView === 'conversation' && selectedSessionId !== null) {
+      dismissInAppToast(`complete:session:${selectedSessionId}`, inAppToaster)
+    }
+    if (activeView === 'acp' && activeAcpSessionId !== null) {
+      dismissInAppToast(`complete:acp:${activeAcpSessionId}`, inAppToaster)
+    }
+  }, [activeAcpSessionId, activeView, selectedSessionId])
 }
 
 /** 挂载后台阶段监听与应用内/系统原生双通道通知 Provider。 */
@@ -340,23 +348,16 @@ export function DesktopNotificationsProvider({ children }: { readonly children: 
   const activities = useNativeActivitiesSubscription()
   const navigateToTarget = useNotificationNavigation()
   const executeQuickApproval = useQuickApprovalExecutor()
-  const [toasts, setToasts] = useState<readonly InAppNotificationItem[]>([])
   const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null)
-  const dismissTimersRef = useRef(new Map<string, number>())
+  const toastPosition = snapshot.settings?.toastPosition ?? DEFAULT_DESKTOP_TOAST_POSITION
 
   const dismissToast = useCallback((id: string) => {
-    const timer = dismissTimersRef.current.get(id)
-    if (timer !== undefined) {
-      window.clearTimeout(timer)
-      dismissTimersRef.current.delete(id)
-    }
-    setToasts(current => current.filter(item => item.id !== id))
+    dismissInAppToast(id, inAppToaster)
   }, [])
 
   useEffect(
     () => () => {
-      for (const timer of dismissTimersRef.current.values()) window.clearTimeout(timer)
-      dismissTimersRef.current.clear()
+      dismissInAppToast(undefined, inAppToaster)
     },
     [],
   )
@@ -391,17 +392,13 @@ export function DesktopNotificationsProvider({ children }: { readonly children: 
       }
       if (windowFocused) {
         const nextItem: InAppNotificationItem = { ...entry, createdAt: Date.now() }
-        setToasts(current =>
-          [nextItem, ...current.filter(item => item.id !== entry.id)].slice(0, MAX_TOASTS),
-        )
-        if (eventKind === 'complete') {
-          const existingTimer = dismissTimersRef.current.get(entry.id)
-          if (existingTimer !== undefined) window.clearTimeout(existingTimer)
-          const timer = window.setTimeout(() => {
-            dismissToast(entry.id)
-          }, AUTO_DISMISS_MS)
-          dismissTimersRef.current.set(entry.id, timer)
-        }
+        pushSessionNotificationToast(nextItem, {
+          duration:
+            eventKind === 'complete'
+              ? SESSION_COMPLETE_TOAST_DURATION_MS
+              : Number.POSITIVE_INFINITY,
+          toaster: inAppToaster,
+        })
       }
       const osMode = settings?.osNotificationMode ?? 'background'
       if (shouldSendOsNotification(osMode, windowFocused)) {
@@ -416,17 +413,16 @@ export function DesktopNotificationsProvider({ children }: { readonly children: 
           .catch(() => undefined)
       }
     },
-    [
-      acp?.activeSessionId,
-      dismissToast,
-      snapshot.activeView,
-      snapshot.selectedSessionId,
-      snapshot.settings,
-    ],
+    [acp?.activeSessionId, snapshot.activeView, snapshot.selectedSessionId, snapshot.settings],
   )
 
-  useNativeSessionNotifications({ snapshot, activities, emitNotification, setToasts })
-  useAcpSessionNotifications({ snapshot, acpMetaList, emitNotification, setToasts })
+  useNativeSessionNotifications({ snapshot, activities, emitNotification })
+  useAcpSessionNotifications({ snapshot, acpMetaList, emitNotification })
+  useDismissViewedCompletionToast({
+    activeView: snapshot.activeView,
+    selectedSessionId: snapshot.selectedSessionId,
+    activeAcpSessionId: acp?.activeSessionId ?? null,
+  })
 
   const handleQuickApproval = useCallback(
     (item: InAppNotificationItem, decision: 'allow-once' | 'reject') => {
@@ -449,7 +445,8 @@ export function DesktopNotificationsProvider({ children }: { readonly children: 
     <NativeActivitiesContext.Provider value={contextValue}>
       {children}
       <InAppNotificationStack
-        items={toasts}
+        toaster={inAppToaster}
+        position={toastPosition}
         busyApprovalId={busyApprovalId}
         onNavigate={(target, id) => {
           dismissToast(id)

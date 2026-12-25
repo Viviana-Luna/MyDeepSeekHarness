@@ -4,12 +4,13 @@
  */
 import type {
   AcpAvailableCommand,
+  AcpHistorySessionItem,
   AcpOptionItem,
   AcpProbeResult,
   AcpProfileCatalog,
   AcpSessionSummary,
 } from '../types.d.ts'
-import { parseAvailableCommands } from './update-normalizer.ts'
+import { normalizeComparableAcpPath, parseAvailableCommands } from './update-normalizer.ts'
 
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u
 
@@ -166,4 +167,65 @@ export function mergeCatalogWithPrevious(
       : (incoming.defaultThoughtLevelId ?? null),
     ...(availableCommands !== undefined ? { availableCommands } : {}),
   }
+}
+
+/** 解析落盘的单条本地 ACP 历史会话索引（兼容旧记录缺失模型或推理强度字段）。 */
+export function parseStoredHistory(raw: unknown): AcpHistorySessionItem | null {
+  if (!isRecord(raw)) return null
+  if (
+    typeof raw.remoteSessionId !== 'string' ||
+    !raw.remoteSessionId ||
+    typeof raw.profileId !== 'string' ||
+    typeof raw.projectId !== 'string' ||
+    typeof raw.cwd !== 'string' ||
+    typeof raw.title !== 'string' ||
+    typeof raw.updatedAt !== 'number'
+  ) {
+    return null
+  }
+  const sourceCwd =
+    typeof raw.sourceCwd === 'string' && raw.sourceCwd.trim() ? raw.sourceCwd : undefined
+  const modelId = typeof raw.modelId === 'string' && raw.modelId.trim() ? raw.modelId : undefined
+  let thoughtLevelId: string | null | undefined
+  if (raw.thoughtLevelId === null) thoughtLevelId = null
+  else if (typeof raw.thoughtLevelId === 'string' && raw.thoughtLevelId.trim()) {
+    thoughtLevelId = raw.thoughtLevelId
+  }
+  return {
+    remoteSessionId: raw.remoteSessionId,
+    profileId: raw.profileId,
+    projectId: raw.projectId,
+    workspaceId: typeof raw.workspaceId === 'string' ? raw.workspaceId : null,
+    cwd: raw.cwd,
+    ...(sourceCwd !== undefined ? { sourceCwd } : {}),
+    ...(modelId !== undefined ? { modelId } : {}),
+    ...(thoughtLevelId !== undefined ? { thoughtLevelId } : {}),
+    title: raw.title,
+    source: 'local',
+    updatedAt: raw.updatedAt,
+  }
+}
+
+function isLegacyPathHistoryMatch(
+  item: AcpHistorySessionItem,
+  legacyUnsharedKeys: ReadonlySet<string>,
+): boolean {
+  if (legacyUnsharedKeys.size === 0 || item.projectId === 'project:work') return false
+  if (
+    item.projectId !== '' &&
+    item.projectId !== 'unassigned' &&
+    !item.projectId.startsWith('project:')
+  ) {
+    return false
+  }
+  return legacyUnsharedKeys.has(normalizeComparableAcpPath(item.cwd))
+}
+
+/** 判断本地 ACP 历史条目是否归属于指定项目或其尚未迁移的独占旧路径。 */
+export function matchesProjectHistory(
+  item: AcpHistorySessionItem,
+  projectId: string,
+  legacyUnsharedKeys: ReadonlySet<string>,
+): boolean {
+  return item.projectId === projectId || isLegacyPathHistoryMatch(item, legacyUnsharedKeys)
 }

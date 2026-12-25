@@ -48,6 +48,12 @@
   padding-top: 38px;
 }
 
+.app-shell[data-session-tabs-visible='false']
+  .main-island[data-canvas-direct='true']
+  .acp-messages {
+  padding-top: calc(var(--workspace-top, 48px) + 12px);
+}
+
 .acp-user-text {
   white-space: pre-wrap;
   word-break: break-word;

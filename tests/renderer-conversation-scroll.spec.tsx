@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useCallback, type RefCallback } from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   useConversationScroll,
@@ -111,7 +111,10 @@ function ScrollHarness({
   )
 }
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 describe('会话最新消息滚动控制', () => {
   it('首次进入定位最新，切回已打开会话恢复阅读位置', () => {
@@ -280,5 +283,49 @@ describe('会话最新消息滚动控制', () => {
 
     expect(scrollport.scrollTop).toBe(410)
     expect(scrollport.dataset.atBottom).toBe('false')
+  })
+
+  it('滚动热路径不执行同步 DOM 节点查询，阅读锚点延迟至滚动静止后采集', () => {
+    vi.useFakeTimers()
+    const positions = new Map<string, ConversationScrollPosition>()
+    const metrics: ScrollMetrics = { scrollHeight: 1_200, clientHeight: 300, anchorTop: 100 }
+    render(
+      <ScrollHarness
+        sessionKey="会话丁"
+        headVersion={1}
+        tailVersion={10}
+        metrics={metrics}
+        positions={positions}
+      />,
+    )
+    const scrollport = screen.getByRole('region', { name: '会话滚动区' })
+    const row = document.createElement('div')
+    row.dataset.conversationSeq = '42'
+    row.getBoundingClientRect = vi.fn(() => rectangle(88))
+    scrollport.appendChild(row)
+    const querySpy = vi.spyOn(scrollport, 'querySelectorAll')
+
+    // 连续滚动帧期间只保存标量 scrollTop，绝不同步扫描 [data-conversation-seq] 或读节点矩形。
+    scrollport.scrollTop = 300
+    fireEvent.scroll(scrollport)
+    scrollport.scrollTop = 260
+    fireEvent.scroll(scrollport)
+    expect(querySpy).not.toHaveBeenCalled()
+    expect(positions.get('会话丁')).toMatchObject({
+      scrollTop: 260,
+      atBottom: false,
+      anchorSeq: undefined,
+    })
+
+    // 滚动静止超过防抖窗口后，再补充采集精确 DOM 阅读锚点。
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(querySpy).toHaveBeenCalledWith('[data-conversation-seq]')
+    expect(positions.get('会话丁')).toMatchObject({
+      scrollTop: 260,
+      atBottom: false,
+      anchorSeq: '42',
+    })
   })
 })

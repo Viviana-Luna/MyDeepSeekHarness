@@ -74,14 +74,13 @@ const MARKDOWN_TABLE_SCRIPT = `(() => {
   })
   const userBubble = document.querySelector('#conversation-view [data-conversation-seq="2"] > div')
   const userShadow = userBubble && getComputedStyle(userBubble).boxShadow
+  // 用户气泡统一采用纯 CSS 光学表面，严禁在滚动消息流内挂载 WebGL2 GlassLayer canvas。
   const userRaised = Boolean(
-    (userBubble?.hasAttribute('data-glass-ready') &&
-      userBubble.querySelector('canvas') !== null &&
-      [...userBubble.children].some(child => {
-        const s = getComputedStyle(child).boxShadow
-        return Boolean(s && s !== 'none')
-      })) ||
-      (userShadow && userShadow !== 'none'),
+    userBubble &&
+      !userBubble.hasAttribute('data-glass-host') &&
+      userBubble.querySelector('canvas') === null &&
+      userShadow &&
+      userShadow !== 'none',
   )
   const send = document.querySelector('.send-button')
   const sendRecessed = Boolean(send && getComputedStyle(send).boxShadow.split('inset').length === 3)

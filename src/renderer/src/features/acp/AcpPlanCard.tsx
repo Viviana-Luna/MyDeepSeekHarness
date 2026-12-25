@@ -46,6 +46,7 @@ export const AcpPlanRow = memo(function AcpPlanRow({
   projectCwd,
   collapsed: controlledCollapsed,
   onToggleCollapsed,
+  onTogglePlan,
   onOpenFile,
 }: {
   readonly virtualKey: string
@@ -54,12 +55,14 @@ export const AcpPlanRow = memo(function AcpPlanRow({
   readonly projectCwd: string
   readonly collapsed?: boolean | undefined
   readonly onToggleCollapsed?: (() => void) | undefined
+  readonly onTogglePlan?: ((planId: string) => void) | undefined
   readonly onOpenFile?: AcpOpenFileHandler | undefined
 }) {
   const [localCollapsed, setLocalCollapsed] = useState(false)
   const collapsed = controlledCollapsed ?? localCollapsed
   const toggleCollapsed = () => {
-    if (onToggleCollapsed !== undefined) onToggleCollapsed()
+    if (onTogglePlan !== undefined) onTogglePlan(item.id)
+    else if (onToggleCollapsed !== undefined) onToggleCollapsed()
     else setLocalCollapsed(current => !current)
   }
   const title = item.title?.trim() || '执行计划'

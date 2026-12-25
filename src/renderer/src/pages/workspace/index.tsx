@@ -122,10 +122,11 @@ function useVerticalViewSlide(
         element => element.getClientRects().length > 0 && typeof element.animate === 'function',
       )
       .map(element =>
+        // 仅做纯位移滑入，避免 opacity < 1 建立 Backdrop Root 截断直出画布内毛玻璃卡片采样。
         element.animate(
           [
-            { transform: `translate3d(0, ${String(direction * 10)}px, 0)`, opacity: 0.8 },
-            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+            { transform: `translate3d(0, ${String(direction * 10)}px, 0)` },
+            { transform: 'translate3d(0, 0, 0)' },
           ],
           { duration: 210, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' },
         ),
@@ -386,10 +387,18 @@ function DesktopWorkspace() {
   const naturalSessionTabsVisible = shouldShowSessionTabs(
     snapshot.navigationCollapsed,
     activeGroupTabs,
+    snapshot.activeView,
   )
   // 光标仍在标签栏上连续关闭时暂缓收起顶栏，直至移开光标或最后一个标签也被关闭。
   const sessionTabsVisible =
     naturalSessionTabsVisible || (holdSessionTabsVisible && activeGroupTabs.length > 0)
+  const isCanvasDirectView =
+    displayedSplit === undefined &&
+    (activeWorkTab !== undefined
+      ? activeWorkTab.kind === 'acp' ||
+        (activeWorkTab.kind === 'session' && snapshot.activeView !== 'trajectory')
+      : snapshot.activeView === 'conversation' || snapshot.activeView === 'acp')
+  const framedTopFlush = !sessionTabsVisible && !isCanvasDirectView
   useEffect(() => {
     if (holdSessionTabsVisible && activeGroupTabs.length === 0) {
       setHoldSessionTabsVisible(false)
@@ -424,12 +433,15 @@ function DesktopWorkspace() {
         data-information-collapsed={snapshot.informationCollapsed || undefined}
         data-composer-visible={composerVisible || undefined}
         data-session-tabs-visible={sessionTabsVisible}
+        data-framed-top-flush={framedTopFlush || undefined}
         data-panel-capsules-persistent={snapshot.panelCapsulesPersistent || undefined}
       >
         <div className="window-drag-region" aria-hidden="true" />
-        <Topbar visible={sessionTabsVisible} onHoldVisibleChange={setHoldSessionTabsVisible} />
         <LeftPanel searchTrigger={snapshot.navigationCollapsed ? null : searchTrigger} />
         <MainPanel />
+        {/* Chromium/Electron 按 DOM 顺序合并 -webkit-app-region 拖拽区而非 z-index：
+            顶栏必须位于主内容区之后，确保标签页、窗口控制胶囊与红绿灯始终压过直出画布向上延展的拖拽带。 */}
+        <Topbar visible={sessionTabsVisible} onHoldVisibleChange={setHoldSessionTabsVisible} />
         <PanelDividers />
         <div className="project-workspace-alert">
           <ProjectWorkspaceAlert />

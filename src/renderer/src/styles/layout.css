@@ -157,6 +157,37 @@
   --session-chrome-reveal: 0;
 }
 
+/* macOS 侧栏展开（非超窄视口）或全屏下，顶行无独立窗口控制胶囊；
+   非直出画布模式（变更、文件、GitHub、SSH、数据库、插件等）未展开标签胶囊时，
+   让主浮岛、右侧浮岛与分隔条直接贴齐侧栏顶边，并隐藏空顶行避免遮挡顶部交互区。 */
+@media (min-width: 781px) {
+  :root[data-platform='darwin']
+    .app-shell[data-framed-top-flush='true']:not([data-navigation-collapsed='true']) {
+    --workspace-row: 1 / -1;
+    --workspace-top: var(--window-edge);
+  }
+  :root[data-platform='darwin']
+    .app-shell[data-framed-top-flush='true']:not([data-navigation-collapsed='true'])
+    > .session-chrome {
+    display: none;
+  }
+}
+:root[data-platform='darwin'][data-window-fullscreen='true']
+  .app-shell[data-framed-top-flush='true'] {
+  --workspace-row: 1 / -1;
+  --workspace-top: var(--window-edge);
+}
+:root[data-platform='darwin'][data-window-fullscreen='true']
+  .app-shell[data-framed-top-flush='true']
+  > .session-chrome {
+  display: none;
+}
+:root[data-platform='darwin'][data-window-fullscreen='true']
+  .app-shell[data-framed-top-flush='true'][data-navigation-collapsed='true']
+  .sidebar-island {
+  grid-row: 1 / -1;
+}
+
 /* 仅在真正挂载审批/提问卡的单个输入区容器内放宽高度上限，避免后台其他项目或分屏的权限卡撑高正常输入框。 */
 .composer-dock[data-pending-interaction='true'] {
   --composer-block-size: max(
@@ -183,6 +214,7 @@
 :root[data-window-fullscreen='true'] .window-drag-region,
 :root[data-window-fullscreen='true'] .session-chrome,
 :root[data-window-fullscreen='true'] .session-tabs-slot,
+:root[data-window-fullscreen='true'] .session-tabs-frame,
 :root[data-window-fullscreen='true'] .session-tabs,
 :root[data-window-fullscreen='true'] .sidebar-island > .project-focus,
 :root[data-window-fullscreen='true'] .mode-rail,
@@ -243,7 +275,7 @@
   -webkit-app-region: drag;
 }
 
-/* macOS 非全屏展开侧栏时，在侧栏顶行左端为原生红绿灯预留与收起态胶囊重合的安全区。 */
+/* macOS 非全屏展开侧栏时，在侧栏顶行左端为原生红绿灯预留与收起态避让占位重合的安全区。 */
 :root[data-platform='darwin']:not([data-window-fullscreen='true'])
   .sidebar-island
   > .project-focus {
@@ -1018,6 +1050,7 @@ body:not([data-workbench-dragging])
     box-shadow: none;
   }
   .island.main-island[data-canvas-direct='true'] {
+    overflow: hidden;
     border: 1px solid CanvasText;
     background: Canvas;
   }
@@ -1144,6 +1177,9 @@ body:not([data-workbench-dragging])
 }
 :root[data-platform='win32'] .workspace-view {
   border-radius: max(0px, calc(var(--island-radius) - 1px));
+}
+:root[data-platform='win32'] .main-island[data-canvas-direct='true'] .workspace-view {
+  border-radius: 0;
 }
 :root[data-platform='win32'] .workspace-island-content[data-placement='right'] {
   background-color: transparent;

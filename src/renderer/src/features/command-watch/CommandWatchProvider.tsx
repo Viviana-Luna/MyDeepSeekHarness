@@ -26,6 +26,7 @@ import {
   useWorkspaceTabs,
   type CommandWatchTabGroup,
 } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
+import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 import { CommandWatchView, type CommandWatchTab } from './CommandWatchView.tsx'
 
 /** 打开命令观察标签的输入请求。 */
@@ -371,13 +372,15 @@ export function CommandWatchProvider({ children }: { readonly children: ReactNod
   const closeWatchTab = useCallback((id: string) => {
     // 关闭观察标签仅释放前端视图，绝对不向后台发送 kill 指令。
     const closing = watchTabsRef.current.find(item => item.id === id)
+    const sameProjectBefore =
+      closing === undefined
+        ? []
+        : watchTabsRef.current.filter(item => item.projectId === closing.projectId)
+    const closedIndex = sameProjectBefore.findIndex(item => item.id === id)
+    const nextSameProject = resolveAdjacentItemAfterClose(sameProjectBefore, closedIndex)
     const remaining = watchTabsRef.current.filter(item => item.id !== id)
     watchTabsRef.current = remaining
     setWatchTabs(remaining)
-    const nextSameProject =
-      closing === undefined
-        ? undefined
-        : remaining.findLast(item => item.projectId === closing.projectId)
     setActiveWatchId(current => (current === id ? (nextSameProject?.id ?? null) : current))
     workspaceTabsRef.current?.removeTab(`watch:${id}`)
   }, [])

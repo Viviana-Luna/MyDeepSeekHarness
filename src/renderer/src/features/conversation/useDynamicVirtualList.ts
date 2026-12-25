@@ -15,7 +15,8 @@ import {
 } from 'react'
 
 const DEFAULT_THRESHOLD = 48
-const DEFAULT_OVERSCAN_PX = 600
+// 覆盖高刷触控板惯性快滑单次大跨度位移，避免快速甩滑撞入尚未挂载 DOM 的空白缓冲区。
+const DEFAULT_OVERSCAN_PX = 1400
 const DEFAULT_ROW_GAP = 16
 const MIN_TAIL_ITEMS = 16
 const CACHE_PRUNE_SLACK = 128
@@ -185,12 +186,13 @@ function measureMountedRows(input: {
   readonly firstVisibleIndex: number
   readonly pinTail: boolean
   readonly measured: Map<string, number>
+  readonly observed: ReadonlySet<Element>
 }): {
   readonly currentNodes: Set<Element>
   readonly anchorDelta: number
   readonly changed: boolean
 } {
-  const { list, container, items, range, firstVisibleIndex, pinTail, measured } = input
+  const { list, container, items, range, firstVisibleIndex, pinTail, measured, observed } = input
   const indexByKey = new Map<string, number>()
   for (let index = range.start; index < range.end; index += 1) {
     const item = items[index]
@@ -206,9 +208,11 @@ function measureMountedRows(input: {
     const key = child.dataset.virtualKey
     if (!key) continue
     currentNodes.add(child)
+    // 已由 ResizeObserver 持续追踪且已有缓存高度的存量行跳过同步读取，仅测量新挂入或尚无实测值的行。
+    const previous = measured.get(key)
+    if (previous !== undefined && observed.has(child)) continue
     const height = child.getBoundingClientRect().height
     if (height <= 0) continue
-    const previous = measured.get(key)
     if (previous !== undefined && Math.abs(previous - height) < 1) continue
     measured.set(key, height)
     changed = true
@@ -340,7 +344,7 @@ interface VirtualRowMeasurementInput {
   readonly items: readonly VirtualItemDescriptor[]
   readonly range: VirtualRange
   readonly virtualized: boolean
-  readonly scrollTop: number
+  readonly scrollTopRef: MutableRefObject<number>
   readonly pinTailRef: MutableRefObject<boolean>
   readonly measuredRef: MutableRefObject<Map<string, number>>
   readonly offsetsRef: MutableRefObject<Float64Array>
@@ -358,7 +362,7 @@ function useVirtualRowMeasurement(input: VirtualRowMeasurementInput): void {
     items,
     range,
     virtualized,
-    scrollTop,
+    scrollTopRef,
     onAdjustScroll,
     syncMetrics,
     onDirty,
@@ -385,7 +389,7 @@ function useVirtualRowMeasurement(input: VirtualRowMeasurementInput): void {
     const container = containerRef.current
     const firstVisibleIndex =
       container !== null
-        ? findStartIndex(input.offsetsRef.current, items.length, scrollTop)
+        ? findStartIndex(input.offsetsRef.current, items.length, scrollTopRef.current)
         : range.start
     const { currentNodes, anchorDelta, changed } = measureMountedRows({
       list,
@@ -395,6 +399,7 @@ function useVirtualRowMeasurement(input: VirtualRowMeasurementInput): void {
       firstVisibleIndex,
       pinTail: input.pinTailRef.current,
       measured: input.measuredRef.current,
+      observed: observedRef.current,
     })
     if (container !== null && Math.abs(anchorDelta) >= 1) {
       const nextTop = Math.max(0, container.scrollTop + anchorDelta)
@@ -424,8 +429,9 @@ function useVirtualRowMeasurement(input: VirtualRowMeasurementInput): void {
     listRef,
     onAdjustScroll,
     onDirty,
-    range,
-    scrollTop,
+    range.end,
+    range.start,
+    scrollTopRef,
     syncMetrics,
     virtualized,
   ])
@@ -531,6 +537,12 @@ function useVirtualNavigation(input: {
   return { scrollOffsetForIndex, revealIndex }
 }
 
+function useLatestRef<T>(value: T): MutableRefObject<T> {
+  const ref = useRef(value)
+  ref.current = value
+  return ref
+}
+
 /** 维护动态行高对话列表的可见切片、高度测量与向上滚动锚定补偿。 */
 export function useDynamicVirtualList(
   options: DynamicVirtualListOptions,
@@ -542,10 +554,8 @@ export function useDynamicVirtualList(
   const visible = options.visible ?? true
   const measuredRef = useRef<Map<string, number>>(new Map())
   const prevSessionKeyRef = useRef<string | null>(sessionKey)
-  const pinTailRef = useRef(pinTail)
-  pinTailRef.current = pinTail
-  const itemsRef = useRef(items)
-  itemsRef.current = items
+  const pinTailRef = useLatestRef(pinTail)
+  const itemsRef = useLatestRef(items)
 
   if (!Object.is(prevSessionKeyRef.current, sessionKey)) {
     prevSessionKeyRef.current = sessionKey
@@ -574,10 +584,9 @@ export function useDynamicVirtualList(
     rowGap: options.rowGap ?? DEFAULT_ROW_GAP,
     pinTail,
   })
-  const offsetsRef = useRef(offsets)
-  offsetsRef.current = offsets
-  const rangeRef = useRef(range)
-  rangeRef.current = range
+  const offsetsRef = useLatestRef(offsets)
+  const rangeRef = useLatestRef(range)
+  const scrollTopRef = useLatestRef(metrics.scrollTop)
 
   useVirtualRowMeasurement({
     containerRef,
@@ -585,7 +594,7 @@ export function useDynamicVirtualList(
     items,
     range,
     virtualized,
-    scrollTop: metrics.scrollTop,
+    scrollTopRef,
     pinTailRef,
     measuredRef,
     offsetsRef,

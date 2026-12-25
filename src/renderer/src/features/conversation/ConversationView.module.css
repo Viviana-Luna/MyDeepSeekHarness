@@ -118,8 +118,8 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg-hover);
-  backdrop-filter: blur(20px) saturate(175%);
-  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
   box-shadow: var(--assistant-card-shadow);
   color: var(--text);
   font-size: var(--text-meta);
@@ -225,28 +225,8 @@
   gap: 6px;
 }
 
-/* 仅对已落定的助手卡片与过程事件行启用离屏跳过；留出足够裁剪余量以免裁断卡片柔和阴影。 */
-.message.assistant[data-message-status='settled'] {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
-}
-@supports (overflow-clip-margin: 28px) {
-  .message.assistant[data-message-status='settled'] {
-    overflow-clip-margin: 28px;
-  }
-}
-
-.eventRow[data-row-status='settled'] {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 34px;
-}
-
-/* 虚拟化启用时已由虚拟列表卸载离屏行；禁用 content-visibility 避免缓冲区回传占位高度引发锚点跳动。 */
-.view[data-virtualized='true'] .message.assistant[data-message-status='settled'],
-.view[data-virtualized='true'] .eventRow[data-row-status='settled'] {
-  content-visibility: visible;
-  contain-intrinsic-size: none;
-}
+/* 长对话（>= 48 行）已由动态虚拟列表卸载离屏行；短对话不再启用 content-visibility: auto，
+   避免包含 backdrop-filter 的 <details> 工具/思考行与助手卡片在快速上下滚动进视口时先合成空白毛玻璃框、延迟补画文字。 */
 
 .messageActions {
   display: inline-flex;
@@ -260,8 +240,6 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg);
-  backdrop-filter: blur(20px) saturate(175%);
-  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   color: var(--muted);
 }
@@ -328,14 +306,10 @@
 
 @keyframes conversation-enter {
   from {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(5px);
+    transform: translate3d(0, 5px, 0);
   }
   to {
-    opacity: 1;
-    filter: none;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -349,8 +323,6 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg);
-  backdrop-filter: blur(20px) saturate(175%);
-  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   cursor: pointer;
   color: var(--muted);
@@ -499,19 +471,20 @@
   color: var(--text-secondary, var(--muted, #989ba4));
 }
 
+/* 高频密排折叠行不逐行挂 backdrop-filter，改用高透光感半透渐变 + 顶部内高光切边与实体边框，
+   避免几十个 <details> 离屏 RenderSurface 抢占 GPU 模糊与光栅化瓦片导致滚入视口时先空白后闪出。 */
 .thinking,
 .toolDisclosure,
 .contextDisclosure,
 .commandDisclosure {
-  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  border: 1px solid var(--canvas-pill-border);
   border-radius: 13px;
   background: var(--canvas-pill-bg);
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
-  outline: 1px solid var(--canvas-pill-border);
-  outline-offset: -1px;
-  transition: outline-color 140ms ease;
+  transition: border-color 140ms ease;
 }
 
 .thinking:hover,
@@ -519,7 +492,7 @@
 .contextDisclosure:hover,
 .commandDisclosure:hover {
   background: var(--canvas-pill-bg-hover);
-  outline-color: var(--line-strong);
+  border-color: var(--line-strong);
 }
 
 .thinking[open],
@@ -528,15 +501,13 @@
 .thinking[data-active='true'],
 .toolDisclosure[data-state='running'],
 .toolDisclosure[data-error] {
-  background: var(--assistant-card-sheen), var(--assistant-card-bg);
-  backdrop-filter: var(--assistant-card-backdrop);
-  -webkit-backdrop-filter: var(--assistant-card-backdrop);
+  background: var(--assistant-card-sheen), var(--canvas-pill-active-bg);
   box-shadow: var(--assistant-card-shadow);
-  outline-color: var(--assistant-card-border);
+  border-color: var(--assistant-card-border);
 }
 
 .toolDisclosure[data-error] {
-  outline-color: color-mix(in srgb, var(--negative) 34%, transparent);
+  border-color: color-mix(in srgb, var(--negative) 34%, transparent);
 }
 
 .toolDisclosure[data-error] .disclosureLeading {
@@ -561,13 +532,14 @@
 .commandRow,
 .thinking summary {
   position: relative;
+  z-index: 1;
   display: flex;
   min-width: 0;
   max-width: 100%;
   min-height: 24px;
   align-items: center;
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
   cursor: pointer;
   color: var(--text-secondary, var(--muted, #989ba4));
   font-size: var(--text-body);
@@ -580,8 +552,8 @@
 .toolDisclosure summary,
 .contextDisclosure summary,
 .commandRow {
-  min-height: 34px;
-  padding: 5px 11px;
+  min-height: 32px;
+  padding: 4px 10px;
 }
 
 .eventDisclosure summary::-webkit-details-marker,
@@ -978,8 +950,6 @@
   border: 1px solid var(--canvas-pill-border);
   border-radius: 999px;
   background: var(--canvas-pill-bg);
-  backdrop-filter: blur(20px) saturate(175%);
-  -webkit-backdrop-filter: blur(20px) saturate(175%);
   box-shadow: var(--canvas-pill-shadow);
   color: var(--text);
   font-size: var(--text-meta);
@@ -1032,7 +1002,7 @@
 }
 :global(:root[data-custom-canvas='true']) .replyActivity {
   border-color: var(--line-strong);
-  background: var(--assistant-card-sheen), var(--assistant-card-bg);
+  background: var(--assistant-card-sheen), var(--canvas-pill-active-bg);
 }
 .replyActivity[data-subtle='true'] {
   min-height: 26px;
@@ -1079,7 +1049,17 @@
   animation-play-state: paused;
 }
 .assistant[data-message-status='streaming'] .messageBody > .messageText {
-  animation: conversation-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: conversation-text-enter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes conversation-text-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 @keyframes optical-capsule-sheen {
   0% {
@@ -1218,8 +1198,7 @@
     background: var(--assistant-card-solid);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    outline: 1px solid var(--line-strong);
-    outline-offset: -1px;
+    border-color: var(--line-strong);
   }
 }
 
@@ -1396,8 +1375,7 @@
   }
   .thinking,
   .toolDisclosure {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
+    border-color: CanvasText;
     box-shadow: none;
     animation: none;
   }
@@ -1587,56 +1565,77 @@
     var(--composer-scrim) 100%
   );
 }
-/* 直出画布模式下采用纯半透羽化渐隐层（不再叠加 backdrop-filter，避免与上方液态玻璃输入卡片和左侧边栏形成多层模糊，在 Windows Chromium 运行态局部重绘时引发竖直亮带闪烁），横向探入两侧边栏圆角下方并做羽化过渡，消除交界处竖直硬切缝。 */
+/* 直出画布模式下在窗口上下边缘采用纯光学渐进模糊（不叠纯白/纯黑底色）；横向紧贴侧栏外沿并向正文侧内收羽化，不探入半透玻璃侧栏下方以杜绝多层 backdrop-filter 叠层。 */
 :global(.main-island[data-canvas-direct='true']) .frame {
-  /* 探入距离覆盖浮岛圆角与模糊核半径，且窄于收起态 52px 模式轨，不会越出窗口或波及外缘采样点。 */
-  --progressive-blur-side-bleed: calc(var(--island-radius, 10px) + 28px);
-  --progressive-blur-left-bleed: var(--progressive-blur-side-bleed);
-  --progressive-blur-right-bleed: var(--progressive-blur-side-bleed);
-  --progressive-blur-left-offset: calc(
-    -1 * (var(--window-gap, 8px) + var(--progressive-blur-left-bleed) + 1px)
+  --progressive-blur-bg: transparent;
+  --progressive-blur-backdrop: blur(16px) saturate(1.12);
+  --progressive-blur-top-height: calc(var(--workspace-top, 48px) + 24px);
+  --progressive-blur-top-vertical-mask: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - 34px),
+    rgb(0 0 0 / 0.66) calc(100% - 20px),
+    rgb(0 0 0 / 0.2) calc(100% - 8px),
+    transparent 100%
   );
-  --progressive-blur-right-offset: calc(
-    -1 * (var(--window-gap, 8px) + var(--progressive-blur-right-bleed) + 1px)
-  );
+  /* 羽化宽度窄于最小正文留白（44px），在间隙处归零消除竖直切缝且正文全宽保持完整模糊。 */
+  --progressive-blur-side-feather: 28px;
+  --progressive-blur-left-offset: calc(-1 * var(--window-gap, 8px) - 1px);
+  --progressive-blur-right-offset: calc(-1 * var(--window-gap, 8px) - 1px);
   --progressive-blur-horizontal-mask: linear-gradient(
     to right,
     transparent 0px,
-    rgb(0 0 0 / 0.16) calc(var(--progressive-blur-left-bleed) * 0.35),
-    rgb(0 0 0 / 0.62) calc(var(--progressive-blur-left-bleed) * 0.72),
-    black calc(var(--progressive-blur-left-bleed) + var(--window-gap, 8px) * 0.5),
-    black calc(100% - var(--progressive-blur-right-bleed) - var(--window-gap, 8px) * 0.5),
-    rgb(0 0 0 / 0.62) calc(100% - var(--progressive-blur-right-bleed) * 0.72),
-    rgb(0 0 0 / 0.16) calc(100% - var(--progressive-blur-right-bleed) * 0.35),
+    rgb(0 0 0 / 0.18) calc(var(--progressive-blur-side-feather) * 0.32),
+    rgb(0 0 0 / 0.68) calc(var(--progressive-blur-side-feather) * 0.68),
+    black var(--progressive-blur-side-feather),
+    black calc(100% - var(--progressive-blur-side-feather)),
+    rgb(0 0 0 / 0.68) calc(100% - var(--progressive-blur-side-feather) * 0.68),
+    rgb(0 0 0 / 0.18) calc(100% - var(--progressive-blur-side-feather) * 0.32),
     transparent 100%
   );
   overflow: visible;
   border-radius: 0;
 }
+/* 单标签沉浸态顶部无标签胶囊，收窄顶部渐进模糊至首条静止消息上方（60px）并从窗口顶缘平滑衰减。 */
+:global(.app-shell[data-session-tabs-visible='false'] .main-island[data-canvas-direct='true'])
+  .frame {
+  --progressive-blur-top-height: calc(var(--workspace-top, 48px) + 12px);
+  --progressive-blur-top-vertical-mask: linear-gradient(
+    to bottom,
+    black 0%,
+    black 22%,
+    rgb(0 0 0 / 0.68) 50%,
+    rgb(0 0 0 / 0.2) 78%,
+    transparent 100%
+  );
+}
+/* Windows Chromium 局部重绘下，在液态玻璃输入卡片与顶栏下方叠加带蒙版 backdrop-filter 会触发 D3D11 竖直亮带闪烁，保留同几何纯半透羽化渐隐。 */
+:global(:root[data-platform='win32'] .main-island[data-canvas-direct='true']) .frame {
+  --progressive-blur-bg: light-dark(rgb(236 238 244 / 0.42), rgb(16 17 22 / 0.44));
+  --progressive-blur-backdrop: none;
+}
 /* 右栏收起时主区右侧直接贴近窗口外缘，右端齐平窗口边线不再留白羽化。 */
 :global(.app-shell[data-information-collapsed='true'] .main-island[data-canvas-direct='true'])
   .frame {
-  --progressive-blur-right-bleed: 0px;
   --progressive-blur-right-offset: calc(-1 * var(--window-edge, 8px) - 1px);
   --progressive-blur-horizontal-mask: linear-gradient(
     to right,
     transparent 0px,
-    rgb(0 0 0 / 0.16) calc(var(--progressive-blur-left-bleed) * 0.35),
-    rgb(0 0 0 / 0.62) calc(var(--progressive-blur-left-bleed) * 0.72),
-    black calc(var(--progressive-blur-left-bleed) + var(--window-gap, 8px) * 0.5),
+    rgb(0 0 0 / 0.18) calc(var(--progressive-blur-side-feather) * 0.32),
+    rgb(0 0 0 / 0.68) calc(var(--progressive-blur-side-feather) * 0.68),
+    black var(--progressive-blur-side-feather),
     black 100%
   );
 }
 @media (max-width: 1268px) {
   :global(.main-island[data-canvas-direct='true']) .frame {
-    --progressive-blur-right-bleed: 0px;
     --progressive-blur-right-offset: calc(-1 * var(--window-edge, 8px) - 1px);
     --progressive-blur-horizontal-mask: linear-gradient(
       to right,
       transparent 0px,
-      rgb(0 0 0 / 0.16) calc(var(--progressive-blur-left-bleed) * 0.35),
-      rgb(0 0 0 / 0.62) calc(var(--progressive-blur-left-bleed) * 0.72),
-      black calc(var(--progressive-blur-left-bleed) + var(--window-gap, 8px) * 0.5),
+      rgb(0 0 0 / 0.18) calc(var(--progressive-blur-side-feather) * 0.32),
+      rgb(0 0 0 / 0.68) calc(var(--progressive-blur-side-feather) * 0.68),
+      black var(--progressive-blur-side-feather),
       black 100%
     );
   }
@@ -1645,18 +1644,18 @@
   left: var(--progressive-blur-left-offset);
   right: var(--progressive-blur-right-offset);
   bottom: calc(-1 * var(--window-edge, 8px) - 1px);
-  height: calc(var(--conversation-dock-space, 180px) + var(--window-edge, 8px) + 22px);
+  height: calc(var(--conversation-dock-space, 180px) + var(--window-edge, 8px) + 12px);
   border-radius: 0;
-  background: light-dark(rgb(236 238 244 / 0.44), rgb(16 17 22 / 0.46));
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: var(--progressive-blur-bg);
+  backdrop-filter: var(--progressive-blur-backdrop);
+  -webkit-backdrop-filter: var(--progressive-blur-backdrop);
   mask-image:
     linear-gradient(
       to top,
       black 0%,
-      black 46%,
-      rgb(0 0 0 / 0.62) 70%,
-      rgb(0 0 0 / 0.18) 88%,
+      black 48%,
+      rgb(0 0 0 / 0.72) 68%,
+      rgb(0 0 0 / 0.24) 86%,
       transparent 100%
     ),
     var(--progressive-blur-horizontal-mask);
@@ -1665,44 +1664,41 @@
     linear-gradient(
       to top,
       black 0%,
-      black 46%,
-      rgb(0 0 0 / 0.62) 70%,
-      rgb(0 0 0 / 0.18) 88%,
+      black 48%,
+      rgb(0 0 0 / 0.72) 68%,
+      rgb(0 0 0 / 0.24) 86%,
       transparent 100%
     ),
     var(--progressive-blur-horizontal-mask);
   -webkit-mask-composite: source-in;
 }
+/* 直出画布模式下将正文滚动容器向上延展至窗口顶缘（含主区 1px 透明边框），消除顶栏下沿硬裁切；首屏留出顶栏高度余量，滚动时经由顶部渐进模糊平滑滑出窗口顶缘。 */
+:global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] > .content {
+  margin-top: calc(-1 * var(--workspace-top, 48px) - 1px);
+}
+:global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] > .content > .view {
+  padding-top: calc(var(--workspace-top, 48px) + 20px);
+  scroll-padding-top: calc(var(--workspace-top, 48px) + 12px);
+}
+:global(.app-shell[data-session-tabs-visible='false'] .main-island[data-canvas-direct='true'])
+  .frame[data-composer-overlay]
+  > .content
+  > .view {
+  padding-top: calc(var(--workspace-top, 48px) + 12px);
+}
 :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur {
-  top: calc(-1 * var(--workspace-top, 8px) - 1px);
+  top: calc(-1 * var(--workspace-top, 48px) - 1px);
   left: var(--progressive-blur-left-offset);
   right: var(--progressive-blur-right-offset);
-  height: calc(var(--workspace-top, 8px) + 34px);
+  height: var(--progressive-blur-top-height);
   border-radius: 0;
-  background: light-dark(rgb(236 238 244 / 0.42), rgb(16 17 22 / 0.44));
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  mask-image:
-    linear-gradient(
-      to bottom,
-      black 0%,
-      black calc(100% - 34px),
-      rgb(0 0 0 / 0.62) calc(100% - 20px),
-      rgb(0 0 0 / 0.18) calc(100% - 8px),
-      transparent 100%
-    ),
-    var(--progressive-blur-horizontal-mask);
+  background: var(--progressive-blur-bg);
+  backdrop-filter: var(--progressive-blur-backdrop);
+  -webkit-backdrop-filter: var(--progressive-blur-backdrop);
+  mask-image: var(--progressive-blur-top-vertical-mask), var(--progressive-blur-horizontal-mask);
   mask-composite: intersect;
   -webkit-mask-image:
-    linear-gradient(
-      to bottom,
-      black 0%,
-      black calc(100% - 34px),
-      rgb(0 0 0 / 0.62) calc(100% - 20px),
-      rgb(0 0 0 / 0.18) calc(100% - 8px),
-      transparent 100%
-    ),
-    var(--progressive-blur-horizontal-mask);
+    var(--progressive-blur-top-vertical-mask), var(--progressive-blur-horizontal-mask);
   -webkit-mask-composite: source-in;
 }
 /* 滚动容器不设 mask-image，避免生成 Backdrop Root 阻断内部助手玻璃卡片对底层画布的 backdrop-filter 采样；上下边缘由上方渐进模糊层承接过渡。 */
@@ -1744,6 +1740,9 @@
   .frame[data-composer-overlay]::after {
     background: var(--composer-scrim);
   }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay]::after,
   :global(.main-island[data-canvas-direct='true']) .topProgressiveBlur {
     background: transparent;
@@ -1751,6 +1750,23 @@
     -webkit-backdrop-filter: none;
     mask-image: none;
     -webkit-mask-image: none;
+  }
+  /* 降级模式禁用顶部渐进模糊后取消正文向顶栏延展，防止滚动正文穿出可见边框或裸露在顶栏下方。 */
+  :global(.main-island[data-canvas-direct='true']) .frame[data-composer-overlay] > .content {
+    margin-top: 0;
+  }
+  :global(.main-island[data-canvas-direct='true'])
+    .frame[data-composer-overlay]
+    > .content
+    > .view {
+    padding-top: 20px;
+    scroll-padding-top: 12px;
+  }
+  :global(.app-shell[data-session-tabs-visible='false'] .main-island[data-canvas-direct='true'])
+    .frame[data-composer-overlay]
+    > .content
+    > .view {
+    padding-top: 12px;
   }
 }
 
@@ -1784,7 +1800,8 @@
   bottom: var(--conversation-dock-space, 180px);
 }
 
-/* 对话与 ACP 主区紧贴标签横栏下方的轻薄拖拽带：与顶栏 8px 缝隙衔接形成更宽裕的抓握热区，右侧避开对话/轨迹胶囊与滚动条。 */
+/* 对话与 ACP 主区紧贴标签横栏下方的轻薄拖拽带：分屏或非直出画布态避开对话/轨迹胶囊与滚动条；
+   直出画布态单标签隐藏顶栏时承接顶栏与缝隙带并遮蔽滚出视口的正文控件，多标签展开时收束到顶栏下沿缝隙，绝不覆盖标签交互行。 */
 .topWindowDragStrip {
   position: absolute;
   top: 0;
@@ -1793,6 +1810,17 @@
   height: 22px;
   z-index: 4;
   -webkit-app-region: drag;
+}
+:global(.main-island[data-canvas-direct='true']) .topWindowDragStrip {
+  top: calc(-1 * var(--workspace-top, 48px) - 1px);
+  left: 0;
+  right: 0;
+  height: calc(var(--workspace-top, 48px) + 1px);
+}
+:global(.app-shell[data-session-tabs-visible='true'] .main-island[data-canvas-direct='true'])
+  .topWindowDragStrip {
+  top: calc(-1 * var(--window-gap, 8px) - 1px);
+  height: calc(var(--window-gap, 8px) + 1px);
 }
 :global(:root[data-window-fullscreen='true']) .topWindowDragStrip {
   display: none;

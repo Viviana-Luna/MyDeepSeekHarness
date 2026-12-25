@@ -80,7 +80,7 @@ describe('界面插件插槽生命周期', () => {
       expect(runtime.slots.core.winners('composer.readings')).toHaveLength(0)
       expect(runtime.slots.core.winners('composer.actions')).toHaveLength(0)
       expect(runtime.slots.core.winners('session.info')).toHaveLength(1)
-      expect(runtime.slots.core.winners('workspace.alerts')).toHaveLength(1)
+      expect(runtime.slots.core.winners('workspace.alerts')).toHaveLength(2)
 
       await runtime.uninstall('mydsh.session-ui')
       expect(ids('modes')).toEqual([
@@ -127,6 +127,8 @@ describe('界面插件插槽生命周期', () => {
       expect(runtime.slots.core.winners('session.info')).toHaveLength(1)
       await runtime.uninstall('mydsh.source-control-ui')
       expect(runtime.slots.core.winners('session.info')).toHaveLength(0)
+      expect(runtime.slots.core.winners('workspace.alerts')).toHaveLength(1)
+      await runtime.uninstall('mydsh.acp-ui')
       expect(runtime.slots.core.winners('workspace.alerts')).toHaveLength(0)
       await runtime.uninstall('mydsh.connections-ui')
       expect(runtime.slots.core.winners('composer.actions')).toHaveLength(0)

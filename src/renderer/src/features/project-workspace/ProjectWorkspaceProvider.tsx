@@ -52,6 +52,7 @@ import {
   type FileHistoryEntry,
 } from './workspace-file-mutations.ts'
 import { candidateImportPaths } from '../files/code-navigation.ts'
+import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 import { useFileAutoSave } from './useFileAutoSave.ts'
 import { useProjectFileSync } from './useProjectFileSync.ts'
 
@@ -1507,28 +1508,24 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
       setFileConflict(null)
       setOutlineItems([])
       setCursorLine(null)
-      const recentPath = recentFiles.find(
-        path => path !== relativePath && remaining.some(tab => tab.relativePath === path),
-      )
-      const replacement =
-        recentPath === undefined
-          ? remaining[Math.min(index, remaining.length - 1)]
-          : remaining.find(tab => tab.relativePath === recentPath)
+      const replacement = resolveAdjacentItemAfterClose(current, index)
       if (replacement === undefined) {
         return
       }
+      const beforeGeneration = fileRequestGeneration.current
+      // 关闭文件后的同域回退不抢占主视图，既避免后台关闭文件打断其他页面，也避免异步读盘覆盖跨类型邻近标签切换。
       const opened = await performOpenFile(replacement.relativePath, undefined, {
         preserveTabs: true,
         skipHistory: true,
+        activateView: false,
       })
-      if (!opened)
+      if (!opened && fileRequestGeneration.current === beforeGeneration + 1)
         setOpenFiles(currentTabs =>
           currentTabs.filter(tab => tab.relativePath !== replacement.relativePath),
         )
     },
     [
       performOpenFile,
-      recentFiles,
       selectedFile?.relativePath,
       setCursorLine,
       setFileConflict,

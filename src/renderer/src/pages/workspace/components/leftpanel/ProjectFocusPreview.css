@@ -1,4 +1,4 @@
-/* 项目选择器收起态微徽标与展开态类 Vibe Island 会话预览菜单样式。 */
+/* 项目选择器收起态微徽标、紧凑工作区主菜单与右侧活跃会话详情浮层样式。 */
 
 .project-selector__badge {
   display: inline-flex;
@@ -57,41 +57,41 @@
 }
 
 .project-focus-menu.project-focus-menu--preview {
-  width: min(368px, calc(100vw - 24px));
+  width: min(352px, calc(100vw - 24px));
   max-height: min(560px, calc(100vh - 84px));
+  gap: 2px;
   overflow-y: auto;
-  padding: 8px;
+  padding: 6px;
 }
 
-.project-preview-group {
-  display: grid;
-  gap: 4px;
-  padding: 4px 0;
+.project-preview-divider {
+  width: calc(100% - 12px);
+  height: 1px;
+  margin: 4px 6px;
+  border: 0;
+  background: color-mix(in srgb, var(--line) 82%, transparent);
 }
 
-.project-preview-group + .project-preview-group {
-  margin-top: 2px;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-}
-
-.project-preview-group__header {
-  display: grid;
+.project-focus-menu > button.project-preview-workspace {
   grid-template-columns: 18px minmax(0, 1fr) auto;
-  width: 100%;
-  align-items: center;
+  min-height: 40px;
   gap: 8px;
   padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
-.project-preview-group__header:hover {
+.project-focus-menu > button.project-preview-workspace:hover,
+.project-focus-menu > button.project-preview-workspace:focus-visible,
+.project-focus-menu > button.project-preview-workspace[data-flyout-open='true'] {
   background: var(--surface-hover);
+}
+
+.project-focus-menu > button.project-preview-workspace[data-flyout-open='true'] {
+  border-color: color-mix(in srgb, var(--line-strong) 70%, transparent);
 }
 
 .project-preview-group__meta {
@@ -116,8 +116,33 @@
   white-space: nowrap;
 }
 
+.project-focus-menu > button.project-preview-workspace > .project-preview-workspace__trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.project-preview-workspace__chevron {
+  flex: none;
+  color: var(--faint);
+  transition:
+    color 120ms ease,
+    transform 120ms ease;
+}
+
+.project-focus-menu > button.project-preview-workspace:hover .project-preview-workspace__chevron,
+.project-focus-menu
+  > button.project-preview-workspace[data-flyout-open='true']
+  .project-preview-workspace__chevron {
+  color: var(--text);
+  transform: translateX(1px);
+}
+
 .project-preview-group__counts {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 4px;
   flex: none;
@@ -128,6 +153,8 @@
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
   white-space: nowrap;
 }
 
@@ -141,22 +168,93 @@
   color: var(--accent);
 }
 
-.project-preview-sessions {
+.project-preview-pill[data-tone='negative'] {
+  background: color-mix(in srgb, var(--negative) 16%, transparent);
+  color: var(--negative);
+}
+
+.project-preview-pill[data-tone='positive'] {
+  background: color-mix(in srgb, var(--positive) 16%, transparent);
+  color: var(--positive);
+}
+
+/* 右侧活跃会话详情次级玻璃浮层。 */
+.project-preview-flyout {
+  --submenu-max-height: 460px;
+  position: fixed;
+  z-index: 171;
+  display: flex;
+  flex-direction: column;
+  width: min(336px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 24px));
+  gap: 6px;
+  padding: 8px;
+  overflow: hidden;
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
+}
+
+.project-preview-flyout__header {
   display: grid;
-  gap: 3px;
-  padding-inline-start: 14px;
+  gap: 5px;
+  padding: 2px 4px 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  flex: none;
+}
+
+.project-preview-flyout__title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.project-preview-flyout__title-row strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-preview-flyout__caption {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-preview-flyout__header .project-preview-group__counts {
+  justify-content: flex-start;
+}
+
+.project-preview-flyout__list {
+  display: grid;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .project-preview-session {
   display: grid;
   gap: 5px;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 9px;
   background: color-mix(in srgb, var(--surface-raised) 36%, transparent);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
 }
 
-.project-preview-session:hover {
+.project-preview-session:hover,
+.project-preview-session:focus-within {
   border-color: var(--line);
   background: var(--surface-hover);
 }
@@ -178,6 +276,12 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.project-preview-session__main:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 .project-preview-session__dot {
@@ -279,12 +383,40 @@
   .project-selector__badge-dot[data-kind='running'] {
     animation: none;
   }
+  .project-focus-menu > button.project-preview-workspace,
+  .project-preview-workspace__chevron,
+  .project-preview-session {
+    transition: none;
+  }
+  .project-focus-menu > button.project-preview-workspace:hover .project-preview-workspace__chevron,
+  .project-focus-menu
+    > button.project-preview-workspace[data-flyout-open='true']
+    .project-preview-workspace__chevron {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .project-preview-flyout {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 16px 44px rgb(0 0 0 / 0.28);
+  }
 }
 
 @media (forced-colors: active) {
   .project-selector__badge-count {
     background: Highlight;
     color: HighlightText;
+  }
+  .project-preview-flyout {
+    border-color: CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
   }
   .project-preview-session {
     border-color: CanvasText;

@@ -139,9 +139,19 @@ export function buildInitialSessionSummary(input: {
   readonly resumeRemoteSessionId?: string | null
   readonly initialTitle?: string | null
   readonly initialUpdatedAt?: number | null
+  readonly initialModelId?: string | null
+  readonly initialThoughtLevelId?: string | null
   readonly cachedSnapshot?: CachedAcpSessionSnapshot | null
 }): AcpSessionSummary {
   const cached = input.cachedSnapshot ?? null
+  const initialModelId =
+    input.initialModelId !== undefined && input.initialModelId !== null
+      ? input.initialModelId
+      : (cached?.currentModelId ?? null)
+  const initialThoughtLevelId =
+    input.initialThoughtLevelId !== undefined
+      ? input.initialThoughtLevelId
+      : (cached?.currentThoughtLevelId ?? null)
   const updatedAt =
     typeof input.initialUpdatedAt === 'number' &&
     Number.isFinite(input.initialUpdatedAt) &&
@@ -159,9 +169,9 @@ export function buildInitialSessionSummary(input: {
     title: input.initialTitle?.trim() || cached?.title || '新 ACP 会话',
     status: 'starting',
     enabledDomains: [...input.enabledDomains],
-    currentModelId: cached?.currentModelId ?? null,
+    currentModelId: initialModelId,
     availableModels: cached ? structuredClone(cached.availableModels) : [],
-    currentThoughtLevelId: cached?.currentThoughtLevelId ?? null,
+    currentThoughtLevelId: initialThoughtLevelId,
     availableThoughtLevels: cached ? structuredClone(cached.availableThoughtLevels) : [],
     currentModeId: cached?.currentModeId ?? null,
     availableModes: cached ? structuredClone(cached.availableModes) : [],

@@ -9,6 +9,7 @@ import type {
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
   DesktopOsNotificationMode,
+  DesktopToastPosition,
 } from '../../../shared/appearance.ts'
 import type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 import type {
@@ -60,6 +61,7 @@ export type {
   DesktopFontFamily,
   DesktopMarkdownDefaultView,
   DesktopOsNotificationMode,
+  DesktopToastPosition,
 } from '../../../shared/appearance.ts'
 export type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 export type {
@@ -99,6 +101,7 @@ export interface DesktopSettings {
   notifyOnApproval?: boolean
   notifyOnComplete?: boolean
   osNotificationMode?: DesktopOsNotificationMode
+  toastPosition?: DesktopToastPosition
   shortcuts?: DesktopShortcutOverrides
   islandGap: number
   accentColor: string
@@ -479,7 +482,6 @@ export interface DesktopBridge {
     listener: (event: {
       action:
         | 'close'
-        | 'overview'
         | 'save'
         | 'new-session'
         | 'new-terminal'

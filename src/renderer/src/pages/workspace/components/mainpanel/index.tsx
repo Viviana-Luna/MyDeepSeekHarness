@@ -54,10 +54,11 @@ function useRightIslandTabTransition(
     if (prevIndex >= 0 && nextIndex >= 0 && prevIndex !== nextIndex) {
       offset = nextIndex > prevIndex ? 6 : -6
     }
+    // 仅施加纯位移过渡，避免在包裹对话等毛玻璃视图的 .workspace-island-content 上触发 Backdrop Root。
     const animation = content.animate(
       [
-        { transform: `translate3d(${String(offset)}px, 0, 0)`, opacity: 0.84 },
-        { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+        { transform: `translate3d(${String(offset)}px, 0, 0)` },
+        { transform: 'translate3d(0, 0, 0)' },
       ],
       { duration: 170, easing: 'cubic-bezier(0.2, 0.9, 0.2, 1)' },
     )

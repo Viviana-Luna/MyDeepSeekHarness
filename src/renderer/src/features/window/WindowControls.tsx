@@ -3,15 +3,7 @@
  * 提供常驻窗口状态订阅器、macOS 与 Windows 共用的工作台菜单入口，以及 Windows 启动画面沿用的传统三键组件。
  * 运行在 renderer；持有模块级受限 `window.dshDesktop.window` 监听，在所有订阅方卸载后自动释放。
  */
-import {
-  Globe,
-  LayoutGrid,
-  Maximize2,
-  MessageSquare,
-  Minimize2,
-  Settings,
-  TerminalSquare,
-} from 'lucide-react'
+import { Globe, Maximize2, MessageSquare, Minimize2, Settings, TerminalSquare } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -147,19 +139,17 @@ export function WindowStateSync(): null {
   return null
 }
 
-/** 收口至左上角开关菜单的工作标签新建与平铺动作。 */
+/** 收口至左上角开关菜单的工作标签新建动作。 */
 export interface WindowMenuTabActions {
   readonly items: readonly CreatableWorkTabItem[]
   readonly onCreateTab: (kind: CreatableWorkTabKind) => void
-  readonly onOpenOverview?: (() => void) | undefined
-  readonly overviewDisabled?: boolean | undefined
 }
 
 /** 左上角窗口菜单按钮参数。 */
 export interface WindowMenuButtonProps {
   /** 附加样式类名，用于在收起后的窄模式栏中匹配按钮尺寸。 */
   readonly className?: string | undefined
-  /** 从开关菜单直接创建新标签或打开标签平铺总览的动作集合。 */
+  /** 从开关菜单直接创建新标签的动作集合。 */
   readonly tabActions?: WindowMenuTabActions | undefined
   /** 当前自定义快捷键覆写映射，用于在菜单项右侧渲染实时按键提示。 */
   readonly shortcuts?: DesktopShortcutOverrides | undefined
@@ -198,7 +188,6 @@ function WindowMenuTabSection({
   readonly shortcuts: DesktopShortcutOverrides | undefined
   readonly onDismiss: () => void
 }) {
-  const overviewShortcut = shortcutLabel('tabOverview', shortcuts, platform)
   return (
     <>
       {tabActions.items.map(item => {
@@ -222,25 +211,6 @@ function WindowMenuTabSection({
           </button>
         )
       })}
-      {tabActions.onOpenOverview !== undefined && (
-        <button
-          type="button"
-          role="menuitem"
-          data-window-tab-action="overview"
-          aria-label="平铺选择标签"
-          disabled={tabActions.overviewDisabled}
-          onClick={() => {
-            onDismiss()
-            tabActions.onOpenOverview?.()
-          }}
-        >
-          <LayoutGrid size={15} aria-hidden="true" />
-          <span>平铺选择标签</span>
-          {overviewShortcut !== '' && (
-            <kbd className="window-app-menu__shortcut">{overviewShortcut}</kbd>
-          )}
-        </button>
-      )}
       <hr />
     </>
   )
@@ -405,7 +375,7 @@ function useWindowMenuHover(params: {
 
 /**
  * macOS 与 Windows 共用的工作台左上角快捷菜单入口：
- * 支持悬停 1 秒自动展开或点击立即切换圆角毛玻璃面板，提供新建工作标签、平铺选择标签、进入/退出全屏与应用设置。
+ * 支持悬停 1 秒自动展开或点击立即切换圆角毛玻璃面板，提供新建工作标签、进入/退出全屏与应用设置。
  * 窗口最小化、最大化与关闭已分别交还给 macOS 原生红绿灯与 Windows 右上角液态玻璃胶囊。
  */
 export function WindowMenuButton({

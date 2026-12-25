@@ -93,6 +93,7 @@ function observeFrameScrollport(options: {
   const { frame, track, thumb, scrollportRef, dragRef } = options
   let boundPort: HTMLElement | null = null
   let boundContent: Element | null = null
+  let observedWrappers = new Set<Element>()
   let rafId = 0
 
   const scheduleSync = () => {
@@ -109,7 +110,40 @@ function observeFrameScrollport(options: {
     typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleSync)
   resizeObserver?.observe(track)
 
+  const syncWrapperObservation = (observer: MutationObserver) => {
+    // 仅监听 frame 及其直接壳层子节点的 childList，绝不对整棵对话列表挂 subtree: true，避免虚拟滚动时高频触发。
+    const nextWrappers = new Set<Element>()
+    for (const child of Array.from(frame.children)) {
+      if (
+        child !== track &&
+        !child.classList.contains('workspace-view') &&
+        !child.hasAttribute('data-top-progressive-blur') &&
+        !child.hasAttribute('data-conversation-drag-strip') &&
+        child.getAttribute('role') !== 'separator'
+      ) {
+        nextWrappers.add(child)
+      }
+    }
+    let changed = nextWrappers.size !== observedWrappers.size
+    if (!changed) {
+      for (const node of nextWrappers) {
+        if (!observedWrappers.has(node)) {
+          changed = true
+          break
+        }
+      }
+    }
+    if (!changed) return
+    observedWrappers = nextWrappers
+    observer.disconnect()
+    observer.observe(frame, { childList: true })
+    for (const wrapper of observedWrappers) {
+      observer.observe(wrapper, { childList: true })
+    }
+  }
+
   const bindScrollport = () => {
+    syncWrapperObservation(mutationObserver)
     const nextPort = frame.querySelector<HTMLElement>('.workspace-view')
     const nextContent = nextPort?.firstElementChild ?? null
     if (nextPort === boundPort && nextContent === boundContent) return
@@ -130,7 +164,7 @@ function observeFrameScrollport(options: {
   }
 
   const mutationObserver = new MutationObserver(bindScrollport)
-  mutationObserver.observe(frame, { childList: true, subtree: true })
+  mutationObserver.observe(frame, { childList: true })
   window.addEventListener('blur', onBlur)
   bindScrollport()
 

@@ -8,6 +8,7 @@ import {
   verifyToolOutputReveal,
 } from './conversation-fluid-verifier.ts'
 import { verifyMarkdownBlocks, verifyMarkdownContrast } from './conversation-markdown-verifier.ts'
+import { verifyLongToolScrollAndGlass } from './conversation-scroll-glass-verifier.ts'
 import { pollRenderer, waitForMediaFeature, waitForViewportSettled } from './verification-wait.ts'
 
 interface ConversationPolishOptions {
@@ -573,6 +574,7 @@ export async function verifyConversationPolish(
     publishChunk(options, { type: 'text-delta', index: 0, text: '正在逐步生成的正文。' })
     await verifyStreamingAppearance(win, options)
     await verifyRunningSteps(win, options)
+    await verifyLongToolScrollAndGlass(win, options)
     await verifyMarkdownBlocks(win, options)
     await verifyMarkdownContrast(win)
   } finally {

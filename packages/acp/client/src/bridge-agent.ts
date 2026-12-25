@@ -23,6 +23,7 @@ export const ACP_BRIDGE_AGENT_MARKER = Symbol.for('mydsh.acpBridgeAgent')
 export interface AcpBridgeAgentHandle {
   readonly agent: Agent
   setStatus(status: AgentStatus): void
+  setCwd(cwd: string): void
   pendingInteractions(): AcpUserInteractionRequest[]
   cancelPendingInteractions(reason?: string): void
   respondInteraction(
@@ -190,6 +191,9 @@ export function createAcpBridgeAgent(options: CreateBridgeAgentOptions): AcpBrid
     agent,
     setStatus(status: AgentStatus): void {
       currentStatus = status
+    },
+    setCwd(nextCwd: string): void {
+      ;(memorySession.header as { cwd: string }).cwd = nextCwd
     },
     pendingInteractions(): AcpUserInteractionRequest[] {
       return [...pending.values()].map(item => structuredClone(item.view))

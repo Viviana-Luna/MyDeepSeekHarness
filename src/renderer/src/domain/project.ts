@@ -74,11 +74,11 @@ function displayPath(cwd: string): string {
   return formatProjectDisplayPath(cwd)
 }
 
-/** 返回项目的全部有序路径条目；单路径或兼容对象自动补齐为单元素数组。 */
+/** 返回项目的全部有序路径条目；受管 0 路径项目返回空数组，单路径或兼容对象自动补齐为单元素数组。 */
 export function projectPathsOf(project: ProjectSummary | undefined): readonly ProjectPathEntry[] {
   if (project === undefined) return []
-  if (project.paths !== undefined && project.paths.length > 0) return project.paths
-  if (project.cwd === undefined) return []
+  if (project.paths !== undefined) return project.paths
+  if (project.cwd === undefined || project.cwd === '') return []
   return [
     {
       cwd: project.cwd,
@@ -170,11 +170,16 @@ function buildWorkProjectSummary(options: {
   readonly registeredByPath: ReadonlyMap<string, DesktopProjectDescriptor>
   readonly workWorkspace: DesktopWorkspaceView | undefined
   readonly workWorkspacePath: string | null | undefined
+  readonly excludedSessionIds?: ReadonlySet<string> | undefined
 }): ProjectSummary {
-  const { sessionsById, registeredByPath, workWorkspace, workWorkspacePath } = options
+  const { sessionsById, registeredByPath, workWorkspace, workWorkspacePath, excludedSessionIds } =
+    options
+  const isOwnedElsewhere = (sessionId: string): boolean =>
+    excludedSessionIds !== undefined && excludedSessionIds.has(sessionId)
   if (workWorkspace !== undefined) {
     const registered = registeredByPath.get(normalizeProjectPath(workWorkspace.path))
-    const visibleSessions = workWorkspace.sessionIds.flatMap(sessionId => {
+    const ownSessionIds = workWorkspace.sessionIds.filter(id => !isOwnedElsewhere(id))
+    const visibleSessions = ownSessionIds.flatMap(sessionId => {
       const session = sessionsById.get(sessionId)
       return session === undefined ? [] : [session]
     })
@@ -187,7 +192,7 @@ function buildWorkProjectSummary(options: {
       name: 'Work',
       cwd: workWorkspace.path,
       displayPath: displayPath(workWorkspace.path),
-      sessionIds: [...workWorkspace.sessionIds],
+      sessionIds: ownSessionIds,
       sessionCount: visibleSessions.length,
       lastActivity: visibleSessions.reduce(
         (latest, session) => Math.max(latest, session.updatedAt),
@@ -201,7 +206,9 @@ function buildWorkProjectSummary(options: {
     normalizedPath === ''
       ? []
       : [...sessionsById.values()].filter(
-          session => normalizeProjectPath(session.cwd) === normalizedPath,
+          session =>
+            !isOwnedElsewhere(session.sessionId) &&
+            normalizeProjectPath(session.cwd) === normalizedPath,
         )
   return {
     source: 'legacy',
@@ -271,7 +278,7 @@ export function deriveProjects(
 
 function formatSummaryDisplayPath(paths: readonly ProjectPathEntry[]): string {
   const first = paths[0]
-  if (first === undefined) return ''
+  if (first === undefined) return '未挂载本地路径'
   return paths.length > 1
     ? `${first.displayPath} 等 ${String(paths.length)} 个路径`
     : first.displayPath
@@ -282,9 +289,11 @@ function buildManagedProjectSummary(options: {
   readonly sessionsById: ReadonlyMap<string, SessionSummary>
   readonly workspacesByPath: ReadonlyMap<string, DesktopWorkspaceView>
   readonly registeredByPath: ReadonlyMap<string, DesktopProjectDescriptor>
+  readonly workWorkspace: DesktopWorkspaceView | undefined
   readonly activeCwd: string | undefined
 }): ProjectSummary {
-  const { managed, sessionsById, workspacesByPath, registeredByPath, activeCwd } = options
+  const { managed, sessionsById, workspacesByPath, registeredByPath, workWorkspace, activeCwd } =
+    options
   const pathEntries: ProjectPathEntry[] = managed.paths.map((path, index) => {
     const key = normalizeProjectPath(path)
     const registered = registeredByPath.get(key)
@@ -303,7 +312,7 @@ function buildManagedProjectSummary(options: {
     (normalizedActive === ''
       ? undefined
       : pathEntries.find(entry => normalizeProjectPath(entry.cwd) === normalizedActive)) ??
-    pathEntries[0]!
+    pathEntries[0]
   // 会话严格归属于受管项目自身持久化的 sessionIds，不再按路径聚合无关会话。
   const orderedSessionIds = [...managed.sessionIds]
   const visibleSessions = orderedSessionIds.flatMap(id => {
@@ -311,8 +320,9 @@ function buildManagedProjectSummary(options: {
     return session === undefined ? [] : [session]
   })
   const fallbackWorkspaceId =
-    activeEntry.workspaceId ??
+    activeEntry?.workspaceId ??
     pathEntries.find(entry => entry.workspaceId !== undefined)?.workspaceId ??
+    workWorkspace?.workspaceId ??
     managed.id
   const latestWorkspaceTime = pathEntries.reduce(
     (latest, entry) => {
@@ -325,13 +335,13 @@ function buildManagedProjectSummary(options: {
     source: 'workspace',
     id: managed.id,
     managedProjectId: managed.id,
-    ...(activeEntry.projectAccessId === undefined
+    ...(activeEntry?.projectAccessId === undefined
       ? {}
       : { projectAccessId: activeEntry.projectAccessId }),
     workspaceId: fallbackWorkspaceId,
     name: managed.name,
-    cwd: activeEntry.cwd,
-    activeCwd: activeEntry.cwd,
+    cwd: activeEntry?.cwd ?? '',
+    ...(activeEntry === undefined ? {} : { activeCwd: activeEntry.cwd }),
     displayPath: formatSummaryDisplayPath(pathEntries),
     paths: pathEntries,
     sessionIds: orderedSessionIds,
@@ -419,6 +429,7 @@ export function deriveWorkspaceSpaces(options: {
             sessionsById,
             workspacesByPath,
             registeredByPath,
+            workWorkspace,
             activeCwd: activePathsByProject?.[managed.id],
           }),
         )
@@ -427,9 +438,13 @@ export function deriveWorkspaceSpaces(options: {
           .map(workspace =>
             buildFallbackWorkspaceProject({ workspace, sessionsById, registeredByPath }),
           )
+  const managedOwnedSessionIds = new Set<string>()
   for (const project of projects) {
     if (project.source === 'workspace') {
-      for (const sessionId of project.sessionIds) accountedSessionIds.add(sessionId)
+      for (const sessionId of project.sessionIds) {
+        accountedSessionIds.add(sessionId)
+        if (project.managedProjectId !== undefined) managedOwnedSessionIds.add(sessionId)
+      }
     }
   }
   const workProject = buildWorkProjectSummary({
@@ -437,6 +452,7 @@ export function deriveWorkspaceSpaces(options: {
     registeredByPath,
     workWorkspace,
     workWorkspacePath,
+    excludedSessionIds: managedOwnedSessionIds,
   })
   const orphanSessions = sessions.filter(
     session =>

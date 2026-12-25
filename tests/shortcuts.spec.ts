@@ -57,11 +57,13 @@ describe('desktop shortcuts registry', () => {
         newSession: 'ctrl+n',
         closeWindow: null,
         sessionSearch: undefined,
+        tabOverview: 'CommandOrControl+Shift+O',
       }),
     ).toEqual({
       newSession: 'Control+N',
       closeWindow: null,
     })
+    expect((SHORTCUT_ACTION_IDS as readonly string[]).includes('tabOverview')).toBe(false)
 
     expect(() => parseShortcutOverrides('not-object')).toThrow('快捷键设置必须是键值对象')
     expect(() => parseShortcutOverrides({ unknownCommand: 'F2' })).toThrow(

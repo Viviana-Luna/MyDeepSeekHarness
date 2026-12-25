@@ -184,7 +184,7 @@
     transparent 54%,
     rgb(255 255 255 / 0.045) 100%
   );
-  --assistant-card-backdrop: blur(26px) saturate(185%) brightness(1.06);
+  --assistant-card-backdrop: blur(18px) saturate(175%) brightness(1.05);
   --assistant-card-solid: #2a2a2a;
   --assistant-card-border: rgb(255 255 255 / 0.16);
   --assistant-card-highlight: rgb(255 255 255 / 0.22);
@@ -194,13 +194,37 @@
     0 2px 8px rgb(0 0 0 / 0.18);
   --assistant-inner-surface: rgb(14 15 21 / 0.44);
   --assistant-inner-border: rgb(255 255 255 / 0.1);
-  --user-bubble-bg: color-mix(in srgb, var(--accent) 20%, #303034);
-  --user-bubble-border: color-mix(in srgb, var(--accent) 34%, rgb(255 255 255 / 0.1));
-  --user-bubble-shadow: 0 2px 10px rgb(0 0 0 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.07);
-  --canvas-pill-bg: linear-gradient(172deg, rgb(44 46 56 / 0.56), rgb(26 27 34 / 0.64));
-  --canvas-pill-bg-hover: linear-gradient(172deg, rgb(54 56 68 / 0.68), rgb(34 36 45 / 0.76));
-  --canvas-pill-border: rgb(255 255 255 / 0.16);
-  --canvas-pill-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 4px 14px rgb(0 0 0 / 0.24);
+  --user-bubble-bg: linear-gradient(
+    166deg,
+    color-mix(in srgb, var(--accent) 26%, rgb(54 57 70 / 0.88)) 0%,
+    color-mix(in srgb, var(--accent) 18%, rgb(38 40 50 / 0.9)) 100%
+  );
+  --user-bubble-border: color-mix(in srgb, var(--accent) 34%, rgb(255 255 255 / 0.16));
+  --user-bubble-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 0.5px rgb(255 255 255 / 0.08),
+    0 6px 18px rgb(0 0 0 / 0.24), 0 1px 3px rgb(0 0 0 / 0.16);
+  --canvas-pill-bg: linear-gradient(
+    168deg,
+    rgb(48 50 61 / 0.8) 0%,
+    rgb(33 35 44 / 0.84) 56%,
+    rgb(27 29 37 / 0.88) 100%
+  );
+  --canvas-pill-bg-hover: linear-gradient(
+    168deg,
+    rgb(58 61 74 / 0.88) 0%,
+    rgb(41 43 54 / 0.9) 56%,
+    rgb(34 36 46 / 0.92) 100%
+  );
+  --canvas-pill-active-bg: linear-gradient(
+    168deg,
+    rgb(46 49 60 / 0.86) 0%,
+    rgb(31 33 42 / 0.9) 56%,
+    rgb(25 27 35 / 0.93) 100%
+  );
+  --canvas-pill-border: rgb(255 255 255 / 0.14);
+  --canvas-pill-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 0.5px rgb(255 255 255 / 0.06),
+    0 4px 12px rgb(0 0 0 / 0.22);
   --canvas-pattern-image: none;
   --canvas-pattern-size: 480px 480px;
   --canvas-preset-gradient: var(
@@ -413,7 +437,7 @@
       transparent 56%,
       rgb(255 255 255 / 0.26) 100%
     );
-    --assistant-card-backdrop: blur(26px) saturate(175%) brightness(1.04);
+    --assistant-card-backdrop: blur(18px) saturate(170%) brightness(1.03);
     --assistant-card-solid: #fcfcfd;
     --assistant-card-border: rgb(255 255 255 / 0.78);
     --assistant-card-highlight: rgb(255 255 255 / 0.94);
@@ -423,19 +447,38 @@
       0 8px 24px rgb(15 23 42 / 0.085), 0 2px 6px rgb(15 23 42 / 0.04);
     --assistant-inner-surface: rgb(238 242 249 / 0.58);
     --assistant-inner-border: rgb(15 23 42 / 0.08);
-    --user-bubble-bg: color-mix(in srgb, var(--accent) 10%, #fcfcfd);
-    --user-bubble-border: color-mix(in srgb, var(--accent) 22%, rgb(28 32 40 / 0.05));
-    --user-bubble-shadow: 0 1px 3px rgb(28 32 40 / 0.04), 0 4px 14px rgb(28 32 40 / 0.03);
-    --canvas-pill-bg: linear-gradient(172deg, rgb(255 255 255 / 0.72), rgb(245 247 252 / 0.66));
-    --canvas-pill-bg-hover: linear-gradient(
-      172deg,
-      rgb(255 255 255 / 0.84),
-      rgb(248 250 254 / 0.8)
+    --user-bubble-bg: linear-gradient(
+      166deg,
+      color-mix(in srgb, var(--accent) 11%, rgb(255 255 255 / 0.92)) 0%,
+      color-mix(in srgb, var(--accent) 15%, rgb(246 248 253 / 0.88)) 100%
     );
-    --canvas-pill-border: rgb(255 255 255 / 0.76);
+    --user-bubble-border: color-mix(in srgb, var(--accent) 24%, rgb(255 255 255 / 0.84));
+    --user-bubble-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      0 0 0 0.5px color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.08)),
+      0 4px 16px rgb(15 23 42 / 0.07), 0 1px 2px rgb(15 23 42 / 0.04);
+    --canvas-pill-bg: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.84) 0%,
+      rgb(248 250 254 / 0.8) 56%,
+      rgb(242 245 251 / 0.84) 100%
+    );
+    --canvas-pill-bg-hover: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.92) 0%,
+      rgb(250 251 255 / 0.9) 56%,
+      rgb(245 247 252 / 0.92) 100%
+    );
+    --canvas-pill-active-bg: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.9) 0%,
+      rgb(249 250 254 / 0.88) 56%,
+      rgb(244 246 252 / 0.9) 100%
+    );
+    --canvas-pill-border: rgb(255 255 255 / 0.82);
     --canvas-pill-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.92), 0 0 0 0.5px rgb(15 23 42 / 0.08),
-      0 4px 12px rgb(15 23 42 / 0.07);
+      inset 0 1px 0 rgb(255 255 255 / 0.96), 0 0 0 0.5px rgb(15 23 42 / 0.085),
+      0 4px 12px rgb(15 23 42 / 0.065);
     --canvas-preset-gradient: var(
       --canvas-preset-gradient-light,
       linear-gradient(155deg, #eff0f3 0%, #e7e9ee 54%, #edeef2 100%)
@@ -620,7 +663,7 @@
     transparent 56%,
     rgb(255 255 255 / 0.26) 100%
   );
-  --assistant-card-backdrop: blur(26px) saturate(175%) brightness(1.04);
+  --assistant-card-backdrop: blur(18px) saturate(170%) brightness(1.03);
   --assistant-card-solid: #fcfcfd;
   --assistant-card-border: rgb(255 255 255 / 0.78);
   --assistant-card-highlight: rgb(255 255 255 / 0.94);
@@ -630,15 +673,38 @@
     0 8px 24px rgb(15 23 42 / 0.085), 0 2px 6px rgb(15 23 42 / 0.04);
   --assistant-inner-surface: rgb(238 242 249 / 0.58);
   --assistant-inner-border: rgb(15 23 42 / 0.08);
-  --user-bubble-bg: color-mix(in srgb, var(--accent) 10%, #fcfcfd);
-  --user-bubble-border: color-mix(in srgb, var(--accent) 22%, rgb(28 32 40 / 0.05));
-  --user-bubble-shadow: 0 1px 3px rgb(28 32 40 / 0.04), 0 4px 14px rgb(28 32 40 / 0.03);
-  --canvas-pill-bg: linear-gradient(172deg, rgb(255 255 255 / 0.72), rgb(245 247 252 / 0.66));
-  --canvas-pill-bg-hover: linear-gradient(172deg, rgb(255 255 255 / 0.84), rgb(248 250 254 / 0.8));
-  --canvas-pill-border: rgb(255 255 255 / 0.76);
+  --user-bubble-bg: linear-gradient(
+    166deg,
+    color-mix(in srgb, var(--accent) 11%, rgb(255 255 255 / 0.92)) 0%,
+    color-mix(in srgb, var(--accent) 15%, rgb(246 248 253 / 0.88)) 100%
+  );
+  --user-bubble-border: color-mix(in srgb, var(--accent) 24%, rgb(255 255 255 / 0.84));
+  --user-bubble-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 0 0 0.5px color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.08)),
+    0 4px 16px rgb(15 23 42 / 0.07), 0 1px 2px rgb(15 23 42 / 0.04);
+  --canvas-pill-bg: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.84) 0%,
+    rgb(248 250 254 / 0.8) 56%,
+    rgb(242 245 251 / 0.84) 100%
+  );
+  --canvas-pill-bg-hover: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.92) 0%,
+    rgb(250 251 255 / 0.9) 56%,
+    rgb(245 247 252 / 0.92) 100%
+  );
+  --canvas-pill-active-bg: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.9) 0%,
+    rgb(249 250 254 / 0.88) 56%,
+    rgb(244 246 252 / 0.9) 100%
+  );
+  --canvas-pill-border: rgb(255 255 255 / 0.82);
   --canvas-pill-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.92), 0 0 0 0.5px rgb(15 23 42 / 0.08),
-    0 4px 12px rgb(15 23 42 / 0.07);
+    inset 0 1px 0 rgb(255 255 255 / 0.96), 0 0 0 0.5px rgb(15 23 42 / 0.085),
+    0 4px 12px rgb(15 23 42 / 0.065);
   --canvas-preset-gradient: var(
     --canvas-preset-gradient-light,
     linear-gradient(155deg, #eff0f3 0%, #e7e9ee 54%, #edeef2 100%)

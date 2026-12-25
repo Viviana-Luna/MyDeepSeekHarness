@@ -353,6 +353,12 @@ function buildWorkspaceBarActions(options: {
   }
 }
 
+function isSelectableWorkspaceSpace(project: ProjectSummary): boolean {
+  return (
+    project.source === 'workspace' || project.cwd !== undefined || project.id === WORK_PROJECT_ID
+  )
+}
+
 function useWorkspaceBarState(options: {
   readonly overrideProjectId?: string | null | undefined
   readonly onSelectProject?: ((projectId: string) => void) | undefined
@@ -383,7 +389,7 @@ function useWorkspaceBarState(options: {
   const isDraftSession = hasOverride ? true : session === undefined || session.blank === true
   const isCollapsedNavigation = snapshot.navigationCollapsed === true
   const selectableProjects = useMemo(
-    () => allSpaces.filter(project => project.cwd !== undefined || project.id === WORK_PROJECT_ID),
+    () => allSpaces.filter(isSelectableWorkspaceSpace),
     [allSpaces],
   )
   const activeProject = useMemo(() => {

@@ -44,11 +44,14 @@ import {
 import { useAcpAuthActions, type AuthenticateAcpOptions } from './useAcpAuthActions.ts'
 import { useAcpBuiltinInstall } from './useAcpBuiltinInstall.ts'
 import { useAcpLocalState } from './useAcpLocalState.ts'
-import { useAcpProjectScope, useSyncActiveAcpProject } from './useAcpProjectScope.ts'
+import {
+  useAcpProjectScope,
+  useAcpRemoteLifecycle,
+  useSyncActiveAcpProject,
+} from './useAcpProjectScope.ts'
 import { useAcpQuotaSync } from './useAcpQuotaSync.ts'
 import {
   useAcpEnableToggle,
-  useAcpSessionSubscriptions,
   useAcpStatusSync,
   usePublishAcpWorkTabs,
 } from './useAcpRuntimeSync.tsx'
@@ -370,28 +373,21 @@ function useAcpProviderValue(): {
     store,
   })
 
-  useAcpSessionSubscriptions({
-    sessionOrder: state.sessionOrder,
-    activeSessionIdRef,
-    activeViewRef,
-    sessionStore,
-    setCatalogs: state.setCatalogs,
-    setError: state.setError,
-  })
+  const removeWorkTab = workTabs?.removeTab
+  const onRemoveWorkTab = useCallback((tabId: string) => removeWorkTab?.(tabId), [removeWorkTab])
 
-  const { focusedProject, resolveActiveProject, historyTargets, clearRememberedProjectSession } =
-    useAcpProjectScope({
-      projects: snapshot.projects,
-      workProject: snapshot.workProject,
-      selectedProjectId: snapshot.selectedProjectId,
-      draftProjectId: state.draftProjectId,
-      activeSessionId: state.activeSessionId,
-      activeSessionIdRef,
-      sessionOrderRef,
-      sessionStore,
-      setDraftProjectId: state.setDraftProjectId,
-      setActiveSessionId: state.setActiveSessionId,
-    })
+  const scope = useAcpProjectScope({
+    projects: snapshot.projects,
+    workProject: snapshot.workProject,
+    selectedProjectId: snapshot.selectedProjectId,
+    draftProjectId: state.draftProjectId,
+    activeSessionId: state.activeSessionId,
+    activeSessionIdRef,
+    sessionOrderRef,
+    sessionStore,
+    setDraftProjectId: state.setDraftProjectId,
+    setActiveSessionId: state.setActiveSessionId,
+  })
 
   const inAcpView = snapshot.navigationView === 'acp' || snapshot.activeView === 'acp'
   const quotaSync = useAcpQuotaController({ hostReady, inAcpView, state, sessionStore })
@@ -402,8 +398,8 @@ function useAcpProviderValue(): {
     selectedProfileId: state.selectedProfileId,
     navigationView: snapshot.navigationView,
     activeView: snapshot.activeView,
-    selectedProjectId: focusedProject?.id,
-    historyTargets,
+    selectedProjectId: scope.focusedProject?.id,
+    historyTargets: scope.historyTargets,
     setEnabledState: state.setEnabledState,
     setProfiles: state.setProfiles,
     setProbes: state.setProbes,
@@ -419,9 +415,19 @@ function useAcpProviderValue(): {
     setError: state.setError,
   })
 
+  useAcpRemoteLifecycle({
+    projects: snapshot.projects,
+    hostReady,
+    state,
+    activeSessionIdRef,
+    sessionOrderRef,
+    activeViewRef,
+    sessionStore,
+    onRemoveWorkTab,
+    refreshStatus: sync.refreshStatus,
+  })
+
   const onActivateAcpView = useCallback(() => store.setView('acp'), [store])
-  const removeWorkTab = workTabs?.removeTab
-  const onRemoveWorkTab = useCallback((tabId: string) => removeWorkTab?.(tabId), [removeWorkTab])
   const setEnabled = useAcpEnableToggle({
     enabled: state.enabled,
     sessionOrder: state.sessionOrder,
@@ -445,7 +451,8 @@ function useAcpProviderValue(): {
     draftTurbo: state.draftTurbo,
     sessionOrderRef,
     sessionStore,
-    resolveActiveProject,
+    resolveActiveProject: scope.resolveActiveProject,
+    resolveHistoryTarget: scope.resolveHistoryTarget,
     refreshStatus: sync.refreshStatus,
     probeProfile: sync.probeProfile,
     setSelectedProfileId: state.setSelectedProfileId,
@@ -459,7 +466,7 @@ function useAcpProviderValue(): {
     setError: state.setError,
     onActivateAcpView,
     onRemoveWorkTab,
-    onOpenExplicitDraft: clearRememberedProjectSession,
+    onOpenExplicitDraft: scope.clearRememberedProjectSession,
   })
   const turnActions = useAcpTurnActions(sessionStore, state.setError)
 

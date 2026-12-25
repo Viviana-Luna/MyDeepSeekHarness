@@ -90,9 +90,8 @@ export function assertValidManagedProjectName(name: string): string {
   return normalized
 }
 
-/** 校验并裁剪项目路径列表的基本边界（至少一条且不超过上限）。 */
+/** 校验并裁剪项目路径列表的基本边界（允许 0 个路径表示暂未挂载目录，且不超过上限）。 */
 export function assertValidManagedProjectPathList(paths: readonly string[]): string[] {
-  if (paths.length === 0) throw new Error('项目至少需要配置一个本地路径')
   if (paths.length > MAX_PROJECT_PATHS) {
     throw new Error(`单个项目最多只能配置 ${String(MAX_PROJECT_PATHS)} 个路径`)
   }
@@ -100,6 +99,7 @@ export function assertValidManagedProjectPathList(paths: readonly string[]): str
   for (const item of paths) {
     const value = item.trim()
     if (!value) throw new Error('项目路径不能为空')
+    if (value.includes('\0')) throw new Error('项目路径包含非法空字符')
     if (value.length > 4_096) throw new Error('项目路径过长')
     trimmed.push(value)
   }

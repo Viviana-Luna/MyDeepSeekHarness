@@ -717,10 +717,15 @@
 .scm-overview {
   display: grid;
   place-items: center;
+  -webkit-app-region: drag;
+}
+:root[data-window-fullscreen='true'] .scm-overview {
+  -webkit-app-region: no-drag;
 }
 .scm-overview__hero {
   width: min(660px, calc(100% - 60px));
   text-align: center;
+  -webkit-app-region: no-drag;
 }
 .scm-overview__hero > svg {
   color: var(--accent);

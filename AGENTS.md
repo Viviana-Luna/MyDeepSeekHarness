@@ -13,6 +13,30 @@
 - 用户扩展是明确受信任的原生代码；Cordis 及 React 错误边界不提供安全沙箱。官方插件转换器由 AI 修改源码形成 MyDSH 插件，不是通用兼容层，也不能自行修改 MyDSH 核心。
 - 对话与轨迹从同一份 Session 日志投影。导入先预览并校验来源摘要，保留原数据，导入任务保持停止。凭据使用 DSH 的本地文件提供方，存于 MyDSH 私有目录的 credentials.yaml（macOS 使用 0600，Windows 使用仅当前用户与 SYSTEM 可访问的受保护 DACL）；设置配置文件只保存引用，默认密文展示，仅允许受信任的本地设置页在用户主动点击「显示」或「复制」时经主进程按需读取本机凭据明文（隐藏、切换或关闭后立即清零），严禁将密钥暴露给 Agent、普通配置文件、远端插件接口或普通日志。
 
+## 渲染材质、动效与滚动性能约束
+
+桌面工作台必须在保留液态玻璃浮岛质感（适配默认画布预设、自定义壁纸与明暗主题）的同时，保证标签切换无模糊跳变、长会话快速滚动流畅且不闪白。所有 renderer 界面改动必须遵守以下分层预算与实现约束：
+
+- **光学材质分层与单层模糊预算**：
+  - **常驻外壳与浮层**（侧栏、非对话主浮岛、右侧信息浮岛、顶部标签栏、底部输入卡片、弹出菜单与对话框）：保持单层 CSS `backdrop-filter` 光学折射、斜向微光与高光描边；其内部子容器（模式轨、列表区、编辑器、卡片内代码块/表格/引用）不得叠加第二层 `backdrop-filter`。
+  - **直出画布对话流中的稀疏大卡片**（助手回复主气泡、ACP 计划/审批卡，单屏通常 1～3 块）：允许保留单层 `backdrop-filter`，模糊半径克制在 `16px～20px` 区间，卡片内部嵌套块不再叠糊。
+  - **高频密排滚动行**（工具调用、Think、上下文、命令、过程折叠条、消息操作条、等待胶囊等单屏可出现 10～30+ 条的列表项）：收起态严禁逐行挂独立 `backdrop-filter`，统一采用高透光感 CSS 半透渐变底色、顶部内高光切边与柔和描边/微影来承接液态玻璃视觉一致性，避免几十个 `<details>` 离屏 RenderSurface 抢占 GPU 模糊与光栅化瓦片导致滚入视口时先空白后闪出。
+  - **滚动区边缘渐隐**：最多使用单层渐进模糊或纯半透羽化渐隐（Windows 端禁用带蒙版 `backdrop-filter` 以防 D3D11 闪烁）；禁止给滚动容器自身设置 `mask-image` 或 `clip-path`。
+- **严禁在玻璃祖先上触发 Backdrop Root 动画**：
+  - 按 CSS Filter Effects Level 2 与 Chromium 合成规则，任意祖先节点在动画期间出现 `opacity < 1`、`filter`、`mask-image`、`clip-path` 或 `mix-blend-mode` 都会临时建立 Backdrop Root，截断内部所有 `backdrop-filter` 对外层 `.background-layer` 画布的采样，导致「先变透明无模糊、动画结束再跳回模糊」。
+  - 包含直出画布玻璃卡片或毛玻璃浮岛的公共容器（如 `.work-tab-panel`、`.workspace-island-content`）在标签切换、新建/切换会话、分屏合并或模式切换时，禁止施加 `opacity < 1` 或 `filter` 过渡；仅允许纯 `transform: translate3d(...)` 轻位移或直接落位。
+  - 若单个运行中行或控件需要淡入动效，只允许作用于不含 `backdrop-filter` 的内部文本/图标前景层，不得包裹整个毛玻璃外框；弹层形变继续沿用兄弟 backdrop 层隔离方案。
+- **WebGL2 `GlassLayer` 使用边界（`my-liquid-glass-ui`）**：
+  - 严禁在可变长度的滚动列表或消息流内部（用户气泡、工具行、列表项等）挂载依赖整页 `drawDom` 截图的 WebGL2 `GlassLayer`（`material="clear"`）；用户消息气泡统一使用纯 CSS 光学表面（主题微彩半透底 + 内高光切边 + 柔影），兼顾自定义壁纸质感、跨平台文字锐度与零滚动重绘开销。
+  - 仅允许在固定数量、位置稳定的常驻交互控件（如输入区紧凑胶囊、独立弹窗/卡片）上按需使用 WebGL2 玻璃层，且滚动对话区时不得触发整棵 `document.body` 的逐帧 `drawDom` 或在 `scroll` 回调中批量同步读取布局几何；坐落在已模糊玻璃卡上的静态按钮优先使用 `material="tinted"` 或纯 CSS 光学胶囊。
+- **滚动热路径与动态虚拟列表约束**：
+  - `scroll` 事件热路径禁止 Layout Thrashing：不得在同一滚动回调内先改写会标脏子树样式的 DOM 属性（如 `data-scrolling`）再同步执行 `querySelectorAll` 与 `getBoundingClientRect()`；阅读锚点持久化（如 `rememberReadingAnchor`）须延迟至滚动静止（idle 防抖）后计算。
+  - 动态虚拟列表（`useDynamicVirtualList`）须提供足以覆盖高刷触控板惯性快滑的缓冲区（`overscanPx` 不低于 `1200px～1600px`），行高更新优先依赖 `ResizeObserver` 增量同步，避免每次窗口切片移动时同步全量测量全部挂载行并引发同帧二次重渲染；短对话禁止对带复杂玻璃/折叠结构的列表项启用 `content-visibility: auto`。
+  - 对话流单行组件（用户、助手、工具、Think）必须通过 `memo` 与稳定回调隔离，滚动更新虚拟窗口范围时，留在视口内的既有行不得重复执行 Markdown 解析或整行重排；避免在包裹虚拟列表的外框上挂载无过滤的 `{ childList: true, subtree: true }` `MutationObserver` 执行重操作。
+- **跨平台一致性与降级**：
+  - Windows 端延续防 D3D11 闪烁与 ClearType 亚像素清晰度保护（避免文字容器外层叠圆角 `overflow: hidden` 半透蒙版或 WebGL2 canvas 底面）。
+  - 所有分级玻璃与半透高光表面必须在 `prefers-reduced-transparency: reduce`、`prefers-contrast: more`、`forced-colors: active` 下统一回退为清晰边界实色表面，在 `prefers-reduced-motion: reduce` 下关闭全部位移与过渡动效。
+
 ## 项目结构
 
 ```text
@@ -47,7 +71,7 @@ pnpm run verify
 - 先读取 `README.md`、`docs/renderer.md`、`docs/code-style.md` 和本次涉及的实际代码，再修改。My Workflow 关闭时，不自动读取或维护外部 Markdown 工作区。
 - MyDSH 自有代码遵守 `docs/code-style.md`：提交前运行 `pnpm run format`；单个函数和文件不超过规范上限；每个文件写明职责，每个导出声明写中文 JSDoc，行内注释说明原因而不是复述代码。`.oxlintrc.json` 与 `scripts/comment-debt.json` 中的豁免清单只减不增。
 - 生命周期、子进程、导航、IPC、权限或本地文件变更必须覆盖失败路径和清理路径，并运行真实 Electron 验收。
-- UI 改动必须同时检查 1280×800 默认窗口、放大窗口、明暗主题、透明合成、描边连续性和无障碍降级。
+- UI 改动必须同时检查 1280×800 默认窗口、放大窗口、明暗主题、透明合成、描边连续性与无障碍降级；涉及浮岛材质、切换动效或滚动列表的改动，还须在真实 Electron 窗口下核验切标签/新开会话无模糊跳变，以及 50+ 工具调用长会话在默认预设与自定义壁纸下快速上下滚动无闪白与掉帧。
 - 不提交 `.env`、证书、签名私钥、公证凭据、用户设置、会话数据、截图缓存或构建输出。
 - 未经用户明确授权，不 push、不创建 Release、不签名、不公证、不发布安装包。
 - 文件以一个换行结尾；提交前运行 `git diff --cached --check`。

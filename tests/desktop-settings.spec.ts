@@ -72,6 +72,7 @@ describe('Electron 自有桌面设置', () => {
       notifyOnApproval: true,
       notifyOnComplete: true,
       osNotificationMode: 'background',
+      toastPosition: 'top-right',
       shortcuts: {},
       islandGap: 8,
       accentColor: '#4d6bfe',

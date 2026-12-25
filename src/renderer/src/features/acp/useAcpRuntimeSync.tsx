@@ -13,10 +13,13 @@ import {
   subscribeAcpSessionEvents,
 } from './acp-client.ts'
 import {
+  applyStatusHistory,
   catalogFromProbe,
   catalogFromSummary,
+  collectMergedHistory,
   extractEventSummary,
   mergeCatalogMap,
+  mergeHistoryLists,
 } from './acp-catalog-merge.ts'
 import { applyAcpSessionEvents, createInitialAcpSessionState } from './acp-reducer.ts'
 import type { AcpSessionStore } from './acp-session-store.ts'
@@ -74,15 +77,32 @@ export function useAcpSessionSubscriptions(options: {
   readonly sessionStore: AcpSessionStore
   readonly setCatalogs: Dispatch<SetStateAction<Record<string, AcpProfileCatalog>>>
   readonly setError: (message: string | null) => void
+  readonly onSessionClosed?: (sessionId: string) => void
 }): void {
-  const { sessionOrder, activeSessionIdRef, activeViewRef, sessionStore, setCatalogs, setError } =
-    options
+  const {
+    sessionOrder,
+    activeSessionIdRef,
+    activeViewRef,
+    sessionStore,
+    setCatalogs,
+    setError,
+    onSessionClosed,
+  } = options
   const streamsRef = useRef(new Map<string, () => void>())
   const pendingEventsRef = useRef(new Map<string, AcpSessionEvent[]>())
   const rafIdRef = useRef(0)
 
   const applySessionBatch = useCallback(
     (id: string, events: readonly AcpSessionEvent[]) => {
+      const closedByRemote = events.some(
+        event =>
+          (event.type === 'session' && event.session.status === 'closed') ||
+          (event.type === 'snapshot' && event.snapshot.session.status === 'closed'),
+      )
+      if (closedByRemote) {
+        onSessionClosed?.(id)
+        return
+      }
       const focused = activeViewRef.current === 'acp' && activeSessionIdRef.current === id
       sessionStore.updateSession(id, current =>
         current ? applyAcpSessionEvents(current, events, focused) : current,
@@ -92,7 +112,7 @@ export function useAcpSessionSubscriptions(options: {
         setCatalogs(prev => mergeCatalogMap(prev, catalogs))
       }
     },
-    [activeSessionIdRef, activeViewRef, sessionStore, setCatalogs],
+    [activeSessionIdRef, activeViewRef, onSessionClosed, sessionStore, setCatalogs],
   )
 
   const flushPendingEvents = useCallback(() => {
@@ -224,32 +244,6 @@ export function usePublishAcpWorkTabs(input: {
     syncTabs()
     return sessionStore.subscribeMeta(syncTabs)
   }, [activeSessionId, busy, enabled, publishAcpGroup, sessionStore])
-}
-
-function mergeHistoryLists(
-  previous: readonly AcpHistorySessionItem[],
-  incoming: readonly AcpHistorySessionItem[],
-  replaced?: { readonly profileId: string; readonly projectIds: ReadonlySet<string> },
-): readonly AcpHistorySessionItem[] {
-  const merged = new Map<string, AcpHistorySessionItem>()
-  for (const item of previous) {
-    if (
-      replaced &&
-      item.profileId === replaced.profileId &&
-      replaced.projectIds.has(item.projectId)
-    )
-      continue
-    merged.set(`${item.profileId}:${item.remoteSessionId}`, item)
-  }
-  for (const item of incoming) merged.set(`${item.profileId}:${item.remoteSessionId}`, item)
-  return [...merged.values()].toSorted((left, right) => right.updatedAt - left.updatedAt)
-}
-
-function collectMergedHistory(
-  settled: readonly PromiseSettledResult<readonly AcpHistorySessionItem[]>[],
-): readonly AcpHistorySessionItem[] {
-  const incoming = settled.flatMap(result => (result.status === 'fulfilled' ? result.value : []))
-  return mergeHistoryLists([], incoming)
 }
 
 function collectStatusCatalogs(data: {
@@ -455,67 +449,72 @@ export function useAcpStatusSync(input: {
     [setCatalogs, setError, setProbes, setProbingProfileId],
   )
 
-  const refreshStatus = useCallback(async () => {
-    if (!hostReady) return
-    try {
-      const data = await fetchAcpStatus()
-      const nextEnabled = typeof data.enabled === 'boolean' ? data.enabled : true
-      setEnabledState(nextEnabled)
-      setProfiles(data.profiles)
-      setProbes(prev => {
-        const next = { ...prev }
-        for (const item of data.probes) next[item.profileId] = item
-        return next
-      })
-      setCatalogs(prev => mergeCatalogMap(prev, collectStatusCatalogs(data)))
-      hydrateQuotas?.(data.quotas)
-      setSelectedProfileId(current => pickSelectedProfileId(current, data.profiles))
-      const nextOrder = data.sessions.map(item => item.id)
-      const activeIds = new Set(nextOrder)
-      sessionStore.replaceAll(prev => {
-        const next: Record<string, AcpLiveSessionState> = {}
-        for (const item of data.sessions) {
-          next[item.id] = prev[item.id]
-            ? { ...prev[item.id]!, summary: item }
-            : createInitialAcpSessionState(item)
+  const refreshStatus = useCallback(
+    async (options?: { readonly replaceHistory?: boolean }) => {
+      if (!hostReady) return
+      try {
+        const data = await fetchAcpStatus()
+        const nextEnabled = typeof data.enabled === 'boolean' ? data.enabled : true
+        setEnabledState(nextEnabled)
+        setProfiles(data.profiles)
+        setProbes(prev => {
+          const next = { ...prev }
+          for (const item of data.probes) next[item.profileId] = item
+          return next
+        })
+        setCatalogs(prev => mergeCatalogMap(prev, collectStatusCatalogs(data)))
+        hydrateQuotas?.(data.quotas)
+        setSelectedProfileId(current => pickSelectedProfileId(current, data.profiles))
+        const nextOrder = data.sessions.map(item => item.id)
+        const activeIds = new Set(nextOrder)
+        sessionStore.replaceAll(prev => {
+          const next: Record<string, AcpLiveSessionState> = {}
+          for (const item of data.sessions) {
+            next[item.id] = prev[item.id]
+              ? { ...prev[item.id]!, summary: item }
+              : createInitialAcpSessionState(item)
+          }
+          return next
+        })
+        sessionStore.setOrder(nextOrder)
+        if (data.history !== undefined) {
+          const incoming = data.history
+          setHistory(prev =>
+            applyStatusHistory(prev, nextEnabled, incoming, Boolean(options?.replaceHistory)),
+          )
+        } else if (!nextEnabled) {
+          setHistory([])
         }
-        return next
-      })
-      sessionStore.setOrder(nextOrder)
-      if (data.history !== undefined) {
-        const localItems = data.history
-        setHistory(prev => (nextEnabled ? mergeHistoryLists(prev, localItems) : []))
-      } else if (!nextEnabled) {
-        setHistory([])
+        setSessionOrder(nextOrder)
+        setActiveSessionId(current => (current && activeIds.has(current) ? current : null))
+        // 仅在用户实际进入 ACP 视图时再按需拉起首次探测，避免开机常驻外部 ACP 进程。
+        if (nextEnabled && data.profiles.length > 0 && data.probes.length === 0) {
+          const firstId = data.profiles[0]!.id
+          if (inAcpViewRef.current) void probeProfile(firstId)
+          else pendingAutoProbeIdRef.current = firstId
+        } else {
+          pendingAutoProbeIdRef.current = null
+        }
+      } catch (cause) {
+        setError(formatAcpError(cause, '读取 ACP 状态失败'))
       }
-      setSessionOrder(nextOrder)
-      setActiveSessionId(current => (current && activeIds.has(current) ? current : null))
-      // 仅在用户实际进入 ACP 视图时再按需拉起首次探测，避免开机常驻外部 ACP 进程。
-      if (nextEnabled && data.profiles.length > 0 && data.probes.length === 0) {
-        const firstId = data.profiles[0]!.id
-        if (inAcpViewRef.current) void probeProfile(firstId)
-        else pendingAutoProbeIdRef.current = firstId
-      } else {
-        pendingAutoProbeIdRef.current = null
-      }
-    } catch (cause) {
-      setError(formatAcpError(cause, '读取 ACP 状态失败'))
-    }
-  }, [
-    hostReady,
-    hydrateQuotas,
-    probeProfile,
-    sessionStore,
-    setActiveSessionId,
-    setCatalogs,
-    setEnabledState,
-    setError,
-    setHistory,
-    setProbes,
-    setProfiles,
-    setSelectedProfileId,
-    setSessionOrder,
-  ])
+    },
+    [
+      hostReady,
+      hydrateQuotas,
+      probeProfile,
+      sessionStore,
+      setActiveSessionId,
+      setCatalogs,
+      setEnabledState,
+      setError,
+      setHistory,
+      setProbes,
+      setProfiles,
+      setSelectedProfileId,
+      setSessionOrder,
+    ],
+  )
 
   useEffect(() => {
     if (hostReady) void refreshStatus()

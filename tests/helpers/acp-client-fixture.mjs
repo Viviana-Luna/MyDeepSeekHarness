@@ -454,7 +454,7 @@ function createMockToolRegistry(ctx) {
 }
 
 /** 创建带隔离临时目录、Mock ACP 服务端与模拟 MCP Bridge 的完整测试环境。 */
-export async function createAcpTestHarness(tempDirs) {
+export async function createAcpTestHarness(tempDirs, harnessOptions = {}) {
   const root = await mkdtemp(join(tmpdir(), 'mydsh-acp-test-'))
   tempDirs.push(root)
   const projectDir = join(root, 'workspace')
@@ -487,11 +487,23 @@ export async function createAcpTestHarness(tempDirs) {
   ctx.provide('dshHomePath', (...parts) => join(dataDir, ...parts))
   ctx.provide('mydshConfigPath', (...parts) => join(configDir, ...parts))
   ctx.provide('mydshConnectionSystem', { token: TEST_ACP_WINDOW_TOKEN })
+  const defaultWorkspaces = [
+    { id: 'ws-1', path: projectDir, title: '测试项目' },
+    ...(typeof harnessOptions.extraWorkspaces === 'function'
+      ? harnessOptions.extraWorkspaces({ root, projectDir, dataDir })
+      : []),
+  ]
+  const workspaceMap = new Map(defaultWorkspaces.map(item => [String(item.id), item]))
   ctx.provide('workspaceRegistry', {
-    get: id =>
-      String(id) === 'ws-1' ? { id: 'ws-1', path: projectDir, title: '测试项目' } : undefined,
-    list: () => [{ id: 'ws-1', path: projectDir, title: '测试项目' }],
+    get: id => workspaceMap.get(String(id)),
+    list: () => [...workspaceMap.values()],
   })
+  if (typeof harnessOptions.managedProjects === 'function') {
+    const managedList = harnessOptions.managedProjects({ root, projectDir, dataDir })
+    ctx.provide('mydshProjects', {
+      list: async () => managedList,
+    })
+  }
 
   const leases = new CliLeaseStore()
   const toolRegistry = createMockToolRegistry(ctx)

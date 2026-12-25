@@ -5,6 +5,7 @@
 import {
   DEFAULT_DESKTOP_CANVAS_PRESET,
   DEFAULT_DESKTOP_EMPTY_CONVERSATION_POSITION,
+  DEFAULT_DESKTOP_TOAST_POSITION,
   DESKTOP_CANVAS_COLOR_SCHEMES,
   DESKTOP_CANVAS_PRESETS,
   DESKTOP_CLOSE_BEHAVIORS,
@@ -17,6 +18,7 @@ import {
   DESKTOP_ISLAND_GAP_RANGE,
   DESKTOP_MARKDOWN_DEFAULT_VIEWS,
   DESKTOP_OS_NOTIFICATION_MODES,
+  DESKTOP_TOAST_POSITIONS,
   type DesktopCanvasColorScheme,
   type DesktopCanvasPreset,
   type DesktopCloseBehavior,
@@ -26,6 +28,7 @@ import {
   type DesktopFontFamily,
   type DesktopMarkdownDefaultView,
   type DesktopOsNotificationMode,
+  type DesktopToastPosition,
 } from '../../shared/appearance.ts'
 import { parseShortcutOverrides, type DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 import { isRecord } from '../../shared/validation.ts'
@@ -61,6 +64,7 @@ export interface DesktopSettingsPatch {
   notifyOnApproval?: boolean
   notifyOnComplete?: boolean
   osNotificationMode?: DesktopOsNotificationMode
+  toastPosition?: DesktopToastPosition
   shortcuts?: DesktopShortcutOverrides
   islandGap?: number
   accentColor?: string
@@ -88,6 +92,7 @@ export interface StoredDesktopSettings {
   notifyOnApproval: boolean
   notifyOnComplete: boolean
   osNotificationMode: DesktopOsNotificationMode
+  toastPosition: DesktopToastPosition
   shortcuts: DesktopShortcutOverrides
   islandGap: number
   accentColor: string
@@ -127,6 +132,7 @@ export const DEFAULT_STORED_DESKTOP_SETTINGS: StoredDesktopSettings = {
   notifyOnApproval: true,
   notifyOnComplete: true,
   osNotificationMode: 'background',
+  toastPosition: DEFAULT_DESKTOP_TOAST_POSITION,
   shortcuts: {},
   islandGap: DESKTOP_ISLAND_GAP_RANGE.default,
   accentColor: '#4d6bfe',
@@ -157,6 +163,7 @@ export const PATCHABLE_DESKTOP_SETTINGS_FIELDS = [
   'notifyOnApproval',
   'notifyOnComplete',
   'osNotificationMode',
+  'toastPosition',
   'shortcuts',
   'islandGap',
   'accentColor',
@@ -205,6 +212,7 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
       'notifyOnApproval',
       'notifyOnComplete',
       'osNotificationMode',
+      'toastPosition',
       'shortcuts',
     ],
   },
@@ -342,6 +350,13 @@ const STORED_FIELD_APPLIERS: {
       raw,
       DESKTOP_OS_NOTIFICATION_MODES,
       '系统通知策略必须是 background、always 或 off',
+    )
+  },
+  toastPosition: (t, raw) => {
+    t.toastPosition = normalizeEnumValue(
+      raw,
+      DESKTOP_TOAST_POSITIONS,
+      '应用内通知位置必须是 top-left、top-center 或 top-right',
     )
   },
   shortcuts: (t, raw) => {

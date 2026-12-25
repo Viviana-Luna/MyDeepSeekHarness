@@ -122,7 +122,7 @@ describe('原生窗口缩放生命周期', () => {
     warn.mockRestore()
   })
 
-  it('原生缩放边窄于 8px 外缘留白，启用 Aero Snap 非客户区接管并锁定标题栏拖动箭头光标', () => {
+  it('原生缩放边窄于 8px 外缘留白，启用 Aero Snap 非客户区接管、回收 DWM 伪标题按钮与最大化顶边拖动', () => {
     const nativeSource = readFileSync(resolve('native/window-background.cc'), 'utf8')
     const edgeMatch = /double\s+edge\s*=\s*([0-9.]+)\s*\*\s*scale/.exec(nativeSource)
     expect(edgeMatch).not.toBeNull()
@@ -130,7 +130,13 @@ describe('原生窗口缩放生命周期', () => {
     expect(nativeSource).toContain('return HTCAPTION;')
     expect(nativeSource).toContain('if (hit == HTCAPTION) return HTTRANSPARENT;')
     expect(nativeSource).toContain('WS_THICKFRAME | WS_CAPTION | WS_SYSMENU')
-    expect(nativeSource).toContain('message == WM_NCCALCSIZE')
+    expect(nativeSource).toContain('if (message == WM_NCCALCSIZE)')
+    expect(nativeSource).toContain('isPhantomNonClientCaptionHit')
+    expect(nativeSource).toContain('HTMINBUTTON')
+    expect(nativeSource).toContain('HTMAXBUTTON')
+    expect(nativeSource).toContain('HTCLOSE')
+    expect(nativeSource).toContain('HTSYSMENU')
+    expect(nativeSource).toContain('isTopResizeHit(hit)')
     expect(nativeSource).toContain('DWMWA_COLOR_NONE')
     expect(nativeSource).toContain('if (LOWORD(lParam) == HTCAPTION)')
     expect(nativeSource).toContain('if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION)')
@@ -141,20 +147,21 @@ describe('原生窗口缩放生命周期', () => {
       'utf8',
     )
     expect(topbarSource).toContain('className="session-tabs-slot" data-window-drag-strip="true"')
-    expect(topbarSource).toContain("'--session-tab-frame-slots'")
+    expect(topbarSource).not.toContain("'--session-tab-frame-slots'")
     expect(topbarSource).toContain('<WindowControlsCapsule />')
 
     const sessionTabsCss = readFileSync(
       resolve('src/renderer/src/pages/workspace/components/topbar/session-tabs.css'),
       'utf8',
     )
-    expect(sessionTabsCss).toContain('padding-right: clamp(48px, 6vw, 96px);')
-    expect(sessionTabsCss).toContain(
-      'max-width: min(100%, calc(var(--session-tab-frame-slots, 99) * 260px + 8px));',
-    )
+    expect(sessionTabsCss).not.toContain('padding-right: clamp(48px, 6vw, 96px);')
+    expect(sessionTabsCss).not.toContain('calc(var(--session-tab-frame-slots')
+    expect(sessionTabsCss).toContain('.session-tabs-frame {')
+    expect(sessionTabsCss).toContain('-webkit-app-region: drag;')
 
     const layoutCss = readFileSync(resolve('src/renderer/src/styles/layout.css'), 'utf8')
     expect(layoutCss).toContain(":root[data-window-fullscreen='true'] .session-tabs-slot,")
+    expect(layoutCss).toContain(":root[data-window-fullscreen='true'] .session-tabs-frame,")
     expect(layoutCss).toContain(":root[data-window-fullscreen='true'] .browser-toolbar,")
     expect(layoutCss).toContain('grid-template-rows: var(--session-chrome-height) minmax(0, 1fr);')
 

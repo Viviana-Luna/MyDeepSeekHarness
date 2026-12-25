@@ -143,7 +143,7 @@ export function parseLayoutRequest(
   }
 }
 
-/** 转发内置浏览器聚焦时的工作标签快捷键（关闭、总览、新聊天、搜索、Work）与窗口全屏/关闭快捷键。 */
+/** 转发内置浏览器聚焦时的工作标签快捷键（关闭、新聊天、新终端、新浏览器、搜索、Work）与窗口全屏/关闭快捷键。 */
 export function forwardBrowserGuestShortcut(params: {
   readonly event: Event
   readonly input: Input
@@ -182,11 +182,6 @@ export function forwardBrowserGuestShortcut(params: {
   if (matchElectronInput(input, resolveShortcut('closeTab', shortcuts, platform), platform)) {
     event.preventDefault()
     hostContents.send('mydsh:workspace:tab-action', { action: 'close', browserId: tabId })
-  } else if (
-    matchElectronInput(input, resolveShortcut('tabOverview', shortcuts, platform), platform)
-  ) {
-    event.preventDefault()
-    hostContents.send('mydsh:workspace:tab-action', { action: 'overview', browserId: tabId })
   } else if (
     matchElectronInput(input, resolveShortcut('newSession', shortcuts, platform), platform)
   ) {

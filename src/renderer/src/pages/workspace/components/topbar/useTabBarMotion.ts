@@ -5,6 +5,7 @@
  * 运行在 renderer；持有 WAAPI 动画句柄与临时残影 DOM 节点，在隐藏、切组、减少动态或卸载时统一清理。
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { readElementTranslateX } from './tab-glass-physics.ts'
 
 /** 启用顶部标签栏增删与重排过渡所需的容器引用与布局信号。 */
 export interface UseTabBarMotionOptions {
@@ -57,17 +58,6 @@ function isReducedMotionPreferred(): boolean {
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
-}
-
-function readCurrentTranslateX(element: HTMLElement): number {
-  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 0
-  const transform = window.getComputedStyle(element).transform
-  if (!transform || transform === 'none') return 0
-  if (typeof DOMMatrixReadOnly === 'function') {
-    const matrix = new DOMMatrixReadOnly(transform)
-    return Number.isFinite(matrix.m41) ? matrix.m41 : 0
-  }
-  return 0
 }
 
 function readUnitSnapshots(root: HTMLElement): ReadonlyMap<string, TabUnitSnapshot> {
@@ -124,7 +114,7 @@ function animateSurvivingUnit(
   previous: TabUnitSnapshot,
   next: TabUnitSnapshot,
 ): void {
-  const liveOffsetX = readCurrentTranslateX(next.element)
+  const liveOffsetX = readElementTranslateX(next.element)
   running.get(next.element)?.cancel()
   running.delete(next.element)
   const deltaX = previous.left + previous.width / 2 + liveOffsetX - (next.left + next.width / 2)

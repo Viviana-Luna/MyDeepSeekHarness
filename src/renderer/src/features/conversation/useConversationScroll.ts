@@ -16,6 +16,7 @@ import {
 import { useScrollActivityFlag } from './useScrollActivityFlag.ts'
 
 const DEFAULT_BOTTOM_THRESHOLD = 32
+const READING_ANCHOR_IDLE_MS = 160
 const UNINITIALIZED_SESSION = Symbol('uninitialized-session')
 
 export interface ConversationScrollPosition {
@@ -133,6 +134,7 @@ export function useConversationScroll({
   const lastBottomOffsetRef = useRef(0)
   const pendingPrependRef = useRef<PendingPrependAnchor | null>(null)
   const readingAnchorRef = useRef<{ element: HTMLElement; top: number; width: number } | null>(null)
+  const readingAnchorTimerRef = useRef<number | null>(null)
   const programmaticScrollTopRef = useRef<number | null>(null)
   const programmaticResetTimerRef = useRef<number | null>(null)
   const [isAtBottom, setIsAtBottom] = useState(initialAtBottom)
@@ -180,19 +182,29 @@ export function useConversationScroll({
     }, 80)
   }, [])
 
+  const cancelPendingReadingAnchor = useCallback(() => {
+    if (readingAnchorTimerRef.current !== null) {
+      window.clearTimeout(readingAnchorTimerRef.current)
+      readingAnchorTimerRef.current = null
+    }
+  }, [])
+
   useEffect(
     () => () => {
       if (programmaticResetTimerRef.current !== null) {
         window.clearTimeout(programmaticResetTimerRef.current)
         programmaticResetTimerRef.current = null
       }
+      cancelPendingReadingAnchor()
     },
-    [],
+    [cancelPendingReadingAnchor],
   )
 
   const scrollToBottom = useCallback(() => {
     const element = scrollRef.current
     if (element === null) return
+    cancelPendingReadingAnchor()
+    readingAnchorRef.current = null
     pendingPrependRef.current = null
     const bottom = bottomOffset(element)
     applyProgrammaticScroll(element, bottom)
@@ -277,20 +289,29 @@ export function useConversationScroll({
     }
   }, [positions, sessionKey])
 
+  const scheduleRememberReadingAnchor = useCallback(() => {
+    cancelPendingReadingAnchor()
+    readingAnchorTimerRef.current = window.setTimeout(() => {
+      readingAnchorTimerRef.current = null
+      rememberReadingAnchor()
+    }, READING_ANCHOR_IDLE_MS)
+  }, [cancelPendingReadingAnchor, rememberReadingAnchor])
+
   const onScroll = useCallback<UIEventHandler<HTMLElement>>(() => {
     const element = scrollRef.current
     if (element === null) return
+    const currentScrollTop = element.scrollTop
     // 程序自动吸底或虚拟化锚点补偿触发的 scroll 不写入 data-scrolling，也不改变吸底意图。
     const isProgrammatic =
       programmaticScrollTopRef.current !== null &&
-      Math.abs(element.scrollTop - programmaticScrollTopRef.current) <= 2
+      Math.abs(currentScrollTop - programmaticScrollTopRef.current) <= 2
     if (isProgrammatic) {
       programmaticScrollTopRef.current = null
-      lastScrollTopRef.current = element.scrollTop
+      lastScrollTopRef.current = currentScrollTop
       lastBottomOffsetRef.current = bottomOffset(element)
       return
     }
-    markScrolling(element)
+    // 先完成本帧全部几何读取，再写入 data-scrolling 属性，避免写后即读引发强制同步回流。
     const pending = pendingPrependRef.current
     if (pending !== null) {
       const anchoredElement = pending.element
@@ -301,7 +322,7 @@ export function useConversationScroll({
         element: usableAnchor,
         elementTop: usableAnchor === null ? null : relativeTop(usableAnchor, element),
         scrollHeight: element.scrollHeight,
-        scrollTop: element.scrollTop,
+        scrollTop: currentScrollTop,
       }
     }
     // 侧栏展开等连续宽度动画会在异步 scroll 事件到达前拉高 scrollHeight；
@@ -310,19 +331,19 @@ export function useConversationScroll({
     const previousBottom = lastBottomOffsetRef.current
     const previousScrollTop = lastScrollTopRef.current
     lastBottomOffsetRef.current = currentBottom
-    lastScrollTopRef.current = element.scrollTop
+    lastScrollTopRef.current = currentScrollTop
     const clampedByShrink = isLayoutShrinkClamp({
       currentMaxScroll: currentBottom,
       previousMaxScroll: previousBottom,
       distanceToBottom,
       threshold,
     })
-    const movedUp = !clampedByShrink && element.scrollTop < previousScrollTop - 0.5
+    const movedUp = !clampedByShrink && currentScrollTop < previousScrollTop - 0.5
     const stillFollowingExpandingBottom =
       atBottomRef.current &&
       previousBottom > 0 &&
       currentBottom > previousBottom &&
-      element.scrollTop >= previousScrollTop - 2
+      currentScrollTop >= previousScrollTop - 2
     let nextAtBottom: boolean
     if (currentBottom <= MIN_SCROLLABLE_OVERFLOW) {
       nextAtBottom = true
@@ -339,8 +360,31 @@ export function useConversationScroll({
       setHasUnread(false)
     }
     syncLatestButton(element, nextAtBottom, nextUnread)
-    rememberReadingAnchor()
-  }, [markScrolling, threshold, rememberReadingAnchor, syncLatestButton])
+    markScrolling(element)
+    // 滚动热路径仅保存标量滚动位，DOM 节点阅读锚点延后至滚动静止后采集，避免每帧 querySelectorAll + 强制回流。
+    if (sessionKey !== null && sessionRef.current === sessionKey) {
+      positions?.set(sessionKey, {
+        scrollTop: currentScrollTop,
+        anchorSeq: undefined,
+        anchorTop: 0,
+        atBottom: nextAtBottom,
+      })
+    }
+    if (nextAtBottom) {
+      cancelPendingReadingAnchor()
+      readingAnchorRef.current = null
+    } else {
+      scheduleRememberReadingAnchor()
+    }
+  }, [
+    cancelPendingReadingAnchor,
+    markScrolling,
+    positions,
+    scheduleRememberReadingAnchor,
+    sessionKey,
+    syncLatestButton,
+    threshold,
+  ])
 
   const scrollToElement = useCallback(
     (target: HTMLElement) => {
@@ -463,6 +507,7 @@ export function useConversationScroll({
     const firstMount = sessionRef.current === UNINITIALIZED_SESSION
     const sessionChanged = !firstMount && !Object.is(sessionRef.current, sessionKey)
     if (scrollportChanged || firstMount || sessionChanged) {
+      cancelPendingReadingAnchor()
       mountedScrollportRef.current = scrollport
       sessionRef.current = sessionKey
       tailVersionRef.current = tailVersion

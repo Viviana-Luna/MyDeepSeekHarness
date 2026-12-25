@@ -541,41 +541,26 @@ async function initialize() {
   const failed = [...ctx.loader.entries()].filter(entry => entry.fiber?.state === FiberState.FAILED)
   if (failed.length)
     throw new Error(`核心插件加载失败：${failed.map(entry => entry.options.id).join('、')}`)
-  const required = [
-    'subprocess',
-    'shell',
-    'sandbox',
-    'ptcRuntime',
-    'configEditor',
-    'settings',
-    'agents',
-    'agentLoop',
-    'sessions',
-    'llm',
-    'tools',
-    'typert',
-    'typertGateway',
-    'connection',
-    'sessionController',
-    'workspaceRegistry',
-    'workspaceController',
-    'directoryPickerController',
-    'mydshCliBridge',
-  ]
+  const required = (
+    'subprocess shell sandbox ptcRuntime configEditor settings agents agentLoop sessions ' +
+    'llm tools typert typertGateway connection sessionController workspaceRegistry ' +
+    'workspaceController directoryPickerController mydshCliBridge'
+  ).split(' ')
   const missing = required.filter(key => !ctx.get(key))
   if (missing.length) throw new Error(`运行核心未就绪：${missing.join('、')}`)
-  // 自有服务同样先登记生成契约，再由 Cordis 装配；IPC 不承载业务实现。
+  // 自有服务同样先登记生成契约，再由 Cordis 装配并等待全部子服务就绪；IPC 不承载业务实现。
+  const desktopConfig = {
+    ripgrepPath: resolvedRgPath,
+    dataDirectory: join(home, 'data'),
+    workDirectory: join(home, 'work'),
+  }
   await ctx
     .plugin({
       name: 'mydsh-desktop',
       inject: ['typert'],
-      apply(scope) {
+      async apply(scope) {
         scope.typert.register(desktopContract)
-        scope.plugin(DesktopServices, {
-          ripgrepPath: resolvedRgPath,
-          dataDirectory: join(home, 'data'),
-          workDirectory: join(home, 'work'),
-        })
+        await scope.plugin(DesktopServices, desktopConfig).await()
       },
     })
     .await()

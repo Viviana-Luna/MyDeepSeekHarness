@@ -74,6 +74,36 @@ export const ChatMainPanel = memo(function ChatMainPanel({
     [openFileFromConversation],
   )
   const session = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
+  const activeSessionId = session?.sessionId ?? null
+  const handleOpenPlan = useCallback(
+    (id: string, text: string) => {
+      if (activeSessionId !== null) store.openPlanPreview(activeSessionId, id, text)
+    },
+    [activeSessionId, store],
+  )
+  const handleLoadOlder = useCallback(
+    () =>
+      activeSessionId === null ? Promise.resolve(false) : store.loadOlderHistory(activeSessionId),
+    [activeSessionId, store],
+  )
+  const handleQuoteMessage = useCallback(
+    (quoted: string) => {
+      if (activeSessionId === null) return
+      const current = store.getSnapshot().sessionDrafts[activeSessionId] ?? ''
+      const next = current.trim() === '' ? quoted : `${current.trimEnd()}\n\n${quoted}`
+      store.setSessionDraft(activeSessionId, next)
+      requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLTextAreaElement>(
+          '.composer-card:not([data-acp-composer]) textarea',
+        )
+        if (input) {
+          input.focus()
+          input.setSelectionRange(input.value.length, input.value.length)
+        }
+      })
+    },
+    [activeSessionId, store],
+  )
   const newSessionProject = resolveNewSessionProject(snapshot)
   const newSessionDraftActive =
     newSessionProject !== undefined &&
@@ -111,9 +141,7 @@ export const ChatMainPanel = memo(function ChatMainPanel({
           preset={!isBottomPreset ? <SessionPresetPicker /> : undefined}
         />
       }
-      onOpenPlan={(id, text) => {
-        store.openPlanPreview(session.sessionId, id, text)
-      }}
+      onOpenPlan={handleOpenPlan}
       history={history}
       turnOutline={historyTurnOutline(snapshot.history) ?? session.projections?.values?.turnOutline}
       sessionId={session?.sessionId ?? null}
@@ -129,23 +157,10 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       loadingOlder={snapshot.loadingOlderHistory}
       hasMore={snapshot.historyHasMore}
       {...(snapshot.historyError === null ? {} : { error: snapshot.historyError })}
-      onLoadOlder={() => store.loadOlderHistory(session.sessionId)}
+      onLoadOlder={handleLoadOlder}
       projectCwd={session.cwd}
       onOpenFile={openFileMain}
-      onQuoteMessage={quoted => {
-        const current = store.getSnapshot().sessionDrafts[session.sessionId] ?? ''
-        const next = current.trim() === '' ? quoted : `${current.trimEnd()}\n\n${quoted}`
-        store.setSessionDraft(session.sessionId, next)
-        requestAnimationFrame(() => {
-          const input = document.querySelector<HTMLTextAreaElement>(
-            '.composer-card:not([data-acp-composer]) textarea',
-          )
-          if (input) {
-            input.focus()
-            input.setSelectionRange(input.value.length, input.value.length)
-          }
-        })
-      }}
+      onQuoteMessage={handleQuoteMessage}
     />
   )
 })

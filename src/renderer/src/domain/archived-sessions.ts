@@ -61,6 +61,12 @@ function buildArchivedBuckets(options: {
       running: false,
       blank: false,
     }
+    // 明确归属受管工作区（含 0 路径空挂载工作区）的已归档会话优先保留在原工作区，不因底层停靠目录被 Work 抢走。
+    const explicitOwner = projectSessionOwners.get(sessionId)
+    if (explicitOwner !== undefined) {
+      push(explicitOwner.id, session)
+      continue
+    }
     if (
       workProject !== null &&
       (workSessionIds.has(sessionId) || projectContainsPath(workProject, session.cwd))
@@ -68,14 +74,12 @@ function buildArchivedBuckets(options: {
       push(WORK_PROJECT_ID, session)
       continue
     }
-    const ownerProject =
-      projectSessionOwners.get(sessionId) ??
-      projects.find(
-        project =>
-          project.managedProjectId === undefined && projectContainsPath(project, session.cwd),
-      )
-    if (ownerProject !== undefined) {
-      push(ownerProject.id, session)
+    const fallbackProject = projects.find(
+      project =>
+        project.managedProjectId === undefined && projectContainsPath(project, session.cwd),
+    )
+    if (fallbackProject !== undefined) {
+      push(fallbackProject.id, session)
       continue
     }
     const ownerWorkspace = workspaceOwners.get(sessionId)

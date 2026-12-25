@@ -314,10 +314,15 @@ beforeEach(() => {
       const tabWidth =
         Number.parseFloat(root?.style.getPropertyValue('--session-tab-width') ?? '') || 96
       const left = 3 + index * tabWidth
+      const unit = this.closest<HTMLElement>('.session-tab-unit')
+      const txMatch = /matrix\([^,]+,[^,]+,[^,]+,[^,]+,\s*([^,]+),/u.exec(
+        unit?.style.transform ?? '',
+      )
+      const shiftX = txMatch ? Number.parseFloat(txMatch[1]!) || 0 : 0
       return {
         width: tabWidth,
-        left,
-        right: left + tabWidth,
+        left: left + shiftX,
+        right: left + shiftX + tabWidth,
         top: 0,
         bottom: 26,
         height: 26,
@@ -563,5 +568,49 @@ describe('苹果 HIG 风格标签增删、透镜与浮岛动效', () => {
     expect(layoutCss).toContain('transform: translateX(14px);')
     expect(layoutCss).not.toContain('perspective(900px)')
     expect(layoutCss).not.toContain('rotateX(-8deg)')
+  })
+
+  it('关闭标签后在 FLIP translate3d 动画中途切回选中或重算时，透镜仍对齐最终布局中心而不卡在半途', () => {
+    const view = render(
+      <TabMotionHarness
+        groupKey="p1"
+        groupLabel="项目甲"
+        items={[
+          { id: 'greeting', label: 'Greeting' },
+          { id: 'closing', label: '已关闭标签' },
+          { id: 'acp', label: 'ACP 会话' },
+        ]}
+        selectedId="closing"
+      />,
+    )
+    const lens = screen.getByTestId('透镜')
+    // 模拟删除标签后短暂无选中、且剩余右标签处于 useTabBarMotion FLIP 补位中途（translateX = -225px）
+    view.rerender(
+      <TabMotionHarness
+        groupKey="p1"
+        groupLabel="项目甲"
+        items={[
+          { id: 'greeting', label: 'Greeting' },
+          { id: 'acp', label: 'ACP 会话' },
+        ]}
+        selectedId={null}
+      />,
+    )
+    const acpUnit = document.querySelector<HTMLElement>('[data-tab-unit="acp"]')!
+    acpUnit.style.transform = 'matrix(1, 0, 0, 1, -225, 0)'
+    view.rerender(
+      <TabMotionHarness
+        groupKey="p1"
+        groupLabel="项目甲"
+        items={[
+          { id: 'greeting', label: 'Greeting' },
+          { id: 'acp', label: 'ACP 会话' },
+        ]}
+        selectedId="acp"
+      />,
+    )
+    // 2 标签各宽 450px，右侧 ACP 最终左缘为 450px；即使 FLIP 尚偏移 -225px，透镜也必须落位到 450px 而非 225px。
+    expect(lens.style.width).toBe('450px')
+    expect(lens.style.transform).toContain('translate(450px, 0px)')
   })
 })

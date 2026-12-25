@@ -5,7 +5,11 @@
 import { Tooltip } from 'antd'
 import { ArrowUpRight, Copy, Ellipsis, Pin, PinOff, Trash2 } from 'lucide-react'
 import { memo, useRef, useState, type DragEvent } from 'react'
-import { projectContainsPath, type ProjectSummary } from '../../../../../domain/project.ts'
+import {
+  projectContainsPath,
+  WORK_PROJECT_ID,
+  type ProjectSummary,
+} from '../../../../../domain/project.ts'
 import { relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
 import type { AcpLiveSessionMeta } from '../../../../../features/acp/acp-session-store.ts'
 import type { AcpHistorySessionItem } from '../../../../../features/acp/acp-types.ts'
@@ -48,11 +52,16 @@ export type MixedProjectEntry =
   | { readonly kind: 'native'; readonly session: SessionSummary }
   | { readonly kind: 'acp'; readonly entry: AcpUnifiedEntry }
 
+function hasExplicitSpaceOwnership(projectId: string): boolean {
+  if (projectId === WORK_PROJECT_ID) return true
+  return projectId !== '' && projectId !== 'unassigned' && !projectId.startsWith('project:')
+}
+
 function belongsToProject(projectId: string, cwd: string, project: ProjectSummary): boolean {
-  if (cwd && projectContainsPath(project, cwd)) {
-    return true
-  }
-  return projectId === project.id
+  if (projectId === project.id) return true
+  // 已绑定到明确受管工作区 UUID 或 Work 的 ACP 会话只认归属工作区，不靠共享或中性路径跨区认领。
+  if (hasExplicitSpaceOwnership(projectId)) return false
+  return Boolean(cwd) && projectContainsPath(project, cwd)
 }
 
 /** 汇总归属于指定项目的活动 ACP 会话与去重历史记录，按最近更新时间倒序排列。 */

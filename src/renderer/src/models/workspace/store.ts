@@ -16,6 +16,7 @@ import {
   normalizeSessionEvents,
   type CanonicalSessionEvent,
 } from '../../../../shared/session-projection.ts'
+import { resolveAdjacentItemAfterClose } from '../../features/workspace-tabs/tab-order.ts'
 import {
   DESKTOP_IMAGE_ATTACHMENT_MAX_COUNT,
   DESKTOP_IMAGE_ATTACHMENT_MAX_TOTAL_BYTES,
@@ -2099,6 +2100,31 @@ export class WorkspaceStore {
       : (target.projectId ?? this.snapshot.selectedProjectId)
   }
 
+  private isConversationActivityEvent(event: CanonicalSessionEvent): boolean {
+    if (event.type === 'assistant/message' || event.type === 'assistant/chunk') return true
+    if (event.type !== 'user/message') return false
+    const source = isRecord(event.data) && isRecord(event.data.source) ? event.data.source : null
+    return source?.kind !== 'plugin'
+  }
+
+  private hasSessionTabActivity(candidate: SessionSummary): boolean {
+    if (
+      candidate.running ||
+      this.snapshot.awaitingResponseSessionIds.includes(candidate.sessionId)
+    ) {
+      return true
+    }
+    if (this.snapshot.selectedSessionId === candidate.sessionId && this.snapshot.sendingMessage) {
+      return true
+    }
+    const view = this.sessionSnapshot(candidate.sessionId)
+    if ((view.sessionQueue?.items?.length ?? 0) > 0) return true
+    if ((view.liveEvents ?? []).some(event => this.isConversationActivityEvent(event))) return true
+    return normalizeSessionEvents(view.history).some(event =>
+      this.isConversationActivityEvent(event),
+    )
+  }
+
   closeSessionTab(sessionId: string, closeFocused = false): void {
     const index = this.snapshot.openedSessionIds.indexOf(sessionId)
     if (index < 0) return
@@ -2108,26 +2134,26 @@ export class WorkspaceStore {
     if (
       this.snapshot.selectedSessionId !== sessionId ||
       (!closeFocused &&
-        ['files', 'terminal', 'browser', 'changes', 'connections', 'acp'].includes(
-          this.snapshot.activeView,
-        ))
+        !['conversation', 'trajectory', this.sessionHomeModeId].includes(this.snapshot.activeView))
     ) {
       this.set({ openedSessionIds })
       return
     }
-    // 仅在当前项目（或 Work 空间）内寻找同组相邻正式会话，绝不跨项目跳转。
+    // 仅在当前项目（或 Work 空间）内按从左到右顺序寻找同组邻近可见会话（优先左邻，首位则右邻），绝不跨项目跳转。
     const sameSpaceBefore = this.snapshot.openedSessionIds.filter(id => {
       const candidate = this.snapshot.sessions.find(session => session.sessionId === id)
       if (candidate === undefined) return false
-      if (id !== sessionId && isUntitledBlankSession(candidate)) return false
+      if (
+        id !== sessionId &&
+        isUntitledBlankSession(candidate) &&
+        !this.hasSessionTabActivity(candidate)
+      ) {
+        return false
+      }
       return this.resolveSessionSpaceId(candidate) === closedSpaceId
     })
     const indexInSpace = sameSpaceBefore.indexOf(sessionId)
-    const sameSpaceRemaining = sameSpaceBefore.filter(id => id !== sessionId)
-    const adjacentSessionId =
-      sameSpaceRemaining.length === 0
-        ? undefined
-        : sameSpaceRemaining[Math.min(Math.max(0, indexInSpace), sameSpaceRemaining.length - 1)]
+    const adjacentSessionId = resolveAdjacentItemAfterClose(sameSpaceBefore, indexInSpace)
     const adjacentSession =
       adjacentSessionId === undefined
         ? undefined
@@ -3265,13 +3291,19 @@ export class WorkspaceStore {
     }
   }
 
-  private async createBackendSessionForSpace(
+  private async requestBackendSessionCreation(
     space: ProjectSummary | undefined,
     agentPreset?: string,
     explicitCwd?: string,
   ): Promise<unknown> {
-    if (space !== undefined && isWorkProject(space)) {
-      let workspaceId = space.source === 'workspace' ? space.workspaceId : undefined
+    const isUnmountedManagedSpace =
+      space !== undefined &&
+      space.managedProjectId !== undefined &&
+      projectPathsOf(space).length === 0 &&
+      explicitCwd === undefined
+    if (space !== undefined && (isWorkProject(space) || isUnmountedManagedSpace)) {
+      const workSpace = isWorkProject(space) ? space : this.snapshot.workProject
+      let workspaceId = workSpace?.source === 'workspace' ? workSpace.workspaceId : undefined
       if (workspaceId === undefined) {
         const ensured = (await this.bridge.host.call('mydshWork.ensure', {})) as {
           readonly workspace?: { readonly workspaceId?: unknown }
@@ -3286,8 +3318,9 @@ export class WorkspaceStore {
           ...(agentPreset ? { agentPreset } : {}),
         })
       }
+      const fallbackCwd = workSpace?.cwd ?? space.cwd
       return this.bridge.host.call('createSession', {
-        ...(space.cwd ? { cwd: space.cwd } : {}),
+        ...(fallbackCwd ? { cwd: fallbackCwd } : {}),
         ...(agentPreset ? { agentPreset } : {}),
       })
     }
@@ -3311,6 +3344,31 @@ export class WorkspaceStore {
       ...(targetCwd ? { cwd: targetCwd } : {}),
       ...(agentPreset ? { agentPreset } : {}),
     })
+  }
+
+  private async attachCreatedSessionToManagedProject(
+    managedProjectId: string,
+    sessionId: string,
+  ): Promise<void> {
+    await this.bridge.host.call('attachManagedProjectSession', {
+      projectId: managedProjectId,
+      sessionId,
+    })
+  }
+
+  private async createBackendSessionForSpace(
+    space: ProjectSummary | undefined,
+    agentPreset?: string,
+    explicitCwd?: string,
+  ): Promise<unknown> {
+    const value = await this.requestBackendSessionCreation(space, agentPreset, explicitCwd)
+    if (this.managedProjectsSupported && space?.managedProjectId !== undefined) {
+      const sessionId = createdSessionId(value)
+      if (sessionId !== undefined) {
+        await this.attachCreatedSessionToManagedProject(space.managedProjectId, sessionId)
+      }
+    }
+    return value
   }
 
   async createSession(
@@ -3821,7 +3879,7 @@ export class WorkspaceStore {
 
   async removeWorkspace(projectId: string): Promise<boolean> {
     const project = this.snapshot.projects.find(item => item.id === projectId)
-    if (project?.source !== 'workspace') return false
+    if (project?.source !== 'workspace' || project.managedProjectId !== undefined) return false
     try {
       parseDesktopWorkspaceDeleteResult(
         await this.bridge.host.call('removeWorkspace', {

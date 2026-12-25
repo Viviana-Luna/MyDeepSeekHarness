@@ -29,6 +29,8 @@ interface AnchoredMenuProps {
   readonly focusOnOpen?: boolean | undefined
   readonly onPointerEnter?: (() => void) | undefined
   readonly onPointerLeave?: (() => void) | undefined
+  readonly onMouseEnter?: (() => void) | undefined
+  readonly onMouseLeave?: (() => void) | undefined
   readonly onDismiss: () => void
   readonly children: ReactNode
   readonly submenu?:
@@ -38,6 +40,11 @@ interface AnchoredMenuProps {
         readonly focus: boolean
         readonly className: string
         readonly label: string
+        readonly onPointerEnter?: (() => void) | undefined
+        readonly onPointerLeave?: (() => void) | undefined
+        readonly onMouseEnter?: (() => void) | undefined
+        readonly onMouseLeave?: (() => void) | undefined
+        readonly onKeyDown?: ((event: KeyboardEvent<HTMLDivElement>) => void) | undefined
         readonly children: ReactNode
       }
     | undefined
@@ -78,7 +85,14 @@ function useAdjacentMenu({
       const parent = main.getBoundingClientRect()
       const row = anchor.getBoundingClientRect()
       const bounds = submenu.getBoundingClientRect()
-      const maxHeight = window.innerHeight - VIEWPORT_MARGIN * 2
+      const viewportMaxHeight = window.innerHeight - VIEWPORT_MARGIN * 2
+      const cssCap = Number.parseFloat(
+        getComputedStyle(submenu).getPropertyValue('--submenu-max-height'),
+      )
+      const maxHeight =
+        Number.isFinite(cssCap) && cssCap > 0
+          ? Math.min(viewportMaxHeight, cssCap)
+          : viewportMaxHeight
       const right = parent.right + ANCHOR_GAP
       const left = parent.left - ANCHOR_GAP - bounds.width
       const preferred = right + bounds.width <= window.innerWidth - VIEWPORT_MARGIN ? right : left
@@ -343,6 +357,8 @@ export function AnchoredMenu({
   focusOnOpen = true,
   onPointerEnter,
   onPointerLeave,
+  onMouseEnter,
+  onMouseLeave,
   onDismiss,
   children,
   submenu,
@@ -439,6 +455,8 @@ export function AnchoredMenu({
         onKeyDown={moveFocus}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
       >
         {children}
       </div>
@@ -454,7 +472,14 @@ export function AnchoredMenu({
           data-glass-popup=""
           data-anchored-menu="true"
           data-menu-motion={submenuPosition.visibility === 'visible' ? 'open' : 'closing'}
-          onKeyDown={moveFocus}
+          onKeyDown={event => {
+            submenu.onKeyDown?.(event)
+            if (!event.defaultPrevented) moveFocus(event)
+          }}
+          onPointerEnter={submenu.onPointerEnter}
+          onPointerLeave={submenu.onPointerLeave}
+          onMouseEnter={submenu.onMouseEnter}
+          onMouseLeave={submenu.onMouseLeave}
         >
           {submenu.children}
         </div>

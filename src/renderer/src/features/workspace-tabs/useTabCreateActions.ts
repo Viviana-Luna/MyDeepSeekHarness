@@ -1,5 +1,5 @@
 /**
- * 工作标签新建与平铺总览共享动作 Hook：
+ * 工作标签新建共享动作 Hook：
  * 集中计算新聊天、新终端、新浏览器的可用态与目标工作区，供左上角窗口菜单与顶栏快捷键/应用菜单复用。
  * 运行在 renderer；仅读取工作区和标签 Provider 快照，不持有额外副作用资源。
  */
@@ -23,9 +23,7 @@ export interface CreatableWorkTabItem {
 /** 共享工作标签动作集合。 */
 export interface WorkspaceTabActions {
   readonly items: readonly CreatableWorkTabItem[]
-  readonly tabCount: number
   readonly createTab: (kind: CreatableWorkTabKind) => void
-  readonly openOverview: () => void
 }
 
 function buildCreatableTabItems(options: {
@@ -125,7 +123,7 @@ function dispatchTabCreation(options: {
   store.setView('browser')
 }
 
-/** 计算当前活动工作区下的新建标签条目、创建动作与标签总览入口。 */
+/** 计算当前活动工作区下的新建标签条目与创建动作。 */
 export function useTabCreateActions(): WorkspaceTabActions {
   const snapshot = useWorkspaceSnapshot()
   const store = useWorkspaceStore()
@@ -188,9 +186,5 @@ export function useTabCreateActions(): WorkspaceTabActions {
     ],
   )
 
-  const openOverview = useCallback(() => {
-    terminalTabs?.openOverview()
-  }, [terminalTabs])
-
-  return { items, tabCount: resources.length, createTab, openOverview }
+  return { items, createTab }
 }

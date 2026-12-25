@@ -16,6 +16,7 @@ import {
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import '@deepseek-ai/dsh-session-persistence'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import {
   assembleHandoffPromptMarkdown,
@@ -32,23 +33,12 @@ import {
 import {
   buildAcpSessionSnapshotRead,
   buildNativeSessionSnapshotRead,
+  readNativeSessionLog,
   type AcpTimelineItemLike,
-  type NativeSurfaceEventLike,
+  type NativeSessionQueryView,
 } from './session-handoff-extract.ts'
 
 const execFileAsync = promisify(execFile)
-
-interface RuntimeSessionQueryView {
-  listSessions(): Promise<
-    readonly {
-      readonly header: { readonly id: string; readonly cwd?: string; readonly createdAt?: number }
-    }[]
-  >
-  readSurface(sessionId: string): Promise<{
-    readonly session: { readonly id: string; readonly cwd?: string; readonly createdAt?: number }
-    readonly events: readonly NativeSurfaceEventLike[]
-  }>
-}
 
 interface RuntimeSessionProjectionsView {
   getProjections(
@@ -63,10 +53,6 @@ interface RuntimeSessionProjectionsView {
 
 interface RuntimeSessionsStoreView {
   list(): readonly { readonly id: string }[]
-}
-
-interface RuntimePersistenceView {
-  read(sessionId: string): Promise<{ readonly events?: readonly NativeSurfaceEventLike[] } | null>
 }
 
 interface RuntimeAcpReadableView {
@@ -327,8 +313,7 @@ export class MydshSessionHandoffRemote extends TypertRemoteService {
     currentCwd: string | null,
   ): Promise<DesktopSessionRefCandidate[]> {
     const candidates: DesktopSessionRefCandidate[] = []
-    const sessionQuery = this.ctx.get('sessionQuery' as never) as
-      RuntimeSessionQueryView | undefined
+    const sessionQuery = this.ctx.get('sessionQuery' as never) as NativeSessionQueryView | undefined
     if (sessionQuery) {
       const records = await sessionQuery.listSessions().catch(() => [])
       for (const record of records) {
@@ -419,22 +404,21 @@ export class MydshSessionHandoffRemote extends TypertRemoteService {
     }
 
     const sessionQuery = this.ctx.get('sessionQuery' as never) as
-      RuntimeSessionQueryView | undefined
+      NativeSessionQueryView<SessionId> | undefined
     if (!sessionQuery) throw new Error('会话查询服务暂不可用')
-    const surface = await sessionQuery.readSurface(SessionId(parsed.sessionId))
-    const persistence = this.ctx.get('sessionPersistence' as never) as
-      RuntimePersistenceView | undefined
-    const persisted = persistence
-      ? await persistence.read(SessionId(parsed.sessionId)).catch(() => null)
-      : null
-    const title = this.resolveNativeTitle(surface.session)
+    const loaded = await readNativeSessionLog({
+      sessionQuery,
+      persistence: this.ctx.get('sessionPersistence'),
+      sessionId: SessionId(parsed.sessionId),
+    })
+    const title = this.resolveNativeTitle(loaded.session)
     return buildNativeSessionSnapshotRead({
       sessionId: parsed.sessionId,
       title,
-      ...(surface.session.cwd ? { cwd: surface.session.cwd } : {}),
-      updatedAt: surface.session.createdAt ?? Date.now(),
-      surfaceEvents: surface.events,
-      ...(persisted?.events ? { rawEvents: persisted.events } : {}),
+      ...(loaded.session.cwd ? { cwd: loaded.session.cwd } : {}),
+      updatedAt: loaded.session.createdAt ?? Date.now(),
+      surfaceEvents: loaded.surfaceEvents,
+      ...(loaded.rawEvents ? { rawEvents: loaded.rawEvents } : {}),
       options,
     })
   }

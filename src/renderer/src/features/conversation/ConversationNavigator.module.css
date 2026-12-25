@@ -9,6 +9,12 @@
   display: flex;
 }
 
+/* 直出画布下 .content 向上延展了 --workspace-top，轮次导航条保持居中于顶栏下方正文区域，避免贴近或压入顶栏。 */
+:global(.main-island[data-canvas-direct='true']) .navigator {
+  top: calc(50% + var(--workspace-top, 48px) / 2);
+  max-height: min(420px, calc(100% - var(--workspace-top, 48px) - 64px));
+}
+
 .rail {
   position: relative;
   min-height: 0;
@@ -125,6 +131,12 @@
 @media (prefers-reduced-motion: reduce) {
   .mark::before {
     transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :global(.main-island[data-canvas-direct='true']) .navigator {
+    top: 50%;
+    max-height: min(420px, calc(100% - 64px));
   }
 }
 @media (forced-colors: active) {

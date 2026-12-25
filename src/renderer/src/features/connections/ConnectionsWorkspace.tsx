@@ -11,6 +11,7 @@ import type {
 import { callRemote, useWorkspaceSnapshot, useWorkspaceStore } from '../../plugins/sdk.ts'
 import { AppAlert } from '../../shared/ui/AppAlert.tsx'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
+import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 import {
   cloneSshAgentAccess,
   createDefaultSshAgentAccess,
@@ -265,7 +266,8 @@ function ServerWorkspace() {
     const signal = lifetime.current?.signal
     await call('close', { id }, signal)
     if (signal?.aborted) return
-    const next = state.terminals.findLast(item => item.id !== id)
+    const closedIndex = state.terminals.findIndex(item => item.id === id)
+    const next = resolveAdjacentItemAfterClose(state.terminals, closedIndex)
     setState(current => ({
       ...current,
       terminals: current.terminals.filter(item => item.id !== id),

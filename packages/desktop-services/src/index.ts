@@ -162,9 +162,34 @@ export class MydshProjectsRemote extends TypertRemoteService {
             targetCwd,
           ),
       },
+      onProjectPathsUpdated: async updated => {
+        const acp = ctx.get('mydshAcp' as never) as
+          | {
+              notifyProjectPathsChanged?: (
+                target: string | { readonly id: string; readonly paths: readonly string[] },
+              ) => Promise<void>
+            }
+          | undefined
+        await acp?.notifyProjectPathsChanged?.({ id: updated.id, paths: updated.paths })
+      },
+      onProjectDeleted: async (projectId, sessionAction, unsharedPaths) => {
+        const acp = ctx.get('mydshAcp' as never) as
+          | {
+              handleProjectDeleted?: (
+                projectId: string,
+                action: DesktopProjectDeleteSessionAction,
+                unsharedPaths?: readonly string[],
+              ) => Promise<void>
+            }
+          | undefined
+        await acp?.handleProjectDeleted?.(projectId, sessionAction, unsharedPaths)
+      },
     })
-    const unregisterSandboxRoots = ctx.sandboxPolicy.registerWorkspaceRootsProvider(cwd =>
-      this.registry.resolveSiblingPaths(cwd),
+    const unregisterSandboxRoots = ctx.sandboxPolicy.registerWorkspaceRootsProvider(
+      (cwd, sessionId) => this.registry.resolveSiblingPaths(cwd, sessionId),
+    )
+    const unregisterSandboxContext = ctx.sandboxPolicy.registerWorkspaceContextProvider(
+      (cwd, sessionId) => this.registry.resolveWorkspaceMountContext(cwd, sessionId),
     )
     const unregisterSessionHook = ctx.sessionController.registerWorkspaceSessionHook(
       async event => {
@@ -182,6 +207,7 @@ export class MydshProjectsRemote extends TypertRemoteService {
     )
     ctx.effect(() => () => {
       unregisterSessionHook()
+      unregisterSandboxContext()
       unregisterSandboxRoots()
     })
   }
@@ -231,6 +257,14 @@ export class MydshProjectsRemote extends TypertRemoteService {
       projectId,
       sessionId,
       beforeSessionId,
+      workDirectory: this.workDirectory,
+    })
+  }
+  @Remote
+  attachSession(projectId: string, sessionId: string): Promise<DesktopManagedProject> {
+    return this.registry.attachSession({
+      projectId,
+      sessionId,
       workDirectory: this.workDirectory,
     })
   }
@@ -559,16 +593,22 @@ export class MydshTerminalRemote extends TypertRemoteService {
 
 export const name = 'mydsh-desktop-services'
 export const inject = ['typert']
-/** 外层注册生成的 TYPERT 后装配；子服务与插件的 Cordis 生命周期一致。 */
-export function apply(ctx: Context, config: Config): void {
-  ctx.plugin(MydshWorkspaceRemote, config)
-  ctx.plugin(MydshTerminalRemote)
-  ctx.plugin(MydshSessionsRemote)
-  ctx.plugin(MydshProjectsRemote, config)
-  ctx.plugin(MydshJobsRemote)
-  ctx.plugin(MydshActivityRemote)
-  ctx.plugin(MydshSessionHandoffRemote)
-  ctx.plugin(MydshWorktreeRemote)
-  ctx.plugin(MydshOrchestrationRemote, config)
-  ctx.plugin(MydshGitHubRemote)
+/** 外层注册生成的 TYPERT 后分两阶段装配并等待全部子服务就绪，确保基础服务先提供再启动依赖型子服务。 */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const baseFibers = [
+    ctx.plugin(MydshWorkspaceRemote, config),
+    ctx.plugin(MydshSessionsRemote),
+    ctx.plugin(MydshProjectsRemote, config),
+    ctx.plugin(MydshJobsRemote),
+    ctx.plugin(MydshActivityRemote),
+    ctx.plugin(MydshSessionHandoffRemote),
+    ctx.plugin(MydshOrchestrationRemote, config),
+  ]
+  await Promise.all(baseFibers.map(fiber => fiber.await()))
+  const dependentFibers = [
+    ctx.plugin(MydshTerminalRemote),
+    ctx.plugin(MydshWorktreeRemote),
+    ctx.plugin(MydshGitHubRemote),
+  ]
+  await Promise.all(dependentFibers.map(fiber => fiber.await()))
 }

@@ -335,29 +335,43 @@ async function verifyNewTabMenuBehavior(
     `Promise.allSettled((document.querySelector('.app-shell')?.getAnimations({subtree:true}) ?? []).filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished))`,
   )
   const beforeTabs = await js<number>(`document.querySelectorAll('.session-tab').length`)
-  const triggerCenter = await js<{ x: number; y: number }>(
-    `(()=>{const rect=document.querySelector('[data-window-menu-trigger="true"]').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)}})()`,
-  )
-  win.webContents.sendInputEvent({ type: 'mouseMove', ...triggerCenter })
-  await wait(
-    `document.querySelector('[role="menu"][aria-label="工作台菜单"]')?.checkVisibility() === true`,
-    '悬浮左上角按钮展开工作台菜单',
-  )
-  const menuText = await js<string>(
-    `document.querySelector('[role="menu"][aria-label="工作台菜单"]')?.innerText ?? ''`,
-  )
-  for (const expectedItem of ['新聊天', '新终端', '新浏览器', '平铺选择标签']) {
-    if (!menuText.includes(expectedItem)) {
-      throw new Error(`左上角工作台菜单缺少入口：${expectedItem}`)
+  if (process.platform === 'darwin') {
+    await wait(
+      `document.querySelector('[data-window-menu-trigger="true"]') === null && document.querySelector('[data-tab-overview-trigger="true"]') === null && document.querySelector('.main-island #composer') === null`,
+      'macOS 隐藏左上角工作台菜单、不渲染已移除的平铺选择标签入口，且发送新聊天指令前仍处于文件预览视图',
+    )
+    win.webContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
+  } else {
+    const triggerCenter = await js<{ x: number; y: number }>(
+      `(()=>{const rect=document.querySelector('[data-window-menu-trigger="true"]').getBoundingClientRect();return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)}})()`,
+    )
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...triggerCenter })
+    await wait(
+      `document.querySelector('[role="menu"][aria-label="工作台菜单"]')?.checkVisibility() === true`,
+      '悬浮左上角按钮展开工作台菜单',
+    )
+    const menuText = await js<string>(
+      `document.querySelector('[role="menu"][aria-label="工作台菜单"]')?.innerText ?? ''`,
+    )
+    for (const expectedItem of ['新聊天', '新终端', '新浏览器']) {
+      if (!menuText.includes(expectedItem)) {
+        throw new Error(`左上角工作台菜单缺少入口：${expectedItem}`)
+      }
     }
+    if (menuText.includes('平铺选择标签')) {
+      throw new Error('左上角工作台菜单不应再包含已移除的平铺选择标签入口')
+    }
+    await capture('verify-adjustments-new-tab-menu.png')
+    await click('[data-window-tab-action="new-session"]')
   }
-  await capture('verify-adjustments-new-tab-menu.png')
-  await click('[data-window-tab-action="new-session"]')
   // 空白新会话进入起草欢迎态且不占用顶部标签栏，保持标签数量不变。
   await wait(
     `document.querySelectorAll('.session-tab').length === ${String(beforeTabs)} && document.querySelector('.main-island #composer') !== null`,
     '通过开关/应用菜单进入空白新会话起草态且不新增空白标签',
   )
+  if (process.platform === 'darwin') {
+    await capture('verify-adjustments-new-tab-menu.png')
+  }
 }
 
 async function seedArchivedSessionsForSettings(

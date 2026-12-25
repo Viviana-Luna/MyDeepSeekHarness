@@ -1,7 +1,7 @@
 /**
  * 工作台左上角工作台菜单与跨平台窗口控制验收：
  * 后台验收校验左上角工作台菜单按钮唯一性、常驻顶行拖拽槽就位、Windows 右上角液态玻璃三键胶囊
- * 及 macOS 原生红绿灯留白/胶囊占位；前台验收在 Windows 上通过真实点击右上角胶囊完成最大化、还原与最小化闭环。
+ * 及 macOS 原生红绿灯透明避让占位；前台验收在 Windows 上通过真实点击右上角胶囊完成最大化、还原与最小化闭环。
  */
 import type { BrowserWindow } from 'electron'
 import { clickTrustedElement } from './desktop-verifier.ts'
@@ -23,33 +23,39 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
   const shell = document.querySelector('.app-shell')
   const triggers = [...document.querySelectorAll('[data-window-menu-trigger="true"]')]
   const legacyChromes = document.querySelectorAll('.windows-chrome')
-  const trigger = triggers[0]
-  if (!(shell instanceof HTMLElement) || !(trigger instanceof HTMLButtonElement)) {
-    return { ready: false, reason: '左上角工作台菜单按钮尚未挂载' }
+  if (!(shell instanceof HTMLElement)) {
+    return { ready: false, reason: '工作台外壳尚未挂载' }
   }
   const platform = document.documentElement.dataset.platform ?? ''
+  const expectWindowMenu = platform !== 'darwin'
+  const trigger = triggers[0]
+  if (expectWindowMenu && !(trigger instanceof HTMLButtonElement)) {
+    return { ready: false, reason: '左上角工作台菜单按钮尚未挂载' }
+  }
   const fullscreen = document.documentElement.dataset.windowFullscreen === 'true'
   const stateSynced = document.documentElement.dataset.windowMaximized !== undefined
   const collapsed = shell.getAttribute('data-navigation-collapsed') === 'true'
   const tabsVisible = shell.getAttribute('data-session-tabs-visible') === 'true'
   const windowEdge = Number.parseFloat(getComputedStyle(shell).getPropertyValue('--window-edge'))
-  const triggerRect = trigger.getBoundingClientRect()
+  const triggerRect = trigger instanceof HTMLButtonElement ? trigger.getBoundingClientRect() : undefined
   const sidebarRect = document.querySelector('.sidebar-island')?.getBoundingClientRect()
   const chrome = document.querySelector('.session-chrome')
   const chromeRect = chrome instanceof HTMLElement ? chrome.getBoundingClientRect() : undefined
   const floatingCapsuleCount = document.querySelectorAll('[data-floating-tab-actions="true"]').length
   const standaloneNewTabCount = document.querySelectorAll('[aria-label="新建工作标签"]').length
-  const standaloneOverviewCount = document.querySelectorAll('[aria-label="平铺选择标签"]').length
+  const overviewTriggerCount = document.querySelectorAll('[aria-label="平铺选择标签"], [data-tab-overview-trigger="true"]').length
   const dragStrip = document.querySelector('[data-window-drag-strip="true"]')
   const dragStripRect = dragStrip instanceof HTMLElement ? dragStrip.getBoundingClientRect() : undefined
-  const region = getComputedStyle(trigger).getPropertyValue('-webkit-app-region')
+  const region = trigger instanceof HTMLButtonElement ? getComputedStyle(trigger).getPropertyValue('-webkit-app-region') : 'absent'
   const dragStripRegion =
     dragStrip instanceof HTMLElement ? getComputedStyle(dragStrip).getPropertyValue('-webkit-app-region') : ''
   const winCapsule = document.querySelector('[data-window-controls-capsule="true"]')
   const macCapsule = document.querySelector('[data-mac-traffic-light-capsule="true"]')
   const narrowViewport = innerWidth <= 780
   let placementReady = false
-  if (collapsed) {
+  if (!expectWindowMenu) {
+    placementReady = triggers.length === 0
+  } else if (collapsed && trigger instanceof HTMLButtonElement && triggerRect !== undefined) {
     const railRect = document.querySelector('.mode-rail')?.getBoundingClientRect()
     const viewTabsRect = document.querySelector('.view-tabs')?.getBoundingClientRect()
     placementReady =
@@ -59,13 +65,12 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
       Math.abs(triggerRect.left + triggerRect.right - (railRect.left + railRect.right)) <= 2 &&
       triggerRect.top >= railRect.top + 6 &&
       triggerRect.bottom <= viewTabsRect.top + 1
-  } else {
+  } else if (trigger instanceof HTMLButtonElement && triggerRect !== undefined) {
     const selectorRect = document.querySelector('.project-selector')?.getBoundingClientRect()
-    const maxLeftOffset = platform === 'darwin' && !fullscreen && !narrowViewport ? 92 : 16
     placementReady =
       trigger.closest('.project-focus') !== null &&
       sidebarRect !== undefined &&
-      triggerRect.left - sidebarRect.left <= maxLeftOffset &&
+      triggerRect.left - sidebarRect.left <= 16 &&
       (narrowViewport ||
         (selectorRect !== undefined &&
           triggerRect.right <= selectorRect.left + 1 &&
@@ -92,6 +97,13 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
   } else if (platform === 'darwin') {
     const expectMacCapsule = !fullscreen && (collapsed || narrowViewport)
     const macRect = macCapsule instanceof HTMLElement ? macCapsule.getBoundingClientRect() : undefined
+    const macStyle = macCapsule instanceof HTMLElement ? getComputedStyle(macCapsule) : undefined
+    const macTransparentSpacer =
+      macStyle !== undefined &&
+      macStyle.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      macStyle.backgroundImage === 'none' &&
+      macStyle.borderTopWidth === '0px' &&
+      (macStyle.backdropFilter === 'none' || macStyle.backdropFilter === '')
     const projectHeader = document.querySelector('.sidebar-island > .project-focus')
     const headerPaddingLeft =
       projectHeader instanceof HTMLElement ? Number.parseFloat(getComputedStyle(projectHeader).paddingLeft) : 0
@@ -102,6 +114,7 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
         : expectMacCapsule
           ? macCapsule instanceof HTMLElement &&
             macCapsule.checkVisibility() &&
+            macTransparentSpacer &&
             macRect !== undefined &&
             Math.abs(macRect.width - 72) <= 1 &&
             Math.abs(macRect.height - 32) <= 1 &&
@@ -109,7 +122,7 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
           : headerPaddingLeft >= 68)
   }
   const noFloatingCapsule =
-    floatingCapsuleCount === 0 && standaloneNewTabCount === 0 && standaloneOverviewCount === 0
+    floatingCapsuleCount === 0 && standaloneNewTabCount === 0 && overviewTriggerCount === 0
   const dragStripReady =
     chromeRect !== undefined &&
     Math.abs(chromeRect.height - 32) <= 1 &&
@@ -118,15 +131,20 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
     dragStripRect.width >= 120 &&
     dragStripRect.height >= 28 &&
     Math.abs(dragStripRect.top - windowEdge) <= 1.5
+  const triggerReady = !expectWindowMenu
+    ? triggers.length === 0
+    : triggers.length === 1 &&
+      trigger instanceof HTMLButtonElement &&
+      !trigger.disabled &&
+      trigger.checkVisibility() &&
+      triggerRect !== undefined &&
+      triggerRect.width >= 27 &&
+      triggerRect.height >= 27 &&
+      region === 'no-drag'
   const ready =
     stateSynced &&
     legacyChromes.length === 0 &&
-    triggers.length === 1 &&
-    !trigger.disabled &&
-    trigger.checkVisibility() &&
-    triggerRect.width >= 27 &&
-    triggerRect.height >= 27 &&
-    region === 'no-drag' &&
+    triggerReady &&
     placementReady &&
     platformControlsReady &&
     noFloatingCapsule &&
@@ -145,7 +163,7 @@ const WINDOW_MENU_LAYOUT_PROBE = `(() => {
     legacyCount: legacyChromes.length,
     triggerCount: triggers.length,
     region,
-    trigger: triggerRect.toJSON(),
+    trigger: triggerRect?.toJSON(),
     dragStrip: dragStripRect?.toJSON(),
   }
 })()`

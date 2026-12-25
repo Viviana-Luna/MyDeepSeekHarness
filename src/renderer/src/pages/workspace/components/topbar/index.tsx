@@ -1,6 +1,6 @@
 /**
- * 顶部工作标签栏与标签平铺总览弹窗：管理多标签混排、分屏预览与快捷键/菜单驱动的标签创建与总览。
- * 运行在 renderer；新建标签与平铺选择入口统一收口至左上角开关菜单与应用菜单，不再在顶栏或主浮岛叠加浮动胶囊。
+ * 顶部工作标签栏：管理多标签混排、分屏预览与快捷键/菜单驱动的标签创建与关闭。
+ * 运行在 renderer；不再在顶栏或主浮岛叠加浮动胶囊。
  */
 import {
   Bot,
@@ -14,17 +14,8 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react'
-import { Modal, Input } from 'antd'
 import { createPortal } from 'react-dom'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   isShortcutRecordingActive,
   matchKeyboardEvent,
@@ -46,10 +37,8 @@ import {
 import './session-tabs.css'
 import { AppAlert } from '../../../../shared/ui/AppAlert.tsx'
 import { SessionRunningIndicator } from '../../../../shared/ui/SessionRunningIndicator.tsx'
-import {
-  resolveWorkTabGroups,
-  useWorkTabs,
-} from '../../../../features/workspace-tabs/useWorkTabs.ts'
+import { useWorkTabs } from '../../../../features/workspace-tabs/useWorkTabs.ts'
+import { resolveVisualGroupTabs } from '../../../../features/workspace-tabs/tab-order.ts'
 import { useOptionalSourceControlTabs } from '../../../../features/source-control/SourceControlProvider.tsx'
 import { useOptionalAcpLiveSessionsMeta } from '../../../../features/acp/AcpProvider.tsx'
 import { useOptionalSessionHandoff } from '../../../../features/session-handoff/SessionHandoffProvider.tsx'
@@ -90,7 +79,22 @@ function tabCloseTitle(tab: WorkTab): string {
   return '关闭文件'
 }
 
-/** 顶部工作标签导航：多标签或非对话工作标签时展示完整标签栏；单标签沉浸态自动收起顶栏，由左上角开关菜单与快捷键提供新建与平铺总览。 */
+function isVisibleButton(candidate: HTMLButtonElement | null): boolean {
+  return (
+    candidate !== null &&
+    (typeof candidate.checkVisibility !== 'function' || candidate.checkVisibility())
+  )
+}
+
+function pickVisibleButton(selectors: readonly string[]): HTMLButtonElement | null {
+  for (const selector of selectors) {
+    const candidate = document.querySelector<HTMLButtonElement>(selector)
+    if (isVisibleButton(candidate)) return candidate
+  }
+  return null
+}
+
+/** 顶部工作标签导航：多标签或非对话工作标签时展示完整标签栏；单标签沉浸态自动收起顶栏，由应用菜单与快捷键提供新建与关闭。 */
 export function Topbar({
   visible,
   onHoldVisibleChange,
@@ -112,45 +116,37 @@ export function Topbar({
     ? [snapshot.workProject, ...(snapshot.projects ?? [])]
     : (snapshot.projects ?? [])
   const resources = useWorkTabs()
-  // 混排只管理导航顺序，文件与终端仍由各自领域拥有。
-  const [order, setOrder] = useState<readonly string[]>([])
+  // 混排顺序优先托管在 WorkspaceTabsProvider 中，确保顶栏渲染与关闭后邻近切换读取同一份视觉序列；
+  // 脱离 Provider 的独立单测退回本地 state。
+  const [localOrder, setLocalOrder] = useState<readonly string[]>([])
+  const order = terminalTabs?.tabOrder ?? localOrder
+  const setOrder = terminalTabs?.setTabOrder ?? setLocalOrder
   const resourceKeys = JSON.stringify(resources.map(tab => tab.id))
   useEffect(() => {
     const ids = JSON.parse(resourceKeys) as string[]
-    setOrder(current => [
-      ...current.filter(id => ids.includes(id)),
-      ...ids.filter(id => !current.includes(id)),
-    ])
-  }, [resourceKeys])
-  const ordered = resources.toSorted((left, right) => {
-    const a = order.indexOf(left.id),
-      b = order.indexOf(right.id)
-    return (a < 0 ? order.length : a) - (b < 0 ? order.length : b)
-  })
-  const { groups, activeGroup, groupTabs, sshTabs } = resolveWorkTabGroups(
+    setOrder(current => {
+      const next = [
+        ...current.filter(id => ids.includes(id)),
+        ...ids.filter(id => !current.includes(id)),
+      ]
+      if (next.length === current.length && next.every((id, index) => id === current[index])) {
+        return current
+      }
+      return next
+    })
+  }, [resourceKeys, setOrder])
+  const {
     ordered,
-    tabSpaces,
-    project?.id,
-  )
-  const overviewGroups = [...groups, { id: 'ssh', name: 'SSH', tabs: sshTabs }]
-  const visited = new Set<string>()
-  const tabUnits = groupTabs.flatMap(tab => {
-    if (visited.has(tab.id)) return []
-    const split = terminalTabs?.splitGroups.find(group => group.tabs.includes(tab.id))
-    const members = split?.tabs
-      .map(id => groupTabs.find(item => item.id === id))
-      .filter((item): item is WorkTab => item !== undefined) ?? [tab]
-    const paired = members.length === 2
-    for (const member of members) visited.add(member.id)
-    return [
-      {
-        id: paired ? JSON.stringify(members.map(member => member.id).toSorted()) : tab.id,
-        tabs: members,
-        paired,
-      },
-    ]
+    activeGroup,
+    tabUnits,
+    visualTabs: tabs,
+  } = resolveVisualGroupTabs({
+    tabs: resources,
+    order,
+    projects: tabSpaces,
+    selectedProjectId: project?.id,
+    splitGroups: terminalTabs?.splitGroups ?? [],
   })
-  const tabs = tabUnits.flatMap(unit => unit.tabs)
   const tabLayout = JSON.stringify([
     activeGroup?.id,
     tabUnits.map(unit => unit.tabs.map(tab => [tab.id, tab.title, tab.preview, tab.running])),
@@ -536,9 +532,15 @@ export function Topbar({
       if (lostFocus && shouldRestoreFocus) {
         const focusTarget = visible
           ? (strip.querySelector<HTMLButtonElement>('[aria-selected="true"]') ??
-            document.querySelector<HTMLButtonElement>('.session-search-trigger'))
-          : (document.querySelector<HTMLButtonElement>('.session-search-trigger') ??
-            document.querySelector<HTMLButtonElement>('[data-window-menu-trigger="true"]'))
+            pickVisibleButton(['.session-search-trigger']))
+          : pickVisibleButton([
+              '.session-search-trigger',
+              '[data-window-menu-trigger="true"]',
+              '.project-selector',
+              '.view-tabs button.is-active',
+              '.view-tabs button',
+              '#open-settings',
+            ])
         focusTarget?.focus()
       }
       if (closedTarget) {
@@ -548,27 +550,6 @@ export function Topbar({
     }
   }, [resourceKeys, visible, stripRef])
 
-  const [localOverview, setLocalOverview] = useState(false)
-  const overview = terminalTabs?.overviewOpen ?? localOverview
-  const setOverview = useCallback(
-    (next: boolean | ((open: boolean) => boolean)) => {
-      if (terminalTabs === null) {
-        setLocalOverview(next)
-        return
-      }
-      const target = typeof next === 'function' ? next(terminalTabs.overviewOpen) : next
-      if (target) terminalTabs.openOverview()
-      else terminalTabs.closeOverview()
-    },
-    [terminalTabs],
-  )
-  const [query, setQuery] = useState('')
-  useEffect(() => {
-    if (overview) setQuery('')
-  }, [overview])
-  useEffect(() => {
-    if (overview && resources.length === 0) setOverview(false)
-  }, [overview, resources.length, setOverview])
   const closeTab = (id: string, options?: { readonly fromPointerButton?: boolean }) => {
     const tab = resources.find(item => item.id === id)
     if (!tab || tab.closeDisabled) return
@@ -593,7 +574,6 @@ export function Topbar({
   }
 
   const closeGroup = (group: { id: string; tabs: readonly WorkTab[] }) => {
-    setOverview(false)
     const sessions = group.tabs.filter(tab => tab.kind === 'session').map(tab => tab.id)
     const closeOthers = () => {
       for (const tab of group.tabs) {
@@ -609,22 +589,18 @@ export function Topbar({
   }
   const hotkeyStateRef = useRef({
     selectedId,
-    overview,
     resources,
     shortcuts: snapshot.settings?.shortcuts,
     closeTab,
     createTab,
-    setOverview,
     saveFile: workspace.saveFile,
   })
   hotkeyStateRef.current = {
     selectedId,
-    overview,
     resources,
     shortcuts: snapshot.settings?.shortcuts,
     closeTab,
     createTab,
-    setOverview,
     saveFile: workspace.saveFile,
   }
   useEffect(() => {
@@ -655,17 +631,10 @@ export function Topbar({
       const platform = resolveBrowserPlatform()
       const {
         selectedId: currentSelected,
-        overview: currentOverview,
         shortcuts,
         closeTab: runClose,
         createTab: runCreate,
-        setOverview: updateOverview,
       } = hotkeyStateRef.current
-      const isOverviewShortcut = matchKeyboardEvent(
-        event,
-        resolveShortcut('tabOverview', shortcuts, platform),
-        platform,
-      )
       const isCloseShortcut = matchKeyboardEvent(
         event,
         resolveShortcut('closeTab', shortcuts, platform),
@@ -692,7 +661,6 @@ export function Topbar({
         platform,
       )
       if (
-        !isOverviewShortcut &&
         !isCloseShortcut &&
         !isSaveShortcut &&
         !isNewSessionShortcut &&
@@ -701,47 +669,33 @@ export function Topbar({
       ) {
         return
       }
-      if (!currentOverview && hasVisibleDialog()) return
+      if (hasVisibleDialog()) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (isOverviewShortcut) {
-        setQuery('')
-        updateOverview(open => !open)
-      } else if (isSaveShortcut) {
+      if (isSaveShortcut) {
         saveFocusedFile()
       } else if (isNewSessionShortcut) {
-        updateOverview(false)
         runCreate('session')
       } else if (isNewTerminalShortcut) {
-        updateOverview(false)
         runCreate('terminal')
       } else if (isNewBrowserShortcut) {
-        updateOverview(false)
         runCreate('browser')
       } else if (currentSelected !== null) runClose(currentSelected)
     }
     const off = window.dshDesktop?.onTabAction?.(({ action, browserId }) => {
       const {
         selectedId: currentSelected,
-        overview: currentOverview,
         closeTab: runClose,
         createTab: runCreate,
-        setOverview: updateOverview,
       } = hotkeyStateRef.current
-      if (!currentOverview && hasVisibleDialog()) return
-      if (action === 'overview') {
-        setQuery('')
-        updateOverview(open => !open)
-      } else if (action === 'save') {
+      if (hasVisibleDialog()) return
+      if (action === 'save') {
         saveFocusedFile()
       } else if (action === 'new-session') {
-        updateOverview(false)
         runCreate('session')
       } else if (action === 'new-terminal') {
-        updateOverview(false)
         runCreate('terminal')
       } else if (action === 'new-browser') {
-        updateOverview(false)
         runCreate('browser')
       } else if (action === 'close') {
         const target = browserId ? `browser:${browserId}` : currentSelected
@@ -791,11 +745,6 @@ export function Topbar({
           <div
             ref={frameRef}
             className="session-tabs-frame"
-            style={
-              {
-                '--session-tab-frame-slots': Math.max(1, closeLock.lockedTabCount ?? tabs.length),
-              } as CSSProperties
-            }
             aria-hidden={!visible}
             inert={!visible}
             data-overflow={overflow || undefined}
@@ -1129,118 +1078,6 @@ export function Topbar({
           </div>,
           document.body,
         )}
-      <Modal
-        title="选择工作标签"
-        open={overview}
-        onCancel={() => {
-          setOverview(false)
-        }}
-        footer={null}
-        width="min(1000px, 90vw)"
-        className="tab-overview"
-        destroyOnHidden
-      >
-        <Input
-          autoFocus
-          aria-label="搜索工作标签"
-          placeholder="搜索标签或项目"
-          value={query}
-          onChange={event => {
-            setQuery(event.target.value)
-          }}
-        />
-        <div
-          className="tab-overview-groups"
-          onKeyDown={event => {
-            if (
-              !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
-                event.key,
-              )
-            )
-              return
-            const buttons = [
-              ...event.currentTarget.querySelectorAll<HTMLButtonElement>('.tab-overview-select'),
-            ]
-            const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-            const offset = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
-            const next =
-              event.key === 'Home'
-                ? 0
-                : event.key === 'End'
-                  ? buttons.length - 1
-                  : (index + offset + buttons.length) % buttons.length
-            event.preventDefault()
-            buttons[next]?.focus()
-          }}
-        >
-          {overviewGroups.map(group => {
-            const matchedTabs = group.tabs.filter(tab =>
-              `${group.name} ${tab.title} ${tab.description}`
-                .toLocaleLowerCase()
-                .includes(query.trim().toLocaleLowerCase()),
-            )
-            if (matchedTabs.length === 0) return null
-            return (
-              <section key={group.id} className="tab-overview-group" aria-label={group.name}>
-                <header className="tab-overview-group__header">
-                  <strong>{group.name}</strong>
-                  <span>{group.tabs.length} 个标签</span>
-                  <button
-                    type="button"
-                    className="session-group-close tab-overview-group__close"
-                    aria-label={`关闭 ${group.name} 的全部标签`}
-                    title="关闭此项目的全部标签"
-                    onClick={() => {
-                      closeGroup(group)
-                    }}
-                  >
-                    <X size={13} aria-hidden="true" />
-                    <span>关闭整组</span>
-                  </button>
-                </header>
-                <div className="tab-overview-grid">
-                  {matchedTabs.map(tab => (
-                    <article
-                      key={tab.id}
-                      className="tab-overview-card"
-                      data-active={tab.active || undefined}
-                    >
-                      <button
-                        type="button"
-                        className="tab-overview-select"
-                        onClick={() => {
-                          tab.select()
-                          setOverview(false)
-                        }}
-                      >
-                        <span className="tab-overview-type">
-                          {tabKindLabel(tab)}
-                          {tab.running ? ' · 进行中' : ''}
-                        </span>
-                        <strong>{tab.title}</strong>
-                        <span>{tab.description}</span>
-                        <small>{group.name}</small>
-                      </button>
-                      <button
-                        type="button"
-                        className="tab-overview-close"
-                        disabled={tab.closeDisabled}
-                        aria-label={`关闭标签：${tab.title}`}
-                        onClick={() => {
-                          closeTab(tab.id)
-                        }}
-                      >
-                        <X size={14} />
-                      </button>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )
-          })}
-          {resources.length === 0 && <p>没有已打开的标签</p>}
-        </div>
-      </Modal>
       {terminalTabs?.error && (
         <AppAlert tone="error" title="标签操作未完成" floating onClose={terminalTabs.clearError}>
           {terminalTabs.error}

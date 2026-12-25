@@ -31,6 +31,13 @@ declare module '@deepseek-ai/cordis' {
         sandboxPolicy: SandboxPolicyService;
     }
 }
+/** 运行期由上层宿主提供的逻辑工作区挂载目录视图（支持 0 路径无本地权限与多路径动态读取）。 */
+export interface WorkspaceMountPolicyContext {
+    readonly projectName: string;
+    readonly primaryPath: string | null;
+    readonly mountedPaths: readonly string[];
+    readonly unmounted: boolean;
+}
 /**
  * Plugin config: the deployment's sandbox default. All optional — `Config`
  * supplies the defaults (`mode: 'read-only'` is the fail-safe default; a
@@ -83,6 +90,8 @@ export declare class SandboxPolicyService extends Service {
     private readonly writableRootRegistrations;
     /** MyDSH 多路径项目额外根目录提供方集合。 */
     private readonly workspaceRootsProviders;
+    /** MyDSH 逻辑工作区挂载目录上下文提供方集合（用于 0 路径无权限降级与动态读取工作区挂载）。 */
+    private readonly workspaceContextProviders;
     private sandboxModeProjectionHandle;
     constructor(ctx: Context, config: Config);
     protected [Service.init](): Promise<void>;
@@ -106,8 +115,12 @@ export declare class SandboxPolicyService extends Service {
      * @throws `SandboxInvalidRootError` (`SANDBOX_INVALID_ROOT`) when the session's directory is
      *   relative or contains a NUL byte.
      */
-    /** 注册按主根目录解析同项目额外可写路径的提供方，返回注销函数。 */
-    registerWorkspaceRootsProvider(provider: (workspaceRoot: string) => readonly string[]): () => void;
+    /** 注册按主根目录（及可选会话标识）解析同项目额外可写路径的提供方，返回注销函数。 */
+    registerWorkspaceRootsProvider(provider: (workspaceRoot: string, sessionId?: string) => readonly string[]): () => void;
+    /** 注册逻辑工作区实时挂载目录上下文提供方，返回注销函数。 */
+    registerWorkspaceContextProvider(provider: (workspaceRoot: string, sessionId?: string) => WorkspaceMountPolicyContext | null): () => void;
+    private resolveWorkspaceMountContext;
+    private collectPhysicalDirectories;
     resolve(request?: SandboxPolicyRequest): SandboxExecutionPolicy;
     /**
      * The workspace-write boundary: the session's directory from the working-directory service; without

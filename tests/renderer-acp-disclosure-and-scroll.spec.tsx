@@ -6,6 +6,8 @@
  * - 位于底部时向上滚轮首帧即使仍在 36px 底部阈值内也不重新吸底回拉，显式向下滚回底部后正常恢复吸底；
  * - 虚拟列表下连续事件行采用与 CSS `.eventRow + .eventRow` 一致的 5px 紧凑行距，避免上滚挂载时总高骤缩。
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AcpMessageList } from '../src/renderer/src/features/acp/AcpMessageList.tsx'
@@ -251,5 +253,16 @@ describe('ACP 工具卡片展开与防拉锯滚动回归', () => {
     fireEvent.wheel(nested, { deltaY: -60 })
     expect(scroller.dataset.followingLatest).toBe('true')
     expect(screen.queryByRole('button', { name: /回到最新/u })).toBeNull()
+  })
+
+  it('已落定事件行与工具折叠卡禁用 content-visibility: auto 并隔离毛玻璃层，避免滚动闪出空白毛玻璃条', () => {
+    const css = readFileSync(
+      resolve('src/renderer/src/features/conversation/ConversationView.module.css'),
+      'utf8',
+    )
+    expect(css).not.toContain('content-visibility: auto;')
+    expect(css).toMatch(
+      /\.thinking,\s*\.toolDisclosure,\s*\.contextDisclosure,\s*\.commandDisclosure\s*\{[^}]*isolation:\s*isolate;[^}]*overflow:\s*clip;[^}]*border:\s*1px solid var\(--canvas-pill-border\);/u,
+    )
   })
 })

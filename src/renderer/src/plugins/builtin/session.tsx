@@ -186,20 +186,25 @@ function buildAcpRightModel(input: {
   const profileId = summary?.profileId ?? acp.selectedProfileId
   const profile = acp.profiles.find(item => item.id === profileId) ?? acp.profiles[0]
   const catalog = profile ? acp.catalogs[profile.id] : undefined
-  const models = summary ? summary.availableModels : (catalog?.availableModels ?? [])
+  const startingWithoutCatalog =
+    summary !== undefined && summary.status === 'starting' && summary.availableModels.length === 0
+  const models =
+    summary && !startingWithoutCatalog ? summary.availableModels : (catalog?.availableModels ?? [])
   const currentModelId = summary
     ? summary.currentModelId
     : (acp.draftModelId ?? catalog?.defaultModelId ?? null)
   const currentModel = models.find(item => item.id === currentModelId)
-  const thoughtLevels = summary
-    ? (summary.availableThoughtLevels ?? [])
-    : (catalog?.availableThoughtLevels ?? [])
+  const thoughtLevels =
+    summary && !startingWithoutCatalog
+      ? (summary.availableThoughtLevels ?? [])
+      : (catalog?.availableThoughtLevels ?? [])
   const currentThoughtId = summary
     ? (summary.currentThoughtLevelId ?? null)
     : (acp.draftThoughtLevelId ?? catalog?.defaultThoughtLevelId ?? null)
   const modelEfforts = currentModel ? resolveAcpModelEfforts(currentModel, thoughtLevels) : []
   const matchedEffort = modelEfforts.find(item => item.id === currentThoughtId)
-  const modes = summary ? summary.availableModes : (catalog?.availableModes ?? [])
+  const modes =
+    summary && !startingWithoutCatalog ? summary.availableModes : (catalog?.availableModes ?? [])
   const currentModeId = summary
     ? summary.currentModeId
     : (acp.draftModeId ?? catalog?.defaultModeId ?? null)

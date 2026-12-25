@@ -172,14 +172,49 @@ export function handleTabStripWheel(strip: HTMLElement, event: WheelEvent): void
   strip.scrollBy({ left: delta * unit, behavior: 'instant' })
 }
 
-/** 确保聚焦或选中的标签完整处于横向滚动轨道视野内。 */
-export function revealTabInStrip(strip: HTMLElement, tab: HTMLElement): void {
+/** 读取元素当前计算样式中的水平平移分量（兼容 2D matrix、3D matrix3d 与 WAAPI 实时动画值）。 */
+export function readElementTranslateX(element: HTMLElement): number {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 0
+  const transform = window.getComputedStyle(element).transform
+  if (!transform || transform === 'none') return 0
+  if (typeof DOMMatrixReadOnly === 'function') {
+    const matrix = new DOMMatrixReadOnly(transform)
+    return Number.isFinite(matrix.m41) ? matrix.m41 : 0
+  }
+  const matrix2d = /^matrix\(([^)]+)\)$/u.exec(transform)
+  if (matrix2d !== null) {
+    const tx = Number.parseFloat(matrix2d[1]!.split(',')[4] ?? '')
+    return Number.isFinite(tx) ? tx : 0
+  }
+  const matrix3d = /^matrix3d\(([^)]+)\)$/u.exec(transform)
+  if (matrix3d !== null) {
+    const tx = Number.parseFloat(matrix3d[1]!.split(',')[12] ?? '')
+    return Number.isFinite(tx) ? tx : 0
+  }
+  return 0
+}
+
+/** 累加节点自身及直到 stopAt（不含）之间全部祖先的水平变换位移，用于从视口坐标还原真实布局左缘。 */
+export function readAncestorTranslateX(element: HTMLElement, stopAt: HTMLElement): number {
+  let total = 0
+  let current: HTMLElement | null = element
+  while (current !== null && current !== stopAt) {
+    total += readElementTranslateX(current)
+    current = current.parentElement
+  }
+  return total
+}
+
+/** 确保聚焦或选中的标签完整处于横向滚动轨道视野内；传入 translateX 可剔除 FLIP 动画中位偏移。 */
+export function revealTabInStrip(strip: HTMLElement, tab: HTMLElement, translateX = 0): void {
   if (strip.scrollWidth <= strip.clientWidth + 1) return
   const bounds = strip.getBoundingClientRect()
   const item = tab.getBoundingClientRect()
-  if (item.left < bounds.left + 12) {
-    strip.scrollBy({ left: item.left - bounds.left - 12, behavior: 'instant' })
-  } else if (item.right > bounds.right - 12) {
-    strip.scrollBy({ left: item.right - bounds.right + 12, behavior: 'instant' })
+  const layoutLeft = item.left - translateX
+  const layoutRight = item.right - translateX
+  if (layoutLeft < bounds.left + 12) {
+    strip.scrollBy({ left: layoutLeft - bounds.left - 12, behavior: 'instant' })
+  } else if (layoutRight > bounds.right - 12) {
+    strip.scrollBy({ left: layoutRight - bounds.right + 12, behavior: 'instant' })
   }
 }

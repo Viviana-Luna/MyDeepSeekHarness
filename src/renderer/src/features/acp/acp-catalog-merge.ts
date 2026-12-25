@@ -5,6 +5,7 @@
  */
 import type {
   AcpAvailableCommand,
+  AcpHistorySessionItem,
   AcpModelQuota,
   AcpOptionItem,
   AcpProbeResult,
@@ -180,4 +181,44 @@ export function mergeCatalogMap(
     }
   }
   return next ?? prev
+}
+
+/** 合并新旧 ACP 本地历史会话列表并按更新时间倒序排列，可选覆盖指定引擎与项目集合。 */
+export function mergeHistoryLists(
+  previous: readonly AcpHistorySessionItem[],
+  incoming: readonly AcpHistorySessionItem[],
+  replaced?: { readonly profileId: string; readonly projectIds: ReadonlySet<string> },
+): readonly AcpHistorySessionItem[] {
+  const merged = new Map<string, AcpHistorySessionItem>()
+  for (const item of previous) {
+    if (
+      replaced &&
+      item.profileId === replaced.profileId &&
+      replaced.projectIds.has(item.projectId)
+    )
+      continue
+    merged.set(`${item.profileId}:${item.remoteSessionId}`, item)
+  }
+  for (const item of incoming) merged.set(`${item.profileId}:${item.remoteSessionId}`, item)
+  return [...merged.values()].toSorted((left, right) => right.updatedAt - left.updatedAt)
+}
+
+/** 汇总多项目并行历史查询的成功项并按更新时间倒序去重。 */
+export function collectMergedHistory(
+  settled: readonly PromiseSettledResult<readonly AcpHistorySessionItem[]>[],
+): readonly AcpHistorySessionItem[] {
+  const incoming = settled.flatMap(result => (result.status === 'fulfilled' ? result.value : []))
+  return mergeHistoryLists([], incoming)
+}
+
+/** 将 `mydshAcp/status` 返回的本地历史按启停开关与替换模式合并到前端状态。 */
+export function applyStatusHistory(
+  prev: readonly AcpHistorySessionItem[],
+  nextEnabled: boolean,
+  incoming: readonly AcpHistorySessionItem[],
+  replaceHistory: boolean,
+): readonly AcpHistorySessionItem[] {
+  if (!nextEnabled) return []
+  const sorted = [...incoming].toSorted((left, right) => right.updatedAt - left.updatedAt)
+  return replaceHistory ? sorted : mergeHistoryLists(prev, sorted)
 }

@@ -201,6 +201,12 @@ export interface AcpHistorySessionItem {
   projectId: string
   workspaceId: string | null
   cwd: string
+  /** 可选原始目录：项目删除迁移至 Work 或路径变更后保留，供按目录分桶索引历史的引擎降级恢复。 */
+  sourceCwd?: string | null
+  /** 该历史会话最后选定的模型标识，用于重开时按会话恢复而不受引擎全局默认值覆盖。 */
+  modelId?: string | null
+  /** 该历史会话最后选定的推理强度档位标识（不支持推理强度时为 `null`）。 */
+  thoughtLevelId?: string | null
   title: string
   source: 'remote' | 'local'
   updatedAt: number

@@ -28,7 +28,6 @@ import {
 } from 'react'
 import { PluginToolResult, useHasPluginToolResult } from '../../plugins/react.tsx'
 import { resolveContextMenuPoint, useContextMenu } from '../../shared/ui/AppContextMenu.tsx'
-import { GlassBubbleLayer } from '../../shared/ui/GlassControlSurface.tsx'
 import { CompactionCard } from './CompactionCard.tsx'
 import { buildConversationContextMenuItems } from './conversation-context-menu.tsx'
 import { MessageMarkdown, type MessageMarkdownProps } from './MessageMarkdown.tsx'
@@ -752,6 +751,187 @@ function MessageActions({
   )
 }
 
+const ProcessToggleRow = memo(function ProcessToggleRow({
+  rowKey,
+  turn,
+  seq,
+  expanded,
+  label,
+  onToggle,
+}: {
+  readonly rowKey: string
+  readonly turn: number
+  readonly seq: number
+  readonly expanded: boolean
+  readonly label: string
+  readonly onToggle: (turn: number) => void
+}) {
+  return (
+    <li
+      className={styles.eventRow}
+      data-virtual-key={rowKey}
+      data-conversation-turn={turn}
+      data-conversation-seq={seq}
+      data-row-status="settled"
+    >
+      <button
+        type="button"
+        className={styles.processToggle}
+        aria-expanded={expanded}
+        data-turn-process={turn}
+        onClick={() => {
+          onToggle(turn)
+        }}
+      >
+        {label}
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </li>
+  )
+})
+
+const AssistantTextRow = memo(function AssistantTextRow({
+  rowKey,
+  item,
+  blocks,
+  showCursor,
+  showInterrupted,
+  showActions,
+  copied,
+  projectCwd,
+  onOpenFile,
+  onOpenFileInMain,
+  onCopy,
+  onContextMenu,
+}: {
+  readonly rowKey: string
+  readonly item: Extract<ConversationProjectionItem, { type: 'assistant' }>
+  readonly blocks: readonly { readonly index: number; readonly text: string }[]
+  readonly showCursor: boolean
+  readonly showInterrupted: boolean
+  readonly showActions: boolean
+  readonly copied: boolean
+  readonly projectCwd?: string | undefined
+  readonly onOpenFile?: ConversationViewProps['onOpenFile']
+  readonly onOpenFileInMain?: ConversationViewProps['onOpenFileInMain']
+  readonly onCopy: (messageKey: string, text: string) => Promise<void>
+  readonly onContextMenu: (event: React.MouseEvent<HTMLLIElement>, markdown: string) => void
+}) {
+  const streaming = item.status === 'streaming'
+  return (
+    <li
+      className={`${styles.message} ${styles.assistant}`}
+      data-virtual-key={rowKey}
+      data-conversation-seq={item.seq}
+      data-conversation-turn={item.turn ?? undefined}
+      data-assistant-part="text"
+      data-message-status={item.status}
+      aria-busy={streaming && !item.retry ? 'true' : undefined}
+      onContextMenu={event => {
+        onContextMenu(event, blocks.map(block => block.text).join('\n\n') || item.text)
+      }}
+    >
+      <div className={styles.messageBody}>
+        {blocks.map((block, blockPosition) => (
+          <MessageMarkdown
+            key={`text-${String(block.index)}-${String(blockPosition)}`}
+            text={block.text}
+            projectCwd={projectCwd}
+            streaming={streaming}
+            showCursor={showCursor && blockPosition === blocks.length - 1}
+            files={item.files}
+            onOpenFile={onOpenFile}
+            onOpenFileInMain={onOpenFileInMain}
+          />
+        ))}
+        {showCursor && (
+          <span className="visually-hidden" role="status" aria-live="polite">
+            生成中
+          </span>
+        )}
+        {showInterrupted && <span className={styles.interrupted}>回复已停止</span>}
+      </div>
+      {showActions && item.text.length > 0 && (
+        <MessageActions
+          messageKey={rowKey}
+          text={item.text}
+          time={item.time}
+          copied={copied}
+          onCopy={onCopy}
+        />
+      )}
+    </li>
+  )
+})
+
+const UserMessageRow = memo(function UserMessageRow({
+  rowKey,
+  item,
+  sessionId,
+  copied,
+  projectCwd,
+  onOpenFile,
+  onOpenFileInMain,
+  onCopy,
+  onContextMenu,
+}: {
+  readonly rowKey: string
+  readonly item: Extract<ConversationProjectionItem, { type: 'user' }>
+  readonly sessionId: string | null
+  readonly copied: boolean
+  readonly projectCwd?: string | undefined
+  readonly onOpenFile?: ConversationViewProps['onOpenFile']
+  readonly onOpenFileInMain?: ConversationViewProps['onOpenFileInMain']
+  readonly onCopy: (messageKey: string, text: string) => Promise<void>
+  readonly onContextMenu: (event: React.MouseEvent<HTMLLIElement>, markdown: string) => void
+}) {
+  return (
+    <li
+      className={`${styles.message} ${styles.user}`}
+      data-virtual-key={rowKey}
+      data-conversation-seq={item.seq}
+      data-conversation-turn={item.turn ?? undefined}
+      data-message-status={item.status}
+      onContextMenu={event => {
+        onContextMenu(event, item.text)
+      }}
+    >
+      <div className={styles.messageBody}>
+        {sessionId &&
+          item.images?.map(image => (
+            <SessionImage key={image.attachmentId} sessionId={sessionId} {...image} />
+          ))}
+        {item.fileAttachments?.map(file => (
+          <div className="message-file-attachment" key={file.attachmentId}>
+            <FileText size={16} />
+            <span>{file.name}</span>
+            <small>{Math.max(1, Math.ceil(file.bytes / 1024))} KB</small>
+          </div>
+        ))}
+        {item.text.length > 0 && (
+          <MessageMarkdown
+            text={item.text}
+            projectCwd={projectCwd}
+            streaming={false}
+            showCursor={false}
+            onOpenFile={onOpenFile}
+            onOpenFileInMain={onOpenFileInMain}
+          />
+        )}
+      </div>
+      {item.text.length > 0 && (
+        <MessageActions
+          messageKey={rowKey}
+          text={item.text}
+          time={item.time}
+          copied={copied}
+          onCopy={onCopy}
+        />
+      )}
+    </li>
+  )
+})
+
 export function ConversationView({
   emptyState,
   pendingSend = false,
@@ -776,28 +956,36 @@ export function ConversationView({
   viewportHeightOverride,
 }: ConversationViewProps) {
   const { openContextMenu, contextMenuNode } = useContextMenu()
-  const handleMessageContextMenu = (
-    event: React.MouseEvent<HTMLLIElement>,
-    messageMarkdown: string,
-  ) => {
-    const items = buildConversationContextMenuItems({
-      container: event.currentTarget,
-      target: event.target,
-      messageMarkdown,
-      onQuote: onQuoteMessage,
+  const handleMessageContextMenu = useCallback(
+    (event: React.MouseEvent<HTMLLIElement>, messageMarkdown: string) => {
+      const items = buildConversationContextMenuItems({
+        container: event.currentTarget,
+        target: event.target,
+        messageMarkdown,
+        onQuote: onQuoteMessage,
+      })
+      if (items.length === 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      const point = resolveContextMenuPoint(event)
+      openContextMenu({
+        x: point.x,
+        y: point.y,
+        label: '消息右键菜单',
+        restoreFocusTo: event.currentTarget,
+        items,
+      })
+    },
+    [onQuoteMessage, openContextMenu],
+  )
+  const toggleProcess = useCallback((turn: number) => {
+    setExpandedProcesses(current => {
+      const next = new Set(current)
+      if (next.has(turn)) next.delete(turn)
+      else next.add(turn)
+      return next
     })
-    if (items.length === 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    const point = resolveContextMenuPoint(event)
-    openContextMenu({
-      x: point.x,
-      y: point.y,
-      label: '消息右键菜单',
-      restoreFocusTo: event.currentTarget,
-      items,
-    })
-  }
+  }, [])
   const normalizedHistory = useMemo(() => normalizeSessionEvents(history), [history])
   const projectedItems = useMemo(
     () => trimLeadingPlanModeToggles(projectConversation(normalizedHistory, { running })),
@@ -1097,32 +1285,15 @@ export function ConversationView({
             ).map(row => {
               if (row.kind === 'process-toggle') {
                 return (
-                  <li
+                  <ProcessToggleRow
                     key={row.key}
-                    className={styles.eventRow}
-                    data-virtual-key={row.key}
-                    data-conversation-turn={row.turn}
-                    data-conversation-seq={row.seq}
-                    data-row-status="settled"
-                  >
-                    <button
-                      type="button"
-                      className={styles.processToggle}
-                      aria-expanded={row.expanded}
-                      data-turn-process={row.turn}
-                      onClick={() => {
-                        setExpandedProcesses(current => {
-                          const next = new Set(current)
-                          if (next.has(row.turn)) next.delete(row.turn)
-                          else next.add(row.turn)
-                          return next
-                        })
-                      }}
-                    >
-                      {row.label}
-                      <ChevronRight size={14} aria-hidden="true" />
-                    </button>
-                  </li>
+                    rowKey={row.key}
+                    turn={row.turn}
+                    seq={row.seq}
+                    expanded={row.expanded}
+                    label={row.label}
+                    onToggle={toggleProcess}
+                  />
                 )
               }
 
@@ -1195,59 +1366,27 @@ export function ConversationView({
                   isFinalTextSegment,
                   completedTurn,
                 } = row
-                const streaming = item.status === 'streaming'
                 const messageKey = row.key
                 const showActions =
                   isFinalTextSegment &&
                   item.status === 'settled' &&
                   (item.turn === null ? !running : item.seq === completedTurn?.answerSeq)
                 return (
-                  <li
-                    className={`${styles.message} ${styles.assistant}`}
+                  <AssistantTextRow
                     key={row.key}
-                    data-virtual-key={row.key}
-                    data-conversation-seq={item.seq}
-                    data-conversation-turn={item.turn ?? undefined}
-                    data-assistant-part="text"
-                    data-message-status={item.status}
-                    aria-busy={streaming && !item.retry ? 'true' : undefined}
-                    onContextMenu={event => {
-                      handleMessageContextMenu(
-                        event,
-                        blocks.map(block => block.text).join('\n\n') || item.text,
-                      )
-                    }}
-                  >
-                    <div className={styles.messageBody}>
-                      {blocks.map((block, blockPosition) => (
-                        <MessageMarkdown
-                          key={`text-${String(block.index)}-${String(blockPosition)}`}
-                          text={block.text}
-                          projectCwd={projectCwd}
-                          streaming={streaming}
-                          showCursor={showCursor && blockPosition === blocks.length - 1}
-                          files={item.files}
-                          onOpenFile={onOpenFile}
-                          onOpenFileInMain={onOpenFileInMain}
-                        />
-                      ))}
-                      {showCursor && (
-                        <span className="visually-hidden" role="status" aria-live="polite">
-                          生成中
-                        </span>
-                      )}
-                      {showInterrupted && <span className={styles.interrupted}>回复已停止</span>}
-                    </div>
-                    {showActions && item.text.length > 0 && (
-                      <MessageActions
-                        messageKey={messageKey}
-                        text={item.text}
-                        time={item.time}
-                        copied={copiedMessageKey === messageKey}
-                        onCopy={copyMessage}
-                      />
-                    )}
-                  </li>
+                    rowKey={messageKey}
+                    item={item}
+                    blocks={blocks}
+                    showCursor={showCursor}
+                    showInterrupted={showInterrupted}
+                    showActions={showActions}
+                    copied={copiedMessageKey === messageKey}
+                    projectCwd={projectCwd}
+                    onOpenFile={onOpenFile}
+                    onOpenFileInMain={onOpenFileInMain}
+                    onCopy={copyMessage}
+                    onContextMenu={handleMessageContextMenu}
+                  />
                 )
               }
 
@@ -1270,51 +1409,18 @@ export function ConversationView({
               if (item.type === 'user') {
                 const messageKey = row.key
                 return (
-                  <li
-                    className={`${styles.message} ${styles.user}`}
+                  <UserMessageRow
                     key={row.key}
-                    data-virtual-key={row.key}
-                    data-conversation-seq={item.seq}
-                    data-conversation-turn={item.turn ?? undefined}
-                    data-message-status={item.status}
-                    onContextMenu={event => {
-                      handleMessageContextMenu(event, item.text)
-                    }}
-                  >
-                    <div className={styles.messageBody} data-glass-host="">
-                      <GlassBubbleLayer />
-                      {sessionId &&
-                        item.images?.map(image => (
-                          <SessionImage key={image.attachmentId} sessionId={sessionId} {...image} />
-                        ))}
-                      {item.fileAttachments?.map(file => (
-                        <div className="message-file-attachment" key={file.attachmentId}>
-                          <FileText size={16} />
-                          <span>{file.name}</span>
-                          <small>{Math.max(1, Math.ceil(file.bytes / 1024))} KB</small>
-                        </div>
-                      ))}
-                      {item.text.length > 0 && (
-                        <MessageMarkdown
-                          text={item.text}
-                          projectCwd={projectCwd}
-                          streaming={false}
-                          showCursor={false}
-                          onOpenFile={onOpenFile}
-                          onOpenFileInMain={onOpenFileInMain}
-                        />
-                      )}
-                    </div>
-                    {item.text.length > 0 && (
-                      <MessageActions
-                        messageKey={messageKey}
-                        text={item.text}
-                        time={item.time}
-                        copied={copiedMessageKey === messageKey}
-                        onCopy={copyMessage}
-                      />
-                    )}
-                  </li>
+                    rowKey={messageKey}
+                    item={item}
+                    sessionId={sessionId}
+                    copied={copiedMessageKey === messageKey}
+                    projectCwd={projectCwd}
+                    onOpenFile={onOpenFile}
+                    onOpenFileInMain={onOpenFileInMain}
+                    onCopy={copyMessage}
+                    onContextMenu={handleMessageContextMenu}
+                  />
                 )
               }
 

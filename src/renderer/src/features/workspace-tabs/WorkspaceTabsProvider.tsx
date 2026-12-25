@@ -5,8 +5,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react'
+import { resolveAdjacentItemAfterClose } from './tab-order.ts'
 
 export interface TerminalTabContribution {
   readonly key: string
@@ -117,6 +120,8 @@ interface WorkspaceTabsState {
   clearError(): void
   readonly browserTabs: readonly BrowserTab[]
   readonly activeBrowserId: string | null
+  readonly tabOrder: readonly string[]
+  setTabOrder: Dispatch<SetStateAction<readonly string[]>>
   readonly splitGroups: readonly WorkSplitGroup[]
   readonly split: readonly [string, string] | null
   readonly splitRatio: number
@@ -158,10 +163,6 @@ interface WorkspaceTabsState {
   readonly terminalCommandRequest?: TerminalCommandRequest | null
   requestTerminalCommand(input: Omit<TerminalCommandRequest, 'key'>): void
   consumeTerminalCommand(key: number): void
-  readonly overviewOpen: boolean
-  openOverview(): void
-  closeOverview(): void
-  toggleOverview(): void
 }
 
 const WorkspaceTabsContext = createContext<WorkspaceTabsState | null>(null)
@@ -176,6 +177,7 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
   const browserTabsRef = useRef(browserTabs)
   browserTabsRef.current = browserTabs
   const [activeBrowserId, selectBrowser] = useState<string | null>(null)
+  const [tabOrder, setTabOrder] = useState<readonly string[]>([])
   const [splitGroups, setSplitGroups] = useState<readonly WorkSplitGroup[]>([])
   const splitGroupsRef = useRef(splitGroups)
   splitGroupsRef.current = splitGroups
@@ -321,10 +323,14 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
     (id: string) => {
       const closing = browserTabsRef.current.find(tab => tab.id === id)
       if (closing === undefined) return
+      const sameProjectBefore = browserTabsRef.current.filter(
+        tab => tab.projectId === closing.projectId,
+      )
+      const closedIndex = sameProjectBefore.findIndex(tab => tab.id === id)
+      const nextInProject = resolveAdjacentItemAfterClose(sameProjectBefore, closedIndex)
       const remaining = browserTabsRef.current.filter(tab => tab.id !== id)
       browserTabsRef.current = remaining
       setBrowserTabs(remaining)
-      const nextInProject = remaining.findLast(tab => tab.projectId === closing.projectId)
       selectBrowser(current => (current === id ? (nextInProject?.id ?? null) : current))
       removeTab(`browser:${id}`)
     },
@@ -423,13 +429,15 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
         return
       }
       const closing = browserTabsRef.current.find(tab => tab.id === id)
+      const sameProjectBefore =
+        closing === undefined
+          ? []
+          : browserTabsRef.current.filter(tab => tab.projectId === closing.projectId)
+      const closedIndex = sameProjectBefore.findIndex(tab => tab.id === id)
+      const nextInProject = resolveAdjacentItemAfterClose(sameProjectBefore, closedIndex)
       const remaining = browserTabsRef.current.filter(tab => tab.id !== id)
       browserTabsRef.current = remaining
       setBrowserTabs(remaining)
-      const nextInProject =
-        closing === undefined
-          ? undefined
-          : remaining.findLast(tab => tab.projectId === closing.projectId)
       selectBrowser(current => (current === id ? (nextInProject?.id ?? null) : current))
       removeTab(`browser:${id}`)
     },
@@ -485,16 +493,6 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
         : current,
     )
   }, [])
-  const [overviewOpen, setOverviewOpen] = useState(false)
-  const openOverview = useCallback(() => {
-    setOverviewOpen(true)
-  }, [])
-  const closeOverview = useCallback(() => {
-    setOverviewOpen(false)
-  }, [])
-  const toggleOverview = useCallback(() => {
-    setOverviewOpen(open => !open)
-  }, [])
   const value = useMemo(
     () => ({
       error,
@@ -513,12 +511,10 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       terminalCommandRequest,
       requestTerminalCommand,
       consumeTerminalCommand,
-      overviewOpen,
-      openOverview,
-      closeOverview,
-      toggleOverview,
       browserTabs,
       activeBrowserId,
+      tabOrder,
+      setTabOrder,
       splitGroups,
       split,
       splitRatio,
@@ -551,12 +547,9 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       terminalCommandRequest,
       requestTerminalCommand,
       consumeTerminalCommand,
-      overviewOpen,
-      openOverview,
-      closeOverview,
-      toggleOverview,
       browserTabs,
       activeBrowserId,
+      tabOrder,
       splitGroups,
       split,
       splitRatio,

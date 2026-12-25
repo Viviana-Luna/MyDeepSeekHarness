@@ -20,6 +20,8 @@ import {
 import {
   buildAcpSessionSnapshotRead,
   buildNativeSessionSnapshotRead,
+  readNativeSessionLog,
+  type NativeSessionPersistenceView,
 } from '../packages/desktop-services/src/session-handoff-extract.ts'
 
 const mocked = vi.hoisted(() => ({
@@ -238,5 +240,139 @@ describe('主进程 installSessionHandoffController 路由与释放', () => {
 
     controller.dispose()
     expect(mocked.handlers.size).toBe(0)
+  })
+})
+
+describe('原生会话日志读取 readNativeSessionLog 与降级', () => {
+  const sampleSessionId = 'session-native-1'
+  const sampleHeader = {
+    id: 'session-native-1',
+    cwd: '/workspace/demo',
+    createdAt: 1_700_000_000_000,
+  }
+  const sampleRawEvents = [
+    {
+      type: 'user/message',
+      time: 100,
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: '审查未提交代码' }] },
+    },
+    {
+      type: 'tool/call',
+      time: 110,
+      data: { name: 'update_plan', arguments: JSON.stringify({ plan: '1. 检查 diff\n2. 跑测试' }) },
+    },
+    {
+      type: 'assistant/message',
+      time: 120,
+      data: { message: { content: [{ type: 'text', text: '发现了一处空指针风险。' }] } },
+    },
+  ]
+  const sampleSurfaceEvents = [sampleRawEvents[0]!, sampleRawEvents[2]!]
+
+  it('优先通过 sessionQuery.readSession 读取完整日志与 Plan，不依赖不存在的 persistence.read', async () => {
+    const readSession = vi.fn(async () => ({ session: sampleHeader, events: sampleRawEvents }))
+    const readSurface = vi.fn(async () => ({ session: sampleHeader, events: sampleSurfaceEvents }))
+    const persistenceOpen = vi.fn()
+    const persistence: NativeSessionPersistenceView = { open: persistenceOpen }
+
+    const loaded = await readNativeSessionLog({
+      sessionQuery: { listSessions: vi.fn(async () => []), readSession, readSurface },
+      persistence,
+      sessionId: sampleSessionId,
+    })
+    const snapshot = buildNativeSessionSnapshotRead({
+      sessionId: loaded.session.id,
+      title: '审查未提交代码',
+      ...(loaded.session.cwd ? { cwd: loaded.session.cwd } : {}),
+      updatedAt: loaded.session.createdAt ?? 0,
+      surfaceEvents: loaded.surfaceEvents,
+      ...(loaded.rawEvents ? { rawEvents: loaded.rawEvents } : {}),
+      options: { maxTurns: 8, includePlan: true },
+    })
+
+    expect(readSession).toHaveBeenCalledTimes(1)
+    expect(readSurface).not.toHaveBeenCalled()
+    expect(persistenceOpen).not.toHaveBeenCalled()
+    expect(snapshot.planMarkdown).toBe('1. 检查 diff\n2. 跑测试')
+    expect(snapshot.turns[1]?.tools).toEqual(['update_plan'])
+  })
+
+  it('readSession 失败时回退 readSurface 并按 SessionHandle 协议读取持久层且关闭句柄', async () => {
+    const closeHandle = vi.fn(async () => undefined)
+    const readHandle = vi.fn(async () => ({ events: sampleRawEvents }))
+    const persistenceOpen = vi.fn(async () => ({ read: readHandle, close: closeHandle }))
+    const readSession = vi.fn(async () => {
+      throw new Error('日志校验失败')
+    })
+    const readSurface = vi.fn(async () => ({ session: sampleHeader, events: sampleSurfaceEvents }))
+
+    const loaded = await readNativeSessionLog({
+      sessionQuery: { listSessions: vi.fn(async () => []), readSession, readSurface },
+      persistence: { open: persistenceOpen },
+      sessionId: sampleSessionId,
+    })
+    const snapshot = buildNativeSessionSnapshotRead({
+      sessionId: loaded.session.id,
+      title: '审查未提交代码',
+      updatedAt: loaded.session.createdAt ?? 0,
+      surfaceEvents: loaded.surfaceEvents,
+      ...(loaded.rawEvents ? { rawEvents: loaded.rawEvents } : {}),
+      options: { maxTurns: 8, includePlan: true },
+    })
+
+    expect(readSurface).toHaveBeenCalledTimes(1)
+    expect(persistenceOpen).toHaveBeenCalledWith(sampleSessionId, 'read')
+    expect(readHandle).toHaveBeenCalledTimes(1)
+    expect(closeHandle).toHaveBeenCalledTimes(1)
+    expect(snapshot.planMarkdown).toBe('1. 检查 diff\n2. 跑测试')
+    expect(snapshot.turns[1]?.tools).toEqual(['update_plan'])
+  })
+
+  it('持久层句柄读取失败时仍关闭句柄并降级返回 surface 对话内容', async () => {
+    const closeHandle = vi.fn(async () => undefined)
+    const persistenceOpen = vi.fn(async () => ({
+      read: vi.fn(async () => {
+        throw new Error('磁盘 I/O 失败')
+      }),
+      close: closeHandle,
+    }))
+    const readSurface = vi.fn(async () => ({ session: sampleHeader, events: sampleSurfaceEvents }))
+
+    const loaded = await readNativeSessionLog({
+      sessionQuery: { listSessions: vi.fn(async () => []), readSurface },
+      persistence: { open: persistenceOpen },
+      sessionId: sampleSessionId,
+    })
+    const snapshot = buildNativeSessionSnapshotRead({
+      sessionId: loaded.session.id,
+      title: '审查未提交代码',
+      updatedAt: loaded.session.createdAt ?? 0,
+      surfaceEvents: loaded.surfaceEvents,
+      ...(loaded.rawEvents ? { rawEvents: loaded.rawEvents } : {}),
+      options: { maxTurns: 8, includePlan: true },
+    })
+
+    expect(closeHandle).toHaveBeenCalledTimes(1)
+    expect(snapshot.turns).toHaveLength(2)
+    expect(snapshot.turns[0]?.text).toBe('审查未提交代码')
+    expect(snapshot.planMarkdown).toBeUndefined()
+  })
+
+  it('源会话不存在时正常向上抛出查询异常', async () => {
+    await expect(
+      readNativeSessionLog({
+        sessionQuery: {
+          listSessions: vi.fn(async () => []),
+          readSession: vi.fn(async () => {
+            throw new Error('未找到会话')
+          }),
+          readSurface: vi.fn(async () => {
+            throw new Error('未找到会话')
+          }),
+        },
+        persistence: undefined,
+        sessionId: 'session-missing',
+      }),
+    ).rejects.toThrow('未找到会话')
   })
 })

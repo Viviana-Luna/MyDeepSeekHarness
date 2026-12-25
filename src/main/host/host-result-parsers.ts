@@ -205,6 +205,7 @@ export const OPERATION_RESULT_PARSERS: Partial<
   updateManagedProject: parseDesktopManagedProject,
   reorderManagedProject: parseDesktopManagedProjectList,
   reorderManagedProjectSession: parseDesktopManagedProject,
+  attachManagedProjectSession: parseDesktopManagedProject,
   deleteManagedProject: parseDesktopProjectDeleteResult,
   describeCredentials: value => ({ credentials: value }),
   discoverProviderModels: value => {

@@ -2,8 +2,11 @@
 /**
  * 工作台左上角快捷菜单与顶栏平台窗口控制胶囊单元测试：
  * 校验 macOS / Windows 工作台菜单项精简（移除已独立放出的三键）、快捷键提示、悬停展开行为，
- * 以及 Windows 右上角液态玻璃三键胶囊与 macOS 收起态红绿灯胶囊底托渲染与交互。
+ * 以及 Windows 右上角液态玻璃三键胶囊与 macOS 收起态红绿灯透明占位渲染与交互。
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopWindowAction, DesktopWindowState } from '../src/shared/window.ts'
@@ -15,6 +18,8 @@ import {
   WindowMenuButton,
   WindowStateSync,
 } from '../src/renderer/src/features/window/WindowControls.tsx'
+import { SpaceSectionHeader } from '../src/renderer/src/pages/workspace/components/leftpanel/chat-leftpanel/ProjectSessionList.tsx'
+import { shouldShowWorkspaceWindowMenu } from '../src/renderer/src/pages/workspace/components/WorkspaceWindowMenu.tsx'
 
 describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
   const originalPlatform = document.documentElement.dataset.platform
@@ -33,10 +38,9 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
     vi.restoreAllMocks()
   })
 
-  it('在 macOS 平台上渲染工作台菜单与收起态红绿灯胶囊，并展示 macOS 快捷键提示', async () => {
+  it('在 macOS 平台上渲染工作台菜单与收起态红绿灯避让占位，并展示 macOS 快捷键提示', async () => {
     document.documentElement.dataset.platform = 'darwin'
     const onCreateTab = vi.fn()
-    const onOpenOverview = vi.fn()
     const onOpenSettings = vi.fn()
     render(
       <>
@@ -50,8 +54,6 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
               { key: 'browser', label: '新浏览器', disabled: false },
             ],
             onCreateTab,
-            onOpenOverview,
-            overviewDisabled: false,
           }}
           onOpenSettings={onOpenSettings}
         />
@@ -63,7 +65,7 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
     const trigger = screen.getByRole('button', { name: '工作台菜单' })
     fireEvent.click(trigger)
     expect((await screen.findByRole('menuitem', { name: '新聊天' })).textContent).toContain('⌘T')
-    expect(screen.getByRole('menuitem', { name: '平铺选择标签' }).textContent).toContain('⇧⌘O')
+    expect(screen.queryByRole('menuitem', { name: '平铺选择标签' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: '进入全屏' }).textContent).toContain('⌃⌘F')
     expect(screen.getByRole('menuitem', { name: '应用设置' }).textContent).toContain('⌘,')
     expect(screen.queryByRole('menuitem', { name: '最小化窗口' })).toBeNull()
@@ -154,10 +156,9 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
   })
 
-  it('将新建标签与平铺选择标签收口进左上角工作台菜单并遵守禁用态', async () => {
+  it('将新建标签收口进左上角工作台菜单并遵守禁用态，不再提供平铺选择标签项', async () => {
     const onCreateTab = vi.fn()
-    const onOpenOverview = vi.fn()
-    const view = render(
+    render(
       <WindowMenuButton
         tabActions={{
           items: [
@@ -166,8 +167,6 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
             { key: 'browser', label: '新浏览器', disabled: false },
           ],
           onCreateTab,
-          onOpenOverview,
-          overviewDisabled: true,
         }}
       />,
     )
@@ -180,32 +179,12 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
     const terminalItem = screen.getByRole('menuitem', {
       name: '新终端',
     }) as HTMLButtonElement
-    const overviewItem = screen.getByRole('menuitem', { name: '平铺选择标签' }) as HTMLButtonElement
     expect(sessionItem.textContent).toContain('Ctrl+T')
     expect(terminalItem.disabled).toBe(true)
-    expect(overviewItem.disabled).toBe(true)
-    expect(overviewItem.textContent).toContain('Ctrl+Shift+O')
+    expect(screen.queryByRole('menuitem', { name: '平铺选择标签' })).toBeNull()
 
     fireEvent.click(screen.getByRole('menuitem', { name: '新浏览器' }))
     expect(onCreateTab).toHaveBeenCalledWith('browser')
-
-    view.rerender(
-      <WindowMenuButton
-        tabActions={{
-          items: [
-            { key: 'session', label: '新聊天', disabled: false },
-            { key: 'terminal', label: '新终端', disabled: false },
-            { key: 'browser', label: '新浏览器', disabled: false },
-          ],
-          onCreateTab,
-          onOpenOverview,
-          overviewDisabled: false,
-        }}
-      />,
-    )
-    fireEvent.click(trigger)
-    fireEvent.click(await screen.findByRole('menuitem', { name: '平铺选择标签' }))
-    expect(onOpenOverview).toHaveBeenCalledTimes(1)
   })
 
   it('悬停左上角工作台菜单按钮满 1 秒自动展开弹窗，移入弹窗保活，移出后收起，提前移开取消展开', () => {
@@ -273,5 +252,53 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('会话行头部仅渲染更多操作与新建聊天按钮，不再渲染平铺选择标签按钮', () => {
+    const anchorRef = createRef<HTMLButtonElement>()
+    const onCreateSession = vi.fn()
+    render(
+      <SpaceSectionHeader
+        spaceKind="work"
+        headerTitle="会话"
+        spaceName="测试项目"
+        createLabel="新建聊天"
+        menuOpen={false}
+        anchorRef={anchorRef}
+        onToggleMenu={vi.fn()}
+        onCreateSession={onCreateSession}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: '平铺选择标签' })).toBeNull()
+    expect(document.querySelector('[data-tab-overview-trigger="true"]')).toBeNull()
+    const createButton = screen.getByRole('button', { name: '新建聊天' }) as HTMLButtonElement
+    fireEvent.click(createButton)
+    expect(onCreateSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('macOS 隐藏左上角工作台菜单入口，Windows 保持显示', () => {
+    document.documentElement.dataset.platform = 'darwin'
+    expect(shouldShowWorkspaceWindowMenu()).toBe(false)
+    expect(shouldShowWorkspaceWindowMenu('darwin')).toBe(false)
+
+    document.documentElement.dataset.platform = 'win32'
+    expect(shouldShowWorkspaceWindowMenu()).toBe(true)
+    expect(shouldShowWorkspaceWindowMenu('win32')).toBe(true)
+  })
+
+  it('macOS 红绿灯避让占位不绘制胶囊描边、圆角、底色或毛玻璃', () => {
+    const css = readFileSync(
+      resolve(process.cwd(), 'src/renderer/src/styles/window-controls.css'),
+      'utf8',
+    )
+    const rule = css.match(/\.mac-traffic-light-capsule\s*\{[^}]*\}/u)?.[0] ?? ''
+    expect(rule).toContain('width: 72px;')
+    expect(rule).toContain('height: 32px;')
+    expect(rule).toContain('border: 0;')
+    expect(rule).toContain('background: transparent;')
+    expect(rule).not.toContain('border-radius')
+    expect(rule).not.toContain('backdrop-filter')
+    expect(css).not.toMatch(/\.window-controls-capsule,\s*\.mac-traffic-light-capsule/u)
   })
 })

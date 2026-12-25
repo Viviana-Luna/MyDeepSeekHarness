@@ -47,7 +47,7 @@ function ProjectEditorPathList({
   if (paths.length === 0) {
     return (
       <div className="project-editor-modal__empty">
-        尚未添加项目路径，点击右上角「添加路径」选择一个或多个本地文件夹。
+        当前未挂载本地路径（无本地目录写入权限，等效隔离工作区）；可先填写名称直接保存，之后随时点击右上角「添加路径」挂载文件夹。
       </div>
     )
   }
@@ -98,8 +98,8 @@ function ProjectEditorPathList({
             <SettingsButton
               variant="ghost"
               aria-label={`移除路径 ${basenameOf(path)}`}
-              {...(paths.length <= 1 ? {} : { title: '移除路径' })}
-              disabled={saving || paths.length <= 1}
+              title="移除路径"
+              disabled={saving}
               icon={<Trash2 size={13} aria-hidden="true" />}
               onClick={() => {
                 onRemove(index)
@@ -197,7 +197,9 @@ function ProjectEditorFormBody({
         <label htmlFor="project-editor-name">项目名称</label>
         <SettingsInput
           id="project-editor-name"
-          placeholder="留空则默认使用首个目录名"
+          placeholder={
+            paths.length === 0 ? '输入项目名称（未挂载路径时必填）' : '留空则默认使用首个目录名'
+          }
           maxLength={MAX_PROJECT_NAME_LENGTH}
           value={name}
           disabled={saving}
@@ -228,8 +230,8 @@ function ProjectEditorFormBody({
         />
 
         <p className="project-editor-modal__hint">
-          首个路径为主路径；会话始终归属该项目，增删路径不会吸走或丢失项目会话；文件/Git/终端支持切换活动路径，且
-          Agent 在项目内修改权限下可同时读写全部路径。
+          会话始终跟随工作区本身；不挂路径时无本地目录权限；挂载路径后首个为主路径，原生与 ACP
+          会话会动态读取工作区最新挂载目录，增删路径不会吸走或丢失会话。
         </p>
       </div>
 
@@ -390,18 +392,22 @@ function useProjectEditorForm({
   }
 
   const removePath = (index: number) => {
-    if (paths.length <= 1) return
     setPaths(current => current.filter((_, itemIndex) => itemIndex !== index))
     setError(null)
   }
 
   const handleSave = async () => {
-    if (saving || paths.length === 0) return
-    const effectiveName = name.trim() || basenameOf(paths[0]!)
-    if (mode === 'edit' && name.trim() === '') {
+    if (saving) return
+    const trimmedName = name.trim()
+    if (trimmedName === '' && paths.length === 0) {
+      setError('未挂载本地路径时，项目名称不能为空')
+      return
+    }
+    if (mode === 'edit' && trimmedName === '') {
       setError('项目名称不能为空')
       return
     }
+    const effectiveName = trimmedName || basenameOf(paths[0]!)
     setSaving(true)
     setError(null)
     try {
@@ -459,7 +465,10 @@ export function ProjectEditorModal(props: ProjectEditorModalProps) {
         <ProjectEditorFooter
           mode={mode}
           saving={form.saving}
-          saveDisabled={form.paths.length === 0 || (mode === 'edit' && form.name.trim() === '')}
+          saveDisabled={
+            (form.paths.length === 0 && form.name.trim() === '') ||
+            (mode === 'edit' && form.name.trim() === '')
+          }
           onRequestDelete={onRequestDelete}
           onCancel={() => {
             if (!form.saving) onCancel()

@@ -45,7 +45,6 @@ export interface InstalledApplicationMenu {
 /** 支持从主进程菜单或托盘派发至 renderer 的工作标签与导航动作。 */
 export type WorkspaceTabMenuAction =
   | 'close'
-  | 'overview'
   | 'save'
   | 'new-session'
   | 'new-terminal'
@@ -209,11 +208,6 @@ function buildFileSubmenuCore(
       label: '关闭当前标签',
       ...accel('closeTab'),
       click: () => sendWorkspaceTabAction(window, 'close'),
-    },
-    {
-      label: '平铺选择标签',
-      ...accel('tabOverview'),
-      click: () => sendWorkspaceTabAction(window, 'overview'),
     },
   ]
 }

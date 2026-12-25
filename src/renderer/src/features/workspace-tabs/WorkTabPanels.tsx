@@ -8,9 +8,117 @@ import { diffKey, useOptionalSourceControlTabs } from '../source-control/SourceC
 import { SourceControlView } from '../source-control/SourceControlView.tsx'
 import { WorkbenchSplitDivider } from './WorkbenchSplitDivider.tsx'
 import { useWorkspaceTabs, type WorkTab } from './WorkspaceTabsProvider.tsx'
+import { resolveAdjacentTabAfterClose, resolveVisualGroupTabs } from './tab-order.ts'
 import { useWorkTabs } from './useWorkTabs.ts'
 
 const APPLE_PANEL_EASE = 'cubic-bezier(0.2, 0.9, 0.2, 1)'
+const EPHEMERAL_TAB_KINDS = new Set<WorkTab['kind']>(['browser', 'terminal', 'command-watch'])
+
+interface PreviousTabNavigation {
+  readonly navigation: string
+  readonly rawId: string | null
+  readonly rawKind: WorkTab['kind'] | null
+  readonly rawProjectId: string | null
+  readonly selectedProjectId: string | null
+  readonly group: readonly [string, string] | null
+  readonly allTabIds: ReadonlySet<string>
+  readonly visualGroupTabIds: readonly string[]
+  readonly ephemeralTabs: readonly Pick<WorkTab, 'id' | 'kind' | 'projectId'>[]
+}
+
+function resolveTabSpacesForPanels(
+  tabs: readonly WorkTab[],
+  snapshot: ReturnType<typeof useWorkspaceSnapshot>,
+): readonly { readonly id: string; readonly name: string }[] {
+  if (snapshot.projects !== undefined || snapshot.workProject !== undefined) {
+    return snapshot.workProject
+      ? [snapshot.workProject, ...(snapshot.projects ?? [])]
+      : (snapshot.projects ?? [])
+  }
+  // 脱离完整 WorkspaceSnapshot 的最小单测仅注入 WorkTab 列表，按非 unassigned 的 projectId 推导出隔离分组。
+  const seen = new Set<string>()
+  const spaces: { readonly id: string; readonly name: string }[] = []
+  for (const tab of tabs) {
+    if (tab.kind === 'ssh' || tab.projectId === 'unassigned' || seen.has(tab.projectId)) continue
+    seen.add(tab.projectId)
+    spaces.push({ id: tab.projectId, name: tab.projectId })
+  }
+  return spaces
+}
+
+function resolveCloseFallbackTab(input: {
+  readonly before: PreviousTabNavigation
+  readonly tabs: readonly WorkTab[]
+  readonly rawActiveTab: WorkTab | undefined
+  readonly currentSelectedProjectId: string | null
+  readonly activeView: string
+  readonly snapshotSelectedProjectId: string | null
+  readonly removedRaw: boolean
+  readonly removedEphemeralForView: Pick<WorkTab, 'id' | 'kind' | 'projectId'> | undefined
+}):
+  | { readonly action: 'select'; readonly tab: WorkTab }
+  | { readonly action: 'welcome'; readonly projectId: string | null }
+  | { readonly action: 'none' } {
+  const {
+    before,
+    tabs,
+    rawActiveTab,
+    currentSelectedProjectId,
+    activeView,
+    snapshotSelectedProjectId,
+    removedRaw,
+    removedEphemeralForView,
+  } = input
+  const closedTabId = removedRaw ? before.rawId : (removedEphemeralForView?.id ?? null)
+  const closedKind = removedRaw ? before.rawKind : (removedEphemeralForView?.kind ?? null)
+  const closedProjectId = removedRaw
+    ? before.rawProjectId
+    : (removedEphemeralForView?.projectId ?? null)
+  if (closedTabId === null || closedKind === null) return { action: 'none' }
+
+  const rawActiveId = rawActiveTab?.id ?? null
+  // 切换工作区导致旧项目文件/差异标签被卸载，或点击新文件替换预览标签时，不视为关闭当前标签。
+  const switchedProject =
+    (before.selectedProjectId !== null &&
+      currentSelectedProjectId !== null &&
+      before.selectedProjectId !== currentSelectedProjectId) ||
+    (rawActiveTab !== undefined &&
+      before.rawProjectId !== null &&
+      rawActiveTab.projectId !== before.rawProjectId &&
+      rawActiveTab.kind !== 'ssh')
+  const replacedByNewTab = rawActiveId !== null && !before.allTabIds.has(rawActiveId)
+  if (switchedProject || replacedByNewTab) return { action: 'none' }
+
+  const currentTabMap = new Map(tabs.map(tab => [tab.id, tab]))
+  const adjacentTabId = resolveAdjacentTabAfterClose(
+    before.visualGroupTabIds,
+    closedTabId,
+    currentTabMap,
+  )
+  const adjacentTab = adjacentTabId === undefined ? undefined : currentTabMap.get(adjacentTabId)
+  if (adjacentTab !== undefined) {
+    return rawActiveId === adjacentTab.id
+      ? { action: 'none' }
+      : { action: 'select', tab: adjacentTab }
+  }
+
+  if (
+    EPHEMERAL_TAB_KINDS.has(closedKind) &&
+    rawActiveId === null &&
+    EPHEMERAL_TAB_KINDS.has(activeView as WorkTab['kind'])
+  ) {
+    const allProjectsUnassignedFallback =
+      (closedProjectId === 'unassigned' || closedProjectId === null) &&
+      snapshotSelectedProjectId === null
+        ? tabs.findLast(tab => tab.kind !== 'ssh')
+        : undefined
+    if (allProjectsUnassignedFallback !== undefined) {
+      return { action: 'select', tab: allProjectsUnassignedFallback }
+    }
+    return { action: 'welcome', projectId: closedProjectId }
+  }
+  return { action: 'none' }
+}
 
 function animateSplitPanels(input: {
   readonly panels: readonly HTMLElement[]
@@ -19,7 +127,7 @@ function animateSplitPanels(input: {
 }): Animation[] {
   const { panels, previous, next } = input
   const started: Animation[] = []
-  // 分屏、合并或左右交换时仅做轻度位移与透明度过渡，避免非等比 scale 把正文与控件横向拉扁。
+  // 分屏、合并或左右交换时仅做纯位移过渡：不施加 opacity < 1 以免建立 Backdrop Root 截断内部毛玻璃采样。
   for (const panel of panels) {
     if (!panel.animate) continue
     const id = panel.dataset.workPanel!
@@ -31,8 +139,8 @@ function animateSplitPanels(input: {
       started.push(
         panel.animate(
           [
-            { transform: `translate3d(${String(dx)}px, 0, 0)`, opacity: 0.88 },
-            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+            { transform: `translate3d(${String(dx)}px, 0, 0)` },
+            { transform: 'translate3d(0, 0, 0)' },
           ],
           { duration: 220, easing: APPLE_PANEL_EASE },
         ),
@@ -42,8 +150,8 @@ function animateSplitPanels(input: {
       started.push(
         panel.animate(
           [
-            { transform: `translate3d(${String(enterOffset)}px, 0, 0)`, opacity: 0.35 },
-            { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+            { transform: `translate3d(${String(enterOffset)}px, 0, 0)` },
+            { transform: 'translate3d(0, 0, 0)' },
           ],
           { duration: 220, easing: APPLE_PANEL_EASE },
         ),
@@ -63,7 +171,7 @@ function animateSinglePanelSwitch(input: {
   const { panel, previous, prevOrder, prevActive, activeTabMeta } = input
   const id = panel.dataset.workPanel!
   if (!panel.animate || previous.has(id)) return []
-  // 单窗格切标签/切会话使用高底透明度衔接，绝不跌到 opacity: 0 闪出底层空画布。
+  // 单窗格切标签/新开会话禁用 opacity < 1，防止 Chromium 建立临时 Backdrop Root 导致玻璃卡片先透明后跳回模糊。
   const sameProject =
     prevActive !== null &&
     activeTabMeta !== null &&
@@ -75,19 +183,14 @@ function animateSinglePanelSwitch(input: {
     return [
       panel.animate(
         [
-          { transform: `translate3d(${String(direction * 10)}px, 0, 0)`, opacity: 0.86 },
-          { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+          { transform: `translate3d(${String(direction * 10)}px, 0, 0)` },
+          { transform: 'translate3d(0, 0, 0)' },
         ],
         { duration: 180, easing: APPLE_PANEL_EASE },
       ),
     ]
   }
-  return [
-    panel.animate([{ opacity: 0.86 }, { opacity: 1 }], {
-      duration: 160,
-      easing: APPLE_PANEL_EASE,
-    }),
-  ]
+  return []
 }
 
 /** 标签的 React 父节点始终不变，分屏只改变稳定宿主的网格位置。 */
@@ -124,20 +227,28 @@ export function WorkTabPanels() {
   splitActiveRef.current = split !== null
   const rawActiveTab = tabs.find(tab => tab.rawActive ?? tab.active)
   const rawActiveId = rawActiveTab?.id ?? null
+  const currentSelectedProjectId =
+    store.selectedProject?.()?.id ?? snapshot.selectedProjectId ?? null
+  const tabSpaces = resolveTabSpacesForPanels(tabs, snapshot)
+  const { visualTabs } = resolveVisualGroupTabs({
+    tabs,
+    order: state?.tabOrder ?? [],
+    projects: tabSpaces,
+    selectedProjectId: currentSelectedProjectId ?? undefined,
+    splitGroups: state?.splitGroups ?? [],
+  })
+  const visualGroupTabIds = visualTabs.map(tab => tab.id)
+  const visualGroupKey = JSON.stringify(visualGroupTabIds)
   const navigation = `${snapshot.activeView}:${rawActiveId ?? ''}`
-  const previousNavigation = useRef<{
-    navigation: string
-    rawId: string | null
-    rawKind: WorkTab['kind'] | null
-    rawProjectId: string | null
-    group: readonly [string, string] | null
-    ephemeralTabs: readonly Pick<WorkTab, 'id' | 'kind' | 'projectId'>[]
-  }>({
+  const previousNavigation = useRef<PreviousTabNavigation>({
     navigation: '',
     rawId: null,
     rawKind: null,
     rawProjectId: null,
+    selectedProjectId: null,
     group: null,
+    allTabIds: new Set(),
+    visualGroupTabIds: [],
     ephemeralTabs: [],
   })
   useLayoutEffect(() => {
@@ -146,14 +257,13 @@ export function WorkTabPanels() {
     const survivor =
       removedRaw && before.group ? tabs.find(tab => before.group!.includes(tab.id)) : undefined
     const currentEphemeralTabs = tabs
-      .filter(
-        tab => tab.kind === 'browser' || tab.kind === 'terminal' || tab.kind === 'command-watch',
-      )
+      .filter(tab => EPHEMERAL_TAB_KINDS.has(tab.kind))
       .map(tab => ({ id: tab.id, kind: tab.kind, projectId: tab.projectId }))
     const removedEphemeralForView =
-      snapshot.activeView === 'browser' ||
-      snapshot.activeView === 'terminal' ||
-      snapshot.activeView === 'command-watch'
+      !removedRaw &&
+      before.rawId === null &&
+      rawActiveId === null &&
+      EPHEMERAL_TAB_KINDS.has(snapshot.activeView as WorkTab['kind'])
         ? before.ephemeralTabs.findLast(
             prev =>
               prev.kind === snapshot.activeView &&
@@ -165,7 +275,10 @@ export function WorkTabPanels() {
       rawId: rawActiveId,
       rawKind: rawActiveTab?.kind ?? null,
       rawProjectId: rawActiveTab?.projectId ?? null,
+      selectedProjectId: currentSelectedProjectId,
       group: split,
+      allTabIds: new Set(tabs.map(tab => tab.id)),
+      visualGroupTabIds,
       ephemeralTabs: currentEphemeralTabs,
     }
     for (const group of state?.splitGroups ?? []) {
@@ -176,51 +289,24 @@ export function WorkTabPanels() {
       state?.focus(survivor.id)
       return
     }
-    // 关闭当前分组最后一个浏览器、终端或会话标签时：
-    // 仅在同项目剩余标签内回退，绝不跳去其他项目；若本项目已无剩余标签，则原地停在本项目欢迎起草态。
-    const closedEphemeralKind =
-      removedRaw &&
-      (before.rawKind === 'browser' ||
-        before.rawKind === 'terminal' ||
-        before.rawKind === 'command-watch')
-        ? before.rawKind
-        : removedEphemeralForView?.kind
-    const closedSessionFallback =
-      removedRaw &&
-      before.rawKind === 'session' &&
-      rawActiveId === null &&
-      snapshot.activeView === 'conversation'
-    const closedProjectId =
-      removedRaw && before.rawProjectId !== null
-        ? before.rawProjectId
-        : (removedEphemeralForView?.projectId ?? null)
-    if (closedSessionFallback && closedProjectId !== null && closedProjectId !== 'unassigned') {
-      const sameGroupTab = tabs.findLast(tab => tab.projectId === closedProjectId)
-      if (sameGroupTab !== undefined) {
-        sameGroupTab.select()
-      }
-      state?.focus(null)
+    // 统一按顶栏从左到右视觉顺序决定关闭后的落点：优先左邻，首位则右邻；仅在当前分组已无任何标签时才进入欢迎态。
+    const fallback = resolveCloseFallbackTab({
+      before,
+      tabs,
+      rawActiveTab,
+      currentSelectedProjectId,
+      activeView: snapshot.activeView,
+      snapshotSelectedProjectId: snapshot.selectedProjectId ?? null,
+      removedRaw,
+      removedEphemeralForView,
+    })
+    if (fallback.action === 'select') {
+      fallback.tab.select()
+      state?.focus(fallback.tab.id)
       return
     }
-    if (
-      closedEphemeralKind !== undefined &&
-      rawActiveId === null &&
-      (snapshot.activeView === 'browser' ||
-        snapshot.activeView === 'terminal' ||
-        snapshot.activeView === 'command-watch')
-    ) {
-      const sameGroupTab = tabs.findLast(tab => tab.projectId === closedProjectId)
-      const fallbackTab =
-        sameGroupTab ??
-        ((closedProjectId === 'unassigned' || closedProjectId === null) &&
-        snapshot.selectedProjectId === null
-          ? tabs.findLast(tab => tab.kind !== 'ssh')
-          : undefined)
-      if (fallbackTab !== undefined) {
-        fallbackTab.select()
-      } else {
-        store.enterNewSessionWelcome(closedProjectId)
-      }
+    if (fallback.action === 'welcome') {
+      store.enterNewSessionWelcome(fallback.projectId)
       state?.focus(null)
       return
     }
@@ -230,7 +316,7 @@ export function WorkTabPanels() {
       (state?.focusedTabId === null && rawActiveId !== null)
     )
       state?.focus(rawActiveId)
-  }, [navigation, ids, split, state?.focusedTabId])
+  }, [navigation, ids, visualGroupKey, split, state?.focusedTabId])
   useEffect(() => {
     const element = surface.current
     if (!element) return
@@ -296,7 +382,7 @@ export function WorkTabPanels() {
   const minimumRatio = Math.min(0.45, 320 / Math.max(1, surfaceWidth - 8))
   const clampRatio = (value: number) => Math.max(minimumRatio, Math.min(1 - minimumRatio, value))
   const ratio = clampRatio(activeGroup?.ratio ?? 0.5)
-  const tabOrderSnapshot = tabs.map(tab => tab.id)
+  const tabOrderSnapshot = visualGroupTabIds
   const activeTabMeta = active ? { id: active.id, projectId: active.projectId } : null
   useLayoutEffect(() => {
     const host = surface.current

@@ -36,7 +36,6 @@ export const SHORTCUT_ACTION_IDS = [
   'newTerminal',
   'newBrowser',
   'closeTab',
-  'tabOverview',
   'openWorkMode',
   'sessionSearch',
   'saveFile',
@@ -91,15 +90,6 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = Object.freeze
     defaultDarwin: 'CommandOrControl+W',
     defaultWin32: 'CommandOrControl+W',
     defaultOther: 'CommandOrControl+W',
-  },
-  {
-    id: 'tabOverview',
-    label: '平铺选择标签',
-    description: '展开或收起已打开标签的平铺总览面板',
-    group: 'workspace',
-    defaultDarwin: 'CommandOrControl+Shift+O',
-    defaultWin32: 'CommandOrControl+Shift+O',
-    defaultOther: 'CommandOrControl+Shift+O',
   },
   {
     id: 'openWorkMode',
@@ -189,6 +179,8 @@ const DEFINITION_MAP: ReadonlyMap<ShortcutActionId, ShortcutDefinition> = new Ma
 )
 
 const ALLOWED_ACTION_SET = new Set<string>(SHORTCUT_ACTION_IDS)
+// 已下线的历史命令标识：读取旧版持久化设置文件时静默忽略，避免升级后整份设置校验失败。
+const DEPRECATED_ACTION_SET = new Set<string>(['tabOverview'])
 
 type ModifierToken = 'CommandOrControl' | 'Control' | 'Command' | 'Alt' | 'Shift'
 
@@ -350,6 +342,7 @@ export function parseShortcutOverrides(value: unknown): DesktopShortcutOverrides
   if (!isRecord(value)) throw new Error('快捷键设置必须是键值对象')
   const result: DesktopShortcutOverrides = {}
   for (const [key, raw] of Object.entries(value)) {
+    if (DEPRECATED_ACTION_SET.has(key)) continue
     if (!ALLOWED_ACTION_SET.has(key)) {
       throw new Error(`快捷键设置不支持命令：${key}`)
     }

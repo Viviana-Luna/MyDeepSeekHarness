@@ -9,6 +9,40 @@ import type {
   DesktopSessionTurnPreview,
 } from '../../../src/shared/session-handoff.ts'
 
+/** 后台原生会话查询服务最小视图（与 DSH SessionQuery 接口对齐）。 */
+export interface NativeSessionQueryView<TId extends string = string> {
+  listSessions(): Promise<
+    readonly {
+      readonly header: { readonly id: string; readonly cwd?: string; readonly createdAt?: number }
+    }[]
+  >
+  readSession?(sessionId: TId): Promise<{
+    readonly session: { readonly id: string; readonly cwd?: string; readonly createdAt?: number }
+    readonly events: readonly NativeSurfaceEventLike[]
+  }>
+  readSurface(sessionId: TId): Promise<{
+    readonly session: { readonly id: string; readonly cwd?: string; readonly createdAt?: number }
+    readonly events: readonly NativeSurfaceEventLike[]
+  }>
+}
+
+/** 后台原生会话持久化只读句柄最小视图（与 DSH SessionHandle 契约对齐）。 */
+export interface NativeSessionHandleView {
+  read(): Promise<{
+    readonly events: readonly {
+      readonly type: string
+      readonly time?: number
+      readonly data?: unknown
+    }[]
+  }>
+  close(): Promise<void>
+}
+
+/** 后台原生会话持久化服务最小视图（与 DSH SessionPersistence.open 契约对齐）。 */
+export interface NativeSessionPersistenceView<TId extends string = string> {
+  open(id: TId, access: 'read'): Promise<NativeSessionHandleView>
+}
+
 /** 后台原生会话事件最小视图（与 DSH SessionQuery / SessionPersistence 结构兼容）。 */
 export interface NativeSurfaceEventLike {
   readonly type: string
@@ -150,6 +184,59 @@ function applyTurnBudget(
     turns: keptReversed,
     omittedTurns: droppedPrefixCount + droppedByBudget,
     omittedBytes,
+  }
+}
+
+async function readPersistedRawEvents<TId extends string>(
+  persistence: NativeSessionPersistenceView<TId> | undefined,
+  sessionId: TId,
+): Promise<readonly NativeSurfaceEventLike[] | undefined> {
+  if (!persistence || typeof persistence.open !== 'function') return undefined
+  let handle: NativeSessionHandleView | undefined
+  try {
+    handle = await persistence.open(sessionId, 'read')
+    const result = await handle.read()
+    return result.events as readonly NativeSurfaceEventLike[]
+  } catch {
+    return undefined
+  } finally {
+    // 持久层只读句柄必须显式关闭，避免异常路径泄漏底层句柄资源。
+    if (handle) await handle.close().catch(() => undefined)
+  }
+}
+
+/**
+ * 读取原生会话头信息与事件流：优先经 `sessionQuery.readSession` 一次获取活态优先的完整原始日志，
+ * 不可用或失败时回退 `sessionQuery.readSurface` 并按 `SessionPersistence.open(..., 'read')` 句柄协议补读原始事件。
+ * @throws 当会话查询服务无法定位或读取目标会话时向上抛出异常。
+ */
+export async function readNativeSessionLog<TId extends string>(options: {
+  readonly sessionQuery: NativeSessionQueryView<TId>
+  readonly persistence: NativeSessionPersistenceView<TId> | undefined
+  readonly sessionId: TId
+}): Promise<{
+  readonly session: { readonly id: string; readonly cwd?: string; readonly createdAt?: number }
+  readonly surfaceEvents: readonly NativeSurfaceEventLike[]
+  readonly rawEvents?: readonly NativeSurfaceEventLike[]
+}> {
+  const { sessionQuery, persistence, sessionId } = options
+  // 优先走 sessionQuery.readSession 一次拿到活态优先的完整原始日志，覆盖未刷盘事件与 tool/call。
+  if (typeof sessionQuery.readSession === 'function') {
+    const full = await sessionQuery.readSession(sessionId).catch(() => null)
+    if (full !== null) {
+      return {
+        session: full.session,
+        surfaceEvents: full.events,
+        rawEvents: full.events,
+      }
+    }
+  }
+  const surface = await sessionQuery.readSurface(sessionId)
+  const rawEvents = await readPersistedRawEvents(persistence, sessionId)
+  return {
+    session: surface.session,
+    surfaceEvents: surface.events,
+    ...(rawEvents ? { rawEvents } : {}),
   }
 }
 

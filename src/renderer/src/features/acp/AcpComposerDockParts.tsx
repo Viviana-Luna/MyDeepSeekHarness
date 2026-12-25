@@ -8,6 +8,7 @@ import { AcpComposerReadings } from './AcpComposerControls.tsx'
 import { AcpApprovalStack, AcpComposerDockAlerts } from './AcpComposerParts.tsx'
 import { AcpPlanDock } from './AcpPlanDock.tsx'
 import { useAcp } from './AcpProvider.tsx'
+import { resolveAcpCommands } from './acp-commands.ts'
 import type { AcpPlanItem } from './acp-plan-utils.ts'
 import { buildAcpDesktopQueueSnapshot, toAcpQueueActionPayload } from './acp-queue-adapter.ts'
 import type {
@@ -24,6 +25,55 @@ function mergeRecalledDraft(recalledText: string, currentDraft: string): string 
   if (!recalledText) return currentDraft
   if (!currentDraft) return recalledText
   return `${recalledText}\n${currentDraft}`
+}
+
+/** 汇总 ACP 输入区所需的引擎名称、模型/推理强度/权限模式与斜杠命令展示态；重连无快照时临时借用引擎目录防闪空。 */
+export function resolveAcpComposerSelections(
+  acp: ReturnType<typeof useAcp>,
+  summary: AcpSessionSummary | undefined,
+) {
+  const activeProfileId = summary?.profileId ?? acp.selectedProfileId
+  const activeProfile = acp.profiles.find(item => item.id === activeProfileId) ?? acp.profiles[0]
+  const catalog = activeProfile ? acp.catalogs[activeProfile.id] : undefined
+  const startingWithoutCatalog =
+    summary !== undefined && summary.status === 'starting' && summary.availableModels.length === 0
+  const availableModes =
+    summary && !startingWithoutCatalog ? summary.availableModes : (catalog?.availableModes ?? [])
+  const currentModeId = summary
+    ? summary.currentModeId
+    : (acp.draftModeId ?? catalog?.defaultModeId ?? null)
+  const availableModels =
+    summary && !startingWithoutCatalog ? summary.availableModels : (catalog?.availableModels ?? [])
+  const currentModelId = summary
+    ? summary.currentModelId
+    : (acp.draftModelId ?? catalog?.defaultModelId ?? null)
+  const availableThoughtLevels =
+    summary && !startingWithoutCatalog
+      ? (summary.availableThoughtLevels ?? [])
+      : (catalog?.availableThoughtLevels ?? [])
+  const currentThoughtLevelId = summary
+    ? (summary.currentThoughtLevelId ?? null)
+    : (acp.draftThoughtLevelId ?? catalog?.defaultThoughtLevelId ?? null)
+  const defaultThoughtLevelId = catalog?.defaultThoughtLevelId ?? currentThoughtLevelId
+  const turbo = summary ? Boolean(summary.turbo) : acp.draftTurbo
+  const { commands: availableCommands, source: commandSource } = resolveAcpCommands({
+    profile: activeProfile,
+    summary,
+    catalog,
+  })
+  return {
+    engineName: activeProfile?.name ?? 'ACP 引擎',
+    availableModes,
+    currentModeId,
+    availableModels,
+    currentModelId,
+    availableThoughtLevels,
+    currentThoughtLevelId,
+    defaultThoughtLevelId,
+    availableCommands,
+    commandSource,
+    turbo,
+  }
 }
 
 /** ACP 输入框草稿写入器，支持直接赋新值或基于最新草稿的函数式合并更新。 */
