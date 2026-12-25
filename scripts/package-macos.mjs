@@ -1,3 +1,7 @@
+/**
+ * macOS 应用打包脚本：装配离线核心与桌面运行时，生成 `.app` 并完成代码签名与资源清单封签。
+ * 支持默认 ad-hoc 签名、固定自签名证书与 Apple Developer ID 签名（由 `MYDSH_SIGN_IDENTITY` 控制）。
+ */
 import { packager } from '@electron/packager'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -16,6 +20,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { PRODUCT_BUNDLE_ID, PRODUCT_NAME, PRODUCT_SLUG } from '../lib/shared/product.js'
+import { buildFinalCodesignArgs, resolveMacSigningConfig } from './macos-signing.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const require = createRequire(import.meta.url)
@@ -29,7 +34,7 @@ if (arch !== process.arch) {
 }
 const previewNumber = String(manifest.version).match(/-preview\.(\d+)$/u)?.[1]
 const buildVersion = process.env.MYDSH_BUILD_VERSION ?? previewNumber ?? '1'
-const signingIdentity = process.env.MYDSH_SIGN_IDENTITY
+const signingConfig = resolveMacSigningConfig(process.env)
 const electronArchiveName = `electron-v${electronManifest.version}-darwin-${arch}.zip`
 const desktopDependencies = {
   ws: manifest.dependencies?.ws,
@@ -122,14 +127,23 @@ try {
   cpSync(join(root, 'LICENSE'), join(applicationRoot, 'LICENSE'))
 
   const entitlements = join(root, 'build', 'entitlements.mac.plist')
+  // @electron/osx-sign v2 通过 optionsForFile 接收 entitlements/hardenedRuntime/timestamp；
+  // 关闭 identityValidation 以允许 CI 临时钥匙串中未加入系统受信任根的自签名证书通过身份查找。
   const osxSign =
-    signingIdentity === undefined
+    signingConfig === undefined
       ? undefined
       : {
-          identity: signingIdentity,
-          hardenedRuntime: true,
-          entitlements,
+          identity: signingConfig.identity,
+          ...(signingConfig.keychain === undefined ? {} : { keychain: signingConfig.keychain }),
+          identityValidation: false,
           continueOnError: false,
+          optionsForFile: () => ({
+            entitlements,
+            hardenedRuntime: true,
+            ...(signingConfig.timestamp === undefined
+              ? {}
+              : { timestamp: signingConfig.timestamp }),
+          }),
         }
   const applicationPaths = await packager({
     dir: applicationRoot,
@@ -169,7 +183,7 @@ try {
   const packageDirectory = applicationPaths[0]
   if (packageDirectory === undefined) throw new Error('Electron Packager 没有返回应用路径。')
   const applicationPath = join(packageDirectory, `${PRODUCT_NAME}.app`)
-  if (signingIdentity === undefined) {
+  if (signingConfig === undefined) {
     execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', applicationPath], {
       stdio: 'inherit',
     })
@@ -191,18 +205,16 @@ try {
   )
   execFileSync(
     '/usr/bin/codesign',
-    [
-      '--force',
-      '--sign',
-      signingIdentity ?? '-',
-      ...(signingIdentity === undefined
-        ? []
-        : ['--options', 'runtime', '--entitlements', entitlements]),
+    buildFinalCodesignArgs({
       applicationPath,
-    ],
+      entitlementsPath: entitlements,
+      signingConfig,
+    }),
     { stdio: 'inherit' },
   )
-  console.log(`package-macos: ${applicationPath}`)
+  const signingSummary =
+    signingConfig === undefined ? 'ad-hoc' : `${signingConfig.mode} (${signingConfig.name})`
+  console.log(`package-macos: ${applicationPath} [${signingSummary}]`)
 } finally {
   rmSync(temporaryRoot, { recursive: true, force: true })
 }

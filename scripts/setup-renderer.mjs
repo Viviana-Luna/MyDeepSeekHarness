@@ -115,8 +115,12 @@ export function ensureRendererSetup(options = {}) {
     return { cached: true, fingerprint }
   }
   const maxBin = resolveMaxBin(root)
+  // 若从 MyDSH 内置终端触发，需剔除指向核心 esbuild 的 ESBUILD_BINARY_PATH，避免与 Umi 内置版本冲突。
+  const setupEnv = { ...process.env }
+  delete setupEnv.ESBUILD_BINARY_PATH
   const result = spawnSync(process.execPath, [maxBin, 'setup'], {
     cwd: join(root, 'src/renderer'),
+    env: setupEnv,
     stdio: 'inherit',
   })
   if (result.error !== undefined) throw result.error

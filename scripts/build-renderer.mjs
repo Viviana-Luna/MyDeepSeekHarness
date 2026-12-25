@@ -94,8 +94,12 @@ export function buildRenderer(options = {}) {
     return { cached: true, fingerprint }
   }
   const maxBin = resolveMaxBin(root)
+  // 若从 MyDSH 内置终端触发构建，会继承指向运行核心 esbuild 0.28 的 ESBUILD_BINARY_PATH，须剔除以免与 Umi 内置 esbuild 版本冲突。
+  const buildEnv = { ...process.env }
+  delete buildEnv.ESBUILD_BINARY_PATH
   const result = spawnSync(process.execPath, [maxBin, 'build'], {
     cwd: join(root, 'src/renderer'),
+    env: buildEnv,
     stdio: 'inherit',
   })
   if (result.error !== undefined) throw result.error

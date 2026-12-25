@@ -1,5 +1,9 @@
+/**
+ * macOS 打包产物验收脚本：校验 `.app` 与 `.dmg` 的应用身份、离线核心完整性、原生架构及代码签名。
+ * 当环境提供 `MYDSH_SIGN_IDENTITY` 时，额外核验签名具备稳定的非 ad-hoc 指定代码要求（DR）。
+ */
 import { extractFile, listPackage } from '@electron/asar'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -15,6 +19,39 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { PRODUCT_BUNDLE_ID, PRODUCT_NAME, PRODUCT_SLUG } from '../lib/shared/product.js'
 import { parseRuntimeBundleManifest } from '../lib/main/runtime/runtime-install.js'
 import { formatHdiutilErrorDetail, runHdiutilWithRetry } from './macos-hdiutil.mjs'
+import { inspectAppSignatureRequirement } from './macos-signing.mjs'
+
+const expectCertificateSignature = (process.env.MYDSH_SIGN_IDENTITY ?? '').trim() !== ''
+
+/**
+ * 校验指定 `.app` 的代码签名完整性；当本次构建启用固定证书签名时，进一步核验非 ad-hoc DR。
+ * @param {string} targetAppPath 待验收的 `.app` 路径。
+ * @param {string} label 错误提示前缀。
+ * @param {string[]} failures 收集失败项的数组。
+ */
+function verifyApplicationSignature(targetAppPath, label, failures) {
+  try {
+    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', targetAppPath], {
+      stdio: 'pipe',
+    })
+  } catch {
+    failures.push(`${label}代码签名校验失败`)
+    return
+  }
+  if (!expectCertificateSignature) return
+  const inspect = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', '-r', '-', targetAppPath], {
+    encoding: 'utf8',
+  })
+  if (inspect.status !== 0) {
+    failures.push(`${label}无法读取代码签名详情`)
+    return
+  }
+  const combined = `${inspect.stdout ?? ''}\n${inspect.stderr ?? ''}`
+  const check = inspectAppSignatureRequirement(combined, PRODUCT_BUNDLE_ID)
+  if (!check.ok) {
+    failures.push(`${label}固定证书签名校验失败：${check.reason}`)
+  }
+}
 
 /** 校验随包核心的完整闭包，不能只凭入口存在就宣称离线安装可用。 */
 function verifyCoreBundle(bundlePath, applicationVersion, failures) {
@@ -148,15 +185,7 @@ async function verifyDmgApplication(dmgPath, failures) {
       failures.push(`DMG 内应用包含越界或绝对符号链接：${unsafeLinks.slice(0, 5).join('；')}`)
     }
 
-    try {
-      execFileSync(
-        '/usr/bin/codesign',
-        ['--verify', '--deep', '--strict', mountedApplicationPath],
-        { stdio: 'pipe' },
-      )
-    } catch {
-      failures.push('DMG 内应用代码签名校验失败')
-    }
+    verifyApplicationSignature(mountedApplicationPath, 'DMG 内应用', failures)
   } finally {
     if (mounted) {
       try {
@@ -222,13 +251,7 @@ if (failures.length === 0) {
   if (plistValue('NSAppTransportSecurity:NSAllowsLocalNetworking') !== 'true') {
     failures.push('ATS 本地网络配置不正确')
   }
-  try {
-    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', applicationPath], {
-      stdio: 'pipe',
-    })
-  } catch {
-    failures.push('应用代码签名校验失败')
-  }
+  verifyApplicationSignature(applicationPath, '应用', failures)
   const entries = listPackage(asarPath)
   if (!entries.includes('/package.json') || !entries.includes('/lib/main/index.js')) {
     failures.push('ASAR 缺少运行时入口')

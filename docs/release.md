@@ -29,7 +29,13 @@ pnpm run verify:package:runtime
 out/make/mydsh-macOS-arm64-<package.json version>.dmg
 ```
 
-构建默认沿用 ad-hoc 签名，不需要开发者证书、更新私钥或额外的更新清单。它没有 Apple Developer ID 签名、公证或 stapling，因此首次安装时仍可能出现 macOS Gatekeeper 提示。安装包验收会检查应用身份、内容、代码签名结构，并只读挂载 DMG 检查内部应用。
+构建默认在未指定证书时沿用 ad-hoc 签名，不需要开发者证书、更新私钥或额外的更新清单。若配置 `MYDSH_SIGN_IDENTITY`（支持长期固定的自签名代码签名证书，或正式 Apple Developer ID Application 证书），打包脚本会自动开启 Hardened Runtime 与 [build/entitlements.mac.plist](../build/entitlements.mac.plist)，并在重算 `mydsh-runtime/manifest.json` 摘要后完成外层封签：
+
+- `MYDSH_SIGN_IDENTITY`：代码签名证书名称或 40 位 SHA-1 指纹。使用固定自签名证书时，应用的 Designated Requirement 会稳定绑定 `io.github.viviana-luna.mydsh` 与证书指纹，使 macOS 的「辅助功能」「屏幕录制」等系统授权在跨版本升级后持续保留，且终端用户无需在自己电脑上安装或信任该证书（从旧版 ad-hoc 升级到首个固定证书版时需最后重新授权一次）。未接入 Apple 公证时，首次打开仍会出现 macOS Gatekeeper 提示。
+- `MYDSH_SIGN_KEYCHAIN`：可选，指定读取签名证书的钥匙串路径（例如 CI 临时钥匙串）。
+- `MYDSH_SIGN_TIMESTAMP`：可选，默认对 Apple 官方证书启用 `--timestamp`，对自签名证书自动使用 `--timestamp=none`；也可显式设为 `none`、`default` 或自定义 `http(s)://` TSA 地址。
+
+安装包验收会检查应用身份、内容、代码签名结构，并只读挂载 DMG 检查内部应用；当设置 `MYDSH_SIGN_IDENTITY` 时，还会核验应用与 DMG 内的签名具备非 ad-hoc 的稳定 Designated Requirement。
 
 `MYDSH_BUILD_VERSION` 可指定 App 的构建号；未指定时使用预览版本末尾的数字，正式版默认使用 1。更新判断使用 `package.json` 中的版本号，每次公开发布都应提高该版本号，仅增加构建号不会提示更新。
 
@@ -39,7 +45,7 @@ out/make/mydsh-macOS-arm64-<package.json version>.dmg
 
 1. 将 `package.json` 版本改为新的语义化版本（例如 `0.1.0-preview.6` 或 `0.1.0`），提交并推送到 `main`。
 2. 推送与版本完全一致的标签（例如 `git tag v0.1.0-preview.6 && git push origin v0.1.0-preview.6`），或在 GitHub Actions 页面手动触发「发布安装包」工作流。
-3. 工作流先校验标签与 `package.json` 版本一致，再并行在 `macos-15` 与 `windows-2025` 完成构建、全量检查、打包与安装包验收；双端全部通过后，汇总上传 `mydsh-macOS-arm64-<version>.dmg`、`mydsh-Windows-x64-<version>.exe` 与 `SHA256SUMS.txt`（公开仓库额外生成构建来源证明），并按版本号是否含预览后缀自动标记 Pre-release。
+3. 工作流先校验标签与 `package.json` 版本一致，再并行在 `macos-15` 与 `windows-2025` 完成构建、全量检查、打包与安装包验收；若仓库配置了 `MACOS_SIGN_CERT_P12`（base64 编码的 `.p12`）、`MACOS_SIGN_CERT_PASSWORD` 与 `MACOS_SIGN_IDENTITY` 三个 GitHub Actions Secrets，macOS 构建会在 `$RUNNER_TEMP` 临时钥匙串中导入证书签名、在打包后立刻销毁临时钥匙串，并在无钥匙串状态下完成 DMG 与运行态验收（未配置 Secrets 时自动回退 ad-hoc）。双端全部通过后，汇总上传 `mydsh-macOS-arm64-<version>.dmg`、`mydsh-Windows-x64-<version>.exe` 与 `SHA256SUMS.txt`（公开仓库额外生成构建来源证明），并按版本号是否含预览后缀自动标记 Pre-release。
 4. 在 GitHub Releases 页面核对草稿产物、校验和与版本说明，确认无误后点击发布。
 
 如需本地手工发版，也可在对应平台自行运行 `make:mac` / `make:win` 及验收命令后，按上述精确文件名手动上传至对应标签的 Release（不生成或上传更新签名文件）。本地构建脚本本身不会创建仓库、推送 Git、上传产物或发布 Release，这些操作始终由维护者显式触发。
