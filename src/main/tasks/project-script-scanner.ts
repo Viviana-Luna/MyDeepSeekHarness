@@ -239,7 +239,10 @@ export function resolveStandaloneScriptRunner(options: {
       executable,
       args,
       env: {},
-      displayExecutable: basename(executable).replace(/\.exe$/iu, ''),
+      displayExecutable: (platform === 'win32'
+        ? win32.basename(executable)
+        : basename(executable)
+      ).replace(/\.exe$/iu, ''),
       displayArgs: ['-File', relativeScriptPath],
     }
   }
