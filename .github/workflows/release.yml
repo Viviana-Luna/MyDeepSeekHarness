@@ -177,7 +177,8 @@ jobs:
           CERT_PATH="${RUNNER_TEMP}/mydsh-sign-cert.p12"
           KEYCHAIN_PATH="${RUNNER_TEMP}/mydsh-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(/usr/bin/openssl rand -hex 24)"
-          trap 'rm -f "$CERT_PATH"' EXIT
+          SMOKE_BIN="${RUNNER_TEMP}/mydsh-codesign-smoke"
+          trap 'rm -f "$CERT_PATH" "$SMOKE_BIN"' EXIT
 
           printf '%s' "$CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
           chmod 600 "$CERT_PATH"
@@ -185,17 +186,42 @@ jobs:
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$CERT_PASSWORD" -A -T /usr/bin/codesign -T /usr/bin/security
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
           rm -f "$CERT_PATH"
 
-          SIGNING_MODE="$(MYDSH_SIGN_IDENTITY="$SIGN_IDENTITY" MYDSH_SIGN_KEYCHAIN="$KEYCHAIN_PATH" node --input-type=module -e "import { resolveMacSigningConfig } from './scripts/macos-signing.mjs'; console.log(resolveMacSigningConfig(process.env).mode)")"
+          # macOS 15 下即使显式传入 --keychain，codesign 仍依赖用户钥匙串搜索列表定位私钥。
+          CURRENT_KEYCHAINS=()
+          while IFS= read -r line; do
+            cleaned="${line#"${line%%[![:space:]]*}"}"
+            cleaned="${cleaned#\"}"
+            cleaned="${cleaned%\"}"
+            if [[ -n "$cleaned" && "$cleaned" != "$KEYCHAIN_PATH" ]]; then
+              CURRENT_KEYCHAINS+=("$cleaned")
+            fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${CURRENT_KEYCHAINS[@]}"
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+
+          SIGNING_INFO="$(MYDSH_SIGN_IDENTITY="$SIGN_IDENTITY" MYDSH_SIGN_KEYCHAIN="$KEYCHAIN_PATH" node --input-type=module -e "import { resolveMacSigningConfig } from './scripts/macos-signing.mjs'; const c = resolveMacSigningConfig(process.env); console.log(c.mode + ':' + c.identity)")"
+          SIGNING_MODE="${SIGNING_INFO%%:*}"
+          SIGNING_HASH="${SIGNING_INFO#*:}"
+
+          cp /usr/bin/true "$SMOKE_BIN"
+          chmod u+w "$SMOKE_BIN"
+          if [[ "$SIGNING_MODE" == "developer-id" ]]; then
+            codesign --force --keychain "$KEYCHAIN_PATH" --timestamp --sign "$SIGNING_HASH" "$SMOKE_BIN"
+          else
+            codesign --force --keychain "$KEYCHAIN_PATH" --timestamp=none --sign "$SIGNING_HASH" "$SMOKE_BIN"
+          fi
+          rm -f "$SMOKE_BIN"
+
           {
             echo "MYDSH_SIGN_IDENTITY=${SIGN_IDENTITY}"
             echo "MYDSH_SIGN_KEYCHAIN=${KEYCHAIN_PATH}"
           } >> "$GITHUB_ENV"
           echo "mode=${SIGNING_MODE}" >> "$GITHUB_OUTPUT"
-          echo "已导入 macOS 签名证书（模式：${SIGNING_MODE}）。"
+          echo "已导入 macOS 签名证书并通过签名自检（模式：${SIGNING_MODE}）。"
 
       - name: 打包 macOS App
         run: node scripts/package-macos.mjs
