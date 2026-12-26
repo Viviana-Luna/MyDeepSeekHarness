@@ -7,7 +7,7 @@
 /* oxlint-disable no-await-in-loop -- 注册表写盘、工作区同步与会话逐条迁移必须严格串行以保持事务一致性。 */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   assertValidManagedProjectName,
@@ -621,7 +621,7 @@ export class ManagedProjectRegistry {
       // 保留损坏的原始 projects.json 副本；若备份失败则抛出异常并维持未加载态，避免后续和解覆写丢失原始文件。
       const backupPath = `${this.filePath}.corrupt.${String(Date.now())}`
       try {
-        await rename(this.filePath, backupPath)
+        await renameWithRetry(this.filePath, backupPath)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }

@@ -2,17 +2,13 @@
  * 主进程自动化设置持久化仓库：运行在 Electron 主进程，原子读写 `~/.mydsh/config/automation.json`。
  * 仅保存经边界校验的公开策略，不保存凭据；损坏配置自动降级并保留原文件以供排查。
  */
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  renameSyncWithRetry,
+  type RenameSyncWithRetryOptions,
+} from '../../runtime/filesystem/file-operations.ts'
 import {
   cloneAutomationSettings,
   createDefaultAutomationSettings,
@@ -27,34 +23,27 @@ export interface AutomationSettingsStore {
   update(patch: AutomationSettingsPatch): AutomationSettings
 }
 
-function renameAtomic(source: string, destination: string): void {
-  const retryable = new Set(['EPERM', 'EBUSY', 'EACCES'])
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      renameSync(source, destination)
-      return
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (process.platform !== 'win32' || !code || !retryable.has(code) || attempt === 4) {
-        throw error
-      }
-    }
-  }
-}
-
-function writeAtomicJson(filePath: string, value: AutomationSettings): void {
+function writeAtomicJson(
+  filePath: string,
+  value: AutomationSettings,
+  renameOptions?: RenameSyncWithRetryOptions,
+): void {
   const dir = dirname(filePath)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const tempPath = join(dir, `.automation-${randomUUID()}.tmp`)
   const payload = `${JSON.stringify(value, null, 2)}\n`
   try {
     writeFileSync(tempPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-    renameAtomic(tempPath, filePath)
+    renameSyncWithRetry(tempPath, filePath, renameOptions)
     if (process.platform !== 'win32') {
       chmodSync(filePath, 0o600)
     }
   } finally {
-    rmSync(tempPath, { force: true })
+    try {
+      rmSync(tempPath, { force: true, maxRetries: 5, retryDelay: 20 })
+    } catch {
+      // 清理临时文件失败不得覆盖主写入异常。
+    }
   }
 }
 
@@ -74,7 +63,10 @@ function loadInitialSettings(filePath: string): AutomationSettings {
 }
 
 /** 创建基于指定配置文件路径的自动化设置存储。 */
-export function createAutomationSettingsStore(filePath: string): AutomationSettingsStore {
+export function createAutomationSettingsStore(
+  filePath: string,
+  renameOptions: RenameSyncWithRetryOptions = {},
+): AutomationSettingsStore {
   let current = loadInitialSettings(filePath)
   return {
     read(): AutomationSettings {
@@ -82,7 +74,7 @@ export function createAutomationSettingsStore(filePath: string): AutomationSetti
     },
     update(patch: AutomationSettingsPatch): AutomationSettings {
       const next = normalizeAutomationSettings(patch, current)
-      writeAtomicJson(filePath, next)
+      writeAtomicJson(filePath, next, renameOptions)
       current = next
       return cloneAutomationSettings(current)
     },

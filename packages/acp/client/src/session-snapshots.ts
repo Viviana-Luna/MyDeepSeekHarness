@@ -4,8 +4,9 @@
  * 运行在后台 Runtime；读写 `~/.mydsh/data/acp/snapshots/`，所有哈希文件名均无法发生路径穿越。
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWithRetry } from './file-rename.ts'
 import type {
   AcpAvailableCommand,
   AcpEngineProfile,
@@ -263,7 +264,7 @@ export class AcpSnapshotStore {
     const payload = serializeBoundedSnapshot(snapshot)
     try {
       await writeFile(tempPath, payload, 'utf8')
-      await rename(tempPath, target)
+      await renameWithRetry(tempPath, target)
     } catch (error) {
       await rm(tempPath, { force: true }).catch(() => undefined)
       throw error

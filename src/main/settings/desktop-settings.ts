@@ -5,16 +5,13 @@
  * 写入固定层文件名，只向 renderer 返回 data URL，永不暴露本机文件系统路径。
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  renameSyncWithRetry,
+  type RenameSyncWithRetryOptions,
+} from '../../runtime/filesystem/file-operations.ts'
 import type {
   DesktopCanvasColorScheme,
   DesktopCanvasPreset,
@@ -130,6 +127,14 @@ const SETTINGS_FILE_NAME = 'desktop-settings.json'
 const BACKGROUND_DIRECTORY_NAME = 'backgrounds'
 const MAX_NORMALIZED_BACKGROUND_BYTES = 48 * 1024 * 1024
 
+function removeFileBestEffortSync(path: string): void {
+  try {
+    rmSync(path, { force: true, maxRetries: 5, retryDelay: 20 })
+  } catch {
+    // 清理临时或废弃文件失败不得覆盖主异常，也不得推翻已原子提交的设置文件。
+  }
+}
+
 /**
  * 在正式产品名首次启动时只迁移桌面外观白名单文件，不复制缓存、会话或运行核心数据。
  * 目标目录已有设置文件时保持现状；设置文件最后原子落盘，避免提前引用尚未复制完的背景图。
@@ -137,11 +142,13 @@ const MAX_NORMALIZED_BACKGROUND_BYTES = 48 * 1024 * 1024
 export function migrateLegacyDesktopSettings(
   targetRoot: string,
   legacyRoots: readonly string[],
+  renameOptions?: RenameSyncWithRetryOptions,
 ): string | undefined {
   return migrateLegacyDesktopSettingsFiles(targetRoot, legacyRoots, {
     settingsFileName: SETTINGS_FILE_NAME,
     backgroundDirectoryName: BACKGROUND_DIRECTORY_NAME,
     backgroundLayers: DESKTOP_BACKGROUND_LAYERS,
+    renameOptions,
   })
 }
 
@@ -153,6 +160,7 @@ export class DesktopSettingsStore {
   readonly #root: string
   readonly #settingsPath: string
   readonly #backgroundDirectory: string
+  readonly #renameOptions: RenameSyncWithRetryOptions
   #settings = cloneStoredDesktopSettings(DEFAULT_STORED_DESKTOP_SETTINGS)
   #revision = 0
   #warning: string | undefined
@@ -161,10 +169,11 @@ export class DesktopSettingsStore {
     { signature: string; dataUrl: string }
   >()
 
-  constructor(root: string) {
+  constructor(root: string, renameOptions: RenameSyncWithRetryOptions = {}) {
     this.#root = root
     this.#settingsPath = join(root, SETTINGS_FILE_NAME)
     this.#backgroundDirectory = join(root, BACKGROUND_DIRECTORY_NAME)
+    this.#renameOptions = renameOptions
     this.#load()
   }
 
@@ -184,15 +193,17 @@ export class DesktopSettingsStore {
     return join(this.#backgroundDirectory, `${layer}.png`)
   }
 
-  #persist(): void {
+  #persist(settings: StoredDesktopSettings): void {
     mkdirSync(this.#root, { recursive: true, mode: 0o700 })
-    const temporaryPath = `${this.#settingsPath}.tmp-${String(process.pid)}`
+    const temporaryPath = `${this.#settingsPath}.${randomUUID()}.tmp`
     try {
-      writeFileSync(temporaryPath, `${JSON.stringify(this.#settings, null, 2)}\n`, { mode: 0o600 })
-      renameSync(temporaryPath, this.#settingsPath)
-      this.#warning = undefined
+      writeFileSync(temporaryPath, `${JSON.stringify(settings, null, 2)}\n`, {
+        mode: 0o600,
+        flag: 'wx',
+      })
+      renameSyncWithRetry(temporaryPath, this.#settingsPath, this.#renameOptions)
     } finally {
-      rmSync(temporaryPath, { force: true })
+      removeFileBestEffortSync(temporaryPath)
     }
   }
 
@@ -255,8 +266,10 @@ export class DesktopSettingsStore {
     if (unchanged) {
       return this.read()
     }
+    // 必须先原子落盘再提交内存态，避免 Windows 写盘失败后内存已变更导致重试被误判为无改动。
+    this.#persist(next)
     this.#settings = next
-    this.#persist()
+    this.#warning = undefined
     this.#revision += 1
     return this.read()
   }
@@ -268,25 +281,35 @@ export class DesktopSettingsStore {
     }
     mkdirSync(this.#backgroundDirectory, { recursive: true, mode: 0o700 })
     const path = this.#backgroundPath(layer)
-    if (
-      this.#settings.backgroundLayers.includes(layer) &&
-      existsSync(path) &&
-      Buffer.from(png).equals(readFileSync(path))
-    ) {
+    const alreadyListed = this.#settings.backgroundLayers.includes(layer)
+    const existedBefore = existsSync(path)
+    if (alreadyListed && existedBefore && Buffer.from(png).equals(readFileSync(path))) {
       return this.read()
     }
-    const temporaryPath = `${path}.tmp-${String(process.pid)}`
+    const temporaryPath = `${path}.${randomUUID()}.tmp`
     try {
-      writeFileSync(temporaryPath, png, { mode: 0o600 })
-      renameSync(temporaryPath, path)
+      writeFileSync(temporaryPath, png, { mode: 0o600, flag: 'wx' })
+      renameSyncWithRetry(temporaryPath, path, this.#renameOptions)
     } finally {
-      rmSync(temporaryPath, { force: true })
-    }
-    if (!this.#settings.backgroundLayers.includes(layer)) {
-      this.#settings.backgroundLayers.push(layer)
+      removeFileBestEffortSync(temporaryPath)
     }
     this.#backgroundCache.delete(layer)
-    this.#persist()
+    const next: StoredDesktopSettings = {
+      ...this.#settings,
+      shortcuts: { ...this.#settings.shortcuts },
+      backgroundLayers: alreadyListed
+        ? [...this.#settings.backgroundLayers]
+        : [...this.#settings.backgroundLayers, layer],
+    }
+    try {
+      this.#persist(next)
+    } catch (error) {
+      // 仅清理本次新创建的背景图，保留先前已存在的背景文件并维持内存状态不变以便重试。
+      if (!alreadyListed && !existedBefore) removeFileBestEffortSync(path)
+      throw error
+    }
+    this.#settings = next
+    this.#warning = undefined
     this.#revision += 1
     return this.read()
   }
@@ -294,11 +317,18 @@ export class DesktopSettingsStore {
   clearBackground(value: unknown): DesktopSettingsSnapshot {
     const layer = parseDesktopBackgroundLayer(value)
     if (!this.#settings.backgroundLayers.includes(layer)) return this.read()
-    rmSync(this.#backgroundPath(layer), { force: true })
+    const next: StoredDesktopSettings = {
+      ...this.#settings,
+      shortcuts: { ...this.#settings.shortcuts },
+      backgroundLayers: this.#settings.backgroundLayers.filter(item => item !== layer),
+    }
+    // 先移除设置索引并落盘再删图片，避免图片已删而 JSON 写盘失败导致启动报背景缺失。
+    this.#persist(next)
+    this.#settings = next
+    this.#warning = undefined
     this.#backgroundCache.delete(layer)
-    this.#settings.backgroundLayers = this.#settings.backgroundLayers.filter(item => item !== layer)
-    this.#persist()
     this.#revision += 1
+    removeFileBestEffortSync(this.#backgroundPath(layer))
     return this.read()
   }
 }

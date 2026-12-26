@@ -4,9 +4,10 @@
  * 本地会话索引与目录缓存位于 `~/.mydsh/data/acp/`，不包含任何外部凭据。
  */
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { renameWithRetry } from './file-rename.ts'
 import { normalizeComparableAcpPath } from './update-normalizer.ts'
 
 /** 根据运行时宿主上下文解析 ACP 私有数据目录与受保护引擎配置文件路径。 */
@@ -188,7 +189,7 @@ async function atomicWriteJson(filePath: string, data: unknown, mode?: number): 
     if (mode !== undefined && process.platform !== 'win32') {
       await chmod(tempPath, mode)
     }
-    await rename(tempPath, filePath)
+    await renameWithRetry(tempPath, filePath)
   } catch (error) {
     await rm(tempPath, { force: true }).catch(() => undefined)
     throw error

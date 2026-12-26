@@ -1,5 +1,5 @@
 /** 验证自动化设置契约、持久化原子写、损坏配置降级及主进程急停中断传播。 */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -77,6 +77,40 @@ describe('自动化设置校验与持久化', () => {
     const degraded = createAutomationSettingsStore(filePath).read()
     expect(degraded.embeddedBrowser.enabled).toBe(false)
     expect(degraded.warning).toContain('配置文件损坏')
+  })
+
+  it('在 Windows 瞬态占用下执行真实退避重试，持久失败时保留原状态并清理临时文件', () => {
+    const filePath = tempSettingsPath()
+    const dir = join(filePath, '..')
+    const sleep = vi.fn()
+    let mode: 'transient' | 'fail' = 'transient'
+    let faultsLeft = 2
+    const controlledRename: typeof renameSync = (source, destination) => {
+      if (mode === 'fail') {
+        throw Object.assign(new Error('自动化配置被锁定'), { code: 'EPERM' })
+      }
+      if (faultsLeft > 0) {
+        faultsLeft -= 1
+        throw Object.assign(new Error('杀软短暂扫盘'), { code: 'EBUSY' })
+      }
+      renameSync(source, destination)
+    }
+
+    const store = createAutomationSettingsStore(filePath, {
+      platform: 'win32',
+      renameSync: controlledRename,
+      sleep,
+    })
+    const saved = store.update({ computerUse: { enabled: true } })
+    expect(saved.computerUse.enabled).toBe(true)
+    expect(sleep.mock.calls).toEqual([[20], [40]])
+
+    mode = 'fail'
+    sleep.mockClear()
+    expect(() => store.update({ embeddedBrowser: { enabled: true } })).toThrow('自动化配置被锁定')
+    expect(store.read().embeddedBrowser.enabled).toBe(false)
+    expect(sleep).toHaveBeenCalledTimes(6)
+    expect(readdirSync(dir).filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 })
 

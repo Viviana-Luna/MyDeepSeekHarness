@@ -4,8 +4,12 @@
  * 并向订阅方推送统一的子代理卡片实时状态流。
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import {
+  renameWithRetry,
+  type RenameWithRetryOptions,
+} from '../../../src/runtime/filesystem/file-operations.ts'
 import {
   canDelegateAtNextDepth,
   DEFAULT_ORCHESTRATION_SETTINGS,
@@ -25,11 +29,13 @@ const MAX_STORED_OUTPUT_CHARS = 32_000
 /** 读写受保护的 `~/.mydsh/config/orchestration-settings.json` 配置文件。 */
 export class OrchestrationSettingsStore {
   private readonly filePath: string
+  private readonly renameOptions: RenameWithRetryOptions
   private current: OrchestrationSettings = DEFAULT_ORCHESTRATION_SETTINGS
   private loaded = false
 
-  constructor(configDirectory: string) {
+  constructor(configDirectory: string, renameOptions: RenameWithRetryOptions = {}) {
     this.filePath = join(configDirectory, 'orchestration-settings.json')
+    this.renameOptions = renameOptions
   }
 
   /** 读取当前持久化编排设置（未落盘时返回安全默认值）。 */
@@ -56,11 +62,16 @@ export class OrchestrationSettingsStore {
     const next = mergeOrchestrationSettings(base, patch)
     await mkdir(dirname(this.filePath), { recursive: true })
     const tmpPath = `${this.filePath}.${randomUUID()}.tmp`
-    await writeFile(tmpPath, `${JSON.stringify(next, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    })
-    await rename(tmpPath, this.filePath)
+    try {
+      await writeFile(tmpPath, `${JSON.stringify(next, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+        flag: 'wx',
+      })
+      await renameWithRetry(tmpPath, this.filePath, this.renameOptions)
+    } finally {
+      await rm(tmpPath, { force: true }).catch(() => undefined)
+    }
     this.current = next
     this.loaded = true
     return next

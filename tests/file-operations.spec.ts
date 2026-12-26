@@ -1,5 +1,9 @@
+/**
+ * Windows 原子替换重试工具单测：验证异步、同步及 `@mydsh/acp` 副本在瞬态占用、上限与非瞬态错误下的退避行为。
+ */
 import { describe, expect, it, vi } from 'vitest'
-import { renameWithRetry } from '../src/runtime/filesystem/file-operations.ts'
+import { renameWithRetry as renameAcpWithRetry } from '../packages/acp/client/src/file-rename.ts'
+import { renameSyncWithRetry, renameWithRetry } from '../src/runtime/filesystem/file-operations.ts'
 
 describe('Windows 原子替换的占用恢复', () => {
   it('短暂占用只重试同一对路径，最终完成替换', async () => {
@@ -15,6 +19,7 @@ describe('Windows 原子替换的占用恢复', () => {
     ])
     expect(wait).toHaveBeenCalledWith(20)
   })
+
   it('持续占用有上限，非瞬态错误及其他平台立即返回错误', async () => {
     const failure = Object.assign(new Error('持续占用'), { code: 'EPERM' })
     const rename = vi.fn().mockRejectedValue(failure)
@@ -33,5 +38,73 @@ describe('Windows 原子替换的占用恢复', () => {
       renameWithRetry('临时文件', '原文件', { platform: 'win32', rename, wait }),
     ).rejects.toThrow('目标无效')
     expect(rename).toHaveBeenCalledOnce()
+  })
+
+  it('同步原子替换在 Windows 瞬态占用下按指数退避重试，并在上限或非瞬态错误时立即停止', () => {
+    const move = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error('杀软扫描中'), { code: 'EPERM' })
+      })
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error('索引器占用'), { code: 'EBUSY' })
+      })
+      .mockImplementation(() => undefined)
+    const sleep = vi.fn()
+    renameSyncWithRetry('临时文件', '目标文件', { platform: 'win32', renameSync: move, sleep })
+    expect(move).toHaveBeenCalledTimes(3)
+    expect(sleep.mock.calls).toEqual([[20], [40]])
+
+    const persistentError = Object.assign(new Error('持续占用'), { code: 'EACCES' })
+    const alwaysFail = vi.fn(() => {
+      throw persistentError
+    })
+    sleep.mockClear()
+    expect(() =>
+      renameSyncWithRetry('临时文件', '目标文件', {
+        platform: 'win32',
+        renameSync: alwaysFail,
+        sleep,
+      }),
+    ).toThrow(persistentError)
+    expect(alwaysFail).toHaveBeenCalledTimes(7)
+    expect(sleep.mock.calls).toEqual([[20], [40], [80], [160], [200], [200]])
+
+    alwaysFail.mockClear()
+    sleep.mockClear()
+    expect(() =>
+      renameSyncWithRetry('临时文件', '目标文件', {
+        platform: 'darwin',
+        renameSync: alwaysFail,
+        sleep,
+      }),
+    ).toThrow(persistentError)
+    expect(alwaysFail).toHaveBeenCalledOnce()
+    expect(sleep).not.toHaveBeenCalled()
+
+    const enoent = Object.assign(new Error('源文件缺失'), { code: 'ENOENT' })
+    const missing = vi.fn(() => {
+      throw enoent
+    })
+    expect(() =>
+      renameSyncWithRetry('临时文件', '目标文件', {
+        platform: 'win32',
+        renameSync: missing,
+        sleep,
+      }),
+    ).toThrow(enoent)
+    expect(missing).toHaveBeenCalledOnce()
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
+  it('ACP 独立包的原子替换重试副本遵循相同的 Windows 瞬态退避策略', async () => {
+    const rename = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('短暂锁定'), { code: 'EPERM' }))
+      .mockResolvedValue(undefined)
+    const wait = vi.fn().mockResolvedValue(undefined)
+    await renameAcpWithRetry('临时配置', '正式配置', { platform: 'win32', rename, wait })
+    expect(rename).toHaveBeenCalledTimes(2)
+    expect(wait).toHaveBeenCalledWith(20)
   })
 })

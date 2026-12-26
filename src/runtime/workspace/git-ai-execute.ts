@@ -1,7 +1,8 @@
 /** 后台创建隔离提交候选，核验后以引用事务发布，并在真实索引锁内只协调本批条目。 */
-import { mkdtemp, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GitAiPlanBatch } from '../../shared/git-ai.ts'
+import { renameWithRetry } from '../filesystem/file-operations.ts'
 import { GitAiError } from './git-ai-errors.ts'
 import type { GitAiRunner } from './git-ai-process.ts'
 import {
@@ -177,7 +178,7 @@ export async function executeGitAiBatch(
     published = true
     snapshot.head = result.hash
     await lock.close()
-    await rename(lockPath, snapshot.indexPath)
+    await renameWithRetry(lockPath, snapshot.indexPath)
     coordinated = true
     snapshot.index = result.index
     snapshot.items = snapshot.items.filter(item => !batch.itemIds.includes(item.id))

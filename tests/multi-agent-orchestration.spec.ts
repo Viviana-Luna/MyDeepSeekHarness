@@ -3,7 +3,7 @@
  * 验证配置规范化与落盘、Profile 白名单、嵌套深度防套娃（默认 1、最高 2）、
  * 单会话并发上限（默认 3）、超时回收、父会话关闭级联中止以及 `acp` SubagentProvider 行为。
  */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -64,6 +64,40 @@ describe('多 Agent 编排配置校验与持久化', () => {
     expect(updated.maxNestingDepth).toBe(2)
     const reloaded = new OrchestrationSettingsStore(dir)
     expect((await reloaded.read()).defaultAcpProfileId).toBe('builtin-antigravity')
+  })
+
+  it('编排配置在 Windows 瞬态占用时退避重试，持久失败时保留原状态并清理临时文件', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mydsh-orch-retry-'))
+    tempDirs.push(dir)
+    const wait = vi.fn().mockResolvedValue(undefined)
+    let mode: 'transient' | 'fail' = 'transient'
+    let faultsLeft = 1
+    const controlledRename: typeof rename = async (source, destination) => {
+      if (mode === 'fail') {
+        throw Object.assign(new Error('编排配置持续占用'), { code: 'EPERM' })
+      }
+      if (faultsLeft > 0) {
+        faultsLeft -= 1
+        throw Object.assign(new Error('编排配置短暂占用'), { code: 'EBUSY' })
+      }
+      await rename(source, destination)
+    }
+
+    const store = new OrchestrationSettingsStore(dir, {
+      platform: 'win32',
+      rename: controlledRename,
+      wait,
+    })
+    const updated = await store.update({ maxNestingDepth: 2 })
+    expect(updated.maxNestingDepth).toBe(2)
+    expect(wait).toHaveBeenCalledWith(20)
+
+    mode = 'fail'
+    await expect(store.update({ maxConcurrentPerSession: 5 })).rejects.toThrow('编排配置持续占用')
+    expect(store.snapshot().maxConcurrentPerSession).toBe(
+      DEFAULT_ORCHESTRATION_SETTINGS.maxConcurrentPerSession,
+    )
+    expect((await readdir(dir)).filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 })
 

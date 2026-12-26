@@ -2,15 +2,25 @@
  * 旧版桌面设置迁移辅助：在正式产品名首次启动时仅迁移外观白名单文件（设置 JSON 与已保存背景图）。
  * 运行在 Electron 主进程；采用临时文件原子落盘与 0600/0700 权限，不复制缓存、会话或运行核心数据。
  */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  renameSyncWithRetry,
+  type RenameSyncWithRetryOptions,
+} from '../../runtime/filesystem/file-operations.ts'
 
-function copyAtomicallyWithMode(source: string, target: string, temporaryPaths: string[]): void {
-  const temporary = `${target}.migrate-${String(process.pid)}`
+function copyAtomicallyWithMode(
+  source: string,
+  target: string,
+  temporaryPaths: string[],
+  renameOptions?: RenameSyncWithRetryOptions,
+): void {
+  const temporary = `${target}.migrate-${randomUUID()}.tmp`
   temporaryPaths.push(temporary)
   copyFileSync(source, temporary)
   chmodSync(temporary, 0o600)
-  renameSync(temporary, target)
+  renameSyncWithRetry(temporary, target, renameOptions)
 }
 
 /**
@@ -24,6 +34,7 @@ export function migrateLegacyDesktopSettingsFiles(
     readonly settingsFileName: string
     readonly backgroundDirectoryName: string
     readonly backgroundLayers: readonly string[]
+    readonly renameOptions?: RenameSyncWithRetryOptions | undefined
   },
 ): string | undefined {
   const targetSettings = join(targetRoot, options.settingsFileName)
@@ -43,12 +54,19 @@ export function migrateLegacyDesktopSettingsFiles(
           source,
           join(targetBackgroundDirectory, `${layer}.png`),
           temporaryPaths,
+          options.renameOptions,
         )
       }
-      copyAtomicallyWithMode(sourceSettings, targetSettings, temporaryPaths)
+      copyAtomicallyWithMode(sourceSettings, targetSettings, temporaryPaths, options.renameOptions)
       return legacyRoot
     } finally {
-      for (const temporary of temporaryPaths) rmSync(temporary, { force: true })
+      for (const temporary of temporaryPaths) {
+        try {
+          rmSync(temporary, { force: true, maxRetries: 5, retryDelay: 20 })
+        } catch {
+          // 清理迁移临时文件失败不得覆盖主迁移异常。
+        }
+      }
     }
   }
   return undefined
