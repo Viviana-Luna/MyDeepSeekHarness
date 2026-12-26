@@ -84,14 +84,14 @@ body {
   /* 使用系统原生文字渲染，避免 macOS 暗色背景下人为削薄中文 400 字重笔画。 */
 }
 
-/* Windows 与原生背景共用同一 18 DIP 矢量圆弧；命中区预留 1px 覆盖像素，前景按真实 alpha 抗锯齿裁切。 */
+/* Windows 与原生背景共用同一 26 DIP 矢量圆弧；命中区预留 1px 覆盖像素，前景按真实 alpha 抗锯齿裁切。 */
 :root[data-platform='win32'][data-canvas-composition='acrylic']:not(
     [data-window-maximized='true']
   ):not([data-window-square='true'])
   body {
   clip-path: inset(
     0 var(--window-clip-right, 0px) var(--window-clip-bottom, 0px) 0 round
-      var(--window-clip-radius, 18px)
+      var(--window-clip-radius, 26px)
   );
 }
 

@@ -544,7 +544,6 @@ export function buildSingleTabImmersionProbe(
         && winCapsuleReady
         && blur instanceof HTMLElement && getComputedStyle(blur).pointerEvents === 'none'
         && (document.activeElement === document.querySelector('.session-search-trigger')
-          || document.activeElement === document.querySelector('[data-window-menu-trigger="true"]')
           || document.activeElement === document.querySelector('.project-selector'))
         && document.querySelector('.main-island .composer-card') !== null
       if (ready) return true

@@ -133,20 +133,7 @@ async function verifySoleSshTopbar(
     )
   }
   // 2. 在「Work」模式下新建 1 个 Work 对话标签并切回 SSH，构造「Work + SSH」双标签状态。
-  if (process.platform === 'darwin') {
-    win.webContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
-  } else {
-    await clickTrustedElement(win, '[data-window-menu-trigger="true"]')
-    const newMenuReady = await pollRenderer<boolean>(win, {
-      probe: `[...document.querySelectorAll('[role="menuitem"]')].some(node => node.checkVisibility() && node.textContent.includes('新聊天'))`,
-      condition: 'state === true',
-      timeoutMs: 2_000,
-    })
-    if (!newMenuReady.ok) throw new Error('窗口开关菜单未显示「新聊天」入口')
-    await js(
-      `[...document.querySelectorAll('[role="menuitem"]')].find(node => node.checkVisibility() && node.textContent.includes('新聊天')).click()`,
-    )
-  }
+  win.webContents.send('mydsh:workspace:tab-action', { action: 'new-session' })
   const twoTabsReady = await pollRenderer<Record<string, unknown>>(win, {
     probe: `(() => {
       const count = document.querySelectorAll('.session-chrome .session-tab').length

@@ -20,7 +20,6 @@ import {
 import type { ModeContribution } from '../../../../plugins/registry.ts'
 import { ElasticPress } from '../../../../shared/ui/ElasticPress.tsx'
 import { useSelectionWorm } from '../../../../shared/ui/useSelectionWorm.ts'
-import { WorkspaceWindowMenu } from '../WorkspaceWindowMenu.tsx'
 
 type ModeRailGroup = 'project' | 'global'
 
@@ -174,7 +173,6 @@ export function WorkspaceToolbar() {
 
   return (
     <div className="workspace-toolbar-content">
-      {snapshot.navigationCollapsed && <WorkspaceWindowMenu className="mode-window-menu" />}
       <nav
         ref={tabsRef}
         className="view-tabs"

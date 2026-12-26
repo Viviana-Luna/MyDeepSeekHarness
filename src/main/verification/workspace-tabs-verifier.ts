@@ -57,15 +57,10 @@ export async function verifyWorkspaceTabs(
     await chooseMenu('关闭当前项目全部标签')
   }
   const createWorkTab = async (kind: 'terminal' | 'browser') => {
-    if (process.platform === 'darwin') {
-      await wait(`document.querySelector('[data-window-menu-trigger="true"]') === null`)
-      win.webContents.send('mydsh:workspace:tab-action', {
-        action: kind === 'terminal' ? 'new-terminal' : 'new-browser',
-      })
-      return
-    }
-    await click('[data-window-menu-trigger="true"]')
-    await chooseMenu(kind === 'terminal' ? '新终端' : '新浏览器')
+    await wait(`document.querySelector('[data-window-menu-trigger="true"]') === null`)
+    win.webContents.send('mydsh:workspace:tab-action', {
+      action: kind === 'terminal' ? 'new-terminal' : 'new-browser',
+    })
   }
   await emulateVerificationMedia(win)
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {

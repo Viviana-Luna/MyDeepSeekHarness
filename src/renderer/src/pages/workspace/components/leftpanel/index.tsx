@@ -1,5 +1,5 @@
 /**
- * 左侧工作台外壳：承接左上角窗口开关按钮、顶部单工作区选择器（工作或单个代码项目）、
+ * 左侧工作台外壳：承接顶部单工作区选择器（工作或单个代码项目）、
  * 左侧模式切换栏以及当前活动模式对应的导航内容面板。
  * 运行在 renderer；仅读取工作区和插件模式状态，切换操作委托给 ProjectWorkspaceProvider / WorkspaceStore。
  */
@@ -29,7 +29,6 @@ import {
   type ContextMenuEntry,
 } from '../../../../shared/ui/AppContextMenu.tsx'
 import { revealInFileManagerLabel } from '../../../../shared/ui/text-context-menu.ts'
-import { WorkspaceWindowMenu } from '../WorkspaceWindowMenu.tsx'
 import { ProjectFocusPreviewMenu, ProjectSelectorBadge } from './ProjectFocusPreviewMenu.tsx'
 import { WorkspaceToolbar } from './WorkspaceToolbar.tsx'
 
@@ -168,7 +167,6 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
       style={{ '--mode-tab-count': railTabCount } as CSSProperties}
     >
       <section className="project-focus" aria-label="项目与搜索">
-        {!snapshot.navigationCollapsed && <WorkspaceWindowMenu />}
         <button
           ref={focusMenuAnchor}
           className="project-selector"

@@ -535,7 +535,6 @@ export function Topbar({
             pickVisibleButton(['.session-search-trigger']))
           : pickVisibleButton([
               '.session-search-trigger',
-              '[data-window-menu-trigger="true"]',
               '.project-selector',
               '.view-tabs button.is-active',
               '.view-tabs button',

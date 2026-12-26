@@ -245,20 +245,6 @@ export const CHANGE_FILE_LIST_BOUNDS_PROBE = `(() => {
     })
 })()`
 
-/** 在左上角开关菜单中点击「新终端」。 */
-export const CLICK_NEW_TERMINAL_MENU_ITEM_PROBE = `(async () => {
-  for (let attempt = 0; attempt < 80; attempt += 1) {
-    const item = [...document.querySelectorAll('[role="menuitem"]')]
-      .find(node => node.checkVisibility() && node.textContent.includes('新终端'))
-    if (item instanceof HTMLElement) {
-      item.click()
-      return
-    }
-    await new Promise(resolve => setTimeout(resolve, 25))
-  }
-  throw new Error('窗口开关菜单缺少终端入口')
-})()`
-
 /** 验证新终端工作标签创建成功、隐藏 Composer 且联动更改与脚本侧栏。 */
 export const TERMINAL_TAB_READY_PROBE = `(async () => {
   const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
