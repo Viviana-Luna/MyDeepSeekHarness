@@ -282,7 +282,7 @@
   --session-chrome-height: 32px;
   --window-gap: var(--window-edge);
   --mode-rail-width: 50px;
-  --island-radius: max(0px, calc(var(--window-outer-radius, 18px) - var(--window-edge)));
+  --island-radius: max(0px, calc(var(--window-outer-radius, 26px) - var(--window-edge)));
   --navigation-expanded-width: 260px;
   --information-expanded-width: 260px;
   --composer-height: 112px;

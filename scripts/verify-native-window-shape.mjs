@@ -37,6 +37,8 @@ app.commandLine.appendSwitch(
 )
 const nativeBackground = createRequire(import.meta.url)('../lib/main/window-background.node')
 
+const CORNER_INSET_DIP = Math.ceil((WINDOW_CORNER_RADIUS * (1 - Math.SQRT1_2) + 1.5) * 2) / 2
+
 const SHAPE_AUDIT_SCRIPT = `$ErrorActionPreference = 'Stop'
 $taskUtf8 = [Text.UTF8Encoding]::new($false)
 [Console]::InputEncoding = $taskUtf8; [Console]::OutputEncoding = $taskUtf8
@@ -86,7 +88,7 @@ function Invoke-MydshInspect([string]$HwndText, [double]$LogicalWidth) {
   $taskTopHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskTopY -shl 16) -bor ($taskMidX -band 65535))).ToInt32()
   $taskScale=$taskWidth/$LogicalWidth
   $taskEdgeInset=[Math]::Max(1,[int][Math]::Floor(1.5*$taskScale))
-  $taskCornerInset=[int][Math]::Ceiling(6.5*$taskScale)
+  $taskCornerInset=[int][Math]::Ceiling(${CORNER_INSET_DIP}*$taskScale)
   $taskResizeHits=@()
   $taskChild=[MydshShapeAudit]::RendererWindow($taskWindow)
   foreach($taskPoint in @(@('左上',$taskCornerInset,$taskCornerInset,13),@('右上',($taskWidth-1-$taskCornerInset),$taskCornerInset,14),@('左下',$taskCornerInset,($taskHeight-1-$taskCornerInset),16),@('右下',($taskWidth-1-$taskCornerInset),($taskHeight-1-$taskCornerInset),17),@('左',$taskEdgeInset,[int]($taskHeight/2),10),@('右',($taskWidth-1-$taskEdgeInset),[int]($taskHeight/2),11),@('上',[int]($taskWidth/2),$taskEdgeInset,12),@('下',[int]($taskWidth/2),($taskHeight-1-$taskEdgeInset),15))) {
@@ -300,7 +302,7 @@ function hasResizeHit(report) {
 /** 判断最大化或全屏后窗口未设置自定义 SetWindowRgn 且缩放区已释放。 */
 const isShapeReleased = report => report.kind === 0 && !hasResizeHit(report)
 
-/** 判断窗口已应用 18 DIP 自定义圆角区域（COMPLEXREGION=3，四角外侧裁除，边中点保留）。 */
+/** 判断窗口已应用 26 DIP 自定义圆角区域（COMPLEXREGION=3，四角外侧裁除，边中点保留）。 */
 const isRoundedWindowRegion = report =>
   report.kind === 3 && !report.corner && !report.bottomCorner && report.topMid && report.rightMid
 
@@ -311,7 +313,7 @@ const isResizeReady = report =>
     point => point.inside && point.hit === point.expected && point.childHit === -1,
   )
 
-/** 在本地完整桌面模式下抓取并校验当前窗口 18 DIP 四角矢量裁切与内部表面像素。 */
+/** 在本地完整桌面模式下抓取并校验当前窗口 26 DIP 四角矢量裁切与内部表面像素。 */
 async function captureWindowPixels({ win, hwnd, background, inspector, captureRoot, name }) {
   const viewport = await win.webContents.executeJavaScript(
     '({ width: document.body.getBoundingClientRect().width, height: document.body.getBoundingClientRect().height, scale: devicePixelRatio })',
@@ -330,7 +332,7 @@ async function captureWindowPixels({ win, hwnd, background, inspector, captureRo
       throw new Error('实色降级模式不应要求前景 clip-path：' + JSON.stringify(mask))
     }
   } else if (mask.radius < WINDOW_CORNER_RADIUS - 1) {
-    throw new Error('Windows 18 DIP 合成模式前景裁剪半径异常：' + JSON.stringify(mask))
+    throw new Error('Windows 26 DIP 合成模式前景裁剪半径异常：' + JSON.stringify(mask))
   }
   await win.webContents.executeJavaScript(
     `document.body.style.clipPath = ${JSON.stringify(
@@ -353,9 +355,9 @@ async function captureWindowPixels({ win, hwnd, background, inspector, captureRo
     radius: WINDOW_CORNER_RADIUS,
     output: join(captureRoot, `${name}.png`),
   })
-  // 18 DIP 矢量圆角裁掉四角外侧像素后露出下方绿色对比底窗（#18be7b），不得残留方角杂色。
+  // 26 DIP 矢量圆角裁掉四角外侧像素后露出下方绿色对比底窗（#18be7b），不得残留方角杂色。
   if (report.maxCornerError > 12 || report.minCornerGreenLead < 80) {
-    throw new Error('Windows 18 DIP 圆角未完整裁切窗口四角外侧像素：' + JSON.stringify(report))
+    throw new Error('Windows 26 DIP 圆角未完整裁切窗口四角外侧像素：' + JSON.stringify(report))
   }
   console.log('原生可见边缘：', JSON.stringify({ name, ...report }))
   return report
@@ -390,7 +392,7 @@ async function main() {
     background.setEnabled(true)
     await win.loadURL(
       htmlUrl(
-        `<html><body style="margin:0;background:#1b1c2066;display:grid;place-items:center;height:100vh"><div style="width:90%;height:90%;border-radius:10px;border:1px solid #6c7177;background:#1b1c20;color:white;font:18px sans-serif;display:grid;place-items:center">MyDSH 18 DIP 圆角验收</div></body></html>`,
+        `<html><body style="margin:0;background:#1b1c2066;display:grid;place-items:center;height:100vh"><div style="width:90%;height:90%;border-radius:18px;border:1px solid #6c7177;background:#1b1c20;color:white;font:18px sans-serif;display:grid;place-items:center">MyDSH 26 DIP 圆角验收</div></body></html>`,
       ),
     )
     const hwnd = win.getNativeWindowHandle().readBigUInt64LE().toString()
@@ -440,7 +442,7 @@ async function main() {
       }
       console.log('原生圆角尺寸：', JSON.stringify(snapshot))
       if (!isRoundedWindowRegion(report))
-        throw new Error('实际原生窗口区域不符合 18 DIP 圆角契约：' + JSON.stringify(report))
+        throw new Error('实际原生窗口区域不符合 26 DIP 圆角契约：' + JSON.stringify(report))
       if (report.leftHit !== 10 || report.topHit !== 12)
         throw new Error('无边框圆角窗口失去原生边缘缩放：' + JSON.stringify(report))
       checkResize(report)
@@ -543,7 +545,7 @@ async function main() {
       ]) {
         await win.loadURL(
           htmlUrl(
-            `<html><meta charset="utf-8"><body style="margin:0;height:100vh;background:transparent"><div style="position:fixed;inset:0;background:${canvas}"></div><div style="position:absolute;inset:8px;border-radius:10px;border:1px solid #88919b;background:${surface};color:#567;font:14px sans-serif;padding:20px">MyDSH 18 DIP 圆角验收</div></body></html>`,
+            `<html><meta charset="utf-8"><body style="margin:0;height:100vh;background:transparent"><div style="position:fixed;inset:0;background:${canvas}"></div><div style="position:absolute;inset:8px;border-radius:18px;border:1px solid #88919b;background:${surface};color:#567;font:14px sans-serif;padding:20px">MyDSH 26 DIP 圆角验收</div></body></html>`,
           ),
         )
         visible.push(await pixels(name))

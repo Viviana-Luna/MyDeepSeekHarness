@@ -1,4 +1,4 @@
-// Windows 11 原生矢量圆角背景裁剪（WinRT DirectComposition，拉齐 macOS 18 DIP 圆角）
+// Windows 11 原生矢量圆角背景裁剪（WinRT DirectComposition，拉齐 macOS 26 DIP 连续大圆角）
 // 与无厚边框窗口 8 向边缘/圆弧缩放命中子类化。
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -116,7 +116,7 @@ static LRESULT CALLBACK resizeChildProcedure(HWND, UINT, WPARAM, LPARAM, UINT_PT
 
 static void suppressDwmDefaultRounding(HWND window) noexcept {
   int preference = kDwmCornerDoNotRound;
-  // 关闭系统硬编码 8 DIP 边框圆角与 1px 系统描边，避免在 18 DIP 矢量圆弧外侧叠加双层角阴影或矩形细框。
+  // 关闭系统硬编码 8 DIP 边框圆角与 1px 系统描边，避免在 26 DIP 矢量圆弧外侧叠加双层角阴影或矩形细框。
   DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
   COLORREF borderNone = DWMWA_COLOR_NONE;
   DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &borderNone, sizeof(borderNone));
@@ -218,11 +218,11 @@ static LRESULT resizeHit(HWND window, LPARAM position, const ResizeWindow& resiz
   if (x < 0 || y < 0 || x >= width || y >= height) return HTNOWHERE;
   // 使用同步更新的缩放因子，避免拖拽缩放瞬间物理宽度与滞后 logicalWidth 错配导致热区畸变。
   double scale = resize.scale;
-  // 直边采用 3 DIP 窄缩放带保留 5 DIP 外缘留白用于窗口拖动；18 DIP 圆角按 5 DIP 圆弧带命中，避免侵占内部浮岛。
+  // 直边采用 3 DIP 窄缩放带保留 5 DIP 外缘留白用于窗口拖动；26 DIP 圆角按 5 DIP 圆弧带命中，避免侵占内部浮岛。
   double edge = 3.0 * scale;
   double cornerEdge = 5.0 * scale;
   double radius = resize.radius * scale;
-  double cornerSpan = std::max(radius, 18.0 * scale);
+  double cornerSpan = std::max(radius, 26.0 * scale);
   bool inCornerArcX = x < radius || x >= width - radius;
   bool inCornerArcY = y < radius || y >= height - radius;
   if (inCornerArcX && inCornerArcY) {
@@ -572,7 +572,7 @@ static napi_value update(napi_env env, napi_callback_info info) {
       auto background = std::make_unique<Background>();
       background->compositor = Compositor();
       auto interop = background->compositor.as<ABI::Windows::UI::Composition::Desktop::ICompositorDesktopInterop>();
-      // 与 Chromium 共用 HWND，底层视觉负责 18 DIP 抗锯齿圆角裁剪与后景透明合成，不创建第二个窗口。
+      // 与 Chromium 共用 HWND，底层视觉负责 26 DIP 抗锯齿圆角裁剪与后景透明合成，不创建第二个窗口。
       winrt::check_hresult(interop->CreateDesktopWindowTarget(window, false,
         reinterpret_cast<ABI::Windows::UI::Composition::Desktop::IDesktopWindowTarget**>(winrt::put_abi(background->target))));
       background->sprite = background->compositor.CreateSpriteVisual();

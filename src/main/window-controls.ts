@@ -1,5 +1,5 @@
 /**
- * macOS 原生窗口控件与快捷键适配层（文件/目录 sheet 取消、Command+Q 按住监听）。
+ * macOS 原生窗口控件、连续圆角与快捷键适配层（文件/目录 sheet 取消、26pt 连续圆角、Command+Q 按住监听）。
  * 原生实现位于 native/window-controls.m，只在 macOS 加载；其他平台上这里的函数都不做任何事。
  */
 import { createRequire } from 'node:module'
@@ -13,6 +13,9 @@ interface NativeWindowControls {
   cancelFileSheet: (handle: Buffer) => void
   installCommandQMonitor?: (handler: (phase: CommandQMonitorPhase) => boolean) => void
   uninstallCommandQMonitor?: () => void
+  setCornerRadius?: (handle: Buffer, radius: number) => void
+  disposeCornerRadius?: (handle: Buffer) => void
+  readCornerRadius?: (handle: Buffer) => number
 }
 
 const native: NativeWindowControls | undefined =
@@ -44,4 +47,32 @@ export function installCommandQMonitor(
     disposed = true
     native.uninstallCommandQMonitor?.()
   }
+}
+
+/** 为 macOS 透明窗口设置原生连续超椭圆圆角（`kCACornerCurveContinuous`）；全屏期间自动归零并在退出后恢复。 */
+export function setMacWindowCornerRadius(win: BrowserWindow, radius: number): void {
+  if (native === undefined || win.isDestroyed() || typeof native.setCornerRadius !== 'function') {
+    return
+  }
+  native.setCornerRadius(win.getNativeWindowHandle(), radius)
+}
+
+/** 释放 macOS 窗口连续圆角监听并还原内容层裁剪状态。 */
+export function disposeMacWindowCornerRadius(win: BrowserWindow): void {
+  if (
+    native === undefined ||
+    win.isDestroyed() ||
+    typeof native.disposeCornerRadius !== 'function'
+  ) {
+    return
+  }
+  native.disposeCornerRadius(win.getNativeWindowHandle())
+}
+
+/** 读取 macOS 窗口当前原生内容层实际生效的圆角半径；非 macOS 或未启用裁剪时返回 0。 */
+export function readMacWindowCornerRadius(win: BrowserWindow): number {
+  if (native === undefined || win.isDestroyed() || typeof native.readCornerRadius !== 'function') {
+    return 0
+  }
+  return native.readCornerRadius(win.getNativeWindowHandle())
 }

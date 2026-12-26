@@ -541,7 +541,7 @@ describe('WindowStateSync 外轮廓几何同步', () => {
           maximizable: true,
           minimizable: true,
           canvasComposition: 'opaque' as const,
-          cornerRadius: 18,
+          cornerRadius: 26,
         })),
         onChanged: vi.fn((callback: (state: unknown) => void) => {
           listener = callback
@@ -556,7 +556,7 @@ describe('WindowStateSync 外轮廓几何同步', () => {
       const view = render(<WindowStateSync />)
       await waitFor(() => {
         expect(document.documentElement.style.getPropertyValue('--window-outline-radius')).toBe(
-          '18px',
+          '26px',
         )
       })
       expect(document.documentElement.dataset.windowSquare).toBe('false')

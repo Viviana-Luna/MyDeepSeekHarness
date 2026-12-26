@@ -1553,8 +1553,8 @@
   inset-inline: var(--scrollbar-size);
   bottom: 0;
   height: calc(var(--conversation-dock-space, 180px) + 28px);
-  border-radius: 0 0 max(0px, calc(var(--island-radius, 10px) - 1px))
-    max(0px, calc(var(--island-radius, 10px) - 1px));
+  border-radius: 0 0 max(0px, calc(var(--island-radius, 18px) - 1px))
+    max(0px, calc(var(--island-radius, 18px) - 1px));
   pointer-events: none;
   content: '';
   background: linear-gradient(
@@ -1909,7 +1909,7 @@
 
 /* 对话与空会话顶部单层渐隐遮罩：以实色多段透明度平滑吸收滚出文字，避免三层 backdrop-filter 在滚动时触发整区重采样。 */
 .topProgressiveBlur {
-  --top-blur-radius: max(0px, calc(var(--island-radius, 10px) - 1px));
+  --top-blur-radius: max(0px, calc(var(--island-radius, 18px) - 1px));
   position: absolute;
   top: 0;
   left: 0;

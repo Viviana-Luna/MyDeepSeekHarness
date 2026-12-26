@@ -1,5 +1,5 @@
 /**
- * Windows 18 DIP 矢量圆角窗口区域状态同步、抗锯齿覆盖与几何切片算法测试。
+ * Windows 26 DIP 矢量圆角窗口区域状态同步、抗锯齿覆盖与几何切片算法测试。
  */
 import { EventEmitter } from 'node:events'
 import type { BrowserWindow } from 'electron'
@@ -11,10 +11,10 @@ import {
 } from '../src/main/window-shape.ts'
 import { DESKTOP_WINDOW_CORNER_RADIUS } from '../src/shared/window.ts'
 
-describe('Windows 18 DIP 统一圆角与状态同步', () => {
-  it('拉齐至 macOS 级 18 DIP 圆角，开启抗锯齿覆盖后更新 setShape 并按需重算', () => {
+describe('Windows 26 DIP 统一圆角与状态同步', () => {
+  it('拉齐至 macOS 级 26 DIP 圆角，开启抗锯齿覆盖后更新 setShape 并按需重算', () => {
     expect(WINDOW_CORNER_RADIUS).toBe(DESKTOP_WINDOW_CORNER_RADIUS)
-    expect(WINDOW_CORNER_RADIUS).toBe(18)
+    expect(WINDOW_CORNER_RADIUS).toBe(26)
     const setShape = vi.fn()
     const onShape = vi.fn()
     const win = Object.assign(new EventEmitter(), {
@@ -27,16 +27,16 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
     })
     const shape = installWindowShape(win as unknown as BrowserWindow, 'win32', onShape)
     expect(setShape).toHaveBeenCalledTimes(1)
-    expect(setShape.mock.calls[0]?.[0]).toEqual(roundedWindowShape(1280, 800, 18, 0))
+    expect(setShape.mock.calls[0]?.[0]).toEqual(roundedWindowShape(1280, 800, 26, 0))
     shape.setAntialiasing(true)
     expect(setShape).toHaveBeenCalledTimes(2)
-    expect(setShape.mock.calls[1]?.[0]).toEqual(roundedWindowShape(1280, 800, 18, 1))
+    expect(setShape.mock.calls[1]?.[0]).toEqual(roundedWindowShape(1280, 800, 26, 1))
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
 
-  it('全屏事件早于尺寸变化且状态查询仍为 false 时切换直角并清空 setShape，退出后恢复 18 DIP 圆角', () => {
+  it('全屏事件早于尺寸变化且状态查询仍为 false 时切换直角并清空 setShape，退出后恢复 26 DIP 圆角', () => {
     let size = [1280, 800]
     const setShape = vi.fn()
     const onShape = vi.fn()
@@ -60,12 +60,12 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
     size = [1280, 800]
     win.emit('resize')
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
-    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 18, 0))
+    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 26, 0))
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
 
-  it('几何圆角切片函数保持 18 DIP 四角对称裁切、外角剔除与边中点覆盖', () => {
+  it('几何圆角切片函数保持 26 DIP 四角对称裁切、外角剔除与边中点覆盖', () => {
     for (const [width, height] of [
       [1280, 800],
       [1600, 1000],
@@ -83,12 +83,13 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
       expect(includes(0, 0)).toBe(false)
       expect(includes(4, 1)).toBe(false)
       expect(includes(1, 4)).toBe(false)
+      expect(includes(7, 7)).toBe(false)
       expect(includes(width! - 1, 0)).toBe(false)
       expect(includes(0, height! - 1)).toBe(false)
       expect(includes(width! - 1, height! - 1)).toBe(false)
       expect(includes(0, WINDOW_CORNER_RADIUS)).toBe(true)
       expect(includes(WINDOW_CORNER_RADIUS, 0)).toBe(true)
-      expect(includes(7, 7)).toBe(true)
+      expect(includes(10, 10)).toBe(true)
       expect(includes(width! / 2, height! / 2)).toBe(true)
     }
   })
@@ -126,7 +127,7 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
     expect(win.eventNames()).toEqual([])
   })
 
-  it('全屏态经外部最大化再还原时清除陈旧全屏标记并恢复 18 DIP 圆角与缩放热区', () => {
+  it('全屏态经外部最大化再还原时清除陈旧全屏标记并恢复 26 DIP 圆角与缩放热区', () => {
     let maximized = false
     let size = [1280, 800]
     const setShape = vi.fn()
@@ -150,12 +151,12 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
     size = [1280, 800]
     win.emit('unmaximize')
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
-    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 18, 0))
+    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 26, 0))
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })
 
-  it('注入外部全屏单一事实源后，退出全屏调用 refresh 即可立即恢复 18 DIP 圆角', () => {
+  it('注入外部全屏单一事实源后，退出全屏调用 refresh 即可立即恢复 26 DIP 圆角', () => {
     let fullScreen = true
     const setShape = vi.fn()
     const onShape = vi.fn()
@@ -175,7 +176,7 @@ describe('Windows 18 DIP 统一圆角与状态同步', () => {
     fullScreen = false
     shape.refresh()
     expect(onShape).toHaveBeenLastCalledWith(WINDOW_CORNER_RADIUS, 1280)
-    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 18, 0))
+    expect(setShape).toHaveBeenLastCalledWith(roundedWindowShape(1280, 800, 26, 0))
     shape.dispose()
     expect(win.eventNames()).toEqual([])
   })

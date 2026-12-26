@@ -1,6 +1,6 @@
 /**
  * Windows 原生 8 向边框缩放与系统贴边（Aero Snap）子类化控制器：
- * 在保持 18 DIP 圆角与零系统白边的前提下，同步工作台普通/最大化态的原生缩放命中、标题栏光标与贴边能力。
+ * 在保持 26 DIP 圆角与零系统白边的前提下，同步工作台普通/最大化态的原生缩放命中、标题栏光标与贴边能力。
  */
 import { createRequire } from 'node:module'
 import type { BrowserWindow } from 'electron'

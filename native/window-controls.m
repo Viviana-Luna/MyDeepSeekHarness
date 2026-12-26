@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <math.h>
 #include <node_api.h>
@@ -447,6 +448,144 @@ static napi_value UninstallCommandQMonitor(napi_env env, napi_callback_info info
   return result;
 }
 
+static char gCornerRadiusKey;
+
+@interface DSHWindowCornerRadius : NSObject {
+  __weak NSWindow *_window;
+  CGFloat _radius;
+}
+- (instancetype)initWithWindow:(NSWindow *)window radius:(CGFloat)radius;
+- (void)setRadius:(CGFloat)radius;
+- (void)apply:(NSNotification *)notification;
+- (void)detach;
+@end
+
+@implementation DSHWindowCornerRadius
+- (instancetype)initWithWindow:(NSWindow *)window radius:(CGFloat)radius {
+  if ((self = [super init])) {
+    _window = window;
+    _radius = radius;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[
+           NSWindowDidEnterFullScreenNotification,
+           NSWindowWillExitFullScreenNotification,
+           NSWindowDidExitFullScreenNotification,
+           NSWindowDidResizeNotification,
+           NSWindowDidUpdateNotification,
+         ]) {
+      [center addObserver:self selector:@selector(apply:) name:name object:window];
+    }
+    [self apply:nil];
+  }
+  return self;
+}
+
+- (void)setRadius:(CGFloat)radius {
+  _radius = radius;
+  [self apply:nil];
+}
+
+- (void)apply:(NSNotification *)notification {
+  (void)notification;
+  NSWindow *window = _window;
+  if (!window) return;
+  NSView *contentView = window.contentView;
+  if (!contentView) return;
+  BOOL isFullScreen = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+  CGFloat effective = isFullScreen ? 0.0 : _radius;
+  if (effective > 0.0 && !contentView.wantsLayer) {
+    contentView.wantsLayer = YES;
+  }
+  CALayer *layer = contentView.layer;
+  if (!layer) return;
+  BOOL changed = NO;
+  if (fabs(layer.cornerRadius - effective) > 0.01) {
+    layer.cornerRadius = effective;
+    changed = YES;
+  }
+  if (effective > 0.0 && ![layer.cornerCurve isEqualToString:kCACornerCurveContinuous]) {
+    layer.cornerCurve = kCACornerCurveContinuous;
+    changed = YES;
+  }
+  BOOL shouldMask = effective > 0.0;
+  if (layer.masksToBounds != shouldMask) {
+    layer.masksToBounds = shouldMask;
+    changed = YES;
+  }
+  if (changed) {
+    [window invalidateShadow];
+  }
+}
+
+- (void)detach {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  NSWindow *window = _window;
+  _radius = 0.0;
+  if (window && window.contentView.layer) {
+    CALayer *layer = window.contentView.layer;
+    BOOL changed = layer.cornerRadius != 0.0 || layer.masksToBounds;
+    layer.cornerRadius = 0.0;
+    layer.masksToBounds = NO;
+    if (changed) [window invalidateShadow];
+  }
+  _window = nil;
+}
+
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+@end
+
+static napi_value SetCornerRadius(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc != 2) {
+    napi_throw_type_error(env, NULL, "设置窗口圆角需要提供窗口句柄与半径数值。");
+    return NULL;
+  }
+  NSWindow *window = WindowFromValue(env, argv[0]);
+  if (!window) return NULL;
+  double radius = 0.0;
+  if (napi_get_value_double(env, argv[1], &radius) != napi_ok
+      || !isfinite(radius) || radius < 0.0 || radius > 64.0) {
+    napi_throw_type_error(env, NULL, "窗口圆角半径必须位于 0 到 64 pt 之间。");
+    return NULL;
+  }
+  DSHWindowCornerRadius *controller = objc_getAssociatedObject(window, &gCornerRadiusKey);
+  if (!controller) {
+    controller = [[DSHWindowCornerRadius alloc] initWithWindow:window radius:(CGFloat)radius];
+    objc_setAssociatedObject(window, &gCornerRadiusKey, controller, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  } else {
+    [controller setRadius:(CGFloat)radius];
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+static napi_value DisposeCornerRadius(napi_env env, napi_callback_info info) {
+  NSWindow *window = WindowFromHandle(env, info);
+  if (!window) return NULL;
+  DSHWindowCornerRadius *controller = objc_getAssociatedObject(window, &gCornerRadiusKey);
+  if (controller) {
+    [controller detach];
+    objc_setAssociatedObject(window, &gCornerRadiusKey, nil, OBJC_ASSOCIATION_ASSIGN);
+  }
+  napi_value result;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
+static napi_value ReadCornerRadius(napi_env env, napi_callback_info info) {
+  NSWindow *window = WindowFromHandle(env, info);
+  if (!window) return NULL;
+  CALayer *layer = window.contentView.layer;
+  double radius = (layer && layer.masksToBounds) ? (double)layer.cornerRadius : 0.0;
+  napi_value result;
+  napi_create_double(env, radius, &result);
+  return result;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor methods[] = {
     {"compact", NULL, Compact, NULL, NULL, NULL, napi_default, NULL},
@@ -455,8 +594,11 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"cancelFileSheet", NULL, CancelFileSheet, NULL, NULL, NULL, napi_default, NULL},
     {"installCommandQMonitor", NULL, InstallCommandQMonitor, NULL, NULL, NULL, napi_default, NULL},
     {"uninstallCommandQMonitor", NULL, UninstallCommandQMonitor, NULL, NULL, NULL, napi_default, NULL},
+    {"setCornerRadius", NULL, SetCornerRadius, NULL, NULL, NULL, napi_default, NULL},
+    {"disposeCornerRadius", NULL, DisposeCornerRadius, NULL, NULL, NULL, napi_default, NULL},
+    {"readCornerRadius", NULL, ReadCornerRadius, NULL, NULL, NULL, napi_default, NULL},
   };
-  napi_define_properties(env, exports, 6, methods);
+  napi_define_properties(env, exports, 9, methods);
   return exports;
 }
 

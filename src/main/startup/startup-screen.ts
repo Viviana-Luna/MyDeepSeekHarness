@@ -77,18 +77,18 @@ export function createStartupScreenDocument(
       width: 100%;
       height: 100%;
       overflow: hidden;
-      border-radius: 18px;
+      border-radius: 26px;
       background: var(--surface);
       container-type: inline-size;
     }
     :root[data-platform="win32"][data-canvas-composition="acrylic"] body {
       clip-path: inset(
         0 var(--window-clip-right, 0px) var(--window-clip-bottom, 0px) 0 round
-          var(--window-clip-radius, 18px)
+          var(--window-clip-radius, 26px)
       );
     }
     :root[data-platform="win32"] .launch-window {
-      border-radius: var(--window-outline-radius, 18px);
+      border-radius: var(--window-outline-radius, 26px);
     }
     .launch-window::after {
       content: "";

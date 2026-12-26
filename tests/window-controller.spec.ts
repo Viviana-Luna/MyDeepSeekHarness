@@ -8,7 +8,7 @@ const mocked = vi.hoisted(() => ({
   setBackgroundEnabled: vi.fn(),
   disposeBackground: vi.fn(),
   backgroundFailure: undefined as ((error: unknown) => void) | undefined,
-  cornerRadius: 18,
+  cornerRadius: 26,
   theme: {
     prefersReducedTransparency: false,
     shouldUseHighContrastColors: false,
@@ -115,7 +115,7 @@ beforeEach(() => {
   mocked.setBackgroundEnabled.mockReset()
   mocked.disposeBackground.mockReset()
   mocked.backgroundFailure = undefined
-  mocked.cornerRadius = 18
+  mocked.cornerRadius = 26
   Object.assign(mocked.theme, {
     prefersReducedTransparency: false,
     shouldUseHighContrastColors: false,
@@ -137,17 +137,17 @@ describe('自定义窗口控制', () => {
       maximizable: true,
       minimizable: true,
       canvasComposition: 'acrylic' as const,
-      cornerRadius: 18,
-      canvasClip: { width: 542, height: 360, radius: 27 },
+      cornerRadius: 26,
+      canvasClip: { width: 542, height: 360, radius: 39 },
     }
     const viewport = { width: 362, height: 240, scale: 1.5 }
     const clip = windowClipStyle(state, viewport)
-    expect(clip.radius).toBe(18)
+    expect(clip.radius).toBe(26)
     expect(clip.right).toBeCloseTo(2 / 3)
     expect(clip.bottom).toBe(0)
     // 异步缩放或原地 DPI 切换造成超过 2 DIP 的较大差值必须归零，防止大面积裁切内容。
     expect(windowClipStyle(state, { width: 500, height: 360, scale: 1.5 })).toEqual({
-      radius: 18,
+      radius: 26,
       right: 0,
       bottom: 0,
     })
@@ -176,9 +176,9 @@ describe('自定义窗口控制', () => {
       DESKTOP_WINDOW_CHANNELS.changed,
       expect.objectContaining({ cornerRadius: 0 }),
     )
-    mocked.cornerRadius = 18
+    mocked.cornerRadius = 26
     win.emit('leave-full-screen')
-    expect(controller.read().cornerRadius).toBe(18)
+    expect(controller.read().cornerRadius).toBe(26)
     controller.dispose()
     expect(win.listenerCount('enter-full-screen')).toBe(0)
     expect(win.listenerCount('leave-full-screen')).toBe(0)
@@ -346,7 +346,7 @@ describe('自定义窗口控制', () => {
     expect(mocked.disposeBackground).toHaveBeenCalledOnce()
   })
 
-  it('Windows 11 新版启用 18 DIP 矢量圆角透明合成（acrylic）；旧版、减少透明与高对比度使用实色，并响应系统变化', () => {
+  it('Windows 11 新版启用 26 DIP 矢量圆角透明合成（acrylic）；旧版、减少透明与高对比度使用实色，并响应系统变化', () => {
     expect(supportsWindowsBackdrop('win32', '10.0.22000')).toBe(false)
     expect(supportsWindowsBackdrop('darwin', '24.0.0')).toBe(false)
     const { win, install } = createWindow()

@@ -147,9 +147,9 @@ export const MEDIUM_CANVAS_MATERIAL_PROBE = `(async () => {
           ? { x: (sidebarRect.right + mainRect.left) / 2, y: mainRect.top + mainRect.height * 0.35 }
           : null,
         edgePoints: [
-          { x: 24, y: 3 },
-          { x: 3, y: 24 },
-          { x: 3, y: innerHeight - 24 },
+          { x: 32, y: 3 },
+          { x: 3, y: 32 },
+          { x: 3, y: innerHeight - 32 },
           { x: 3, y: innerHeight / 2 },
         ],
         viewport: { width: innerWidth, height: innerHeight },

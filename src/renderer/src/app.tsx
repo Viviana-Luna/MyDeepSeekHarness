@@ -15,7 +15,7 @@ document.documentElement.lang = 'zh-CN'
 document.documentElement.dataset.platform = /Windows/u.test(navigator.userAgent)
   ? 'win32'
   : 'darwin'
-// macOS 与 Windows 统一采用 18 DIP 外窗圆角，按 8px 外缘留白同心推导 10px 浮岛圆角。
+// macOS 与 Windows 统一采用 26 DIP 外窗圆角，按 8px 外缘留白同心推导 18px 浮岛圆角。
 const windowOuterRadius = `${String(DESKTOP_WINDOW_CORNER_RADIUS)}px`
 document.documentElement.style.setProperty('--window-outer-radius', windowOuterRadius)
 document.documentElement.style.setProperty('--window-outline-radius', windowOuterRadius)

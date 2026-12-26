@@ -263,7 +263,7 @@ export function installWindowController(options: {
     const useAcrylic = backdropSupported && !backdropFailed && !restricted
     const next: DesktopCanvasComposition = useAcrylic ? 'acrylic' : 'opaque'
     try {
-      // 保留普通可缩放窗口并交给原生 DirectComposition 矢量裁剪承担 18 DIP 抗锯齿圆角与后景透明合成。
+      // 保留普通可缩放窗口并交给原生 DirectComposition 矢量裁剪承担 26 DIP 抗锯齿圆角与后景透明合成。
       if (backdropSupported) win.setBackgroundMaterial(useAcrylic ? 'acrylic' : 'none')
       win.setBackgroundColor(
         useAcrylic ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#101113' : '#f3f4f6',

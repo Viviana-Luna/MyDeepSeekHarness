@@ -29,10 +29,10 @@ export type DesktopEditAction = (typeof DESKTOP_EDIT_ACTIONS)[number]
 /** 窗口画布底层的系统合成材质类别。 */
 export type DesktopCanvasComposition = 'transparent' | 'mica' | 'acrylic' | 'opaque'
 
-/** 跨平台统一的窗口外角半径（18 DIP），Windows 与 macOS 共用此基准并按 8px 外缘留白同心推导 10px 内部浮岛圆角。 */
-export const DESKTOP_WINDOW_CORNER_RADIUS = 18
+/** 跨平台统一的窗口外角半径（26 DIP），对齐 macOS 液态玻璃大弧度连续圆角并按 8px 外缘留白同心推导 18px 内部浮岛圆角。 */
+export const DESKTOP_WINDOW_CORNER_RADIUS = 26
 
-/** Windows 11 系统默认 DWM `DWMWCP_ROUND` 半径常量（仅供历史兼容参考；实际外窗已拉齐至 18 DIP）。 */
+/** Windows 11 系统默认 DWM `DWMWCP_ROUND` 半径常量（仅供历史兼容参考；实际外窗已拉齐至 26 DIP）。 */
 export const WINDOWS_NATIVE_CORNER_RADIUS = 8
 
 /** Windows 矢量圆角裁剪的原生像素矩形描述（实色降级与非 Windows 平台为空）。 */

@@ -87,7 +87,7 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
       minimizable: true,
       fullscreen: false,
       canvasComposition: 'acrylic',
-      cornerRadius: 18,
+      cornerRadius: 26,
     }
     window.dshDesktop = {
       window: {
@@ -124,9 +124,9 @@ describe('WindowMenuButton 与顶栏平台窗口控制胶囊', () => {
       expect(document.documentElement.dataset.windowMaximized).toBe('false')
       expect(document.documentElement.dataset.windowFullscreen).toBe('false')
       expect(document.documentElement.dataset.windowSquare).toBe('false')
-      expect(document.documentElement.style.getPropertyValue('--window-clip-radius')).toBe('18px')
+      expect(document.documentElement.style.getPropertyValue('--window-clip-radius')).toBe('26px')
       expect(document.documentElement.style.getPropertyValue('--window-outline-radius')).toBe(
-        '18px',
+        '26px',
       )
     })
 

@@ -4,8 +4,10 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
+import { DESKTOP_WINDOW_CORNER_RADIUS } from '../../../shared/window.ts'
 import { parseDesktopWorkspaceCreateResult } from '../../../shared/workspace-capabilities.ts'
 import { focusPrimaryWindow } from '../../lifecycle/app-lifecycle.ts'
+import { readMacWindowCornerRadius } from '../../window-controls.ts'
 import { ensureFrontendPluginFixture, waitForCondition } from '../host-verify-context.ts'
 import { verifyWorkspaceNavigation } from '../navigation-verifier.ts'
 import { verifyWindowControls } from '../window-verifier.ts'
@@ -88,9 +90,26 @@ async function verifyPrimaryWindowControls(state: LocalVerifyState): Promise<voi
     state.bridge.win,
     !state.bridge.verifyBackground,
   )
+  const windowState = state.bridge.windowController.read()
+  const macNativeCornerRadius =
+    process.platform === 'darwin' ? readMacWindowCornerRadius(state.bridge.win) : undefined
+  if (
+    process.platform === 'darwin' &&
+    (windowState.cornerRadius !== DESKTOP_WINDOW_CORNER_RADIUS ||
+      macNativeCornerRadius !== DESKTOP_WINDOW_CORNER_RADIUS)
+  ) {
+    throw new Error(
+      `macOS 窗口连续圆角未按预期生效：${JSON.stringify({
+        expected: DESKTOP_WINDOW_CORNER_RADIUS,
+        reported: windowState.cornerRadius,
+        nativeLayer: macNativeCornerRadius,
+      })}`,
+    )
+  }
   console.log('desktop-shell-verify-local: window-controls', {
     windowControlsReady: state.windowControlsReady,
-    ...state.bridge.windowController.read(),
+    ...windowState,
+    ...(macNativeCornerRadius === undefined ? {} : { macNativeCornerRadius }),
   })
 }
 

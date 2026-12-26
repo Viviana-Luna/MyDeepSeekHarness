@@ -1109,7 +1109,7 @@ body:not([data-workbench-dragging])
   }
 }
 
-/* Windows 自绘顶部按钮、18 DIP 矢量抗锯齿外圆角与透明后景合成；原生背景合成不可用时保留实色画布与同心外轮廓。 */
+/* Windows 自绘顶部按钮、26 DIP 矢量抗锯齿外圆角与透明后景合成；原生背景合成不可用时保留实色画布与同心外轮廓。 */
 :root[data-platform='win32'] {
   background-color: var(--canvas-bg);
 }
@@ -1119,13 +1119,13 @@ body:not([data-workbench-dragging])
   ) {
   background-color: transparent;
 }
-/* Windows 无厚边框 18 DIP 圆角窗口叠在其他窗口上方时，贴合裁剪圆弧内侧绘制连续 1px 外轮廓；最大化或全屏矩形窗口隐藏。 */
+/* Windows 无厚边框 26 DIP 圆角窗口叠在其他窗口上方时，贴合裁剪圆弧内侧绘制连续 1px 外轮廓；最大化或全屏矩形窗口隐藏。 */
 :root[data-platform='win32']:not([data-window-maximized='true']):not([data-window-square='true'])
   .app-shell::after {
   position: fixed;
   inset: 0 var(--window-clip-right, 0px) var(--window-clip-bottom, 0px) 0;
   z-index: 9999;
-  border-radius: var(--window-outline-radius, var(--window-outer-radius, 18px));
+  border-radius: var(--window-outline-radius, var(--window-outer-radius, 26px));
   box-shadow:
     inset 0 0 0 1px light-dark(rgb(15 23 42 / 0.14), rgb(222 232 255 / 0.24)),
     inset 0 1px 0 light-dark(rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.14));

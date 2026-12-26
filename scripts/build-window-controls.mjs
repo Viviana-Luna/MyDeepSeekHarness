@@ -33,6 +33,8 @@ if (process.platform === 'darwin') {
       'dynamic_lookup',
       '-framework',
       'AppKit',
+      '-framework',
+      'QuartzCore',
       '-I',
       headers,
       join(root, 'native', 'window-controls.m'),

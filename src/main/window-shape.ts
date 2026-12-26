@@ -1,6 +1,6 @@
 /**
  * Windows 窗口圆角区域与跨显示器缩放监听：根据窗口最大化、全屏、还原与跨屏移动状态，
- * 将统一 18 DIP（拉齐 macOS 圆角级别）水平切片区域交给 Electron `setShape` 裁掉圆弧外点击，
+ * 将统一 26 DIP（拉齐 macOS 液态玻璃连续圆角级别）水平切片区域交给 Electron `setShape` 裁掉圆弧外点击，
  * 并向原生矢量圆角背景层与 8 向无边框缩放热区同步当前有效圆角半径与逻辑宽度。
  * 运行在 Electron 主进程；由 `dispose()` 移除全部窗口事件监听。
  */
@@ -59,7 +59,7 @@ function bindDisplayMetricsListener(onScaleOrBoundsChanged: () => void): () => v
   }
 }
 
-/** Windows 外窗圆角标准半径（18 DIP），与 macOS 一致并按 8px 外缘留白同心推导 10px 浮岛圆角。 */
+/** Windows 外窗圆角标准半径（26 DIP），与 macOS 一致并按 8px 外缘留白同心推导 18px 浮岛圆角。 */
 export const WINDOW_CORNER_RADIUS = DESKTOP_WINDOW_CORNER_RADIUS
 
 /**

@@ -159,7 +159,6 @@
         "src/main/verification/tab-overflow-verifier.ts",
         "src/main/verification/workspace-review-verifier.ts",
         "src/main/verification/workspace-tabs-verifier.ts",
-        "src/main/window-background.ts",
         "src/main/window-controller.ts",
         "src/renderer/src/features/browser/BrowserPanel.tsx",
         "src/renderer/src/features/composer/CommandPalette.tsx",
