@@ -240,16 +240,35 @@ export function deriveProjects(
 ): ProjectSummary[] {
   const normalizedWork = normalizeProjectPath(workWorkspacePath)
   if (registeredProjects.length > 0) {
+    const nonBlankActivityByCwd = new Map<string, number>()
+    for (const session of sessions) {
+      if (session.blank || session.cwd === undefined) continue
+      const key = normalizeProjectPath(session.cwd)
+      if (key === '') continue
+      nonBlankActivityByCwd.set(
+        key,
+        Math.max(nonBlankActivityByCwd.get(key) ?? 0, session.updatedAt),
+      )
+    }
     return registeredProjects
       .filter(
         project => normalizedWork === '' || normalizeProjectPath(project.cwd) !== normalizedWork,
       )
-      .map(project => ({
-        ...project,
-        projectAccessId: project.id,
-        source: 'legacy' as const,
-        latestSessionActivity: project.sessionCount > 0 ? project.lastActivity : 0,
-      }))
+      .map(project => {
+        const key = normalizeProjectPath(project.cwd)
+        let latestSessionActivity = 0
+        if (sessions.length > 0) {
+          latestSessionActivity = nonBlankActivityByCwd.get(key) ?? 0
+        } else if (project.sessionCount > 0) {
+          latestSessionActivity = project.lastActivity
+        }
+        return {
+          ...project,
+          projectAccessId: project.id,
+          source: 'legacy' as const,
+          latestSessionActivity,
+        }
+      })
       .toSorted(
         (left, right) =>
           right.lastActivity - left.lastActivity || left.name.localeCompare(right.name),

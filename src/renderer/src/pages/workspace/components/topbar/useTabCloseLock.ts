@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 export interface TabCloseLockView {
   readonly lockedWidth: number | null
   readonly lockedOverflow: boolean | null
+  readonly lockedTabCount: number | null
   readonly onResizeUnlock: () => void
 }
 
@@ -32,6 +33,7 @@ interface LockSnapshot {
   readonly width: number | null
   readonly overflow: boolean
   readonly stripWidth: number
+  readonly tabCount: number
 }
 
 const POINTER_BOUNDARY_SLACK_PX = 4
@@ -151,6 +153,8 @@ export function useTabCloseLock(input: {
   const pointerInsideRef = useRef(false)
   const holdChangeRef = useRef(onHoldVisibleChange)
   holdChangeRef.current = onHoldVisibleChange
+  const tabCountRef = useRef(tabCount)
+  tabCountRef.current = tabCount
 
   const unlock = useCallback(() => {
     if (lockRef.current === null) return
@@ -168,6 +172,7 @@ export function useTabCloseLock(input: {
         width,
         overflow: currentOverflow,
         stripWidth: strip?.clientWidth ?? 0,
+        tabCount: Math.max(1, root?.querySelectorAll('.session-tab').length ?? tabCountRef.current),
       }
       lockRef.current = next
       setLock(next)
@@ -204,6 +209,7 @@ export function useTabCloseLock(input: {
     locked: lock !== null,
     lockedWidth: lock?.width ?? null,
     lockedOverflow: lock?.overflow ?? null,
+    lockedTabCount: lock?.tabCount ?? null,
     isPointerInside,
     lockForClose,
     unlock,

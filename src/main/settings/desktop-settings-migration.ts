@@ -3,9 +3,10 @@
  * 运行在 Electron 主进程；采用临时文件原子落盘与 0600/0700 权限，不复制缓存、会话或运行核心数据。
  */
 import { randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  removeFileSyncBestEffort,
   renameSyncWithRetry,
   type RenameSyncWithRetryOptions,
 } from '../../runtime/filesystem/file-operations.ts'
@@ -61,11 +62,10 @@ export function migrateLegacyDesktopSettingsFiles(
       return legacyRoot
     } finally {
       for (const temporary of temporaryPaths) {
-        try {
-          rmSync(temporary, { force: true, maxRetries: 5, retryDelay: 20 })
-        } catch {
-          // 清理迁移临时文件失败不得覆盖主迁移异常。
-        }
+        removeFileSyncBestEffort(temporary, {
+          platform: options.renameOptions?.platform,
+          sleep: options.renameOptions?.sleep,
+        })
       }
     }
   }

@@ -51,6 +51,7 @@ vi.mock('../src/renderer/src/features/notifications/DesktopNotificationsProvider
   useOptionalNativeSessionActivities: () => ({}),
 }))
 
+import { ComposerWorkspaceMenuContent } from '../src/renderer/src/features/composer/ComposerWorkspaceMenuContent.tsx'
 import { ProjectsSettings } from '../src/renderer/src/features/settings/ProjectsSettings.tsx'
 
 function projectItem(id: string, name: string, latestSessionActivity = 0): ProjectSummary {
@@ -140,5 +141,95 @@ describe('ProjectsSettings 排序规则与拖拽调序', () => {
       'p-latest',
       'p-idle',
     ])
+
+    // 从行内编辑按钮按下指针后触发在 <li> 上的 dragStart，应拦截拖拽避免误触排序
+    const editButton = within(latestRow).getByRole('button', { name: '编辑项目: Latest' })
+    fireEvent.pointerDown(editButton)
+    const dragStartEvent = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(dragStartEvent, 'dataTransfer', { value: dataTransfer })
+    latestRow.dispatchEvent(dragStartEvent)
+    expect(dragStartEvent.defaultPrevented).toBe(true)
+  })
+
+  it('工作区菜单行从关闭组按钮按下指针后触发 dragStart 应拦截排序，从主区域拖拽则放行', () => {
+    const projectA = projectItem('p-alpha', 'AlphaProject', 200)
+    const projectB = projectItem('p-beta', 'BetaProject', 100)
+    const onReorderProjects = vi.fn()
+    render(
+      <ComposerWorkspaceMenuContent
+        open
+        entries={[
+          {
+            id: projectA.id,
+            name: projectA.name,
+            detail: projectA.displayPath,
+            project: projectA,
+            group: {
+              id: projectA.id,
+              name: projectA.name,
+              tabs: [
+                {
+                  kind: 'session',
+                  id: 'session-a',
+                  projectId: projectA.id,
+                  title: '会话 A',
+                  description: projectA.displayPath,
+                  active: true,
+                  running: false,
+                  unread: false,
+                  select: vi.fn(),
+                  close: vi.fn(),
+                },
+              ],
+            },
+            isSelected: true,
+            running: false,
+            unreadCount: 0,
+          },
+          {
+            id: projectB.id,
+            name: projectB.name,
+            detail: projectB.displayPath,
+            project: projectB,
+            group: undefined,
+            isSelected: false,
+            running: false,
+            unreadCount: 0,
+          },
+        ]}
+        canCreateWorkspace
+        showCloseGroup
+        onSelect={vi.fn()}
+        onReorderProjects={onReorderProjects}
+        onCloseGroup={vi.fn()}
+        onCreate={vi.fn()}
+        onOpenProjectManagement={vi.fn()}
+      />,
+    )
+
+    const closeButton = document.querySelector<HTMLButtonElement>('.session-group-close')
+    expect(closeButton).not.toBeNull()
+    const row = closeButton!.closest<HTMLElement>('[data-reorderable="true"]')
+    expect(row).not.toBeNull()
+
+    fireEvent.pointerDown(closeButton!)
+    const blockedDragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(blockedDragStart, 'dataTransfer', {
+      value: { effectAllowed: '', dropEffect: '', setData: vi.fn() },
+    })
+    row!.dispatchEvent(blockedDragStart)
+    expect(blockedDragStart.defaultPrevented).toBe(true)
+
+    fireEvent.pointerUp(closeButton!)
+    const optionButton = row!.querySelector<HTMLButtonElement>('[role="menuitemradio"]')
+    expect(optionButton).not.toBeNull()
+    fireEvent.pointerDown(optionButton!)
+    const allowedDragStart = new Event('dragstart', { bubbles: true, cancelable: true })
+    Object.defineProperty(allowedDragStart, 'dataTransfer', {
+      value: { effectAllowed: '', dropEffect: '', setData: vi.fn() },
+    })
+    row!.dispatchEvent(allowedDragStart)
+    expect(allowedDragStart.defaultPrevented).toBe(false)
+    expect(onReorderProjects).not.toHaveBeenCalled()
   })
 })

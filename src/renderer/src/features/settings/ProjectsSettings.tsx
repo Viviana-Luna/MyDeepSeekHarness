@@ -4,7 +4,15 @@
  * 支持直接拖拽与 `Alt + 上/下方向键` 手动调序；名称修改、多路径配置与删除收口至编辑弹窗。
  */
 import { Folder, FolderPlus, GripVertical, Pencil, Search } from 'lucide-react'
-import { useEffect, useMemo, useState, type DragEvent, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
 import type { DesktopProjectSortMode } from '../../../../shared/projects.ts'
 import { projectContainsPath, projectPathsOf, type ProjectSummary } from '../../domain/project.ts'
 import { PROJECT_SORT_MODE_OPTIONS, projectSortModeOption } from '../../domain/project-order.ts'
@@ -130,6 +138,18 @@ function ProjectSettingsRow({
   readonly onDragEnd: () => void
   readonly onMoveByKeyboard: (projectId: string, delta: -1 | 1) => void
 }) {
+  // HTML5 dragstart 的 event.target 指向可拖拽 <li> 而非子按钮，需在 pointerdown 时记录起点以屏蔽编辑按钮误拖。
+  const pointerStartedOnButtonRef = useRef(false)
+
+  const handlePointerDown = (event: PointerEvent<HTMLLIElement>) => {
+    pointerStartedOnButtonRef.current =
+      event.target instanceof Element && event.target.closest('button') !== null
+  }
+
+  const clearPointerOrigin = () => {
+    pointerStartedOnButtonRef.current = false
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     if (!canReorder || !event.altKey) return
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
@@ -152,11 +172,15 @@ function ProjectSettingsRow({
       data-reorderable={canReorder ? 'true' : undefined}
       draggable={canReorder}
       onKeyDown={handleKeyDown}
+      onPointerDown={handlePointerDown}
+      onPointerUp={clearPointerOrigin}
+      onPointerCancel={clearPointerOrigin}
       onDragStart={event => {
-        if (
-          !canReorder ||
+        const startedOnButton =
+          pointerStartedOnButtonRef.current ||
           (event.target instanceof Element && event.target.closest('button') !== null)
-        ) {
+        pointerStartedOnButtonRef.current = false
+        if (!canReorder || startedOnButton) {
           event.preventDefault()
           return
         }
@@ -171,6 +195,7 @@ function ProjectSettingsRow({
         onDrop(event, project.id)
       }}
       onDragEnd={event => {
+        pointerStartedOnButtonRef.current = false
         if (!canReorder) return
         event.stopPropagation()
         onDragEnd()

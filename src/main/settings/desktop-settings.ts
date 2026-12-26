@@ -6,9 +6,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  removeFileSyncBestEffort,
   renameSyncWithRetry,
   type RenameSyncWithRetryOptions,
 } from '../../runtime/filesystem/file-operations.ts'
@@ -130,12 +131,11 @@ const SETTINGS_FILE_NAME = 'desktop-settings.json'
 const BACKGROUND_DIRECTORY_NAME = 'backgrounds'
 const MAX_NORMALIZED_BACKGROUND_BYTES = 48 * 1024 * 1024
 
-function removeFileBestEffortSync(path: string): void {
-  try {
-    rmSync(path, { force: true, maxRetries: 5, retryDelay: 20 })
-  } catch {
-    // 清理临时或废弃文件失败不得覆盖主异常，也不得推翻已原子提交的设置文件。
-  }
+function removeFileBestEffortSync(path: string, renameOptions?: RenameSyncWithRetryOptions): void {
+  removeFileSyncBestEffort(path, {
+    platform: renameOptions?.platform,
+    sleep: renameOptions?.sleep,
+  })
 }
 
 /**
@@ -206,7 +206,7 @@ export class DesktopSettingsStore {
       })
       renameSyncWithRetry(temporaryPath, this.#settingsPath, this.#renameOptions)
     } finally {
-      removeFileBestEffortSync(temporaryPath)
+      removeFileBestEffortSync(temporaryPath, this.#renameOptions)
     }
   }
 
@@ -294,7 +294,7 @@ export class DesktopSettingsStore {
       writeFileSync(temporaryPath, png, { mode: 0o600, flag: 'wx' })
       renameSyncWithRetry(temporaryPath, path, this.#renameOptions)
     } finally {
-      removeFileBestEffortSync(temporaryPath)
+      removeFileBestEffortSync(temporaryPath, this.#renameOptions)
     }
     this.#backgroundCache.delete(layer)
     const next: StoredDesktopSettings = {
@@ -308,7 +308,7 @@ export class DesktopSettingsStore {
       this.#persist(next)
     } catch (error) {
       // 仅清理本次新创建的背景图，保留先前已存在的背景文件并维持内存状态不变以便重试。
-      if (!alreadyListed && !existedBefore) removeFileBestEffortSync(path)
+      if (!alreadyListed && !existedBefore) removeFileBestEffortSync(path, this.#renameOptions)
       throw error
     }
     this.#settings = next
@@ -331,7 +331,7 @@ export class DesktopSettingsStore {
     this.#warning = undefined
     this.#backgroundCache.delete(layer)
     this.#revision += 1
-    removeFileBestEffortSync(this.#backgroundPath(layer))
+    removeFileBestEffortSync(this.#backgroundPath(layer), this.#renameOptions)
     return this.read()
   }
 }

@@ -323,14 +323,11 @@ static LRESULT CALLBACK resizeChildProcedure(HWND child, UINT message, WPARAM wP
       return TRUE;
     }
   }
-  // 内容层重新计算鼠标位置时会把系统缩放光标覆盖成箭头；缩放区与标题栏拖动缝隙的悬停均由窗口层拥有，
-  // 避免 Electron 在无厚边框内置 3..5 DIP 区域里经由 WM_NCMOUSEMOVE 将光标覆写成 IDC_NO。
-  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture()) {
+  // 内容层重新计算鼠标位置时会把系统缩放光标覆盖成箭头；缩放区悬停由窗口层拥有。
+  // HTCAPTION 的 WM_NCMOUSEMOVE 必须放行给 DefSubclassProc，否则会截断 Chromium 标题栏延迟拖拽状态机。
+  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture()
+      && (message != WM_NCMOUSEMOVE || wParam != HTCAPTION)) {
     if (resizeCursor(*resize)) return 0;
-    if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION) {
-      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-      return 0;
-    }
   }
   return DefSubclassProc(child, message, wParam, lParam);
 }
@@ -379,12 +376,10 @@ static LRESULT CALLBACK resizeProcedure(HWND window, UINT message, WPARAM wParam
       return TRUE;
     }
   }
-  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture()) {
+  // 仅在非标题栏拖拽命中区接管缩放光标；HTCAPTION 的 WM_NCMOUSEMOVE 放行给 Chromium 触发原生 SC_MOVE。
+  if ((message == WM_MOUSEMOVE || message == WM_NCMOUSEMOVE) && !GetCapture()
+      && (message != WM_NCMOUSEMOVE || wParam != HTCAPTION)) {
     if (resizeCursor(*resize)) return 0;
-    if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION) {
-      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-      return 0;
-    }
   }
   return DefSubclassProc(window, message, wParam, lParam);
 }

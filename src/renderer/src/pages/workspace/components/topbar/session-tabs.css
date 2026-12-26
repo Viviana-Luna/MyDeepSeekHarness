@@ -23,7 +23,17 @@
   min-width: 0;
   height: 100%;
   align-items: center;
+  /* 始终在标签胶囊与右侧窗口控制之间预留原生窗口拖拽区，避免多标签铺满顶栏后整行变成 no-drag。 */
+  padding-right: clamp(48px, 6vw, 96px);
   -webkit-app-region: drag;
+}
+:root[data-window-fullscreen='true'] .session-tabs-slot {
+  padding-right: 0;
+}
+@media (max-width: 780px) {
+  .session-tabs-slot {
+    padding-right: 28px;
+  }
 }
 .session-tabs-frame {
   position: relative;
@@ -32,6 +42,8 @@
   min-width: 0;
   height: 32px;
   flex: 1 1 0;
+  /* 少量标签时按单标签上限收束胶囊宽度，将右侧富余顶栏直接留给窗口拖拽；多标签时占满预留拖拽区之外的全部轨道。 */
+  max-width: min(100%, calc(var(--session-tab-frame-slots, 99) * 260px + 8px));
   align-items: center;
   border: 1px solid var(--glass-tabbar-border);
   border-radius: 16px;

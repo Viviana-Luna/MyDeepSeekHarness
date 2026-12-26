@@ -3,7 +3,11 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { renameWithRetry as renameAcpWithRetry } from '../packages/acp/client/src/file-rename.ts'
-import { renameSyncWithRetry, renameWithRetry } from '../src/runtime/filesystem/file-operations.ts'
+import {
+  removeFileSyncBestEffort,
+  renameSyncWithRetry,
+  renameWithRetry,
+} from '../src/runtime/filesystem/file-operations.ts'
 
 describe('Windows 原子替换的占用恢复', () => {
   it('短暂占用只重试同一对路径，最终完成替换', async () => {
@@ -106,5 +110,57 @@ describe('Windows 原子替换的占用恢复', () => {
     await renameAcpWithRetry('临时配置', '正式配置', { platform: 'win32', rename, wait })
     expect(rename).toHaveBeenCalledTimes(2)
     expect(wait).toHaveBeenCalledWith(20)
+  })
+
+  it('同步尽力删除临时文件在 Windows 瞬态占用下执行有界重试，并在 ENOENT 或耗尽时静默退出', () => {
+    const removeSync = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error('杀软扫描中'), { code: 'EBUSY' })
+      })
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error('短暂权限占用'), { code: 'EPERM' })
+      })
+      .mockImplementation(() => undefined)
+    const sleep = vi.fn()
+    removeFileSyncBestEffort('临时文件', { platform: 'win32', removeSync, sleep })
+    expect(removeSync).toHaveBeenCalledTimes(3)
+    expect(sleep.mock.calls).toEqual([[20], [20]])
+
+    const missing = vi.fn(() => {
+      throw Object.assign(new Error('文件已不存在'), { code: 'ENOENT' })
+    })
+    sleep.mockClear()
+    expect(() =>
+      removeFileSyncBestEffort('缺失文件', { platform: 'win32', removeSync: missing, sleep }),
+    ).not.toThrow()
+    expect(missing).toHaveBeenCalledOnce()
+    expect(sleep).not.toHaveBeenCalled()
+
+    const alwaysLocked = vi.fn(() => {
+      throw Object.assign(new Error('持续占用'), { code: 'EACCES' })
+    })
+    sleep.mockClear()
+    expect(() =>
+      removeFileSyncBestEffort('锁定文件', {
+        platform: 'win32',
+        removeSync: alwaysLocked,
+        sleep,
+        maxRetries: 3,
+        retryDelayMs: 15,
+      }),
+    ).not.toThrow()
+    expect(alwaysLocked).toHaveBeenCalledTimes(4)
+    expect(sleep.mock.calls).toEqual([[15], [15], [15]])
+
+    alwaysLocked.mockClear()
+    sleep.mockClear()
+    removeFileSyncBestEffort('非 Windows 文件', {
+      platform: 'darwin',
+      removeSync: alwaysLocked,
+      sleep,
+    })
+    expect(alwaysLocked).toHaveBeenCalledOnce()
+    expect(sleep).not.toHaveBeenCalled()
   })
 })

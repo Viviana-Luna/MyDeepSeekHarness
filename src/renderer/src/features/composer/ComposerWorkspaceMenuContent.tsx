@@ -4,7 +4,7 @@
  * 并在左侧栏收起态保留整组关闭与打开项目管理入口。
  */
 import { Check, FolderKanban, FolderPlus, GripVertical, X } from 'lucide-react'
-import type { DragEvent, KeyboardEvent } from 'react'
+import { useRef, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import { WORK_PROJECT_ID } from '../../domain/project.ts'
 import {
   useProjectDragReorder,
@@ -54,6 +54,18 @@ function WorkspaceMenuEntryRow({
   readonly onDragEnd: () => void
   readonly onMoveByKeyboard: (projectId: string, delta: -1 | 1) => void
 }) {
+  // HTML5 dragstart 的 event.target 为可拖拽行自身而非按下鼠标的子按钮，需在 pointerdown 阶段记录起点。
+  const pointerStartedOnActionRef = useRef(false)
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    pointerStartedOnActionRef.current =
+      event.target instanceof Element && event.target.closest('.session-group-close') !== null
+  }
+
+  const clearPointerOrigin = () => {
+    pointerStartedOnActionRef.current = false
+  }
+
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!reorderable || !event.altKey) return
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
@@ -73,11 +85,15 @@ function WorkspaceMenuEntryRow({
         dropPlacement === 'after' && styles.rowDropAfter,
       )}
       draggable={reorderable}
+      onPointerDown={handlePointerDown}
+      onPointerUp={clearPointerOrigin}
+      onPointerCancel={clearPointerOrigin}
       onDragStart={event => {
-        if (
-          !reorderable ||
+        const startedOnClose =
+          pointerStartedOnActionRef.current ||
           (event.target instanceof Element && event.target.closest('.session-group-close') !== null)
-        ) {
+        pointerStartedOnActionRef.current = false
+        if (!reorderable || startedOnClose) {
           event.preventDefault()
           return
         }
@@ -92,6 +108,7 @@ function WorkspaceMenuEntryRow({
         onDrop(event, entry.id)
       }}
       onDragEnd={event => {
+        pointerStartedOnActionRef.current = false
         if (!reorderable) return
         event.stopPropagation()
         onDragEnd()

@@ -530,7 +530,7 @@ describe('WorkspaceStore.switchDraftWorkspace', () => {
 })
 
 describe('WindowStateSync 外轮廓几何同步', () => {
-  it('在 Windows 实色降级下保留 18px 外轮廓圆角，并在全屏零圆角下标记矩形窗口', async () => {
+  it('在 Windows 实色降级下保留 26px 外轮廓圆角，并在全屏零圆角下标记矩形窗口', async () => {
     let listener: ((state: unknown) => void) | undefined
     const previousDesktop = (window as { dshDesktop?: unknown }).dshDesktop
     ;(window as { dshDesktop?: unknown }).dshDesktop = {

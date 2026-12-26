@@ -12,7 +12,12 @@ export { DEFAULT_DESKTOP_PROJECT_SORT_MODE, type DesktopProjectSortMode }
 import type { DesktopPendingInteraction } from '../../../shared/session-live.ts'
 import type { AcpLiveSessionMeta } from '../features/acp/acp-session-store.ts'
 import type { AcpHistorySessionItem } from '../features/acp/acp-types.ts'
-import { sessionsForProject, WORK_PROJECT_ID, type ProjectSummary } from './project.ts'
+import {
+  projectContainsPath,
+  sessionsForProject,
+  WORK_PROJECT_ID,
+  type ProjectSummary,
+} from './project.ts'
 import type { SessionSummary } from './session.ts'
 
 /** 本地存储各项目最近操作时间戳的键名。 */
@@ -314,7 +319,14 @@ export function buildProjectSortSignals(options: {
       }
     }
     for (const item of acpHistory) {
-      if (item.projectId === project.id && item.updatedAt > operatedAt) {
+      const hasExplicitProjectId =
+        typeof item.projectId === 'string' &&
+        item.projectId !== '' &&
+        item.projectId !== 'unassigned'
+      const matched = hasExplicitProjectId
+        ? item.projectId === project.id
+        : typeof item.cwd === 'string' && projectContainsPath(project, item.cwd)
+      if (matched && item.updatedAt > operatedAt) {
         operatedAt = item.updatedAt
       }
     }

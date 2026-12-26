@@ -447,6 +447,25 @@ type DesktopWorkspaceFrame = Extract<
   }
 >
 
+function reorderItemsByIds<T extends { readonly id: string }>(
+  items: readonly T[],
+  orderedIds: readonly string[],
+): T[] {
+  const byId = new Map(items.map(item => [item.id, item]))
+  const seen = new Set<string>()
+  const next: T[] = []
+  for (const id of orderedIds) {
+    const matched = byId.get(id)
+    if (matched === undefined || seen.has(id)) continue
+    seen.add(id)
+    next.push(matched)
+  }
+  for (const item of items) {
+    if (!seen.has(item.id)) next.push(item)
+  }
+  return next
+}
+
 /**
  * 工作台的应用状态与会话操作入口，通过 DesktopBridge 请求主进程能力。
  * Host 拥有会话、Workspace、运行状态和队列；此处合并列表与事件，保留草稿和导航偏好。
@@ -634,6 +653,9 @@ export class WorkspaceStore {
   private projectSelectionRestored = false
   private managedProjectsSupported = false
   private projectOrderRequestSeq = 0
+  private confirmedProjectOrderIds: readonly string[] | null = null
+  private confirmedProjectSortMode: NonNullable<DesktopSettings['projectSortMode']> | null = null
+  private pendingManualSortModeSync = false
   private sessionTabsInitialized = false
   private sessionTabsRestored = false
   private persistedSessionTabs: PersistedSessionTabsState | null = null
@@ -990,6 +1012,8 @@ export class WorkspaceStore {
   private resetHostCapabilities(): void {
     this.hostGeneration += 1
     this.sessionsGeneration += 1
+    this.projectOrderRequestSeq += 1
+    this.confirmedProjectOrderIds = null
     this.sessionControlProjections.clear()
     this.sessionModelsRequests.clear()
     this.sessionEffortGenerations.clear()
@@ -1286,6 +1310,10 @@ export class WorkspaceStore {
         if (reconnecting && this.snapshot.initialized) void this.refreshSessions()
       }),
       this.bridge.settings.onChanged(settings => {
+        if (settings.projectSortMode === 'manual') {
+          this.pendingManualSortModeSync = false
+          this.confirmedProjectSortMode = null
+        }
         this.set({ settings })
       }),
       this.bridge.settings.onOpenRequested(() => {
@@ -3805,30 +3833,87 @@ export class WorkspaceStore {
     this.set({ projectActivityTimestamps: next })
   }
 
+  private async syncManualProjectSortMode(seq: number): Promise<boolean> {
+    const ok = await this.updateSettings({ projectSortMode: 'manual' })
+    if (ok) return true
+    this.pendingManualSortModeSync = true
+    if (seq === this.projectOrderRequestSeq) {
+      const rollbackMode = this.confirmedProjectSortMode
+      this.confirmedProjectSortMode = null
+      if (
+        rollbackMode !== null &&
+        this.snapshot.settings !== null &&
+        this.snapshot.settings.projectSortMode === 'manual'
+      ) {
+        this.set({ settings: { ...this.snapshot.settings, projectSortMode: rollbackMode } })
+      }
+    }
+    return false
+  }
+
+  private rollbackProjectOrder(rollbackIds: readonly string[], error: unknown): void {
+    const rolledBackProjects = reorderItemsByIds(this.snapshot.projects, rollbackIds)
+    const rolledBackManaged = reorderItemsByIds(this.snapshot.managedProjects, rollbackIds)
+    const rolledBackManualOrder = rolledBackProjects.map(project => project.id)
+    persistProjectManualOrder(this.storage, rolledBackManualOrder)
+    this.set({
+      projects: rolledBackProjects,
+      managedProjects: rolledBackManaged,
+      projectManualOrder: rolledBackManualOrder,
+      error: errorMessage(error),
+    })
+  }
+
+  private captureProjectOrderBaseline(): readonly string[] {
+    return this.snapshot.projectManualOrder.length > 0
+      ? reorderItemsByIds(this.snapshot.projects, this.snapshot.projectManualOrder).map(
+          project => project.id,
+        )
+      : this.snapshot.projects.map(project => project.id)
+  }
+
+  private async reconcileOutOfOrderProjectOrder(
+    hostGeneration: number,
+    nextManualOrder: readonly string[],
+  ): Promise<void> {
+    if (this.confirmedProjectOrderIds !== null) {
+      this.confirmedProjectOrderIds = nextManualOrder
+      return
+    }
+    await this.refreshSessions()
+    if (hostGeneration === this.hostGeneration && this.confirmedProjectOrderIds === null) {
+      const syncedOrder = this.snapshot.projects.map(project => project.id)
+      persistProjectManualOrder(this.storage, syncedOrder)
+      this.set({ projectManualOrder: syncedOrder })
+    }
+  }
+
   async reorderProjectsByIds(orderedProjectIds: readonly string[]): Promise<boolean> {
     if (orderedProjectIds.length === 0) return false
-    const reorderList = <T extends { readonly id: string }>(items: readonly T[]): T[] => {
-      const byId = new Map(items.map(item => [item.id, item]))
-      const seen = new Set<string>()
-      const next: T[] = []
-      for (const id of orderedProjectIds) {
-        const matched = byId.get(id)
-        if (matched === undefined || seen.has(id)) continue
-        seen.add(id)
-        next.push(matched)
-      }
-      for (const item of items) {
-        if (!seen.has(item.id)) next.push(item)
-      }
-      return next
+    const seq = ++this.projectOrderRequestSeq
+    const hostGeneration = this.hostGeneration
+    const canPersistOnHost =
+      this.managedProjectsSupported && this.snapshot.workspaceCapability === 'available'
+    if (canPersistOnHost && this.confirmedProjectOrderIds === null) {
+      this.confirmedProjectOrderIds = this.captureProjectOrderBaseline()
     }
-    const previousProjects = this.snapshot.projects
-    const previousManaged = this.snapshot.managedProjects
-    const previousManualOrder = this.snapshot.projectManualOrder
-    const nextProjects = reorderList(previousProjects)
-    const nextManaged = reorderList(previousManaged)
+
+    const nextProjects = reorderItemsByIds(this.snapshot.projects, orderedProjectIds)
+    const nextManaged = reorderItemsByIds(this.snapshot.managedProjects, orderedProjectIds)
     const nextManualOrder = nextProjects.map(project => project.id)
-    const shouldSwitchToManual = this.snapshot.settings?.projectSortMode !== 'manual'
+    const previousSortMode = this.snapshot.settings?.projectSortMode
+    if (
+      this.confirmedProjectSortMode === null &&
+      previousSortMode !== undefined &&
+      previousSortMode !== 'manual'
+    ) {
+      this.confirmedProjectSortMode = previousSortMode
+    }
+    const shouldSwitchToManual = previousSortMode !== 'manual'
+    const needsManualModeSync =
+      shouldSwitchToManual ||
+      this.pendingManualSortModeSync ||
+      this.confirmedProjectSortMode !== null
 
     persistProjectManualOrder(this.storage, nextManualOrder)
     this.set({
@@ -3840,34 +3925,40 @@ export class WorkspaceStore {
         : {}),
       error: null,
     })
-    if (shouldSwitchToManual) {
-      void this.updateSettings({ projectSortMode: 'manual' })
-    }
-    if (!this.managedProjectsSupported || this.snapshot.workspaceCapability !== 'available') {
-      return true
+    const manualModePromise = needsManualModeSync
+      ? this.syncManualProjectSortMode(seq)
+      : Promise.resolve(true)
+
+    if (!canPersistOnHost) {
+      this.confirmedProjectOrderIds = null
+      return manualModePromise
     }
 
-    const seq = ++this.projectOrderRequestSeq
     try {
       const raw = await this.bridge.host.call('setManagedProjectOrder', {
         projectIds: nextManaged.map(project => project.id),
       })
-      if (seq !== this.projectOrderRequestSeq) return true
+      if (hostGeneration !== this.hostGeneration) {
+        await manualModePromise
+        return false
+      }
+      if (seq !== this.projectOrderRequestSeq) {
+        await this.reconcileOutOfOrderProjectOrder(hostGeneration, nextManualOrder)
+        return manualModePromise
+      }
+      this.confirmedProjectOrderIds = null
       const parsed = parseManagedProjectsResult(raw)
       if (parsed !== null) {
         this.set({ managedProjects: parsed })
       }
       await this.refreshSessions()
-      return true
+      return manualModePromise
     } catch (error) {
-      if (seq === this.projectOrderRequestSeq) {
-        persistProjectManualOrder(this.storage, previousManualOrder)
-        this.set({
-          projects: previousProjects,
-          managedProjects: previousManaged,
-          projectManualOrder: previousManualOrder,
-          error: errorMessage(error),
-        })
+      await manualModePromise
+      if (hostGeneration === this.hostGeneration && seq === this.projectOrderRequestSeq) {
+        const rollbackIds = this.confirmedProjectOrderIds ?? []
+        this.confirmedProjectOrderIds = null
+        this.rollbackProjectOrder(rollbackIds, error)
       }
       return false
     }
@@ -5683,11 +5774,19 @@ export class WorkspaceStore {
     return parseSessionLogExportResult(await this.bridge.sessionExports.save(sessionId))
   }
 
-  async updateSettings(patch: Parameters<DesktopBridge['settings']['update']>[0]): Promise<void> {
+  async updateSettings(
+    patch: Parameters<DesktopBridge['settings']['update']>[0],
+  ): Promise<boolean> {
     try {
       this.set({ settings: await this.bridge.settings.update(patch), settingsError: null })
+      if (patch.projectSortMode !== undefined) {
+        this.pendingManualSortModeSync = false
+        this.confirmedProjectSortMode = null
+      }
+      return true
     } catch (error) {
       this.set({ settingsError: errorMessage(error) })
+      return false
     }
   }
 

@@ -12,7 +12,7 @@ import { waitForSettingsDialogClosed } from './settings-pages-verifier.ts'
 import type { LocalVerifyState } from './state.ts'
 
 interface TemporaryProjectFixture {
-  readonly id: string
+  id: string | null
   readonly name: string
   readonly dir: string
 }
@@ -80,16 +80,19 @@ async function selectProjectInSelector(
 
 async function createTempManagedProjects(
   state: LocalVerifyState,
+  created: TemporaryProjectFixture[],
 ): Promise<TemporaryProjectFixture[]> {
-  const created: TemporaryProjectFixture[] = []
   /* oxlint-disable no-await-in-loop -- 按固定顺序创建两个隔离目录与受管项目以便校验排序变化。 */
   for (const name of ['order-zeta', 'order-alpha']) {
     const dir = join(state.bridge.verifyHome, `verify-${name}`)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // 先登记目录再调 Host，确保半途失败时 finally 也能回收已建目录与首个受管项目。
+    const fixture: TemporaryProjectFixture = { id: null, name, dir }
+    created.push(fixture)
     const project = (await state.bridge.win.webContents.executeJavaScript(
       `window.dshDesktop.host.call('createManagedProject', { name: ${JSON.stringify(name)}, paths: [${JSON.stringify(dir)}] })`,
     )) as DesktopManagedProject
-    created.push({ id: project.id, name: project.name, dir })
+    fixture.id = project.id
   }
   /* oxlint-enable no-await-in-loop */
   return created
@@ -101,12 +104,14 @@ async function cleanupTempManagedProjects(
 ): Promise<void> {
   /* oxlint-disable no-await-in-loop -- 清理阶段顺序删除临时项目并容忍单个条目已不存在。 */
   for (const fixture of fixtures) {
-    try {
-      await state.bridge.win.webContents.executeJavaScript(
-        `window.dshDesktop.host.call('deleteManagedProject', { projectId: ${JSON.stringify(fixture.id)}, sessionAction: 'delete-sessions' })`,
-      )
-    } catch {
-      /* 临时项目不存在时继续回收其余夹具。 */
+    if (fixture.id !== null) {
+      try {
+        await state.bridge.win.webContents.executeJavaScript(
+          `window.dshDesktop.host.call('deleteManagedProject', { projectId: ${JSON.stringify(fixture.id)}, sessionAction: 'delete-sessions' })`,
+        )
+      } catch {
+        /* 临时项目不存在时继续回收其余夹具。 */
+      }
     }
     rmSync(fixture.dir, { recursive: true, force: true })
   }
@@ -345,9 +350,9 @@ export async function verifyProjectOrderSettingsAndReorder(state: LocalVerifySta
   const initialProjectName = (await state.bridge.win.webContents.executeJavaScript(
     `document.querySelector('.project-selector__title')?.textContent?.trim() ?? ''`,
   )) as string
-  let fixtures: TemporaryProjectFixture[] = []
+  const fixtures: TemporaryProjectFixture[] = []
   try {
-    fixtures = await createTempManagedProjects(state)
+    await createTempManagedProjects(state, fixtures)
     await verifyDefaultRecentSelectorAndCaptures(state, fixtures, initialProjectName)
     await verifySortSettingsShortcutAndRuleSwitch(state)
     await verifyManualReorderAndPersistence(state)

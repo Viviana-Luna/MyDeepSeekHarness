@@ -139,7 +139,9 @@ describe('原生窗口缩放生命周期', () => {
     expect(nativeSource).toContain('isTopResizeHit(hit)')
     expect(nativeSource).toContain('DWMWA_COLOR_NONE')
     expect(nativeSource).toContain('if (LOWORD(lParam) == HTCAPTION)')
-    expect(nativeSource).toContain('if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION)')
+    // HTCAPTION 的 WM_NCMOUSEMOVE 必须放行给 DefSubclassProc，防止截断 Chromium 标题栏延迟拖拽状态机。
+    expect(nativeSource).toContain('message != WM_NCMOUSEMOVE || wParam != HTCAPTION')
+    expect(nativeSource).not.toContain('if (message == WM_NCMOUSEMOVE && wParam == HTCAPTION)')
     expect(nativeSource).toContain('SetCursor(LoadCursorW(nullptr, IDC_ARROW));')
 
     const topbarSource = readFileSync(
@@ -147,15 +149,17 @@ describe('原生窗口缩放生命周期', () => {
       'utf8',
     )
     expect(topbarSource).toContain('className="session-tabs-slot" data-window-drag-strip="true"')
-    expect(topbarSource).not.toContain("'--session-tab-frame-slots'")
+    expect(topbarSource).toContain("'--session-tab-frame-slots'")
     expect(topbarSource).toContain('<WindowControlsCapsule />')
 
     const sessionTabsCss = readFileSync(
       resolve('src/renderer/src/pages/workspace/components/topbar/session-tabs.css'),
       'utf8',
     )
-    expect(sessionTabsCss).not.toContain('padding-right: clamp(48px, 6vw, 96px);')
-    expect(sessionTabsCss).not.toContain('calc(var(--session-tab-frame-slots')
+    expect(sessionTabsCss).toContain('padding-right: clamp(48px, 6vw, 96px);')
+    expect(sessionTabsCss).toContain(
+      'max-width: min(100%, calc(var(--session-tab-frame-slots, 99) * 260px + 8px));',
+    )
     expect(sessionTabsCss).toContain('.session-tabs-frame {')
     expect(sessionTabsCss).toContain('-webkit-app-region: drag;')
 

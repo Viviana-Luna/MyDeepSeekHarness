@@ -9,15 +9,11 @@ import { mkdtempSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
 import { installWindowBackground } from '../lib/main/window-background.js'
 import { WINDOW_CORNER_RADIUS } from '../lib/main/window-shape.js'
 import { windowClipStyle } from '../lib/shared/window.js'
+import { createNativeInspector } from './native-window-shape-inspector.mjs'
 
-const RESPONSE_PREFIX = 'MYDSH_AUDIT_RESPONSE:'
-// 首次请求包含 PowerShell 冷启与 Add-Type 编译，在 CI + Defender 下需预留足够编译时间。
-const INSPECTOR_REQUEST_TIMEOUT_MS = 45_000
-const INSPECTOR_DISPOSE_TIMEOUT_MS = 1_500
 // 复用常驻 PowerShell 后不再有每次 2s 左右的冷启缓冲，抓帧前留出 DWM 合成稳定时间。
 const PIXEL_SETTLE_DELAY_MS = 350
 
@@ -38,238 +34,6 @@ app.commandLine.appendSwitch(
 const nativeBackground = createRequire(import.meta.url)('../lib/main/window-background.node')
 
 const CORNER_INSET_DIP = Math.ceil((WINDOW_CORNER_RADIUS * (1 - Math.SQRT1_2) + 1.5) * 2) / 2
-
-const SHAPE_AUDIT_SCRIPT = `$ErrorActionPreference = 'Stop'
-$taskUtf8 = [Text.UTF8Encoding]::new($false)
-[Console]::InputEncoding = $taskUtf8; [Console]::OutputEncoding = $taskUtf8
-$script:drawingLoaded = $false
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public class MydshShapeAudit {
- [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
- [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
- [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
- [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
- [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
- [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
- [DllImport("user32.dll")] public static extern int GetWindowRgn(IntPtr window, IntPtr region);
- [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
- [DllImport("gdi32.dll")] public static extern int GetRgnBox(IntPtr region, out Rect rect);
- [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int left,int top,int right,int bottom);
- [DllImport("gdi32.dll")] public static extern bool PtInRegion(IntPtr region,int x,int y);
- [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr value);
- public delegate bool InspectChild(IntPtr child,IntPtr data);
- [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr window,InspectChild inspect,IntPtr data);
- [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr window,StringBuilder name,int maximum);
- public static IntPtr RendererWindow(IntPtr window) {
-  IntPtr found=IntPtr.Zero;
-  EnumChildWindows(window,(child,data)=>{var name=new StringBuilder(64);GetClassName(child,name,64);if(name.ToString()=="Chrome_RenderWidgetHostHWND"){found=child;return false;}return true;},IntPtr.Zero);
-  return found;
- }
-}
-'@
-function Invoke-MydshInspect([string]$HwndText, [double]$LogicalWidth) {
- $taskWindow=[IntPtr]::new([long]::Parse($HwndText))
- $taskPreviousDpi=[MydshShapeAudit]::SetThreadDpiAwarenessContext([MydshShapeAudit]::GetWindowDpiAwarenessContext($taskWindow))
- $taskRegion=[IntPtr]::Zero
- try {
-  $taskRect=[MydshShapeAudit+Rect]::new()
-  if(![MydshShapeAudit]::GetWindowRect($taskWindow,[ref]$taskRect)){throw '窗口矩形读取失败'}
-  $taskWidth=$taskRect.Right-$taskRect.Left; $taskHeight=$taskRect.Bottom-$taskRect.Top
-  $taskClient=[MydshShapeAudit+Rect]::new(); [void][MydshShapeAudit]::GetClientRect($taskWindow,[ref]$taskClient)
-  $taskRegion=[MydshShapeAudit]::CreateRectRgn(0,0,0,0)
-  $taskKind=[MydshShapeAudit]::GetWindowRgn($taskWindow,$taskRegion)
-  $taskBox=[MydshShapeAudit+Rect]::new(); [void][MydshShapeAudit]::GetRgnBox($taskRegion,[ref]$taskBox)
-  $taskLeftX=$taskRect.Left+2; $taskMidY=$taskRect.Top+[int]($taskHeight/2)
-  $taskMidX=$taskRect.Left+[int]($taskWidth/2); $taskTopY=$taskRect.Top+2
-  $taskLeftHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskMidY -shl 16) -bor ($taskLeftX -band 65535))).ToInt32()
-  $taskTopHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskTopY -shl 16) -bor ($taskMidX -band 65535))).ToInt32()
-  $taskScale=$taskWidth/$LogicalWidth
-  $taskEdgeInset=[Math]::Max(1,[int][Math]::Floor(1.5*$taskScale))
-  $taskCornerInset=[int][Math]::Ceiling(${CORNER_INSET_DIP}*$taskScale)
-  $taskResizeHits=@()
-  $taskChild=[MydshShapeAudit]::RendererWindow($taskWindow)
-  foreach($taskPoint in @(@('左上',$taskCornerInset,$taskCornerInset,13),@('右上',($taskWidth-1-$taskCornerInset),$taskCornerInset,14),@('左下',$taskCornerInset,($taskHeight-1-$taskCornerInset),16),@('右下',($taskWidth-1-$taskCornerInset),($taskHeight-1-$taskCornerInset),17),@('左',$taskEdgeInset,[int]($taskHeight/2),10),@('右',($taskWidth-1-$taskEdgeInset),[int]($taskHeight/2),11),@('上',[int]($taskWidth/2),$taskEdgeInset,12),@('下',[int]($taskWidth/2),($taskHeight-1-$taskEdgeInset),15))) {
-   $taskX=$taskRect.Left+$taskPoint[1]; $taskY=$taskRect.Top+$taskPoint[2]
-   $taskHit=[MydshShapeAudit]::SendMessage($taskWindow,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskY -shl 16) -bor ($taskX -band 65535))).ToInt32()
-   $taskChildHit=0
-   if($taskChild -ne [IntPtr]::Zero){$taskChildHit=[MydshShapeAudit]::SendMessage($taskChild,0x84,[IntPtr]::Zero,[IntPtr]::new(($taskY -shl 16) -bor ($taskX -band 65535))).ToInt32()}
-   $taskResizeHits+=@{direction=$taskPoint[0];expected=$taskPoint[3];hit=$taskHit;childHit=$taskChildHit;inside=[MydshShapeAudit]::PtInRegion($taskRegion,$taskPoint[1],$taskPoint[2])}
-  }
-  return @{kind=$taskKind;leftHit=$taskLeftHit;topHit=$taskTopHit;resizeHits=$taskResizeHits;region=@{left=$taskBox.Left;top=$taskBox.Top;right=$taskBox.Right;bottom=$taskBox.Bottom};width=$taskWidth;height=$taskHeight;clientWidth=$taskClient.Right;clientHeight=$taskClient.Bottom;dpi=[MydshShapeAudit]::GetDpiForWindow($taskWindow);left=$taskRect.Left;top=$taskRect.Top;corner=[MydshShapeAudit]::PtInRegion($taskRegion,0,0);topMid=[MydshShapeAudit]::PtInRegion($taskRegion,[int]($taskWidth/2),0);rightMid=[MydshShapeAudit]::PtInRegion($taskRegion,$taskWidth-1,[int]($taskHeight/2));bottomCorner=[MydshShapeAudit]::PtInRegion($taskRegion,$taskWidth-1,$taskHeight-1)}
- } finally {
-  if($taskRegion -ne [IntPtr]::Zero){[void][MydshShapeAudit]::DeleteObject($taskRegion)}
-  if($taskPreviousDpi -ne [IntPtr]::Zero){[void][MydshShapeAudit]::SetThreadDpiAwarenessContext($taskPreviousDpi)}
- }
-}
-function Invoke-MydshCapture([string]$HwndText, [double]$Radius, [string]$Output) {
- if(-not $script:drawingLoaded){Add-Type -AssemblyName System.Drawing; $script:drawingLoaded=$true}
- $taskWindow=[IntPtr]::new([long]::Parse($HwndText))
- $taskPreviousDpi=[MydshShapeAudit]::SetThreadDpiAwarenessContext([MydshShapeAudit]::GetWindowDpiAwarenessContext($taskWindow))
- $taskBitmap=$null; $taskGraphics=$null
- try {
-  $taskRect=[MydshShapeAudit+Rect]::new()
-  if(![MydshShapeAudit]::GetWindowRect($taskWindow,[ref]$taskRect)){throw '窗口矩形读取失败'}
-  $taskWidth=$taskRect.Right-$taskRect.Left; $taskHeight=$taskRect.Bottom-$taskRect.Top
-  $taskBitmap=[Drawing.Bitmap]::new($taskWidth+24,$taskHeight+24)
-  $taskGraphics=[Drawing.Graphics]::FromImage($taskBitmap)
-  $taskGraphics.CopyFromScreen($taskRect.Left-12,$taskRect.Top-12,0,0,$taskBitmap.Size)
-  $taskBitmap.Save($Output,[Drawing.Imaging.ImageFormat]::Png)
-  $taskMaxCornerError=0
-  foreach($taskSample in @(@(1,1),@(2,2),@(4,1),@(1,4))){
-   foreach($taskCornerPoint in @(@($taskSample[0],$taskSample[1]),@(($taskWidth-1-$taskSample[0]),$taskSample[1]),@($taskSample[0],($taskHeight-1-$taskSample[1])),@(($taskWidth-1-$taskSample[0]),($taskHeight-1-$taskSample[1])))){
-    $taskColor=$taskBitmap.GetPixel($taskCornerPoint[0]+12,$taskCornerPoint[1]+12)
-    $taskMaxCornerError=[Math]::Max($taskMaxCornerError,[Math]::Max([Math]::Abs($taskColor.R-24),[Math]::Max([Math]::Abs($taskColor.G-190),[Math]::Abs($taskColor.B-123))))
-   }
-  }
-  $taskMinCornerGreenLead=255
-  foreach($taskCornerPoint in @(@(1,1),@(($taskWidth-2),1),@(1,($taskHeight-2)),@(($taskWidth-2),($taskHeight-2)))){
-   $taskColor=$taskBitmap.GetPixel($taskCornerPoint[0]+12,$taskCornerPoint[1]+12)
-   $taskMinCornerGreenLead=[Math]::Min($taskMinCornerGreenLead,([int]$taskColor.G-[int]$taskColor.R))
-  }
-  $taskCanvas=$taskBitmap.GetPixel([int]($taskWidth/2)+12,14)
-  $taskEdgeColors=@()
-  foreach($taskEdgePoint in @(@([int]($taskWidth/2),2),@([int]($taskWidth/2),($taskHeight-3)),@(2,[int]($taskHeight/2)),@(($taskWidth-3),[int]($taskHeight/2)))){
-   $taskColor=$taskBitmap.GetPixel($taskEdgePoint[0]+12,$taskEdgePoint[1]+12)
-   $taskEdgeColors+=@($taskColor.R,$taskColor.G,$taskColor.B)
-  }
-  [void]$Radius
-  return @{left=$taskRect.Left;top=$taskRect.Top;width=$taskWidth;height=$taskHeight;maxCornerError=$taskMaxCornerError;minCornerGreenLead=$taskMinCornerGreenLead;edge=$taskEdgeColors;canvas=@($taskCanvas.R,$taskCanvas.G,$taskCanvas.B);path=$Output}
- } finally {
-  if($null -ne $taskGraphics){$taskGraphics.Dispose()}; if($null -ne $taskBitmap){$taskBitmap.Dispose()}
-  if($taskPreviousDpi -ne [IntPtr]::Zero){[void][MydshShapeAudit]::SetThreadDpiAwarenessContext($taskPreviousDpi)}
- }
-}
-while($null -ne ($taskLine=[Console]::In.ReadLine())){
- if($taskLine -eq ''){continue}
- try {
-  $taskRequest=$taskLine | ConvertFrom-Json
-  if($taskRequest.action -eq 'exit'){break}
-  if($taskRequest.action -eq 'inspect'){$taskData=Invoke-MydshInspect -HwndText ([string]$taskRequest.hwnd) -LogicalWidth ([double]$taskRequest.logicalWidth)}
-  elseif($taskRequest.action -eq 'capture'){$taskData=Invoke-MydshCapture -HwndText ([string]$taskRequest.hwnd) -Radius ([double]$taskRequest.radius) -Output ([string]$taskRequest.output)}
-  else{throw ('未知检查动作：'+$taskRequest.action)}
-  $taskResponse=@{ok=$true;data=$taskData}
- } catch {$taskResponse=@{ok=$false;error=$_.Exception.Message}}
- [Console]::Out.WriteLine('${RESPONSE_PREFIX}'+($taskResponse | ConvertTo-Json -Depth 6 -Compress)); [Console]::Out.Flush()
-}`
-
-/** 发送退出指令并等待常驻 PowerShell 进程结束，超时后强制终止避免进程泄漏。 */
-async function stopInspectorProcess(child, isExited) {
-  if (isExited()) return
-  try {
-    if (!child.stdin.destroyed) child.stdin.end(`${JSON.stringify({ action: 'exit' })}\n`)
-  } catch {
-    // 管道已关闭时忽略写入异常，后续按超时兜底终止子进程。
-  }
-  await new Promise(resolve => {
-    const timer = setTimeout(() => {
-      if (!isExited()) child.kill()
-      resolve()
-    }, INSPECTOR_DISPOSE_TIMEOUT_MS)
-    child.once('exit', () => {
-      clearTimeout(timer)
-      resolve()
-    })
-  })
-}
-
-/** 解析常驻 PowerShell 返回的单行响应，转换为结果值或中文错误。 */
-function parseInspectorLine(rawLine) {
-  const line = rawLine.replace(/\r$/u, '')
-  if (!line.startsWith(RESPONSE_PREFIX)) return undefined
-  let response
-  try {
-    response = JSON.parse(line.slice(RESPONSE_PREFIX.length))
-  } catch (error) {
-    return { error: new Error(`无法解析原生窗口检查输出：${String(error)}`) }
-  }
-  return response.ok
-    ? { data: response.data }
-    : { error: new Error(`原生窗口检查失败：${response.error}`) }
-}
-
-/** 启动并复用单个常驻 PowerShell 检查进程，避免重复触发 csc.exe 编译；调用方负责 dispose()。 */
-async function createNativeInspector(workDir) {
-  const scriptPath = join(workDir, 'shape-audit.ps1')
-  // PowerShell 5.1 仅在存在 UTF-8 BOM 时按 UTF-8 解析 .ps1 脚本中的中文字符。
-  await writeFile(scriptPath, `\uFEFF${SHAPE_AUDIT_SCRIPT}`, 'utf8')
-  const args = ['-NoProfile', '-NonInteractive', '-NoLogo', '-ExecutionPolicy', 'Bypass', '-File']
-  const child = spawn('powershell.exe', [...args, scriptPath], {
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  let pending = null
-  let closedError = null
-  let exited = false
-  let stdoutBuffer = ''
-  let stderrBuffer = ''
-  const failActive = error => {
-    closedError ??= error
-    if (pending === null) return
-    const current = pending
-    pending = null
-    clearTimeout(current.timer)
-    current.reject(error)
-  }
-  child.stdout.on('data', chunk => {
-    stdoutBuffer += chunk
-    const lines = stdoutBuffer.split('\n')
-    stdoutBuffer = lines.pop() ?? ''
-    for (const line of lines) {
-      const parsed = parseInspectorLine(line)
-      if (parsed === undefined || pending === null) continue
-      const current = pending
-      pending = null
-      clearTimeout(current.timer)
-      if (parsed.error) current.reject(parsed.error)
-      else current.resolve(parsed.data)
-    }
-  })
-  child.stderr.on('data', chunk => {
-    stderrBuffer = (stderrBuffer + chunk).slice(-8192)
-  })
-  child.stdin.on('error', error =>
-    failActive(new Error(`写入原生窗口检查管道失败：${error.message}`)),
-  )
-  child.once('error', error => {
-    exited = true
-    failActive(new Error(`无法启动原生窗口检查进程：${error.message}`))
-  })
-  child.once('exit', (code, signal) => {
-    exited = true
-    const detail = stderrBuffer.trim()
-    const summary = detail ? `${code ?? signal}（${detail}）` : String(code ?? signal)
-    failActive(new Error(`原生窗口检查进程提前退出：${summary}`))
-  })
-  const send = payload => {
-    if (closedError !== null) return Promise.reject(closedError)
-    if (pending !== null) return Promise.reject(new Error('原生窗口检查请求不能并发执行'))
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (pending === null) return
-        pending = null
-        child.kill()
-        reject(
-          new Error(`原生窗口检查超时（${INSPECTOR_REQUEST_TIMEOUT_MS}ms）：${payload.action}`),
-        )
-      }, INSPECTOR_REQUEST_TIMEOUT_MS)
-      pending = { resolve, reject, timer }
-      child.stdin.write(`${JSON.stringify(payload)}\n`)
-    })
-  }
-  return {
-    inspect: (hwnd, logicalWidth) => send({ action: 'inspect', hwnd, logicalWidth }),
-    capture: ({ hwnd, radius, output }) => send({ action: 'capture', hwnd, radius, output }),
-    dispose: async () => {
-      failActive(new Error('原生窗口检查进程已释放'))
-      await stopInspectorProcess(child, () => exited)
-    },
-  }
-}
 
 /** 在超时上限内周期性轮询窗口状态，避免慢虚拟机上固定短延时造成竞态。 */
 async function waitUntil(sample, isReady, timeoutMs = 5_000, intervalMs = 50) {
@@ -392,11 +156,11 @@ async function main() {
     background.setEnabled(true)
     await win.loadURL(
       htmlUrl(
-        `<html><body style="margin:0;background:#1b1c2066;display:grid;place-items:center;height:100vh"><div style="width:90%;height:90%;border-radius:18px;border:1px solid #6c7177;background:#1b1c20;color:white;font:18px sans-serif;display:grid;place-items:center">MyDSH 26 DIP 圆角验收</div></body></html>`,
+        `<html><body style="margin:0;background:#1b1c2066;display:grid;place-items:center;height:100vh"><div style="position:fixed;inset:0 0 auto 0;height:40px;-webkit-app-region:drag"></div><div style="width:90%;height:90%;border-radius:18px;border:1px solid #6c7177;background:#1b1c20;color:white;font:18px sans-serif;display:grid;place-items:center">MyDSH 26 DIP 圆角验收</div></body></html>`,
       ),
     )
     const hwnd = win.getNativeWindowHandle().readBigUInt64LE().toString()
-    inspector = await createNativeInspector(root)
+    inspector = await createNativeInspector(root, CORNER_INSET_DIP)
     const read = () => inspector.inspect(hwnd, win.getSize()[0])
     const checkResize = report => {
       if (!isResizeReady(report))
@@ -460,10 +224,51 @@ async function main() {
     win.focus()
     const restored = await waitUntil(
       read,
-      c => !win.isMaximized() && isRoundedWindowRegion(c) && isResizeReady(c),
+      c =>
+        !win.isMaximized() &&
+        isRoundedWindowRegion(c) &&
+        isResizeReady(c) &&
+        c.captionHit === 2 &&
+        c.captionChildHit === -1,
     )
-    if (!isRoundedWindowRegion(restored) || !isResizeReady(restored))
-      throw new Error('还原后没有恢复原生圆角与缩放热区：' + JSON.stringify(restored))
+    if (
+      !isRoundedWindowRegion(restored) ||
+      !isResizeReady(restored) ||
+      restored.captionHit !== 2 ||
+      restored.captionChildHit !== -1
+    )
+      throw new Error(
+        '还原后没有恢复原生圆角、缩放与顶栏 HTCAPTION 命中：' + JSON.stringify(restored),
+      )
+    let captionMoveDelivered = false
+    win.hookWindowMessage(0x00a0, wParam => {
+      if (wParam.length >= 4 && wParam.readUInt32LE(0) === 2) captionMoveDelivered = true
+    })
+    try {
+      await inspector.probeCaptionMove(hwnd, win.getSize()[0])
+      await waitUntil(() => captionMoveDelivered, Boolean, 1_000, 20)
+    } finally {
+      win.unhookWindowMessage(0x00a0)
+    }
+    if (!captionMoveDelivered) {
+      throw new Error('Windows 顶栏 HTCAPTION 的 WM_NCMOUSEMOVE 未放行至 Chromium 拖拽状态机')
+    }
+    if (!skipPixels) {
+      const dragArea = screen.getPrimaryDisplay().workArea
+      const dragWidth = Math.max(360, Math.min(800, dragArea.width - 120))
+      const dragHeight = Math.max(240, Math.min(520, dragArea.height - 120))
+      win.setSize(dragWidth, dragHeight)
+      win.setPosition(dragArea.x + 20, dragArea.y + 20)
+      win.moveTop()
+      await waitUntil(read, c => c.captionHit === 2 && c.captionChildHit === -1)
+      await waitForNextFrames(win)
+      const moved = await inspector.dragCaption(hwnd, win.getSize()[0])
+      if (moved.dx < 16 || moved.dy < 12) {
+        throw new Error('Windows 顶栏真实鼠标拖拽未移动窗口：' + JSON.stringify(moved))
+      }
+      win.setSize(1280, 800)
+      win.setPosition(0, 0)
+    }
     win.minimize()
     if (!(await waitUntil(() => win.isMinimized(), Boolean)))
       throw new Error('原生窗口未响应最小化')
