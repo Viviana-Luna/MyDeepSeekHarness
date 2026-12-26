@@ -37,6 +37,21 @@
   - Windows 端延续防 D3D11 闪烁与 ClearType 亚像素清晰度保护（避免文字容器外层叠圆角 `overflow: hidden` 半透蒙版或 WebGL2 canvas 底面）。
   - 所有分级玻璃与半透高光表面必须在 `prefers-reduced-transparency: reduce`、`prefers-contrast: more`、`forced-colors: active` 下统一回退为清晰边界实色表面，在 `prefers-reduced-motion: reduce` 下关闭全部位移与过渡动效。
 
+## 窗口外壳、顶栏标签与原生拖拽约束
+
+顶部标签栏布局、窗口外轮廓圆角与 Windows 原生消息子类化属于稳定外壳契约，后续改动必须严格遵守以下规则，禁止以补拖拽区或修正光标为由破坏既有设计或截断系统拖拽链路：
+
+- **顶部标签胶囊始终通栏铺满**：
+  - `.session-tabs-frame` 必须始终占满 `.session-tabs-slot` 的全部可用宽度（`flex: 1 1 0`，标签按数量均分且最小宽 `96px`，超出后横向滚动）；严禁为 `.session-tabs-frame` 重新引入按标签数量限制宽度的 `max-width` / `--session-tab-frame-slots`，也严禁给 `.session-tabs-slot` 添加右侧 `padding-right` 留白空洞。
+  - 窗口拖拽热区由既有常驻空白承接（顶行上下边缘留白、对话与 ACP 顶缘 `.topWindowDragStrip` 拖拽带、侧栏项目选择器与搜索按钮间空白、浮岛外缘留白与模式栏空白），不得以截短标签栏换取拖拽面积。
+  - 双端均不再在左上角渲染工作台菜单按钮；macOS 使用原生左上角红绿灯，Windows 使用顶行右端液态玻璃三键胶囊；非最大化/非全屏外窗统一采用 `26pt / 26 DIP` 圆角级别，配合 `8px` 外缘留白同心推导 `18px` 内部边栏与浮岛圆角。
+- **Windows 原生子类化严禁吞掉 `WM_NCMOUSEMOVE (HTCAPTION)`**：
+  - Chromium 在 Windows 收到 `WM_NCLBUTTONDOWN (HTCAPTION)` 时不会立即调用 `DefWindowProc` 或 `SetCapture()`，而是等待后续 `WM_NCMOUSEMOVE (wParam == HTCAPTION)` 到达后才启动原生 `SC_MOVE` 窗口拖动。
+  - `native/window-background.cc` 中的 `resizeProcedure` 与 `resizeChildProcedure` 严禁在 `DefSubclassProc` 之前拦截并返回 `0` 吞掉 `WM_NCMOUSEMOVE && wParam == HTCAPTION`；`HTCAPTION` 的标准箭头光标统一由 `WM_SETCURSOR`（`LOWORD(lParam) == HTCAPTION`）兜底修正。
+  - 涉及 Windows 窗口消息或顶栏拖拽区的改动，必须保留 `tests/window-resize.spec.ts` 对通栏标签栏与 `WM_NCMOUSEMOVE (HTCAPTION)` 放行的契约断言，并在 `scripts/verify-native-window-shape.mjs` 中保持 `HTCAPTION` 命中、`WM_NCMOUSEMOVE` 投递与真实标题栏拖拽位移校验。
+- **恢复旧代码前先核对既有设计断言**：
+  - 修改历史提交曾删除的布局、样式或原生逻辑前，必须先查阅对应提交记录与测试中的反向断言（如 `not.toContain`），确认是无意回归还是既定设计，禁止未经核对直接把已定型设计回退成旧方案。
+
 ## 项目结构
 
 ```text
