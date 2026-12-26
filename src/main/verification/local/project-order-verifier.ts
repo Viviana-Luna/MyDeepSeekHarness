@@ -253,13 +253,14 @@ async function verifySortSettingsShortcutAndRuleSwitch(state: LocalVerifyState):
   await waitForSettingsDialogClosed(state)
 }
 
-async function verifyDragLastProjectToTop(state: LocalVerifyState): Promise<void> {
-  const dragReady = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
+async function verifyDragLastProjectToTop(state: LocalVerifyState): Promise<string> {
+  const draggedId = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
     const rows = [...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')]
     const first = rows[0]
     const last = rows.at(-1)
-    if (!(first instanceof HTMLButtonElement) || !(last instanceof HTMLButtonElement)) return false
+    if (!(first instanceof HTMLButtonElement) || !(last instanceof HTMLButtonElement)) return ''
     const draggedName = last.querySelector('strong')?.textContent?.trim() ?? ''
+    const targetId = last.getAttribute('data-project-id') ?? ''
     const dataTransfer = new DataTransfer()
     last.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer }))
     const firstRect = first.getBoundingClientRect()
@@ -279,12 +280,13 @@ async function verifyDragLastProjectToTop(state: LocalVerifyState): Promise<void
     for (let attempt = 0; attempt < 80; attempt += 1) {
       const names = [...document.querySelectorAll('.project-focus-menu [role="menuitemradio"] strong')]
         .map(node => node.textContent?.trim() ?? '')
-      if (names[0] === draggedName) return true
+      if (names[0] === draggedName) return targetId
       await new Promise(resolve => setTimeout(resolve, 25))
     }
-    return false
-  })()`)) as boolean
-  if (!dragReady) throw new Error('项目选择器拖拽调序未将末尾项目移至首位')
+    return ''
+  })()`)) as string
+  if (draggedId === '') throw new Error('项目选择器拖拽调序未将末尾项目移至首位')
+  return draggedId
 }
 
 async function verifyManualReorderAndPersistence(state: LocalVerifyState): Promise<void> {
@@ -318,26 +320,40 @@ async function verifyManualReorderAndPersistence(state: LocalVerifyState): Promi
     })()`,
     '项目选择器 Alt+方向键手动调序后未原地更新顺序或未切至手动排序',
   )
-  await verifyDragLastProjectToTop(state)
+  const draggedId = await verifyDragLastProjectToTop(state)
 
   if (state.bridge.settingsStore.read().projectSortMode !== 'manual') {
     throw new Error('手动调序后主进程设置未自动切换为 manual')
   }
-  const persistedMatch = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
-    const visibleIds = [...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')]
-      .map(node => node.getAttribute('data-project-id') ?? '')
-    for (let attempt = 0; attempt < 80; attempt += 1) {
+  const persistence = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
+    let lastVisible = []
+    let lastPersisted = []
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const visibleIds = [...document.querySelectorAll('.project-focus-menu [role="menuitemradio"]')]
+        .map(node => node.getAttribute('data-project-id') ?? '')
       const managed = await window.dshDesktop.host.call('listManagedProjects', {})
       const persistedIds = managed.map(item => item.id)
-      if (visibleIds.length === persistedIds.length && visibleIds.every((id, index) => id === persistedIds[index])) {
-        return true
+      lastVisible = visibleIds
+      lastPersisted = persistedIds
+      if (
+        visibleIds[0] === ${JSON.stringify(draggedId)} &&
+        visibleIds.length === persistedIds.length &&
+        visibleIds.every((id, index) => id === persistedIds[index])
+      ) {
+        return { ok: true, visibleIds, persistedIds }
       }
       await new Promise(resolve => setTimeout(resolve, 25))
     }
-    return false
-  })()`)) as boolean
-  if (!persistedMatch) {
-    throw new Error('手动调序后的项目顺序未通过 setManagedProjectOrder 持久化到项目注册表')
+    return { ok: false, visibleIds: lastVisible, persistedIds: lastPersisted }
+  })()`)) as { ok: boolean; visibleIds: string[]; persistedIds: string[] }
+  if (!persistence.ok) {
+    throw new Error(
+      `手动调序后的项目顺序未通过 setManagedProjectOrder 持久化到项目注册表：${JSON.stringify({
+        draggedId,
+        visibleIds: persistence.visibleIds,
+        persistedIds: persistence.persistedIds,
+      })}`,
+    )
   }
   await closeProjectSelectorMenu(state)
 }

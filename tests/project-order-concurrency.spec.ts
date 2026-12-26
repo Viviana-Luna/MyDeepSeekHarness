@@ -73,11 +73,13 @@ function createReorderConcurrencyFixture() {
   const control = {
     failSettings: true,
     deferSettings: false,
+    deferListManagedProjects: false,
     pendingSetOrders: [] as Array<{
       projectIds: readonly string[]
       resolve: (value: unknown) => void
       reject: (err: Error) => void
     }>,
+    pendingListManaged: [] as Array<() => void>,
     pendingSettings: [] as Array<{
       resolve: (value: DesktopSettings) => void
       reject: (err: Error) => void
@@ -89,7 +91,17 @@ function createReorderConcurrencyFixture() {
     if (operation === 'listSessions') return Promise.resolve({ sessions: [] })
     if (operation === 'listWorkspaces')
       return Promise.resolve({ items: [], archivedSessionIds: [] })
-    if (operation === 'listManagedProjects') return Promise.resolve(managed)
+    if (operation === 'listManagedProjects') {
+      if (control.deferListManagedProjects) {
+        const snapshot = [...managed]
+        return new Promise(resolve => {
+          control.pendingListManaged.push(() => {
+            resolve(snapshot)
+          })
+        })
+      }
+      return Promise.resolve(managed)
+    }
     if (operation === 'setManagedProjectOrder') {
       const projectIds = (payload.projectIds as readonly string[]) ?? []
       return new Promise((resolve, reject) => {
@@ -159,15 +171,21 @@ function createReorderConcurrencyFixture() {
 }
 
 describe('WorkspaceStore 项目调序并发与边界保障', () => {
-  it('并发调序均失败时回滚至最初已确认顺序，回滚不复活已删除项目，且设置失败后可自动重试', async () => {
+  it('串行排队并发调序：双失败回滚至最初顺序、中间过期调序跳过且回滚不复活已删除项目', async () => {
     const { bridge, control } = createReorderConcurrencyFixture()
     const store = new WorkspaceStore(bridge, createMemoryStorage())
     await store.initialize()
 
     const req1 = store.reorderProjectsByIds(['p2', 'p1', 'p3'])
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(1)
+    })
     const req2 = store.reorderProjectsByIds(['p2', 'p3', 'p1'])
     control.pendingSetOrders[0]!.reject(new Error('首次失败'))
     await req1
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(2)
+    })
     control.pendingSetOrders[1]!.reject(new Error('二次失败'))
     expect(await req2).toBe(false)
     expect(store.getSnapshot().projects.map(item => item.id)).toEqual(['p1', 'p2', 'p3'])
@@ -176,6 +194,9 @@ describe('WorkspaceStore 项目调序并发与边界保障', () => {
     control.failSettings = false
     control.pendingSetOrders.length = 0
     const req3 = store.reorderProjectsByIds(['p3', 'p1', 'p2'])
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(1)
+    })
     await store.deleteManagedProject('p2', 'delete-sessions')
     control.pendingSetOrders[0]!.reject(new Error('并发删除后失败'))
     expect(await req3).toBe(false)
@@ -191,6 +212,9 @@ describe('WorkspaceStore 项目调序并发与边界保障', () => {
     await store.initialize()
 
     const staleHostReq = store.reorderProjectsByIds(['p2', 'p1', 'p3'])
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(1)
+    })
     for (const listener of control.hostStatusListeners) {
       listener({ kind: 'stopped' })
     }
@@ -204,7 +228,7 @@ describe('WorkspaceStore 项目调序并发与边界保障', () => {
     store.dispose()
   })
 
-  it('不完整手动顺序回滚保留未记录项目原位置，外部确认 manual 与乱序成功均与 Host 对齐', async () => {
+  it('不完整手动顺序回滚保留原位、外部确认 manual 防误回滚、三次快拖跳过过期 RPC 且旧刷新不倒推新顺序', async () => {
     const { bridge, control } = createReorderConcurrencyFixture()
     control.deferSettings = true
     const storage = createMemoryStorage()
@@ -212,8 +236,11 @@ describe('WorkspaceStore 项目调序并发与边界保障', () => {
     const store = new WorkspaceStore(bridge, storage)
     await store.initialize()
 
-    // 1. 仅含 ['p1'] 的旧手动顺序在 ['p3','p2','p1'] 失败后应完整回滚为 ['p1','p2','p3']，不残留乐观顺序
+    // 1. 仅含 ['p1'] 的旧手动顺序在 ['p3','p2','p1'] 失败后应完整回滚为 ['p1','p2','p3']
     const partialReq = store.reorderProjectsByIds(['p3', 'p2', 'p1'])
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(1)
+    })
     for (const listener of control.settingsChangedListeners) {
       listener({ ...createSettingsFixture(), projectSortMode: 'manual', revision: 2 })
     }
@@ -221,23 +248,41 @@ describe('WorkspaceStore 项目调序并发与边界保障', () => {
     control.pendingSetOrders[0]!.reject(new Error('写入失败'))
     expect(await partialReq).toBe(false)
     expect(store.getSnapshot().projects.map(item => item.id)).toEqual(['p1', 'p2', 'p3'])
-    // 外部已确认 manual，旧设置失败不应将其回滚回 recent
     expect(store.getSnapshot().settings?.projectSortMode).toBe('manual')
 
-    // 2. R2 先失败回滚后，较早的 R1 才在 Host 落盘成功，前端应回刷并同步本地手动顺序为 R1 的真实顺序
+    // 2. 连续三次快速调序：r1 落盘后跳过过期 r2，直接串行提交 r3，期间早先发起的旧 refreshSessions 不倒推新顺序
     control.deferSettings = false
     control.failSettings = false
     control.pendingSetOrders.length = 0
-    const r1 = store.reorderProjectsByIds(['p2', 'p1', 'p3'])
-    const r2 = store.reorderProjectsByIds(['p3', 'p2', 'p1'])
-    control.pendingSetOrders[1]!.reject(new Error('后发请求先失败'))
-    expect(await r2).toBe(false)
-    expect(store.getSnapshot().projects.map(item => item.id)).toEqual(['p1', 'p2', 'p3'])
+    control.deferListManagedProjects = true
+    const staleRefresh = store.refreshSessions()
+    await vi.waitFor(() => {
+      expect(control.pendingListManaged).toHaveLength(1)
+    })
 
+    const r1 = store.reorderProjectsByIds(['p2', 'p1', 'p3'])
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(1)
+    })
+    const r2 = store.reorderProjectsByIds(['p2', 'p3', 'p1'])
+    const r3 = store.reorderProjectsByIds(['p3', 'p1', 'p2'])
+    // 旧刷新带着 ['p1','p2','p3'] 晚到，不得把正在进行的 r3 顺序弹回旧顺序
+    control.pendingListManaged.shift()!()
+    await staleRefresh
+    expect(store.getSnapshot().projects.map(item => item.id)).toEqual(['p3', 'p1', 'p2'])
+
+    control.deferListManagedProjects = false
     control.pendingSetOrders[0]!.resolve(undefined)
-    expect(await r1).toBe(true)
-    expect(store.getSnapshot().projects.map(item => item.id)).toEqual(['p2', 'p1', 'p3'])
-    expect(store.getSnapshot().projectManualOrder).toEqual(['p2', 'p1', 'p3'])
+    await r1
+    await r2
+    await vi.waitFor(() => {
+      expect(control.pendingSetOrders).toHaveLength(2)
+    })
+    expect(control.pendingSetOrders[1]!.projectIds).toEqual(['p3', 'p1', 'p2'])
+    control.pendingSetOrders[1]!.resolve(undefined)
+    expect(await r3).toBe(true)
+    expect(store.getSnapshot().projects.map(item => item.id)).toEqual(['p3', 'p1', 'p2'])
+    expect(store.getSnapshot().projectManualOrder).toEqual(['p3', 'p1', 'p2'])
     store.dispose()
   })
 

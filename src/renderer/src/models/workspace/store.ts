@@ -656,6 +656,7 @@ export class WorkspaceStore {
   private confirmedProjectOrderIds: readonly string[] | null = null
   private confirmedProjectSortMode: NonNullable<DesktopSettings['projectSortMode']> | null = null
   private pendingManualSortModeSync = false
+  private projectOrderWriteTail: Promise<void> = Promise.resolve()
   private sessionTabsInitialized = false
   private sessionTabsRestored = false
   private persistedSessionTabs: PersistedSessionTabsState | null = null
@@ -1014,6 +1015,7 @@ export class WorkspaceStore {
     this.sessionsGeneration += 1
     this.projectOrderRequestSeq += 1
     this.confirmedProjectOrderIds = null
+    this.projectOrderWriteTail = Promise.resolve()
     this.sessionControlProjections.clear()
     this.sessionModelsRequests.clear()
     this.sessionEffortGenerations.clear()
@@ -1400,9 +1402,31 @@ export class WorkspaceStore {
     return refresh
   }
 
+  private resolveEffectiveManagedProjects(
+    managedProjects: readonly DesktopManagedProject[] | null,
+    orderSeqAtStart: number,
+  ): readonly DesktopManagedProject[] | null {
+    const raw =
+      managedProjects !== null
+        ? managedProjects
+        : this.managedProjectsSupported && this.snapshot.managedProjects.length > 0
+          ? this.snapshot.managedProjects
+          : null
+    if (
+      raw !== null &&
+      (this.confirmedProjectOrderIds !== null || this.projectOrderRequestSeq !== orderSeqAtStart) &&
+      this.snapshot.projectManualOrder.length > 0
+    ) {
+      // 刷新期间若有手动调序在途或刚发起，保留本地最新手动顺序，防止旧刷新结果把界面弹回旧顺序。
+      return reorderItemsByIds(raw, this.snapshot.projectManualOrder)
+    }
+    return raw
+  }
+
   private async readSessions(): Promise<void> {
     const generation = ++this.sessionsGeneration
     const baselineRevision = this.hostFrameRevision
+    const orderSeqAtStart = this.projectOrderRequestSeq
     this.set({ loadingSessions: true, error: null })
     try {
       const [value, workspaceBaseline, workInfo, managedProjects] = await Promise.all([
@@ -1454,12 +1478,10 @@ export class WorkspaceStore {
       }
       const workWorkspacePath = parseWorkWorkspacePath(workInfo) ?? this.snapshot.workWorkspacePath
       if (managedProjects !== null) this.managedProjectsSupported = true
-      const effectiveManagedProjects =
-        managedProjects !== null
-          ? managedProjects
-          : this.managedProjectsSupported && this.snapshot.managedProjects.length > 0
-            ? this.snapshot.managedProjects
-            : null
+      const effectiveManagedProjects = this.resolveEffectiveManagedProjects(
+        managedProjects,
+        orderSeqAtStart,
+      )
       const derived =
         workspaceBaseline.kind === 'available'
           ? deriveWorkspaceSpaces({
@@ -3872,20 +3894,57 @@ export class WorkspaceStore {
       : this.snapshot.projects.map(project => project.id)
   }
 
-  private async reconcileOutOfOrderProjectOrder(
-    hostGeneration: number,
-    nextManualOrder: readonly string[],
-  ): Promise<void> {
-    if (this.confirmedProjectOrderIds !== null) {
-      this.confirmedProjectOrderIds = nextManualOrder
-      return
+  private persistProjectOrderOnHost(options: {
+    readonly seq: number
+    readonly hostGeneration: number
+    readonly projectIds: readonly string[]
+    readonly nextManualOrder: readonly string[]
+    readonly manualModePromise: Promise<boolean>
+  }): Promise<boolean> {
+    const { seq, hostGeneration, projectIds, nextManualOrder, manualModePromise } = options
+    const run = async (): Promise<boolean> => {
+      if (hostGeneration !== this.hostGeneration) {
+        await manualModePromise
+        return false
+      }
+      // 排队等待前序落盘期间若已被更新的调序取代，直接跳过过期 RPC，避免旧顺序覆盖新顺序。
+      if (seq !== this.projectOrderRequestSeq) return manualModePromise
+      try {
+        const raw = await this.bridge.host.call('setManagedProjectOrder', { projectIds })
+        if (hostGeneration !== this.hostGeneration) {
+          await manualModePromise
+          return false
+        }
+        if (seq !== this.projectOrderRequestSeq) {
+          if (this.confirmedProjectOrderIds !== null) {
+            this.confirmedProjectOrderIds = nextManualOrder
+          }
+          return manualModePromise
+        }
+        this.confirmedProjectOrderIds = null
+        const parsed = parseManagedProjectsResult(raw)
+        if (parsed !== null) {
+          this.set({ managedProjects: parsed })
+        }
+        await this.refreshSessions()
+        return manualModePromise
+      } catch (error) {
+        await manualModePromise
+        if (hostGeneration === this.hostGeneration && seq === this.projectOrderRequestSeq) {
+          const rollbackIds = this.confirmedProjectOrderIds ?? []
+          this.confirmedProjectOrderIds = null
+          this.rollbackProjectOrder(rollbackIds, error)
+        }
+        return false
+      }
     }
-    await this.refreshSessions()
-    if (hostGeneration === this.hostGeneration && this.confirmedProjectOrderIds === null) {
-      const syncedOrder = this.snapshot.projects.map(project => project.id)
-      persistProjectManualOrder(this.storage, syncedOrder)
-      this.set({ projectManualOrder: syncedOrder })
-    }
+    const previousTail = this.projectOrderWriteTail
+    const resultPromise = previousTail.then(run, run)
+    this.projectOrderWriteTail = resultPromise.then(
+      () => undefined,
+      () => undefined,
+    )
+    return resultPromise
   }
 
   async reorderProjectsByIds(orderedProjectIds: readonly string[]): Promise<boolean> {
@@ -3934,34 +3993,13 @@ export class WorkspaceStore {
       return manualModePromise
     }
 
-    try {
-      const raw = await this.bridge.host.call('setManagedProjectOrder', {
-        projectIds: nextManaged.map(project => project.id),
-      })
-      if (hostGeneration !== this.hostGeneration) {
-        await manualModePromise
-        return false
-      }
-      if (seq !== this.projectOrderRequestSeq) {
-        await this.reconcileOutOfOrderProjectOrder(hostGeneration, nextManualOrder)
-        return manualModePromise
-      }
-      this.confirmedProjectOrderIds = null
-      const parsed = parseManagedProjectsResult(raw)
-      if (parsed !== null) {
-        this.set({ managedProjects: parsed })
-      }
-      await this.refreshSessions()
-      return manualModePromise
-    } catch (error) {
-      await manualModePromise
-      if (hostGeneration === this.hostGeneration && seq === this.projectOrderRequestSeq) {
-        const rollbackIds = this.confirmedProjectOrderIds ?? []
-        this.confirmedProjectOrderIds = null
-        this.rollbackProjectOrder(rollbackIds, error)
-      }
-      return false
-    }
+    return this.persistProjectOrderOnHost({
+      seq,
+      hostGeneration,
+      projectIds: nextManaged.map(project => project.id),
+      nextManualOrder,
+      manualModePromise,
+    })
   }
 
   async reorderManagedProject(projectId: string, beforeProjectId: string | null): Promise<boolean> {
