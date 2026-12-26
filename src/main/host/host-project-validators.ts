@@ -75,6 +75,20 @@ export function parseReorderManagedProjectArgument(
   return { projectId, beforeProjectId }
 }
 
+const MAX_REORDER_PROJECT_IDS = 500
+
+/** 校验按完整 ID 序列原子保存受管项目排序的参数。 */
+export function parseSetManagedProjectOrderArgument(
+  value: Record<string, unknown>,
+): Record<string, unknown> {
+  rejectUnexpectedFields(value, ['projectIds'], '保存项目顺序请求')
+  if (!Array.isArray(value.projectIds) || value.projectIds.length > MAX_REORDER_PROJECT_IDS) {
+    throw new Error('MyDSH 运行核心 projectIds 参数必须是受限长度的字符串数组')
+  }
+  const projectIds = value.projectIds.map(item => boundedString(item, 'projectId'))
+  return { projectIds }
+}
+
 /** 校验调整受管项目内部会话排序位置的参数。 */
 export function parseReorderManagedProjectSessionArgument(
   value: Record<string, unknown>,

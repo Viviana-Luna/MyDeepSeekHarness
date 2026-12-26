@@ -19,12 +19,14 @@ import {
 import { renameWithRetry } from '../filesystem/file-operations.ts'
 import {
   allocateUniqueName,
+  applyManagedProjectOrder,
   bindSessionToProject,
   cloneManagedProject,
   collectOwnedSubagentIds,
   comparePathKey,
   defaultProjectNameFromPath,
   isSameNameTaken,
+  moveManagedProjectBefore,
   parseStoredProjectsDocument,
   parseStoredProjectsDocumentDetailed,
   reorderProjectSessionIds,
@@ -403,18 +405,31 @@ export class ManagedProjectRegistry {
   ): Promise<readonly DesktopManagedProject[]> {
     return this.enqueue(async () => {
       await this.ensureLoadedAndReconciled(workDirectory)
-      const moving = this.projects.find(project => project.id === projectId)
-      if (moving === undefined) throw new Error('目标项目不存在')
-      if (beforeProjectId !== null && !this.projects.some(item => item.id === beforeProjectId)) {
-        throw new Error('排序锚点项目不存在')
-      }
-      if (beforeProjectId === projectId) return this.projects.map(cloneManagedProject)
-      const remaining = this.projects.filter(project => project.id !== projectId)
-      const insertAt =
-        beforeProjectId === null
-          ? remaining.length
-          : remaining.findIndex(project => project.id === beforeProjectId)
-      const nextProjects = [...remaining.slice(0, insertAt), moving, ...remaining.slice(insertAt)]
+      const { projects: nextProjects, changed } = moveManagedProjectBefore(
+        this.projects,
+        projectId,
+        beforeProjectId,
+      )
+      if (!changed) return this.projects.map(cloneManagedProject)
+      await this.persistSnapshot(nextProjects)
+      this.projects = nextProjects
+      this.dirty = false
+      return this.projects.map(cloneManagedProject)
+    })
+  }
+
+  /** 按完整项目 ID 序列原子更新受管项目的手动显示顺序；未列出的项目自动追加在末尾。 */
+  setOrder(
+    projectIds: readonly string[],
+    workDirectory?: string,
+  ): Promise<readonly DesktopManagedProject[]> {
+    return this.enqueue(async () => {
+      await this.ensureLoadedAndReconciled(workDirectory)
+      const { projects: nextProjects, changed } = applyManagedProjectOrder(
+        this.projects,
+        projectIds,
+      )
+      if (!changed) return this.projects.map(cloneManagedProject)
       await this.persistSnapshot(nextProjects)
       this.projects = nextProjects
       this.dirty = false

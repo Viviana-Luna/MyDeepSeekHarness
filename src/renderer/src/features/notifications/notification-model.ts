@@ -5,11 +5,20 @@
  */
 import type { DesktopOsNotificationMode } from '../../../../shared/appearance.ts'
 import type { DesktopSessionActivity } from '../../../../shared/notifications.ts'
+import {
+  DEFAULT_DESKTOP_PROJECT_SORT_MODE,
+  type DesktopProjectSortMode,
+} from '../../../../shared/projects.ts'
 import type { DesktopPendingInteraction } from '../../../../shared/session-live.ts'
 import { sessionsForProject, WORK_PROJECT_ID, type ProjectSummary } from '../../domain/project.ts'
+import { buildProjectSortSignals, sortProjects } from '../../domain/project-order.ts'
 import { sessionTitle, type SessionSummary } from '../../domain/session.ts'
 import type { AcpLiveSessionMeta } from '../acp/acp-session-store.ts'
-import type { AcpPermissionOption, AcpPermissionRequest } from '../acp/acp-types.ts'
+import type {
+  AcpHistorySessionItem,
+  AcpPermissionOption,
+  AcpPermissionRequest,
+} from '../acp/acp-types.ts'
 
 /** 快捷就地审批动作载体（同时兼容原生审批与 ACP 权限审批）。 */
 export type QuickApprovalPayload =
@@ -222,6 +231,50 @@ function selectSpacePreviewSessions(
     .slice(0, 5)
 }
 
+function buildSpacePreviewGroup(options: {
+  readonly space: ProjectSummary
+  readonly selectedProjectId: string | null
+  readonly sessions: readonly SessionSummary[]
+  readonly unreadSet: ReadonlySet<string>
+  readonly awaitingSet: ReadonlySet<string>
+  readonly pendingInteractionsBySession: Readonly<
+    Record<string, readonly DesktopPendingInteraction[]>
+  >
+  readonly nativeActivities: Readonly<Record<string, DesktopSessionActivity>>
+  readonly acpLiveSessions: readonly AcpLiveSessionMeta[]
+}): ProjectPreviewGroup {
+  const { space, selectedProjectId, sessions, unreadSet, awaitingSet } = options
+  const isWork = space.id === WORK_PROJECT_ID
+  const nativeItems = sessionsForProject(sessions, space).map(session =>
+    buildNativePreviewItem({
+      session,
+      projectId: space.id,
+      unread: unreadSet.has(session.sessionId),
+      awaiting: awaitingSet.has(session.sessionId),
+      interactions: options.pendingInteractionsBySession[session.sessionId] ?? [],
+      activity: options.nativeActivities[session.sessionId],
+    }),
+  )
+  const acpItems = options.acpLiveSessions
+    .filter(meta => meta.projectId === space.id)
+    .map(meta => buildAcpPreviewItem(meta, space.id))
+  const combined = [...nativeItems, ...acpItems]
+  return {
+    projectId: space.id,
+    name: isWork ? 'Work' : space.name,
+    subtitle: isWork ? '工作空间' : space.displayPath,
+    isWork,
+    active: selectedProjectId === space.id,
+    pendingCount: combined.filter(
+      item => item.statusKind === 'approval' || item.statusKind === 'question',
+    ).length,
+    runningCount: combined.filter(item => item.statusKind === 'running').length,
+    errorCount: combined.filter(item => item.statusKind === 'error').length,
+    unreadCount: combined.filter(item => item.statusKind === 'unread').length,
+    sessions: selectSpacePreviewSessions(combined),
+  }
+}
+
 /** 聚合 Work 空间与代码项目下的原生与 ACP 会话预览，并输出项目选择器微徽标汇总。 */
 export function buildProjectPreviewModel(input: {
   readonly workProject: ProjectSummary | null
@@ -235,62 +288,53 @@ export function buildProjectPreviewModel(input: {
   >
   readonly nativeActivities: Readonly<Record<string, DesktopSessionActivity>>
   readonly acpLiveSessions: readonly AcpLiveSessionMeta[]
+  readonly acpHistorySessions?:
+    readonly Pick<AcpHistorySessionItem, 'projectId' | 'cwd' | 'updatedAt'>[] | undefined
+  readonly projectSortMode?: DesktopProjectSortMode | undefined
+  readonly projectActivityTimestamps?: Readonly<Record<string, number>> | undefined
+  readonly fallbackManualOrder?: readonly string[] | undefined
 }): {
   readonly badge: ProjectSelectorBadgeSummary
   readonly groups: readonly ProjectPreviewGroup[]
 } {
+  const signalsByProjectId = buildProjectSortSignals({
+    projects: input.projects,
+    sessions: input.sessions,
+    unreadSessionIds: input.unreadSessionIds,
+    awaitingResponseSessionIds: input.awaitingResponseSessionIds,
+    pendingInteractionsBySession: input.pendingInteractionsBySession,
+    nativeActivities: input.nativeActivities,
+    acpLiveSessions: input.acpLiveSessions,
+    acpHistorySessions: input.acpHistorySessions,
+    projectActivityTimestamps: input.projectActivityTimestamps,
+  })
+  const orderedProjects = sortProjects({
+    projects: input.projects,
+    mode: input.projectSortMode ?? DEFAULT_DESKTOP_PROJECT_SORT_MODE,
+    signalsByProjectId,
+    fallbackManualOrder: input.fallbackManualOrder,
+  })
   const spaces: readonly ProjectSummary[] =
-    input.workProject !== null ? [input.workProject, ...input.projects] : input.projects
+    input.workProject !== null ? [input.workProject, ...orderedProjects] : orderedProjects
   const unreadSet = new Set(input.unreadSessionIds)
   const awaitingSet = new Set(input.awaitingResponseSessionIds)
-  let totalPending = 0
-  let totalRunning = 0
-  let totalUnread = 0
-
-  const groups: ProjectPreviewGroup[] = spaces.map(space => {
-    const isWork = space.id === WORK_PROJECT_ID
-    const nativeItems = sessionsForProject(input.sessions, space).map(session =>
-      buildNativePreviewItem({
-        session,
-        projectId: space.id,
-        unread: unreadSet.has(session.sessionId),
-        awaiting: awaitingSet.has(session.sessionId),
-        interactions: input.pendingInteractionsBySession[session.sessionId] ?? [],
-        activity: input.nativeActivities[session.sessionId],
-      }),
-    )
-    const acpItems = input.acpLiveSessions
-      .filter(meta => meta.projectId === space.id)
-      .map(meta => buildAcpPreviewItem(meta, space.id))
-    const combined = [...nativeItems, ...acpItems]
-    const pendingCount = combined.filter(
-      item => item.statusKind === 'approval' || item.statusKind === 'question',
-    ).length
-    const runningCount = combined.filter(item => item.statusKind === 'running').length
-    const errorCount = combined.filter(item => item.statusKind === 'error').length
-    const unreadCount = combined.filter(item => item.statusKind === 'unread').length
-    totalPending += pendingCount
-    totalRunning += runningCount
-    totalUnread += unreadCount
-    return {
-      projectId: space.id,
-      name: isWork ? 'Work' : space.name,
-      subtitle: isWork ? '工作空间' : space.displayPath,
-      isWork,
-      active: input.selectedProjectId === space.id,
-      pendingCount,
-      runningCount,
-      errorCount,
-      unreadCount,
-      sessions: selectSpacePreviewSessions(combined),
-    }
-  })
-
+  const groups = spaces.map(space =>
+    buildSpacePreviewGroup({
+      space,
+      selectedProjectId: input.selectedProjectId,
+      sessions: input.sessions,
+      unreadSet,
+      awaitingSet,
+      pendingInteractionsBySession: input.pendingInteractionsBySession,
+      nativeActivities: input.nativeActivities,
+      acpLiveSessions: input.acpLiveSessions,
+    }),
+  )
   return {
     badge: {
-      pendingCount: totalPending,
-      runningCount: totalRunning,
-      unreadCount: totalUnread,
+      pendingCount: groups.reduce((sum, group) => sum + group.pendingCount, 0),
+      runningCount: groups.reduce((sum, group) => sum + group.runningCount, 0),
+      unreadCount: groups.reduce((sum, group) => sum + group.unreadCount, 0),
     },
     groups,
   }

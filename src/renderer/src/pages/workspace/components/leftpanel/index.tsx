@@ -6,6 +6,7 @@
 import { Briefcase, ChevronDown, Copy, Folder, FolderKanban, FolderOpen } from 'lucide-react'
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { WORK_PROJECT_ID, type ProjectSummary } from '../../../../domain/project.ts'
+import { DEFAULT_DESKTOP_PROJECT_SORT_MODE } from '../../../../domain/project-order.ts'
 import {
   useOptionalAcp,
   useOptionalAcpLiveSessionsMeta,
@@ -75,14 +76,55 @@ function buildProjectContextMenuItems(
   return items
 }
 
+function useLeftPanelPreviewModel() {
+  const snapshot = useWorkspaceSnapshot()
+  const acp = useOptionalAcp()
+  const acpMetaList = useOptionalAcpLiveSessionsMeta()
+  const nativeActivities = useOptionalNativeSessionActivities()
+  const projectSortMode = snapshot.settings?.projectSortMode ?? DEFAULT_DESKTOP_PROJECT_SORT_MODE
+  const acpHistory = acp?.history
+  const previewModel = useMemo(
+    () =>
+      buildProjectPreviewModel({
+        workProject: snapshot.workProject ?? null,
+        projects: snapshot.projects ?? [],
+        selectedProjectId: snapshot.selectedProjectId,
+        sessions: snapshot.sessions ?? [],
+        unreadSessionIds: snapshot.unreadSessionIds ?? [],
+        awaitingResponseSessionIds: snapshot.awaitingResponseSessionIds ?? [],
+        pendingInteractionsBySession: snapshot.pendingInteractionsBySession ?? {},
+        nativeActivities,
+        acpLiveSessions: acpMetaList,
+        acpHistorySessions: acpHistory,
+        projectSortMode,
+        projectActivityTimestamps: snapshot.projectActivityTimestamps,
+        fallbackManualOrder: snapshot.projectManualOrder,
+      }),
+    [
+      acpHistory,
+      acpMetaList,
+      nativeActivities,
+      projectSortMode,
+      snapshot.awaitingResponseSessionIds,
+      snapshot.pendingInteractionsBySession,
+      snapshot.projectActivityTimestamps,
+      snapshot.projectManualOrder,
+      snapshot.projects,
+      snapshot.selectedProjectId,
+      snapshot.sessions,
+      snapshot.unreadSessionIds,
+      snapshot.workProject,
+    ],
+  )
+  return { acp, projectSortMode, previewModel }
+}
+
 /** 左栏负责顶部单项目选择、全局会话预览入口、模式切换以及当前模式的导航面板。 */
 export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
   const store = useWorkspaceStore()
   const workspace = useProjectWorkspace()
   const snapshot = useWorkspaceSnapshot()
-  const acp = useOptionalAcp()
-  const acpMetaList = useOptionalAcpLiveSessionsMeta()
-  const nativeActivities = useOptionalNativeSessionActivities()
+  const { acp, projectSortMode, previewModel } = useLeftPanelPreviewModel()
   const executeQuickApproval = useQuickApprovalExecutor()
   const modes = useModes()
   const navigationView = snapshot.navigationView ?? snapshot.activeView
@@ -96,31 +138,6 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
   const { openContextMenu, contextMenuNode } = useContextMenu()
   const focusedProject = snapshot.projects.find(
     project => project.id === snapshot.selectedProjectId,
-  )
-  const previewModel = useMemo(
-    () =>
-      buildProjectPreviewModel({
-        workProject: snapshot.workProject ?? null,
-        projects: snapshot.projects ?? [],
-        selectedProjectId: snapshot.selectedProjectId,
-        sessions: snapshot.sessions ?? [],
-        unreadSessionIds: snapshot.unreadSessionIds ?? [],
-        awaitingResponseSessionIds: snapshot.awaitingResponseSessionIds ?? [],
-        pendingInteractionsBySession: snapshot.pendingInteractionsBySession ?? {},
-        nativeActivities,
-        acpLiveSessions: acpMetaList,
-      }),
-    [
-      acpMetaList,
-      nativeActivities,
-      snapshot.awaitingResponseSessionIds,
-      snapshot.pendingInteractionsBySession,
-      snapshot.projects,
-      snapshot.selectedProjectId,
-      snapshot.sessions,
-      snapshot.unreadSessionIds,
-      snapshot.workProject,
-    ],
   )
   const handleSelectPreviewSession = (item: ProjectPreviewSessionItem) => {
     if (item.kind === 'acp') {
@@ -190,9 +207,15 @@ export function LeftPanel({ searchTrigger }: { searchTrigger: ReactNode }) {
           anchorRef={focusMenuAnchor}
           groups={previewModel.groups}
           workspaceCapability={snapshot.workspaceCapability}
+          sortMode={projectSortMode}
           onSelectProject={workspace.selectProject}
           onSelectSession={handleSelectPreviewSession}
           onQuickApproval={executeQuickApproval}
+          onReorderProjects={orderedProjectIds => {
+            if (typeof store.reorderProjectsByIds === 'function') {
+              void store.reorderProjectsByIds(orderedProjectIds)
+            }
+          }}
           onCreateProject={workspace.createWorkspace}
           onOpenProjectManagement={() => {
             store.openSettings('projects')

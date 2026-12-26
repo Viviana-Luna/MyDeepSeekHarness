@@ -24,6 +24,7 @@ import type {
   DesktopOsNotificationMode,
   DesktopToastPosition,
 } from '../../shared/appearance.ts'
+import type { DesktopProjectSortMode } from '../../shared/projects.ts'
 import { sameShortcutOverrides, type DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 import { migrateLegacyDesktopSettingsFiles } from './desktop-settings-migration.ts'
 import {
@@ -62,6 +63,7 @@ export type {
   DesktopOsNotificationMode,
   DesktopToastPosition,
 } from '../../shared/appearance.ts'
+export type { DesktopProjectSortMode } from '../../shared/projects.ts'
 export type { DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 export {
   DESKTOP_BACKGROUND_LAYERS,
@@ -108,6 +110,7 @@ export interface DesktopSettingsSnapshot {
   editorLigatures: boolean
   editorAutoSave: boolean
   editorMarkdownDefaultView: DesktopMarkdownDefaultView
+  projectSortMode: DesktopProjectSortMode
   closeBehavior: DesktopCloseBehavior
   notificationsEnabled: boolean
   notifyOnApproval: boolean

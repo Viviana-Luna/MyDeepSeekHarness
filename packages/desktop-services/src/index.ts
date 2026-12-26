@@ -248,6 +248,10 @@ export class MydshProjectsRemote extends TypertRemoteService {
     return this.registry.reorder(projectId, beforeProjectId, this.workDirectory)
   }
   @Remote
+  setOrder(projectIds: readonly string[]): Promise<readonly DesktopManagedProject[]> {
+    return this.registry.setOrder(projectIds, this.workDirectory)
+  }
+  @Remote
   reorderSession(
     projectId: string,
     sessionId: string,

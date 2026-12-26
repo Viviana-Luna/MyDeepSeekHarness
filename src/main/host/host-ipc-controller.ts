@@ -284,7 +284,11 @@ async function invokeHostCall(
             liveStreams.getController()?.signal,
           )
     if (operation === 'listWorkspaces') await projectController.syncFromWorkspaceBaseline(value)
-    if (operation === 'listManagedProjects' || operation === 'reorderManagedProject') {
+    if (
+      operation === 'listManagedProjects' ||
+      operation === 'reorderManagedProject' ||
+      operation === 'setManagedProjectOrder'
+    ) {
       await projectController.syncFromManagedProjects(value)
     }
     if (

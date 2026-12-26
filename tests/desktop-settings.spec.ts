@@ -67,6 +67,7 @@ describe('Electron 自有桌面设置', () => {
       editorLigatures: false,
       editorAutoSave: true,
       editorMarkdownDefaultView: 'preview',
+      projectSortMode: 'recent',
       closeBehavior: 'ask',
       notificationsEnabled: true,
       notifyOnApproval: true,

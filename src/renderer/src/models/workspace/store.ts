@@ -75,6 +75,15 @@ import {
   type ProjectSummary,
 } from '../../domain/project.ts'
 import {
+  persistProjectActivityTimestamps,
+  persistProjectManualOrder,
+  readProjectActivityTimestamps,
+  readProjectManualOrder,
+  recordProjectActivityTimestamp,
+  removeProjectActivityTimestamp,
+  removeProjectFromManualOrder,
+} from '../../domain/project-order.ts'
+import {
   applyActivePathToProjects,
   findSessionOwnerSpace,
   findWorkspaceSpace,
@@ -146,6 +155,19 @@ import type { IslandContribution, ModeContribution } from '../../plugins/registr
 import { transitionWorkspaceView, type WorkspaceView } from './view.ts'
 import { isRecord } from '../../../../shared/validation.ts'
 
+const MUTATING_PROJECT_OPERATIONS = new Set<DesktopProjectOperation>([
+  'writeFile',
+  'createFile',
+  'createDirectory',
+  'renamePath',
+  'trashPath',
+  'gitStage',
+  'gitUnstage',
+  'gitCommit',
+  'gitCreateCommit',
+  'gitAiExecute',
+])
+
 const PROJECT_STORAGE_KEY = 'mydsh:selected-project'
 const SESSION_HISTORY_PAGE_SIZE = 25
 
@@ -205,6 +227,8 @@ export interface WorkspaceSnapshot {
   projects: readonly ProjectSummary[]
   managedProjects: readonly DesktopManagedProject[]
   activePathsByProject: Readonly<Record<string, string>>
+  projectActivityTimestamps: Readonly<Record<string, number>>
+  projectManualOrder: readonly string[]
   workWorkspacePath: string | null
   workProject: ProjectSummary | null
   orphanSessions: readonly SessionSummary[]
@@ -609,6 +633,7 @@ export class WorkspaceStore {
   }> = []
   private projectSelectionRestored = false
   private managedProjectsSupported = false
+  private projectOrderRequestSeq = 0
   private sessionTabsInitialized = false
   private sessionTabsRestored = false
   private persistedSessionTabs: PersistedSessionTabsState | null = null
@@ -670,6 +695,8 @@ export class WorkspaceStore {
       projects: [],
       managedProjects: [],
       activePathsByProject: readActiveProjectPaths(storage),
+      projectActivityTimestamps: readProjectActivityTimestamps(storage),
+      projectManualOrder: readProjectManualOrder(storage),
       workWorkspacePath: null,
       workProject: null,
       orphanSessions: [],
@@ -1941,6 +1968,9 @@ export class WorkspaceStore {
     this.autoSwitchedFromWorkToProjectId = null
     this.projectSelectionRestored = true
     persistProjectId(this.storage, selectedProjectId)
+    if (selectedProjectId !== null && selectedProjectId !== WORK_PROJECT_ID) {
+      this.touchProjectActivity(selectedProjectId)
+    }
     const switchingSpaces = selectedProjectId !== this.snapshot.selectedProjectId
     if (switchingSpaces) {
       this.rememberCurrentSpaceSession()
@@ -2285,6 +2315,9 @@ export class WorkspaceStore {
     this.projectSelectionRestored = true
     if (selectedProjectId !== this.snapshot.selectedProjectId) {
       persistProjectId(this.storage, selectedProjectId)
+    }
+    if (selectedProjectId !== null && selectedProjectId !== WORK_PROJECT_ID) {
+      this.touchProjectActivity(selectedProjectId)
     }
     let alignedProjects: readonly ProjectSummary[] | undefined
     let alignedActivePaths: Readonly<Record<string, string>> | undefined
@@ -3623,6 +3656,7 @@ export class WorkspaceStore {
     if (normalizeProjectPath(project.cwd) === normalizeProjectPath(cwd)) return
     const activePathsByProject = { ...this.snapshot.activePathsByProject, [projectId]: cwd }
     persistActiveProjectPaths(this.storage, activePathsByProject)
+    this.touchProjectActivity(projectId)
     this.set({
       activePathsByProject,
       projects: applyActivePathToProjects(this.snapshot.projects, projectId, cwd),
@@ -3729,6 +3763,7 @@ export class WorkspaceStore {
         ...(input.name === undefined ? {} : { name: input.name }),
         paths: [...input.paths],
       })) as DesktopManagedProject
+      this.touchProjectActivity(created.id)
       await this.refreshSessions()
       this.selectProject(created.id, true)
       return created
@@ -3750,11 +3785,91 @@ export class WorkspaceStore {
         ...(input.name === undefined ? {} : { name: input.name }),
         ...(input.paths === undefined ? {} : { paths: [...input.paths] }),
       })) as DesktopManagedProject
+      this.touchProjectActivity(updated.id)
       await this.refreshSessions()
       return updated
     } catch (error) {
       this.set({ error: errorMessage(error) })
       throw error
+    }
+  }
+
+  touchProjectActivity(projectId: string | null | undefined, timestamp = Date.now()): void {
+    const next = recordProjectActivityTimestamp(
+      this.snapshot.projectActivityTimestamps,
+      projectId,
+      timestamp,
+    )
+    if (next === this.snapshot.projectActivityTimestamps) return
+    persistProjectActivityTimestamps(this.storage, next)
+    this.set({ projectActivityTimestamps: next })
+  }
+
+  async reorderProjectsByIds(orderedProjectIds: readonly string[]): Promise<boolean> {
+    if (orderedProjectIds.length === 0) return false
+    const reorderList = <T extends { readonly id: string }>(items: readonly T[]): T[] => {
+      const byId = new Map(items.map(item => [item.id, item]))
+      const seen = new Set<string>()
+      const next: T[] = []
+      for (const id of orderedProjectIds) {
+        const matched = byId.get(id)
+        if (matched === undefined || seen.has(id)) continue
+        seen.add(id)
+        next.push(matched)
+      }
+      for (const item of items) {
+        if (!seen.has(item.id)) next.push(item)
+      }
+      return next
+    }
+    const previousProjects = this.snapshot.projects
+    const previousManaged = this.snapshot.managedProjects
+    const previousManualOrder = this.snapshot.projectManualOrder
+    const nextProjects = reorderList(previousProjects)
+    const nextManaged = reorderList(previousManaged)
+    const nextManualOrder = nextProjects.map(project => project.id)
+    const shouldSwitchToManual = this.snapshot.settings?.projectSortMode !== 'manual'
+
+    persistProjectManualOrder(this.storage, nextManualOrder)
+    this.set({
+      projects: nextProjects,
+      managedProjects: nextManaged,
+      projectManualOrder: nextManualOrder,
+      ...(shouldSwitchToManual && this.snapshot.settings !== null
+        ? { settings: { ...this.snapshot.settings, projectSortMode: 'manual' } }
+        : {}),
+      error: null,
+    })
+    if (shouldSwitchToManual) {
+      void this.updateSettings({ projectSortMode: 'manual' })
+    }
+    if (!this.managedProjectsSupported || this.snapshot.workspaceCapability !== 'available') {
+      return true
+    }
+
+    const seq = ++this.projectOrderRequestSeq
+    try {
+      const raw = await this.bridge.host.call('setManagedProjectOrder', {
+        projectIds: nextManaged.map(project => project.id),
+      })
+      if (seq !== this.projectOrderRequestSeq) return true
+      const parsed = parseManagedProjectsResult(raw)
+      if (parsed !== null) {
+        this.set({ managedProjects: parsed })
+      }
+      await this.refreshSessions()
+      return true
+    } catch (error) {
+      if (seq === this.projectOrderRequestSeq) {
+        persistProjectManualOrder(this.storage, previousManualOrder)
+        this.set({
+          projects: previousProjects,
+          managedProjects: previousManaged,
+          projectManualOrder: previousManualOrder,
+          error: errorMessage(error),
+        })
+      }
+      return false
     }
   }
 
@@ -3792,6 +3907,20 @@ export class WorkspaceStore {
       const nextActivePaths = { ...this.snapshot.activePathsByProject }
       delete nextActivePaths[projectId]
       persistActiveProjectPaths(this.storage, nextActivePaths)
+      const nextActivityTimestamps = removeProjectActivityTimestamp(
+        this.snapshot.projectActivityTimestamps,
+        projectId,
+      )
+      if (nextActivityTimestamps !== this.snapshot.projectActivityTimestamps) {
+        persistProjectActivityTimestamps(this.storage, nextActivityTimestamps)
+      }
+      const nextManualOrder = removeProjectFromManualOrder(
+        this.snapshot.projectManualOrder,
+        projectId,
+      )
+      if (nextManualOrder !== this.snapshot.projectManualOrder) {
+        persistProjectManualOrder(this.storage, nextManualOrder)
+      }
       const nextOpened = this.snapshot.openedSessionIds.filter(id => !affectedSet.has(id))
       const nextUnread = this.snapshot.unreadSessionIds.filter(id => !affectedSet.has(id))
       const nextPinned =
@@ -3811,6 +3940,8 @@ export class WorkspaceStore {
       }
       this.set({
         activePathsByProject: nextActivePaths,
+        projectActivityTimestamps: nextActivityTimestamps,
+        projectManualOrder: nextManualOrder,
         openedSessionIds: nextOpened,
         unreadSessionIds: nextUnread,
         pinnedSessionIds: nextPinned,
@@ -4890,6 +5021,18 @@ export class WorkspaceStore {
     const attachments = attachmentInput ?? this.snapshot.sessionAttachments[sessionId] ?? []
     const files = this.snapshot.sessionFiles[sessionId] ?? []
     if (text === '' && attachments.length === 0 && files.length === 0) return false
+    const session = this.snapshot.sessions.find(item => item.sessionId === sessionId)
+    if (session !== undefined) {
+      const owner = findSessionOwnerSpace({
+        session,
+        projects: this.snapshot.projects,
+        workProject: this.snapshot.workProject,
+        sessions: this.snapshot.sessions,
+      })
+      if (owner !== undefined && !isWorkProject(owner)) {
+        this.touchProjectActivity(owner.id)
+      }
+    }
     if (!textInput.startsWith('/')) return this.sendPrompt(sessionId, text, mode, attachments)
 
     const invocation = parseDesktopSlashInvocation(textInput)
@@ -5636,7 +5779,14 @@ export class WorkspaceStore {
       throw new Error('请先选择一个有工作目录的项目')
     if (project.projectAccessId === undefined)
       throw new Error('当前项目尚未进入受信任的项目访问范围')
-    return this.bridge.projects.call(operation, { ...payload, projectId: project.projectAccessId })
+    const result = await this.bridge.projects.call(operation, {
+      ...payload,
+      projectId: project.projectAccessId,
+    })
+    if (MUTATING_PROJECT_OPERATIONS.has(operation) && !isWorkProject(project)) {
+      this.touchProjectActivity(project.id)
+    }
+    return result
   }
 
   async revealProject(projectId: string): Promise<boolean> {

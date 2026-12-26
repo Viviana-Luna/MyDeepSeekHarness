@@ -30,6 +30,11 @@ import {
   type DesktopOsNotificationMode,
   type DesktopToastPosition,
 } from '../../shared/appearance.ts'
+import {
+  DEFAULT_DESKTOP_PROJECT_SORT_MODE,
+  DESKTOP_PROJECT_SORT_MODES,
+  type DesktopProjectSortMode,
+} from '../../shared/projects.ts'
 import { parseShortcutOverrides, type DesktopShortcutOverrides } from '../../shared/shortcuts.ts'
 import { isRecord } from '../../shared/validation.ts'
 import {
@@ -59,6 +64,7 @@ export interface DesktopSettingsPatch {
   editorLigatures?: boolean
   editorAutoSave?: boolean
   editorMarkdownDefaultView?: DesktopMarkdownDefaultView
+  projectSortMode?: DesktopProjectSortMode
   closeBehavior?: DesktopCloseBehavior
   notificationsEnabled?: boolean
   notifyOnApproval?: boolean
@@ -87,6 +93,7 @@ export interface StoredDesktopSettings {
   editorLigatures: boolean
   editorAutoSave: boolean
   editorMarkdownDefaultView: DesktopMarkdownDefaultView
+  projectSortMode: DesktopProjectSortMode
   closeBehavior: DesktopCloseBehavior
   notificationsEnabled: boolean
   notifyOnApproval: boolean
@@ -127,6 +134,7 @@ export const DEFAULT_STORED_DESKTOP_SETTINGS: StoredDesktopSettings = {
   editorLigatures: false,
   editorAutoSave: true,
   editorMarkdownDefaultView: 'preview',
+  projectSortMode: DEFAULT_DESKTOP_PROJECT_SORT_MODE,
   closeBehavior: 'ask',
   notificationsEnabled: true,
   notifyOnApproval: true,
@@ -158,6 +166,7 @@ export const PATCHABLE_DESKTOP_SETTINGS_FIELDS = [
   'editorLigatures',
   'editorAutoSave',
   'editorMarkdownDefaultView',
+  'projectSortMode',
   'closeBehavior',
   'notificationsEnabled',
   'notifyOnApproval',
@@ -207,6 +216,7 @@ const SETTINGS_VERSION_SCHEMAS: Record<SupportedSettingsVersion, StoredSettingsV
       'emptyConversationPosition',
       'editorAutoSave',
       'editorMarkdownDefaultView',
+      'projectSortMode',
       'closeBehavior',
       'notificationsEnabled',
       'notifyOnApproval',
@@ -327,6 +337,13 @@ const STORED_FIELD_APPLIERS: {
       raw,
       DESKTOP_MARKDOWN_DEFAULT_VIEWS,
       'Markdown 默认视图必须是 preview 或 source',
+    )
+  },
+  projectSortMode: (t, raw) => {
+    t.projectSortMode = normalizeEnumValue(
+      raw,
+      DESKTOP_PROJECT_SORT_MODES,
+      '项目排序规则必须是 recent、active、manual、name 或 created',
     )
   },
   closeBehavior: (t, raw) => {

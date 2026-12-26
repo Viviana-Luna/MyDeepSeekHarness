@@ -17,7 +17,10 @@ import type {
   DesktopImageAttachment,
 } from '../../../shared/image-attachments.ts'
 import type { DesktopFileReferenceCandidate } from '../../../shared/file-references.ts'
-import type { DesktopDroppedDirectoriesResult } from '../../../shared/projects.ts'
+import type {
+  DesktopDroppedDirectoriesResult,
+  DesktopProjectSortMode,
+} from '../../../shared/projects.ts'
 import type { DesktopProjectEvent } from '../../../shared/project-events.ts'
 import type {
   DesktopInteractionReceipt,
@@ -63,6 +66,7 @@ export type {
   DesktopOsNotificationMode,
   DesktopToastPosition,
 } from '../../../shared/appearance.ts'
+export type { DesktopProjectSortMode } from '../../../shared/projects.ts'
 export type { DesktopShortcutOverrides } from '../../../shared/shortcuts.ts'
 export type {
   DesktopUpdateDownloadProgress,
@@ -96,6 +100,7 @@ export interface DesktopSettings {
   editorLigatures: boolean
   editorAutoSave?: boolean
   editorMarkdownDefaultView?: DesktopMarkdownDefaultView
+  projectSortMode?: DesktopProjectSortMode
   closeBehavior?: DesktopCloseBehavior
   notificationsEnabled?: boolean
   notifyOnApproval?: boolean

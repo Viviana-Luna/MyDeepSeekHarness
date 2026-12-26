@@ -2,6 +2,7 @@
  * 设置中心全分页、归档恢复、无障碍降级、透明合成与多尺寸响应式验收套件。
  */
 import { verifyInAppNotificationToaster } from './in-app-notifications-verifier.ts'
+import { verifyProjectOrderSettingsAndReorder } from './project-order-verifier.ts'
 import {
   verifyAppearanceModelsAndPresetsPages,
   verifyArchivedSessionsAndDeletion,
@@ -30,5 +31,6 @@ export async function runSettingsSuite(state: LocalVerifyState): Promise<void> {
   await verifyInAppNotificationToaster(state)
   await verifyCanvasMaterialAndWindowComposition(state)
   await verifyMultiSizeResponsiveAndRightTabs(state)
+  await verifyProjectOrderSettingsAndReorder(state)
   assertSuiteInvariants('settings', state)
 }

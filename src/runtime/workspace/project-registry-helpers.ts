@@ -215,6 +215,53 @@ export function reorderProjectSessionIds(
   return [...remaining.slice(0, insertAt), sessionId, ...remaining.slice(insertAt)]
 }
 
+/**
+ * 按指定项目 ID 顺序重排受管项目列表；忽略不存在或重复的 ID，
+ * 并把未在参数中列出的既有项目（如并发新建项）按原相对顺序追加在末尾。
+ */
+export function applyManagedProjectOrder(
+  projects: readonly DesktopManagedProject[],
+  orderedIds: readonly string[],
+): { readonly projects: DesktopManagedProject[]; readonly changed: boolean } {
+  const byId = new Map(projects.map(project => [project.id, project]))
+  const seen = new Set<string>()
+  const next: DesktopManagedProject[] = []
+  for (const id of orderedIds) {
+    const matched = byId.get(id)
+    if (matched === undefined || seen.has(id)) continue
+    seen.add(id)
+    next.push(matched)
+  }
+  for (const project of projects) {
+    if (!seen.has(project.id)) next.push(project)
+  }
+  const changed =
+    next.length !== projects.length || next.some((item, index) => item.id !== projects[index]?.id)
+  return { projects: next, changed }
+}
+
+/** 按锚点项目 ID 将单个受管项目移到指定位置（`beforeProjectId === null` 时移至末尾）。 */
+export function moveManagedProjectBefore(
+  projects: readonly DesktopManagedProject[],
+  projectId: string,
+  beforeProjectId: string | null,
+): { readonly projects: DesktopManagedProject[]; readonly changed: boolean } {
+  const moving = projects.find(project => project.id === projectId)
+  if (moving === undefined) throw new Error('目标项目不存在')
+  if (beforeProjectId !== null && !projects.some(item => item.id === beforeProjectId)) {
+    throw new Error('排序锚点项目不存在')
+  }
+  if (beforeProjectId === projectId) return { projects: [...projects], changed: false }
+  const remaining = projects.filter(project => project.id !== projectId)
+  const insertAt =
+    beforeProjectId === null
+      ? remaining.length
+      : remaining.findIndex(project => project.id === beforeProjectId)
+  const next = [...remaining.slice(0, insertAt), moving, ...remaining.slice(insertAt)]
+  const changed = next.some((item, index) => item.id !== projects[index]?.id)
+  return { projects: next, changed }
+}
+
 function clampProjectName(raw: string, suffix: string = ''): string {
   const normalized = normalizeManagedProjectName(raw) || '未命名项目'
   const budget = Math.max(1, MAX_PROJECT_NAME_LENGTH - suffix.length)

@@ -477,4 +477,120 @@ describe('ProjectFocusPreviewMenu 交互行为', () => {
     )
     expect(screen.queryByRole('menu', { name: 'Alpha 活跃会话详情' })).toBeNull()
   })
+
+  it('在项目选择器内支持按排序规则展示、拖拽与 Alt+方向键手动调序且不关闭菜单', () => {
+    const anchorRef = createRef<HTMLButtonElement>()
+    const onReorderProjects = vi.fn()
+    const onOpenProjectManagement = vi.fn()
+    const onDismiss = vi.fn()
+    const groups = [
+      {
+        projectId: 'project:work',
+        name: 'Work',
+        subtitle: '工作空间',
+        isWork: true,
+        active: false,
+        pendingCount: 0,
+        runningCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        sessions: [],
+      },
+      {
+        projectId: 'proj-a',
+        name: 'Alpha',
+        subtitle: '/work/alpha',
+        isWork: false,
+        active: true,
+        pendingCount: 0,
+        runningCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        sessions: [],
+      },
+      {
+        projectId: 'proj-b',
+        name: 'Beta',
+        subtitle: '/work/beta',
+        isWork: false,
+        active: false,
+        pendingCount: 0,
+        runningCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        sessions: [],
+      },
+      {
+        projectId: 'proj-c',
+        name: 'Gamma',
+        subtitle: '/work/gamma',
+        isWork: false,
+        active: false,
+        pendingCount: 0,
+        runningCount: 0,
+        errorCount: 0,
+        unreadCount: 0,
+        sessions: [],
+      },
+    ]
+
+    render(
+      <div>
+        <button ref={anchorRef} type="button">
+          Alpha
+        </button>
+        <ProjectFocusPreviewMenu
+          open
+          anchorRef={anchorRef}
+          workspaceCapability="available"
+          sortMode="recent"
+          groups={groups}
+          onSelectProject={vi.fn()}
+          onSelectSession={vi.fn()}
+          onQuickApproval={vi.fn(async () => undefined)}
+          onReorderProjects={onReorderProjects}
+          onCreateProject={vi.fn()}
+          onOpenProjectManagement={onOpenProjectManagement}
+          onDismiss={onDismiss}
+        />
+      </div>,
+    )
+
+    const alphaRow = screen.getByRole('menuitemradio', { name: /Alpha/ })
+    const gammaRow = screen.getByRole('menuitemradio', { name: /Gamma/ })
+    expect(gammaRow.getAttribute('draggable')).toBe('true')
+    expect(screen.getByRole('menuitem', { name: /Work/ }).getAttribute('draggable')).toBe('false')
+
+    vi.spyOn(alphaRow, 'getBoundingClientRect').mockReturnValue({
+      top: 100,
+      bottom: 140,
+      left: 0,
+      right: 200,
+      width: 200,
+      height: 40,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    })
+
+    const dataTransfer = { effectAllowed: '', dropEffect: '', setData: vi.fn() }
+    fireEvent.dragStart(gammaRow, { dataTransfer })
+    fireEvent.dragOver(alphaRow, { clientY: 105, dataTransfer })
+    fireEvent.drop(alphaRow, { clientY: 105, dataTransfer })
+
+    expect(onReorderProjects).toHaveBeenCalledWith(['proj-c', 'proj-a', 'proj-b'])
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    // Alt + 上方向键可将当前聚焦项目上移一位
+    onReorderProjects.mockClear()
+    gammaRow.focus()
+    fireEvent.keyDown(gammaRow, { key: 'ArrowUp', altKey: true })
+    expect(onReorderProjects).toHaveBeenCalledWith(['proj-a', 'proj-c', 'proj-b'])
+
+    // 点击标题栏排序规则按钮可直达项目管理设置页
+    const sortButton = screen.getByRole('button', { name: /当前排序规则：最近操作/ })
+    fireEvent.click(sortButton)
+    expect(onOpenProjectManagement).toHaveBeenCalledTimes(1)
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
 })

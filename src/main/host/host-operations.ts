@@ -47,6 +47,7 @@ import {
   parseDeleteManagedProjectArgument,
   parseReorderManagedProjectArgument,
   parseReorderManagedProjectSessionArgument,
+  parseSetManagedProjectOrderArgument,
   parseUpdateManagedProjectArgument,
 } from './host-project-validators.ts'
 
@@ -102,6 +103,7 @@ export const DSH_HOST_OPERATIONS = [
   'createManagedProject',
   'updateManagedProject',
   'reorderManagedProject',
+  'setManagedProjectOrder',
   'reorderManagedProjectSession',
   'attachManagedProjectSession',
   'deleteManagedProject',
@@ -341,6 +343,12 @@ export const OPERATION_CANDIDATES: Record<DshHostOperation, readonly RpcCandidat
     {
       endpoint: 'mydshProjects/reorder',
       payload: value => ({ args: parseReorderManagedProjectArgument(value) }),
+    },
+  ],
+  setManagedProjectOrder: [
+    {
+      endpoint: 'mydshProjects/setOrder',
+      payload: value => ({ args: parseSetManagedProjectOrderArgument(value) }),
     },
   ],
   reorderManagedProjectSession: [

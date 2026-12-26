@@ -3,7 +3,7 @@
  * 在左侧栏收缩态下常驻承接当前工作区显示、跨工作区切换、后台未读提示与整组关闭。
  * 运行在 renderer；仅持有菜单展开状态，不创建额外订阅或后台资源。
  */
-import { Check, ChevronDown, Folder, FolderKanban, FolderPlus, LoaderCircle, X } from 'lucide-react'
+import { ChevronDown, Folder, LoaderCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   resolveDraftProject,
@@ -11,6 +11,7 @@ import {
   WORK_PROJECT_ID,
   type ProjectSummary,
 } from '../../domain/project.ts'
+import { useSortedProjects } from '../../hooks/useSortedProjects.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import type { WorkspaceSnapshot } from '../../models/workspace/store.ts'
 import { AnchoredMenu } from '../../shared/ui/AnchoredMenu.tsx'
@@ -25,6 +26,7 @@ import type { GitSummary } from '../source-control/source-control-types.ts'
 import { useWorkspaceTabs } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { resolveWorkTabGroups, useOptionalWorkTabs } from '../workspace-tabs/useWorkTabs.ts'
 import type { WorkTabGroup } from '../workspace-tabs/work-tab-groups.ts'
+import { ComposerWorkspaceMenuContent } from './ComposerWorkspaceMenuContent.tsx'
 import { buildWorkspaceMenuSummary, type WorkspaceMenuEntry } from './workspace-bar-model.ts'
 import styles from './ComposerWorkspaceBar.module.css'
 
@@ -83,92 +85,6 @@ function resolveMatchedBranchSummary(options: {
     return null
   }
   return gitSummary
-}
-
-function WorkspaceMenuContent({
-  entries,
-  canCreateWorkspace,
-  showCloseGroup,
-  onSelect,
-  onCloseGroup,
-  onCreate,
-  onOpenProjectManagement,
-}: {
-  readonly entries: readonly WorkspaceMenuEntry[]
-  readonly canCreateWorkspace: boolean
-  readonly showCloseGroup: boolean
-  readonly onSelect: (entry: WorkspaceMenuEntry) => void
-  readonly onCloseGroup: (group: WorkTabGroup) => void
-  readonly onCreate: () => void
-  readonly onOpenProjectManagement: () => void
-}) {
-  return (
-    <>
-      {entries.length === 0 ? (
-        <p className={styles.empty}>暂无可用项目</p>
-      ) : (
-        entries.map(entry => (
-          <div key={entry.id} className={styles.row}>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked={entry.isSelected}
-              className={styles.option}
-              onClick={() => {
-                onSelect(entry)
-              }}
-            >
-              <span className={styles.mark}>
-                {entry.isSelected && <Check size={14} aria-hidden="true" />}
-              </span>
-              <span className={styles.optionText}>
-                <strong>{entry.name}</strong>
-                <small>{entry.detail}</small>
-              </span>
-              {entry.running && <SessionRunningIndicator size={13} />}
-              {entry.unreadCount > 0 && (
-                <span className={styles.unreadBadge} aria-label="有未读更新">
-                  {entry.unreadCount}
-                </span>
-              )}
-            </button>
-            {showCloseGroup && entry.group !== undefined && entry.group.tabs.length > 0 && (
-              <button
-                type="button"
-                role="menuitem"
-                className={joinClasses('session-group-close', styles.closeGroup)}
-                aria-label={`关闭 ${entry.name} 的全部标签`}
-                title="关闭此项目的全部标签"
-                onClick={() => {
-                  onCloseGroup(entry.group!)
-                }}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        ))
-      )}
-      {canCreateWorkspace && (
-        <>
-          {entries.length > 0 && <hr className={styles.divider} />}
-          <button type="button" role="menuitem" className={styles.createAction} onClick={onCreate}>
-            <FolderPlus size={14} aria-hidden="true" />
-            <span>打开项目目录…</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className={styles.createAction}
-            onClick={onOpenProjectManagement}
-          >
-            <FolderKanban size={14} aria-hidden="true" />
-            <span>项目管理…</span>
-          </button>
-        </>
-      )}
-    </>
-  )
 }
 
 function switchActiveWorkspaceTarget(options: {
@@ -350,6 +266,11 @@ function buildWorkspaceBarActions(options: {
       setIsOpen(false)
       store.openSettings('projects')
     },
+    reorderProjects: (orderedProjectIds: readonly string[]) => {
+      if (typeof store.reorderProjectsByIds === 'function') {
+        void store.reorderProjectsByIds(orderedProjectIds)
+      }
+    },
   }
 }
 
@@ -366,6 +287,7 @@ function useWorkspaceBarState(options: {
   const { overrideProjectId, onSelectProject } = options
   const store = useWorkspaceStore()
   const snapshot = useWorkspaceSnapshot()
+  const { sortedProjects } = useSortedProjects()
   const projectWorkspace = useOptionalProjectWorkspace()
   const sourceControl = useOptionalSourceControl()
   const workspaceTabs = useWorkspaceTabs()
@@ -376,7 +298,7 @@ function useWorkspaceBarState(options: {
     setIsOpen(false)
   }, [])
 
-  const projects = snapshot.projects ?? []
+  const projects = sortedProjects
   const workProject = snapshot.workProject ?? null
   const allSpaces = useMemo(
     () => (workProject ? [workProject, ...projects] : projects),
@@ -604,11 +526,13 @@ export function ComposerWorkspaceBar({
             label="选择项目"
             onDismiss={state.dismiss}
           >
-            <WorkspaceMenuContent
+            <ComposerWorkspaceMenuContent
+              open={state.isOpen}
               entries={state.entries}
               canCreateWorkspace={state.canCreateWorkspace}
               showCloseGroup={state.showCloseGroup}
               onSelect={state.selectEntry}
+              onReorderProjects={state.reorderProjects}
               onCloseGroup={state.closeWorkspaceGroup}
               onCreate={state.openNewWorkspace}
               onOpenProjectManagement={state.openProjectManagement}

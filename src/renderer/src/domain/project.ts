@@ -35,6 +35,10 @@ interface ProjectSummaryBase {
   activeCwd?: string | undefined
   sessionCount: number
   lastActivity: number
+  /** 项目创建时间（毫秒时间戳），用于按创建时间排序。 */
+  createdAt?: number | undefined
+  /** 项目名下非空白原生会话的最近更新时间（毫秒时间戳），无真实会话时为 0。 */
+  latestSessionActivity?: number | undefined
 }
 
 /** 前端工作区摘要（代码项目或通用 Work 空间）。 */
@@ -244,6 +248,7 @@ export function deriveProjects(
         ...project,
         projectAccessId: project.id,
         source: 'legacy' as const,
+        latestSessionActivity: project.sessionCount > 0 ? project.lastActivity : 0,
       }))
       .toSorted(
         (left, right) =>
@@ -265,10 +270,17 @@ export function deriveProjects(
         displayPath: displayPath(session.cwd),
         sessionCount: 1,
         lastActivity: session.updatedAt,
+        latestSessionActivity: session.blank ? 0 : session.updatedAt,
       })
     } else {
       current.sessionCount += 1
       current.lastActivity = Math.max(current.lastActivity, session.updatedAt)
+      if (!session.blank) {
+        current.latestSessionActivity = Math.max(
+          current.latestSessionActivity ?? 0,
+          session.updatedAt,
+        )
+      }
     }
   }
   return [...projects.values()].toSorted(
@@ -331,6 +343,10 @@ function buildManagedProjectSummary(options: {
     },
     Date.parse(managed.updatedAt) || 0,
   )
+  const latestSessionActivity = visibleSessions.reduce(
+    (latest, session) => (session.blank ? latest : Math.max(latest, session.updatedAt)),
+    0,
+  )
   return {
     source: 'workspace',
     id: managed.id,
@@ -346,6 +362,8 @@ function buildManagedProjectSummary(options: {
     paths: pathEntries,
     sessionIds: orderedSessionIds,
     sessionCount: visibleSessions.length,
+    createdAt: Date.parse(managed.createdAt) || 0,
+    latestSessionActivity,
     lastActivity: visibleSessions.reduce(
       (latest, session) => Math.max(latest, session.updatedAt),
       latestWorkspaceTime,
@@ -372,6 +390,10 @@ function buildFallbackWorkspaceProject(options: {
     workspaceId: workspace.workspaceId,
     isPrimary: true,
   }
+  const latestSessionActivity = visibleSessions.reduce(
+    (latest, session) => (session.blank ? latest : Math.max(latest, session.updatedAt)),
+    0,
+  )
   return {
     source: 'workspace',
     id: projectIdForCwd(workspace.path),
@@ -384,6 +406,8 @@ function buildFallbackWorkspaceProject(options: {
     paths: [entry],
     sessionIds: [...workspace.sessionIds],
     sessionCount: visibleSessions.length,
+    createdAt: Date.parse(workspace.createdAt) || 0,
+    latestSessionActivity,
     lastActivity: visibleSessions.reduce(
       (latest, session) => Math.max(latest, session.updatedAt),
       Date.parse(workspace.updatedAt),

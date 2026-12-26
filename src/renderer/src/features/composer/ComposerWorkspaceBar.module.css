@@ -117,10 +117,39 @@ button.pill[aria-expanded='true'] > svg {
 }
 
 .row {
+  position: relative;
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 2px;
+}
+
+.rowDragging {
+  opacity: 0.52;
+}
+
+.rowDropBefore::before,
+.rowDropAfter::after {
+  position: absolute;
+  right: 8px;
+  left: 8px;
+  z-index: 4;
+  height: 2px;
+  content: '';
+  pointer-events: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 92%, white);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent),
+    0 0 9px color-mix(in srgb, var(--accent) 52%, transparent);
+}
+
+.rowDropBefore::before {
+  top: -1px;
+}
+
+.rowDropAfter::after {
+  bottom: -1px;
 }
 
 .option,
@@ -143,6 +172,28 @@ button.pill[aria-expanded='true'] > svg {
   flex: 1;
   min-width: 0;
   grid-template-columns: 18px minmax(0, 1fr) auto auto;
+}
+
+.optionReorderable {
+  grid-template-columns: 12px 18px minmax(0, 1fr) auto auto;
+  gap: 6px;
+}
+
+.grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  opacity: 0.34;
+  cursor: grab;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease;
+}
+
+.option:is(:hover, :focus-visible) .grip {
+  opacity: 0.82;
+  color: var(--muted);
 }
 
 .unreadBadge {
@@ -247,6 +298,7 @@ button.pill[aria-expanded='true'] > svg {
   .pill,
   .chevron,
   .option,
+  .grip,
   .createAction {
     transition: none;
   }
@@ -274,5 +326,10 @@ button.pill[aria-expanded='true'] > svg {
   .option[aria-checked='true'] {
     outline: 1px solid Highlight;
     outline-offset: -1px;
+  }
+  .rowDropBefore::before,
+  .rowDropAfter::after {
+    background: Highlight;
+    box-shadow: none;
   }
 }

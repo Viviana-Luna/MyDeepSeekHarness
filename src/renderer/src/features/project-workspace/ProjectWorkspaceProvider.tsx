@@ -1122,6 +1122,7 @@ export function ProjectWorkspaceProvider({ children }: { children: ReactNode }) 
             },
           }
         })
+        store.touchProjectActivity(requestProjectId)
         return true
       } catch (caught) {
         if (

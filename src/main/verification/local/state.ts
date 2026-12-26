@@ -298,6 +298,7 @@ const SUITE_CHECKERS: Record<LocalSuiteName, (state: LocalVerifyState) => Record
       narrowSettingsFits: Boolean(state.narrowSettingsFits),
       narrowRightPanelHidden: Boolean(state.narrowRightPanelHidden),
       rightTabsReady: Boolean(state.rightTabsReady),
+      projectOrderReady: Boolean(state.projectOrderReady),
     }),
   }
 

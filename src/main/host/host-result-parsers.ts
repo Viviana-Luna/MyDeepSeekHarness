@@ -204,6 +204,7 @@ export const OPERATION_RESULT_PARSERS: Partial<
   createManagedProject: parseDesktopManagedProject,
   updateManagedProject: parseDesktopManagedProject,
   reorderManagedProject: parseDesktopManagedProjectList,
+  setManagedProjectOrder: parseDesktopManagedProjectList,
   reorderManagedProjectSession: parseDesktopManagedProject,
   attachManagedProjectSession: parseDesktopManagedProject,
   deleteManagedProject: parseDesktopProjectDeleteResult,

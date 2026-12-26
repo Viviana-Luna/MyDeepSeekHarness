@@ -9,6 +9,15 @@ export const MAX_PROJECT_NAME_LENGTH = 120
 /** 单个项目允许配置的最大本地路径数量。 */
 export const MAX_PROJECT_PATHS = 24
 
+/** 项目选择器与工作区切换菜单的代码项目排序规则列表。 */
+export const DESKTOP_PROJECT_SORT_MODES = ['recent', 'active', 'manual', 'name', 'created'] as const
+
+/** 项目选择器排序规则：最近操作优先、活跃状态优先、手动排序、按名称或按创建时间。 */
+export type DesktopProjectSortMode = (typeof DESKTOP_PROJECT_SORT_MODES)[number]
+
+/** 默认项目排序规则：最近有操作的排在前面，尚未操作的排在后面。 */
+export const DEFAULT_DESKTOP_PROJECT_SORT_MODE: DesktopProjectSortMode = 'recent'
+
 /** 项目删除时对项目内会话（含活跃与已归档）的处理策略。 */
 export type DesktopProjectDeleteSessionAction = 'delete-sessions' | 'move-to-work'
 
