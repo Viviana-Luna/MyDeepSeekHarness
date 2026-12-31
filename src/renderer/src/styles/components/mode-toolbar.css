@@ -1,0 +1,220 @@
+/* 左侧模式轨导航栏：模式按钮、分组分隔线、滑动光学选中层、指示条、设置入口与角标。 */
+
+.workspace-toolbar-content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  -webkit-app-region: drag;
+}
+
+.session-search-trigger {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.session-search-trigger:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+/* 模式栏直接依托贯穿侧栏底部的 .mode-rail 沉降轨道，不再套独立外框，使顶部模式与底部设置形成统一通道。 */
+.view-tabs {
+  --view-tab-height: 34px;
+  --view-tab-gap: 6px;
+  --view-tab-divider-height: 1px;
+  --view-tab-divider-margin: 2px;
+  --view-tab-divider-step: calc(
+    var(--view-tab-gap) + var(--view-tab-divider-height) + var(--view-tab-divider-margin) * 2
+  );
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  width: 40px;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--view-tab-gap);
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+
+.view-tabs__divider {
+  width: 20px;
+  height: var(--view-tab-divider-height);
+  margin: var(--view-tab-divider-margin) 0;
+  flex: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line-strong) 78%, transparent);
+  pointer-events: none;
+}
+
+.view-tabs__indicator {
+  position: absolute;
+  z-index: -1;
+  inset: 3px 3px auto;
+  height: var(--view-tab-height);
+  border: 1px solid var(--mode-lens-border);
+  border-radius: 10px;
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+  /* 切换档位使用独立 CSS translate 属性，把 transform 留给 ElasticPress 镜像弹性形变。 */
+  translate: 0
+    calc(
+      var(--active-view-index) * (var(--view-tab-height) + var(--view-tab-gap)) +
+        var(--active-view-dividers, 0) * var(--view-tab-divider-step)
+    );
+  transform-origin: center;
+  transition: translate 240ms var(--panel-motion-ease);
+  pointer-events: none;
+}
+
+.view-tabs__worm {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  width: 2.5px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+}
+
+.view-tabs__worm[hidden] {
+  display: none;
+}
+
+.view-tabs button,
+.mode-settings {
+  position: relative;
+  display: grid;
+  width: 34px;
+  min-width: 0;
+  height: 34px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.view-tabs button:not(.is-active):hover,
+.mode-settings:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.view-tabs button.is-active {
+  color: var(--accent);
+}
+
+.view-tabs:has(button.is-active:hover) .view-tabs__indicator {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--mode-lens-border));
+}
+
+.view-tabs:has(button.is-active:active) .view-tabs__indicator,
+.view-tabs button:not(.is-active):active,
+.mode-settings:active {
+  background: var(--surface-active);
+  box-shadow: var(--relief-recessed);
+}
+
+.view-tabs button:focus-visible,
+.mode-settings:focus-visible {
+  outline-offset: -2px;
+}
+
+.mode-settings {
+  margin-top: auto;
+  -webkit-app-region: no-drag;
+}
+
+.count-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: var(--text-caption)/1 var(--font-mono);
+}
+
+.view-tabs .count-badge {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 9px;
+  pointer-events: none;
+}
+
+@media (prefers-contrast: more) {
+  .view-tabs:has(button.is-active:hover) .view-tabs__indicator {
+    box-shadow: none;
+  }
+
+  .view-tabs .view-tabs__indicator {
+    border-color: var(--text);
+  }
+
+  .view-tabs button.is-active {
+    color: var(--text);
+  }
+}
+
+@media (forced-colors: active) {
+  .view-tabs {
+    border-color: ButtonText;
+    box-shadow: none;
+  }
+
+  .view-tabs__indicator {
+    visibility: hidden;
+  }
+
+  .view-tabs__worm {
+    background: HighlightText;
+  }
+
+  .view-tabs button.is-active {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .view-tabs button:focus-visible,
+  .mode-settings:focus-visible {
+    outline-color: ButtonText;
+    outline-offset: 1px;
+  }
+
+  .view-tabs button.is-active:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -3px;
+  }
+}

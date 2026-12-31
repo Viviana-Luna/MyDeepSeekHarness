@@ -1,0 +1,448 @@
+/* 工作台组件样式总入口：按领域引入子样式模块，并承载侧栏会话行表面、输入区底栏胶囊与待办/计划停靠卡核心样式。 */
+@import './components/primitives.css';
+@import './components/project-selector.css';
+@import './components/project-groups.css';
+@import './components/project-overlays.css';
+@import './components/session-rows.css';
+@import './components/right-island-chrome.css';
+@import './components/mode-toolbar.css';
+@import './components/session-search.css';
+@import './components/alerts.css';
+@import './components/composer-attachments.css';
+@import './components/info-cards.css';
+
+/* ==================== 侧栏会话容器与交互表面 ==================== */
+
+.session-navigation {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 4px 8px;
+  overflow-y: auto;
+  /* 保持透明以透出父级 .sidebar-island 的单层液态玻璃材质，减少透明与强制色彩模式在 layout.css 统一回退实色。 */
+  background-color: transparent;
+}
+
+:root[data-platform='win32'] .session-navigation {
+  border-bottom-right-radius: max(0px, calc(var(--island-radius) - 1px));
+}
+
+.session-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 9px;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    transform var(--motion-quick-duration, 160ms)
+      var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
+}
+
+.session-row--pinned {
+  padding-left: 9px;
+}
+
+.session-row-shell:hover .session-row:not(.is-active),
+.session-row-shell:focus-within .session-row:not(.is-active) {
+  background: light-dark(rgb(255 255 255 / 0.54), rgb(255 255 255 / 0.095));
+  color: var(--text);
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.78), rgb(255 255 255 / 0.1));
+}
+
+.session-row.is-active {
+  border-color: transparent;
+  border-radius: 9px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 20%, transparent) 0%,
+    color-mix(
+        in srgb,
+        var(--accent) 9%,
+        light-dark(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.08))
+      )
+      100%
+  );
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.14)),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--glass-sidebar-divider, var(--line)));
+}
+
+.session-row-shell[draggable='true'] .session-row {
+  cursor: grab;
+}
+
+.session-row:active,
+.session-row-shell.is-dragging .session-row {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 25%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+  transform: scale(0.985);
+}
+
+.session-row-shell[draggable='true'] .session-row:active,
+.session-row-shell.is-dragging .session-row {
+  cursor: grabbing;
+}
+
+/* ==================== 输入区底栏工具与发送/停止胶囊 ==================== */
+
+.composer-card footer {
+  --composer-button-face: light-dark(rgb(255 255 255 / 0.54), rgb(255 255 255 / 0.085));
+  --composer-button-border: light-dark(rgb(15 23 42 / 0.11), rgb(255 255 255 / 0.15));
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.composer-tools {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+/* 输入区底栏动作统一采用同心全圆胶囊，呼应 18px 卡片外弧与圆形发送键。 */
+.composer-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--height-icon);
+  padding: 0 10px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--composer-button-border);
+  background: var(--composer-button-face);
+  box-shadow: var(--mydsh-btn-shadow);
+  color: var(--muted);
+  font-size: var(--text-control);
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.composer-tools .composer-plus-button,
+.composer-tools .composer-attachment-button,
+.composer-tools .composer-picker-button {
+  width: var(--height-icon);
+  flex: none;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.composer-tools > button:is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.composer-plus-button:disabled,
+.composer-picker-button:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
+@container composer (max-width: 300px) {
+  .composer-card footer {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .composer-actions {
+    margin-left: auto;
+  }
+}
+
+.composer-tools span {
+  font-size: var(--text-meta);
+}
+
+.composer-actions {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-command-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+}
+
+.send-button,
+.stop-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--height-send);
+  height: var(--height-send);
+  padding: 0;
+  line-height: 0;
+  border: 1px solid var(--composer-button-border);
+  border-radius: 50%;
+  box-shadow: var(--mydsh-btn-shadow);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.send-button > svg,
+.stop-button > svg {
+  display: block;
+}
+
+.send-button {
+  border-color: var(--mydsh-btn-primary-border);
+  background: var(--mydsh-btn-primary-face);
+  color: var(--mydsh-btn-primary-text);
+}
+
+.send-button:hover:not(:disabled) {
+  border-color: var(--mydsh-btn-primary-border-hover);
+  background: var(--mydsh-btn-primary-face-hover);
+}
+
+/* 空草稿禁用态改用柔和中性圆面，避免暗色背景下产生沉闷半透明蓝块，同时保持同源内嵌光影。 */
+.send-button:disabled {
+  border-color: var(--composer-button-border);
+  background: light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.08));
+  color: var(--faint);
+  opacity: 1;
+}
+
+.stop-button {
+  background: var(--composer-button-face);
+  color: var(--text);
+}
+
+.stop-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+}
+
+@media (prefers-contrast: more) {
+  .composer-card footer {
+    --composer-button-border: var(--line-strong);
+  }
+}
+
+@media (forced-colors: active) {
+  .composer-card footer {
+    --composer-button-border: ButtonText;
+    --mydsh-btn-shadow: none;
+  }
+
+  .send-button:disabled {
+    border-color: GrayText;
+    background: ButtonFace;
+    color: GrayText;
+  }
+}
+
+/* ==================== 待办与执行计划停靠卡 ==================== */
+
+.todo-card__body {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+
+.todo-card__body:not(:has(.todo-card__list)) {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: 999px;
+  border-color: var(--glass-popup-border);
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+.todo-card__body:has(.todo-card__list) {
+  width: 100%;
+  border-color: var(--glass-popup-border);
+  border-radius: 18px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+/* 与下方待发消息队列共存时，待办或执行计划铺满等宽并与队列合并为双层一体停靠卡。 */
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__body {
+  width: 100%;
+  margin-inline: 0;
+  border-radius: 14px 14px 0 0;
+  border-bottom: 0;
+  box-shadow:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.2)),
+    0 0 0 0.5px light-dark(rgb(15 23 42 / 0.1), transparent);
+}
+
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__toggle {
+  min-height: 34px;
+  padding: 4px 10px 4px 12px;
+  gap: 8px;
+  border-radius: 0;
+}
+
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__list {
+  margin: 0;
+}
+
+.todo-card__body:not(:has(.todo-card__list)) .todo-card__toggle {
+  min-height: 30px;
+  padding: 0 12px 0 10px;
+  gap: 7px;
+}
+
+.todo-card__body:has(.todo-card__list) .todo-card__toggle {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  border-radius: 0;
+}
+
+.todo-card__toggle {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.todo-card__toggle:hover {
+  background: var(--surface-hover);
+}
+
+.todo-card__toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+.todo-card__toggle > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.todo-card__toggle > strong {
+  flex: none;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+
+.todo-card__toggle > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-card__toggle[aria-expanded='false'] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.todo-card__list {
+  display: grid;
+  max-height: 180px;
+  gap: 4px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  margin: 0 0 8px;
+  padding: 6px 8px 8px;
+  list-style: none;
+}
+
+.todo-card__list > li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--text-control);
+  line-height: 20px;
+  padding: 4px 8px;
+}
+
+.todo-card__list > li[data-status='in_progress'] {
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.todo-card__list > li[data-status='completed'] {
+  color: var(--faint);
+}
+
+.todo-card__list > li > svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.todo-card__list > li[data-status='completed'] > svg {
+  color: var(--positive);
+}
+
+.todo-card__list > li[data-status='in_progress'] > svg {
+  color: var(--accent);
+}
+
+.todo-card__content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .todo-card__body:not(:has(.todo-card__list)),
+  .todo-card__body:has(.todo-card__list),
+  .composer-dock:has(> [data-queue-dock='true']) > .todo-card .todo-card__body {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .todo-card__body {
+    border-color: CanvasText;
+  }
+}

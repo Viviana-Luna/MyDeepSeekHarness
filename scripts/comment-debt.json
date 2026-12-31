@@ -1,0 +1,17 @@
+{
+  "description": "尚未补齐注释的旧文件，暂时豁免 verify-comments；只减不增，整理达标后删除。",
+  "files": [
+    "src/main/verification/composer-layout-verifier.ts",
+    "src/main/verification/plan-review-verifier.ts",
+    "src/renderer/src/features/conversation/ConversationView.tsx",
+    "src/renderer/src/features/conversation/useConversationScroll.ts",
+    "src/renderer/src/features/files/CodeEditor.tsx",
+    "src/renderer/src/features/project-workspace/ProjectWorkspaceProvider.tsx",
+    "src/renderer/src/features/workspace-tabs/WorkTabPanels.tsx",
+    "src/renderer/src/pages/workspace/components/mainpanel/chat-mainpanel/index.tsx",
+    "src/renderer/src/platform/contracts.ts",
+    "src/renderer/src/plugins/builtin.tsx",
+    "tests/coding-modes.spec.mjs",
+    "tests/window-resize.spec.ts"
+  ]
+}

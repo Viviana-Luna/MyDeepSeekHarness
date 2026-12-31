@@ -1,0 +1,234 @@
+diff --git a/packages/sandbox/sandbox-local/src/index.ts b/packages/sandbox/sandbox-local/src/index.ts
+index 5f18066..e12c080 100644
+--- a/packages/sandbox/sandbox-local/src/index.ts
++++ b/packages/sandbox/sandbox-local/src/index.ts
+@@ -566,7 +566,8 @@ export class LocalSandboxProvider extends SandboxProvider {
+     const override = this.internals.windowsAclRunnerArgs
+     if (override !== undefined) return override
+     const builtEntry = this.internals.windowsAclRunnerEntry ?? fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-sandbox-windows-acl/runner'))
+-    if (existsSync(builtEntry)) return [process.execPath, builtEntry]
++    // MyDSH 的 utilityProcess 不能作为独立 Node 程序启动；由应用可执行文件承载 runner。
++    if (existsSync(builtEntry)) return [process.env.MYDSH_NODE_EXECUTABLE ?? process.execPath, builtEntry]
+     const sourceEntry = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-sandbox-windows-acl/src/runner.ts'))
+     const sourceConfig = fileURLToPath(new URL('../../../../tsconfig.base.json', import.meta.url))
+     const registration = `import { register } from ${JSON.stringify(import.meta.resolve('tsx/esm/api'))}; register({ tsconfig: ${JSON.stringify(sourceConfig)} });`
+diff --git a/packages/shell/pwsh-local/src/resolve.ts b/packages/shell/pwsh-local/src/resolve.ts
+index 191abba..96da19e 100644
+--- a/packages/shell/pwsh-local/src/resolve.ts
++++ b/packages/shell/pwsh-local/src/resolve.ts
+@@ -70,6 +70,8 @@ export function resolvePwshPath(
+   platform: NodeJS.Platform = process.platform,
+ ): string {
+   if (configured !== undefined && configured.length > 0) return configured
++  // MyDSH 的 Agent 与持久 Shell 共用随包 PowerShell，不受开发机 PATH 影响。
++  if (platform === 'win32' && env.MYDSH_PWSH_EXECUTABLE) return env.MYDSH_PWSH_EXECUTABLE
+   if (platform === 'win32') {
+     for (const candidate of candidatePwshPaths(env)) {
+       if (candidateExists(candidate)) return candidate
+diff --git a/packages/subprocess/subprocess-local/src/index.ts b/packages/subprocess/subprocess-local/src/index.ts
+index ff03dae..dafe238 100644
+--- a/packages/subprocess/subprocess-local/src/index.ts
++++ b/packages/subprocess/subprocess-local/src/index.ts
+@@ -269,6 +269,8 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
+     const activity = prepareShellActivity(spec, env, this.internals.platform ?? process.platform)
+     const launch = activity === undefined ? spec : { ...spec, argv: activity.argv, env: activity.env }
+     const options: IPtyForkOptions = {
++      // MyDSH：使用随包 ConPTY，释放时不派生依赖宿主 Node 启动模式的 console-list agent。
++      ...((this.internals.platform ?? process.platform) === 'win32' ? { useConptyDll: true } : {}),
+       name: spec.terminalType,
+       rows: spec.rows,
+       cols: spec.cols,
+@@ -313,6 +315,8 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
+       spec.shellActivity === true,
+     )
+     this.terminals.add(handle)
++    try { await handle.ready(spec.signal) }
++    catch (error) { await handle.terminate(); throw error }
+     const release = async (): Promise<void> => {
+       // terminate() can wait on this direct-exit promise.
+       directSettlement.resolve()
+diff --git a/packages/subprocess/subprocess-local/src/terminal.ts b/packages/subprocess/subprocess-local/src/terminal.ts
+index b99303a..adb771d 100644
+--- a/packages/subprocess/subprocess-local/src/terminal.ts
++++ b/packages/subprocess/subprocess-local/src/terminal.ts
+@@ -57,7 +57,7 @@ function signalName(number: number | undefined): NodeJS.Signals | null {
+  * the tracking a remote provider needs.
+  */
+ export class LocalTerminalHandle implements SubprocessTerminalHandle {
+-  readonly pid: number
++  get pid(): number { return this.terminal.pid }
+   readonly output = new PassThrough()
+   readonly done: Promise<SubprocessOutcome>
+ 
+@@ -74,7 +74,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
+   private quiescent = false
+   private managedRangeEmpty = false
+   /** The spawned shell's start identity; scans stop adopting members once the root pid no longer carries it. */
+-  private readonly rootIdentity: ProcessIdentity | undefined
++  private rootIdentity: ProcessIdentity | undefined
+ 
+   /**
+    * @param terminal - allocated node-pty process.
+@@ -93,7 +93,6 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
+     private readonly onQuiescence?: () => void,
+     private readonly observeShellExit = false,
+   ) {
+-    this.pid = terminal.pid
+     try { this.rootIdentity = inspector.snapshot().tree(this.pid).find(member => member.pid === this.pid) }
+     catch (_rootIdentityUnavailable) { this.rootIdentity = undefined }
+     this.done = this.outcome.promise
+@@ -131,6 +130,17 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
+     })
+   }
+ 
++  /** MyDSH：ConPTY 在连接工作线程后才公布 PID，先订阅输出，再等待身份可用。 */
++  async ready(signal?: AbortSignal): Promise<void> {
++    if (this.platform !== 'win32') { signal?.throwIfAborted(); return }
++    const deadline = Date.now() + 10_000
++    while (this.pid <= 0 && !this.exited && Date.now() < deadline) await delay(10)
++    if (this.pid <= 0) throw new Error('Windows 终端未能在期限内分配进程')
++    this.rootIdentity = this.inspector.snapshot().tree(this.pid).find(member => member.pid === this.pid)
++    if (!this.rootIdentity && !this.exited) throw new Error('无法确认 Windows 终端进程身份')
++    signal?.throwIfAborted()
++  }
++
+   /** Whether node-pty has not yet published the top-level exit event. */
+   get running(): boolean {
+     return !this.exited
+@@ -254,7 +264,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
+       return
+     }
+     try {
+-      this.terminal.kill('SIGKILL')
++      this.terminal.kill(this.platform === 'win32' ? undefined : 'SIGKILL')
+     } catch (_unidentifiedShellExitedDuringHostExit) {
+       // Without a captured identity, node-pty is the only root kill primitive.
+     }
+@@ -423,6 +433,8 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
+       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
+     }
+     this.settleExitIfGone()
++    // MyDSH：身份校验与进程树清理结束后，还需释放 ConPTY 管道和原生句柄。
++    if (this.platform === 'win32') this.terminal.kill()
+     this.dataDisposable.dispose()
+     this.exitDisposable.dispose()
+   }
+diff --git a/packages/session/session-persistence-jsonl/src/index.ts b/packages/session/session-persistence-jsonl/src/index.ts
+index 1392637..130bfb9 100644
+--- a/packages/session/session-persistence-jsonl/src/index.ts
++++ b/packages/session/session-persistence-jsonl/src/index.ts
+@@ -1256,6 +1256,8 @@ class JsonlSessionPersistence extends SessionPersistence {
+   /** fsync a POSIX directory so a just-created/renamed entry is crash-durable. */
+   /* v8 ignore start -- Windows uses write-through namespace operations; POSIX coverage exercises directory fsync. */
+   private async syncDirPosix(dir: string): Promise<void> {
++    // MyDSH：永久删除也走此入口；Windows 不支持对只读目录句柄 fsync。
++    if (process.platform === 'win32') return
+     const handle = await open(dir, 'r')
+     try {
+       await handle.sync()
+diff --git a/packages/sandbox/sandbox-windows-acl/src/token.ts b/packages/sandbox/sandbox-windows-acl/src/token.ts
+index d78bac0..dfa2e30 100644
+--- a/packages/sandbox/sandbox-windows-acl/src/token.ts
++++ b/packages/sandbox/sandbox-windows-acl/src/token.ts
+@@ -94,19 +94,29 @@ export function makeWellKnownSid(api: Win32Bindings, type: number): NativePtr {
+ }
+ 
+ /**
+- * Merge one full-access allow ACE for `sidPtr` into the token's DEFAULT DACL
+- * — the DACL every NEW object the token holder creates (without an explicit
+- * security descriptor) takes. The restricted token inherits the user's
+- * default DACL verbatim, which names no restricting SID: a new anonymous pipe
+- * (child stdio) therefore fails the write pass-2 check at creation
+- * (ERROR_ACCESS_DENIED; Node surfaces it as spawn EPERM), breaking every
+- * piped-stdio grandchild spawn. The merged ACE names a RESTRICTING SID (the
+- * write SID under workspace-write, Everyone under read-only), so each new
+- * object's own DACL passes pass-2 while object creation itself stays gated by
+- * the parent container's DACL (files outside the granted trees remain
+- * uncreatable). Fails closed: any Win32 failure throws before the spawn.
++ * Merge full-access allow ACEs for the token user and `sidPtr` into the
++ * token's DEFAULT DACL — the DACL every NEW object the token holder creates
++ * (without an explicit security descriptor) takes.
++ *
++ * The restricted token inherits the caller's default DACL verbatim:
++ *  - Pass 2 (`WRITE_RESTRICTED`): the inherited DACL names no restricting SID,
++ *    so a new anonymous pipe (child stdio) fails pass-2 (`ERROR_ACCESS_DENIED`).
++ *    Merging `sidPtr` (the private temp SID under workspace-write, or Everyone
++ *    under read-only) satisfies pass-2 while keeping parent-container ACLs intact.
++ *  - Pass 1 (elevated Administrator / `LUA_TOKEN` hosts such as Windows CI):
++ *    an elevated token's default DACL grants only `BUILTIN\Administrators` and
++ *    `NT AUTHORITY\SYSTEM`, without `TokenUser`. `LUA_TOKEN` turns
++ *    `BUILTIN\Administrators` into `USE_FOR_DENY_ONLY` without rewriting the
++ *    default DACL, and `sidPtr` is not in the normal SID list — so pass-1 also
++ *    fails `CreatePipe` with `ERROR_ACCESS_DENIED` (which PowerShell then falls
++ *    back from via `ShellExecute`, silently dropping stdin and `$LASTEXITCODE`).
++ *    Merging `TokenUser` (`GENERIC_ALL`) restores standard non-elevated pass-1
++ *    semantics without adding it to `SidsToRestrict`, preserving sibling-session
++ *    and read-only write isolation.
++ *
++ * Fails closed: any Win32 failure throws before the spawn.
+  * @param api - the binding table.
+- * @param token - the restricted token to adjust (requires TOKEN_ADJUST_DEFAULT).
++ * @param token - the restricted token to adjust (requires TOKEN_QUERY | TOKEN_ADJUST_DEFAULT).
+  * @param sidPtr - the restricting SID whose full-access ACE joins the default DACL.
+  */
+ export function setTokenDefaultDaclGrant(api: Win32Bindings, token: NativePtr, sidPtr: NativePtr): void {
+@@ -122,13 +132,35 @@ export function setTokenDefaultDaclGrant(api: Win32Bindings, token: NativePtr, s
+   if (currentDacl === null) {
+     throw new Error('setTokenDefaultDaclGrant: the token carries no default DACL to extend')
+   }
++  // MyDSH：在提权管理员宿主上 LUA_TOKEN 会禁用默认 DACL 中的 Administrators 且不含当前用户 SID；
++  // 需同时把 TokenUser（Pass 1）与受限能力 SID（Pass 2）合并进默认 DACL，防止子进程 CreatePipe 报拒绝访问。
++  encodeUint32(neededSlot, 0)
++  api.getTokenInformation(token, abi.TokenUser, null, 0, neededSlot) // expected to fail with ERROR_INSUFFICIENT_BUFFER
++  const userNeeded = decodeUint32(neededSlot)
++  if (userNeeded === 0) throwLastError(api, 'GetTokenInformation', 'TokenUser size query')
++  if (userNeeded < abi.SID_AND_ATTRIBUTES_SIZE) {
++    throwWin32(api, 'GetTokenInformation', api.getLastError(), `implausible TokenUser size ${userNeeded}`)
++  }
++  const userBuffer = Buffer.alloc(userNeeded)
++  if (api.getTokenInformation(token, abi.TokenUser, userBuffer, userBuffer.length, neededSlot) === 0) {
++    throwLastError(api, 'GetTokenInformation', 'TokenUser')
++  }
++  const userSidPtr = decodePtrAt(userBuffer, 0)
++  if (userSidPtr === null) throwWin32(api, 'GetTokenInformation', api.getLastError(), 'null TokenUser SID')
++  const entries = Buffer.concat([
++    buildExplicitAccess(userSidPtr, abi.GRANT_ACCESS, abi.GENERIC_ALL),
++    buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.FILE_ALL_ACCESS),
++  ])
+   const newDaclSlot = allocPtrSlot()
+   const result = api.setEntriesInAclW(
+-    1,
+-    buildExplicitAccess(sidPtr, abi.GRANT_ACCESS, abi.FILE_ALL_ACCESS),
++    2,
++    entries,
+     currentDacl,
+     newDaclSlot,
+   )
++  // 保持两块原生缓冲区存活至 SetEntriesInAclW 返回，避免其中的 currentDacl / userSidPtr 悬空。
++  void buffer.byteLength
++  void userBuffer.byteLength
+   if (result !== abi.ERROR_SUCCESS) throwWin32(api, 'SetEntriesInAclW', result, 'default DACL merge')
+   const newDacl = decodePtr(newDaclSlot)
+   if (newDacl === null) throwWin32(api, 'SetEntriesInAclW', result, 'null merged default DACL')
+diff --git a/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts b/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts
+index 2968ff5..67f3b39 100644
+--- a/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts
++++ b/packages/sandbox/sandbox-windows-acl/src/win32-abi.ts
+@@ -36,6 +36,8 @@ export const LUA_TOKEN = 0x4
+ export const WRITE_RESTRICTED = 0x8
+ /** WELL_KNOWN_SID_TYPE value for Everyone. */
+ export const WinWorldSid = 1
++/** TOKEN_INFORMATION_CLASS value for the token user SID. */
++export const TokenUser = 1
+ /** TOKEN_INFORMATION_CLASS value for token groups. */
+ export const TokenGroups = 2
+ /** TOKEN_INFORMATION_CLASS value for the token default DACL. */
+@@ -93,6 +95,8 @@ export const MAX_PATH = 260
+ export const ERROR_SUCCESS = 0
+ /** Win32 error reported when an immediate byte-range lock cannot be obtained. */
+ export const ERROR_LOCK_VIOLATION = 33
++/** Generic all access bit (maps to each kernel object type's full access mask). */
++export const GENERIC_ALL = 0x10000000
+ /** Generic read access bit. */
+ export const GENERIC_READ = 0x80000000
+ /** Generic write access bit. */

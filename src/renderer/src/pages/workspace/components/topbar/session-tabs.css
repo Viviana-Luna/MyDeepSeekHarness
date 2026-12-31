@@ -1,0 +1,767 @@
+.session-chrome {
+  position: relative;
+  z-index: 14;
+  grid-column: 2 / -1;
+  grid-row: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  height: var(--session-chrome-height);
+  align-self: start;
+  align-items: center;
+  gap: var(--window-gap);
+  padding-left: var(--window-gap);
+  -webkit-app-region: drag;
+}
+.app-shell[data-navigation-collapsed='true'] .session-chrome {
+  grid-column: 1 / -1;
+  padding-left: 0;
+}
+.session-tabs-slot {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+  -webkit-app-region: drag;
+}
+.session-tabs-frame {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-width: 0;
+  height: 32px;
+  flex: 1 1 0;
+  align-items: center;
+  border: 1px solid var(--glass-tabbar-border);
+  border-radius: 16px;
+  background: var(--glass-tabbar-sheen), var(--glass-tabbar-bg);
+  backdrop-filter: var(--glass-tabbar-backdrop);
+  -webkit-backdrop-filter: var(--glass-tabbar-backdrop);
+  box-shadow: var(--glass-tabbar-shadow);
+  opacity: var(--session-chrome-reveal);
+  /* 仅收放标签页胶囊本身；可见态不设 clip-path 以免阻断内部液态玻璃对底层画布的 backdrop-filter 采样。 */
+  transform: translateY(calc(-8px * (1 - var(--session-chrome-reveal))));
+  visibility: visible;
+  transition: visibility 0s;
+  -webkit-app-region: drag;
+}
+.session-tabs-frame[aria-hidden='true'] {
+  visibility: hidden;
+  pointer-events: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition-delay: var(--chrome-motion-duration, var(--panel-motion-duration));
+}
+/* 标签页胶囊隐藏期间连同子轨道一并交还窗口拖拽，防止 Electron 残留隐形 no-drag 死区。 */
+:root:not([data-window-fullscreen='true']) .session-tabs-frame[aria-hidden='true'],
+:root:not([data-window-fullscreen='true']) .session-tabs-frame[aria-hidden='true'] * {
+  -webkit-app-region: drag;
+}
+/* 溢出时沿用同一液态玻璃外框，仅增加左右滚动按钮内边距，边缘不再切成直线。 */
+.session-tabs-frame[data-overflow] {
+  gap: 2px;
+  padding-inline: 3px;
+}
+.session-tabs-frame[data-overflow] .session-tabs {
+  --tab-fade-left: 0px;
+  --tab-fade-right: 0px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--tab-fade-left),
+    black calc(100% - var(--tab-fade-right)),
+    transparent
+  );
+}
+.session-tabs-frame[data-scroll-left] .session-tabs {
+  --tab-fade-left: 12px;
+}
+.session-tabs-frame[data-scroll-right] .session-tabs {
+  --tab-fade-right: 12px;
+}
+.session-tabs-frame[data-overflow] .session-tab-track::before {
+  box-shadow: none;
+}
+.session-tab-scroll {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.session-tab-scroll[hidden] {
+  display: none;
+}
+.session-tab-scroll:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+.session-tab-scroll:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.session-tab-scroll:focus-visible {
+  outline-offset: -2px;
+}
+.session-tabs {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  margin-block: -10px;
+  padding: 13px 3px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 12px;
+  isolation: isolate;
+  -webkit-app-region: drag;
+}
+.session-tabs-frame[data-close-width-locked='true'] .session-tabs {
+  /* 连续点击关闭锁定期间把整条轨道设为可交互区，避免 Windows 标题栏拖拽热区吞掉空白轨道上的 pointerleave。 */
+  -webkit-app-region: no-drag;
+}
+.session-tab-glass {
+  position: relative;
+  display: flow-root;
+  width: max-content;
+  min-width: 100%;
+  touch-action: pan-y;
+  user-select: none;
+}
+/* 材质盒包含底轨两侧的 3px 突起，保持滤镜范围与引擎测量范围一致。 */
+.session-tab-material {
+  position: absolute;
+  z-index: 0;
+  inset: -10px -3px;
+  padding: 10px 3px;
+  pointer-events: none;
+  will-change: filter;
+}
+.session-tab-track {
+  position: relative;
+  height: 26px;
+}
+/* 玻璃底面已由 .session-tabs-frame 直接承载；SVG 滤镜内的轨体保持透明，避免通道叠加把半透明玻璃压灰。 */
+.session-tab-track::before {
+  position: absolute;
+  inset: -3px;
+  border: 0;
+  border-radius: 16px;
+  content: '';
+  background: transparent;
+  box-shadow: none;
+}
+.session-tab-content {
+  position: relative;
+  z-index: 2;
+  padding-block: 10px;
+  margin-block: -10px;
+}
+/* 只有标签交互行排除窗口拖动，材质形变所需的上下留白仍属于标题栏。 */
+.session-tab-items {
+  position: relative;
+  display: flex;
+  height: 26px;
+  isolation: isolate;
+  -webkit-app-region: no-drag;
+}
+.session-tab-shell {
+  position: relative;
+  flex: none;
+  width: var(--session-tab-width, 96px);
+  min-width: 96px;
+  border-radius: 13px;
+  color: var(--muted);
+  transition: background 120ms ease;
+}
+.session-tab-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.session-group-unread {
+  display: inline-grid;
+  min-width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0 4px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-contrast, white);
+  font-size: 10px;
+}
+.session-tab-unread {
+  position: absolute;
+  left: 12px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.session-tab-shell:not([data-selected]):is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+.session-tab-glass[data-reordering] .session-tab-unit {
+  transition: transform 200ms var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
+}
+.session-tab-shell[data-pressed]:not([data-selected]) {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.session-tab-glass[data-reordering] .session-tab-unit[data-dragging] {
+  z-index: 2;
+  transition: none;
+  border-radius: 13px;
+}
+.session-tab-glass[data-reordering] .session-tab-items::after {
+  position: absolute;
+  inset-block: 0;
+  left: var(--tab-drop-left);
+  width: var(--tab-drop-width);
+  border: 1px dashed var(--accent);
+  border-radius: 13px;
+  content: '';
+  pointer-events: none;
+}
+.session-tab-shell::after {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+  content: '';
+}
+.session-tab-shell:last-child::after,
+.session-tab-shell[data-selected]::after,
+.session-tab-shell:has(+ [data-selected])::after {
+  opacity: 0;
+}
+.session-tab {
+  display: flex;
+  width: 100%;
+  height: 26px;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 28px;
+  border-radius: 15px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+.session-tab span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.session-tab svg {
+  flex: none;
+}
+.session-tab-shell[data-selected] {
+  color: var(--text);
+}
+.session-tab-shell[data-selected] .session-tab {
+  font-weight: var(--weight-medium);
+}
+.session-tab:hover {
+  color: var(--text);
+}
+.session-tab:focus-visible {
+  outline-offset: -3px;
+}
+/* 仅在纯键盘导航期间保留标签聚焦轮廓，收掉鼠标点击、右键菜单回焦或窗口切换引发的蓝色选框。 */
+.session-tabs-frame:not([data-keyboard-focus='true'])
+  :is(.session-tab, .session-tab-close, .session-tab-pin, .session-tab-scroll):is(
+    :focus,
+    :focus-visible
+  ) {
+  outline: none;
+}
+.session-tab-close {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  padding: 0;
+  opacity: 0;
+  color: inherit;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    opacity 100ms ease,
+    background 100ms ease;
+}
+.session-tab-glass[data-close-width-locked='true'] .session-tab-close {
+  opacity: 0.72;
+}
+.session-tab-shell:hover .session-tab-close,
+.session-tab-shell:focus-within .session-tab-close,
+.session-tab-glass[data-close-width-locked='true'] .session-tab-shell:hover .session-tab-close {
+  opacity: 1;
+}
+.session-tab-close:hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.tab-glass-lens {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  height: 26px;
+  border-radius: 13px;
+  pointer-events: none;
+  background: light-dark(rgb(255 255 255 / 0.64), rgb(255 255 255 / 0.14));
+  border: 1px solid light-dark(rgb(255 255 255 / 0.86), rgb(255 255 255 / 0.22));
+  box-shadow:
+    0 2px 6px light-dark(rgb(15 23 42 / 0.09), rgb(0 0 0 / 0.22)),
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 0.96), rgb(255 255 255 / 0.28));
+  transform-origin: center;
+  will-change: transform, scale;
+}
+.session-tab-lens[data-pressed] {
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.1),
+    inset 0 1px 0 rgb(255 255 255 / 0.2);
+}
+/* 全局插件页或 DOM 中无选中工作标签时，折射区域与透镜都不能残留在轨道上。 */
+.session-tab-glass[data-no-selection] .session-tab-material,
+.session-tab-glass[data-no-active-tab] .session-tab-material {
+  filter: none !important;
+}
+.session-tab-glass[data-no-selection] .session-tab-lens,
+.session-tab-glass[data-no-active-tab] .session-tab-lens {
+  display: none;
+}
+.session-tabs:has(.session-tab-lens[data-pressed]),
+.session-tabs:has(.session-tab-lens[data-pressed]) .session-tab,
+.session-tab-glass[data-reordering] .session-tab {
+  cursor: grabbing;
+}
+.new-session-tab {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.new-session-tab:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+.new-session-tab:active:not(:disabled) {
+  background: var(--surface);
+}
+.new-tab-menu {
+  position: fixed;
+  z-index: 170;
+  display: grid;
+  min-width: 164px;
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
+}
+.new-tab-menu > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-control);
+  text-align: left;
+  cursor: pointer;
+}
+.new-tab-menu > button:hover:not(:disabled),
+.new-tab-menu > button:focus-visible {
+  background: var(--surface-hover);
+}
+.new-tab-menu > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+.session-tabs-empty {
+  display: grid;
+  width: 100%;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--text-control);
+}
+.session-glass-filter {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* 关闭标签时的非交互退场残影层：脱离 Flex 文档流，不干扰真实标签计数与滚轨宽度计算。 */
+.session-tab-ghost-layer {
+  position: absolute;
+  inset: 10px 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.session-tab-exit-ghost {
+  position: absolute;
+  top: 0;
+  display: flex;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 28px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--muted);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  pointer-events: none;
+  will-change: transform, opacity, clip-path;
+}
+.session-tab-exit-ghost[data-was-selected='true'] {
+  background: light-dark(rgb(255 255 255 / 0.38), rgb(255 255 255 / 0.1));
+  color: var(--text);
+}
+.session-tab-exit-ghost span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-tab-shell,
+  .session-tab-glass[data-reordering] .session-tab-unit {
+    transition: none;
+  }
+  .session-tab-ghost-layer {
+    display: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .session-tabs-frame {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .new-tab-menu {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 16px 44px rgb(0 0 0 / 0.28);
+  }
+  .session-tab-material {
+    filter: none !important;
+  }
+  .session-tab-lens {
+    display: none;
+  }
+  .session-tab-shell {
+    color: var(--text);
+  }
+  .session-tab-shell[data-selected] {
+    border-radius: 13px;
+    background: var(--surface);
+    outline: 1px solid var(--line-strong);
+    outline-offset: -1px;
+  }
+}
+@media (forced-colors: active) {
+  .session-tabs-frame {
+    border-color: CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .new-tab-menu {
+    border-color: CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .session-tabs-frame[data-overflow] {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+  .session-tabs-frame[data-overflow] .session-tabs {
+    mask-image: none;
+  }
+  .session-tab-scroll {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .session-tab-scroll:disabled {
+    opacity: 1;
+    color: GrayText;
+    border-color: GrayText;
+  }
+  .session-tab-material {
+    filter: none !important;
+  }
+  .session-tab-track::before {
+    background: Canvas;
+    outline: 1px solid CanvasText;
+  }
+  .session-tab-lens {
+    display: none;
+  }
+  .session-tab-shell {
+    color: CanvasText;
+  }
+  .session-tab-shell[data-selected] {
+    border-radius: 13px;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .session-tab-shell:not([data-selected]):is(:hover, :focus-within) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .session-tab-close {
+    opacity: 1;
+  }
+}
+
+.session-tab-shell[data-preview='true'] .session-tab > span {
+  font-style: italic;
+}
+.session-tab-pin {
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  -webkit-app-region: no-drag;
+}
+.session-tab-pin:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.session-tab-shell[data-dirty='true'] .session-tab-close:not(:hover) svg {
+  visibility: hidden;
+}
+.session-tab-shell[data-dirty='true'] .session-tab-close:not(:hover)::after {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+  content: '';
+}
+
+.session-tab-shell[data-dirty='true'] .session-tab-close {
+  opacity: 1;
+}
+
+.tab-split-preview {
+  position: absolute;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--window-gap);
+}
+.tab-split-preview > div {
+  position: relative;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--island-radius);
+  background: color-mix(in srgb, var(--surface) 15%, transparent);
+}
+.tab-split-preview > div[data-target] {
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.tab-split-preview span {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: 18px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: var(--text-control);
+}
+.tab-drag-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+.tab-drag-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 312px;
+  padding: 11px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-raised) 96%, transparent);
+  color: var(--text);
+  box-shadow:
+    0 18px 46px rgb(0 0 0 / 0.22),
+    0 2px 8px rgb(0 0 0 / 0.14);
+  transform-origin: top left;
+  will-change: transform;
+}
+.tab-drag-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: var(--text-control);
+}
+.tab-drag-card header span {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.tab-drag-card header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.tab-drag-card footer {
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.tab-drag-snapshot {
+  position: relative;
+  height: 180px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.tab-drag-excerpt {
+  padding: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.tab-drag-excerpt strong {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+.tab-drag-excerpt p {
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+.session-tab-unit[data-detached] {
+  opacity: 0.35;
+}
+body[data-workbench-dragging],
+body[data-workbench-dragging] * {
+  cursor: grabbing !important;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .tab-drag-card {
+    background: var(--surface-raised);
+  }
+  .tab-split-preview > div[data-target] {
+    border-width: 3px;
+    background: transparent;
+  }
+}
+@media (forced-colors: active) {
+  .tab-drag-card,
+  .tab-drag-snapshot {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+  .tab-split-preview > div[data-target] {
+    border-color: Highlight;
+    background: transparent;
+  }
+}
+
+@media (forced-colors: active) {
+  .tab-split-preview {
+    border-color: Highlight;
+  }
+}
+
+/* 分屏组是一个排序单元；两侧标签仍可独立聚焦和关闭。 */
+.session-tab-unit {
+  position: relative;
+  display: flex;
+  flex: none;
+  min-width: 0;
+  border-radius: 13px;
+}
+.session-tab-unit[data-split-group] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.session-tab-unit[data-split-group] > .session-tab-shell:first-child {
+  border-radius: 13px 0 0 13px;
+}
+.session-tab-unit[data-split-group] > .session-tab-shell:last-child {
+  border-radius: 0 13px 13px 0;
+}
+.session-tab-unit[data-split-group] > .session-tab-shell:first-child::after {
+  opacity: 0.65;
+}
+.tab-drag-card[data-drop-invalid] {
+  border-color: var(--warning);
+}
+.tab-drag-card[data-drop-invalid] footer {
+  color: var(--text);
+}
+@media (forced-colors: active) {
+  .session-tab-unit[data-split-group] {
+    box-shadow: none;
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .tab-drag-card[data-drop-invalid] {
+    border-color: CanvasText;
+  }
+}

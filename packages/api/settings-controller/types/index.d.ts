@@ -1,0 +1,102 @@
+/**
+ * Host Remote owner for the configuration surfaces over the settings-domain
+ * services. Settings owns redacted reads and writes. Its sibling controllers
+ * expose credentials and the model catalog.
+ *
+ * @module @deepseek-ai/dsh-api-settings-controller
+ */
+import { Context } from '@deepseek-ai/cordis';
+import type { SettingsDescribeValue, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-settings/types';
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import type { JsonValue } from '@deepseek-ai/dsh-util-values';
+import type { SettingsDocumentOpenValue } from './types.ts';
+export { CredentialsController } from './credentials.ts';
+export { ModelController } from './models.ts';
+export type * from './types.ts';
+/** Host integrations replaceable by direct unit tests. */
+export interface SettingsControllerInternals {
+    /** Host text-editor integration used to open the settings document. */
+    readonly openTextFile?: (path: string, signal: AbortSignal) => Promise<void>;
+    /** Host path-opener integration used to reveal an agent preset directory. */
+    readonly openPath?: (path: string, signal: AbortSignal) => Promise<void>;
+    /** Capability check for opening local directories on this host. */
+    readonly canOpenPath?: () => boolean;
+}
+declare module '@deepseek-ai/cordis' {
+    interface Context {
+        /** Host owner of the `settings` Remote namespace. */
+        settingsController: SettingsController;
+    }
+}
+/**
+ * Host service backing the generated `ctx.remote.settings` namespace. Every
+ * remote read uses `redactSecrets: true`, so a `role('secret')` field cannot
+ * ride a response. Writes expose the settings service's merge, replacement,
+ * and path-addressed operations, and classify every provider refusal as
+ * `settings/conflict` or `settings/rejected` with the service's message.
+ */
+export declare class SettingsController extends TypertRemoteService {
+    private readonly openTextFile;
+    private readonly openPath;
+    private readonly canOpenPath;
+    /**
+     * Register the settings namespace and mount the credentials and models
+     * namespaces beside it. Settings and credentials stay registered when a
+     * provider is absent so calls can return the configuration API's actionable
+     * missing-provider diagnostic; models is registered only while the LLM
+     * registry and the Agent default-model service are present.
+     * @param ctx - Host context where settings and credential providers may be mounted.
+     */
+    constructor(ctx: Context, internals?: SettingsControllerInternals);
+    /**
+     * Describe every registered namespace for a configuration page: redacted
+     * layered values plus the serialized schema the page renders its form from.
+     * @returns provider writability, local-document presence, and one view per namespace.
+     * @throws RemoteError when no settings provider is mounted.
+     */
+    describe(): SettingsDescribeValue;
+    /**
+     * Merge a patch into one namespace's stored user section.
+     * @param ns - namespace key to write.
+     * @param patch - fields to merge into the user section.
+     * @param expectedRevision - revision the caller read; `undefined` writes unconditionally.
+     * @returns the namespace's redacted view after the write.
+     * @throws RemoteError when the request is invalid, no provider is mounted, or the provider refuses the write.
+     */
+    update(ns: string, patch: Record<string, JsonValue>, expectedRevision: number | undefined): Promise<SettingsNamespaceView>;
+    /**
+     * Replace one namespace's stored user section wholesale.
+     * @param ns - namespace key to write.
+     * @param section - complete replacement user section.
+     * @param expectedRevision - revision the caller read; `undefined` writes unconditionally.
+     * @returns the namespace's redacted view after the write.
+     * @throws RemoteError when the request is invalid, no provider is mounted, or the provider refuses the write.
+     */
+    replace(ns: string, section: Record<string, JsonValue>, expectedRevision: number | undefined): Promise<SettingsNamespaceView>;
+    /**
+     * Apply path-addressed edits to one namespace's user section, resolved against
+     * the section as stored rather than against whatever the caller last read,
+     * then answer with that namespace's new redacted view.
+     * @param ns - namespace key to write.
+     * @param ops - the edits to apply, in order.
+     * @param expectedRevision - revision the caller read; `undefined` writes unconditionally.
+     * @returns the namespace's redacted view after the write.
+     * @throws RemoteError when the request is invalid, no provider is mounted, or the provider refuses the write.
+     */
+    mutate(ns: string, ops: SettingsPathOpView[], expectedRevision: number | undefined): Promise<SettingsNamespaceView>;
+    /**
+     * Materialize the provider-owned settings document and open it in a native text editor.
+     * @param signal - caller lifetime; abort terminates preparation or the native command.
+     * @returns confirmation after the native opener accepts the document.
+     * @throws RemoteError when no document exists, preparation fails, or opening fails.
+     */
+    openSettingsDocument(signal: AbortSignal): Promise<SettingsDocumentOpenValue>;
+    /** 是否支持在系统文件管理器中打开 Agent 预设目录。 */
+    canOpenAgentPresetDirectory(): boolean;
+    /** 使用系统文件管理器打开指定 Agent 预设的目录。 */
+    openAgentPresetDirectory(agentPreset: string, signal: AbortSignal): Promise<SettingsDocumentOpenValue>;
+    private write;
+    /** Resolve the optional provider or report how to supply it. */
+    private provider;
+}
+export default SettingsController;

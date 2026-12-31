@@ -1,0 +1,125 @@
+/* renderer 会话右侧的独立光学胶囊工具列；布局盒严格保持 28px 宽，通过伪元素承载完整玻璃外衣。 */
+.conversation-tools {
+  position: absolute;
+  z-index: 8;
+  isolation: isolate;
+  top: 13px;
+  right: 8px;
+  display: flex;
+  width: var(--height-icon);
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  transition:
+    top 200ms ease,
+    right 200ms ease;
+  -webkit-app-region: no-drag;
+}
+.conversation-tools::before {
+  position: absolute;
+  inset: -4px;
+  z-index: -1;
+  border: 1px solid var(--floating-glass-border);
+  border-radius: 999px;
+  background: var(--floating-glass-bg);
+  box-shadow: var(--floating-glass-shadow);
+  backdrop-filter: blur(10px) saturate(1.35);
+  content: '';
+  pointer-events: none;
+}
+/* Windows 下常驻悬浮胶囊的 backdrop-filter 会连带关闭整块对话正文的 ClearType 亚像素渲染。 */
+:root[data-platform='win32'] .conversation-tools::before {
+  background: light-dark(
+    linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(244 247 253 / 0.92)),
+    linear-gradient(180deg, rgb(42 47 62 / 0.94), rgb(26 30 40 / 0.96))
+  );
+  backdrop-filter: none;
+}
+.conversation-tools::after {
+  position: absolute;
+  top: -3px;
+  left: 6px;
+  right: 6px;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--floating-glass-sheen) 50%, transparent);
+  content: '';
+  pointer-events: none;
+}
+/* 单标签沉浸态下右侧会话工具列贴靠右上角并保留 12px 呼吸边距。 */
+.app-shell[data-session-tabs-visible='false'] .main-island .conversation-tools {
+  top: 13px;
+  right: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-tools,
+  .conversation-tools > .view-tool-button,
+  .conversation-view-tabs > .view-tool-button {
+    transition: none;
+  }
+}
+.conversation-view-tabs {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.conversation-tools > .view-tool-button,
+.conversation-view-tabs > .view-tool-button {
+  width: var(--height-icon);
+  height: var(--height-icon);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+.conversation-tools .view-tool-button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.conversation-tools
+  .view-tool-button:is([aria-selected='true'], [aria-pressed='true'], [aria-expanded='true']):not(
+    :disabled
+  ) {
+  border-color: var(--mode-lens-border);
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+  color: var(--accent);
+}
+/* 轨迹使用全宽记录表，为右侧 36px 胶囊外衣预留独立呼吸留白。 */
+.conversation-tools[data-view='trajectory'] ~ .workspace-view {
+  margin-right: 56px;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .conversation-tools::before {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.16);
+    backdrop-filter: none;
+  }
+  .conversation-tools::after {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .conversation-tools::before {
+    border-color: ButtonText;
+    background: ButtonFace;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .conversation-tools::after {
+    display: none;
+  }
+  .conversation-tools
+    .view-tool-button:is([aria-selected='true'], [aria-pressed='true'], [aria-expanded='true']) {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+}

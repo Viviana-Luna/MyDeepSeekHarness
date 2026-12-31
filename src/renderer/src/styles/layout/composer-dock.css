@@ -1,0 +1,145 @@
+/* 输入区停靠容器几何：协调读数条、工作区条、待办卡片与附件高度让位，以及收起切换胶囊样式。 */
+
+/* 读数条在输入卡片下方单独占一行时，使用局部同步的 data 属性替代根级 :has()，避免长对话重算整树样式。 */
+.app-shell[data-composer-has-readings='true'] {
+  --composer-readings-extra: calc(var(--composer-readings-size) + var(--composer-readings-gap));
+  --composer-bottom-inset: 6px;
+}
+
+/* 为工作区条与待办卡片预留高度上限，避免拉高输入框后挤压正文与操作区。 */
+.app-shell[data-composer-has-workspace-bar='true'] {
+  --composer-workspace-extra: 34px;
+}
+
+.app-shell[data-composer-has-todos='true'] {
+  --composer-todos-extra: 44px;
+}
+
+.app-shell[data-composer-todos-expanded='true'] {
+  --composer-todos-extra: 232px;
+}
+
+/* 输入卡片按 --composer-block-size 固定高度，读数条独立占据下方行，整体停靠区居中对齐正文宽度。 */
+.composer-dock {
+  position: relative;
+  display: flex;
+  align-self: center;
+  flex: 0 0 auto;
+  min-height: 0;
+  flex-direction: column;
+  width: var(--conversation-width);
+  max-width: calc(100% - var(--composer-inset) * 2);
+  margin: 8px var(--composer-inset) var(--composer-bottom-inset);
+}
+
+.info-island .composer-dock {
+  flex-basis: clamp(116px, 24vh, 190px);
+  width: 100%;
+  max-width: 100%;
+  margin: 6px 0 0;
+}
+
+/* 输入卡片与读数条的锚定容器，确保高度拖动条始终贴合输入卡片顶边，不受上方工作区条或待办卡片影响。 */
+.composer-dock__body {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--composer-readings-gap);
+}
+
+/* 待响应交互卡片按内容收缩，不受输入卡片基准高度约束并维持圆角裁切。 */
+.composer-dock > .pending-interaction-card {
+  flex-basis: auto;
+  overflow: hidden;
+}
+
+.composer-dock > .pending-interaction-card[data-collapsed='true'] {
+  padding: 0;
+}
+
+.composer-dock > .pending-interaction-card:not([data-plan-review-key]) {
+  max-height: var(--composer-block-size);
+}
+
+.composer-dock > .todo-card {
+  flex: none;
+  margin: 0 0 6px;
+}
+
+.composer-dock:has(> [data-queue-dock='true']) > .todo-card {
+  margin: 0;
+}
+
+.composer-dock:has(.composer-attachments, .composer-file-attachments) .composer-card {
+  flex-basis: auto;
+  min-height: max(164px, var(--composer-block-size));
+}
+
+.composer-dock--collapsed {
+  align-items: center;
+  margin: 4px var(--composer-inset) 8px;
+}
+
+.composer-dock__toggle-slot {
+  position: absolute;
+  z-index: 9;
+  top: -10px;
+  inset-inline: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.composer-dock__toggle-slot.is-collapsed {
+  position: static;
+}
+
+.composer-dock__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 9px;
+  border: 1px solid var(--island-outline);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  box-shadow: var(--relief-raised);
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.9;
+  transition:
+    opacity 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.composer-dock__toggle.is-collapsed {
+  height: 26px;
+  padding: 0 11px;
+  font-size: var(--text-control);
+  opacity: 0.96;
+}
+
+.composer-dock__toggle:is(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line-strong));
+  background: var(--surface-hover);
+  color: var(--text);
+  opacity: 1;
+}
+
+@media (forced-colors: active) {
+  .composer-dock__toggle {
+    border-color: ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+    opacity: 1;
+  }
+}

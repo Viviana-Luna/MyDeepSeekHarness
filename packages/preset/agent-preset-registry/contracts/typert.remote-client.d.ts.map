@@ -1,0 +1,1 @@
+{"version":3,"file":"typert.remote-client.d.ts","names":["composed","copy","deletePreset","list","read","select"],"sources":["../src/index.ts"],"sourcesContent":[null],"mappings":";;;;;;;;;;;IAkcEA,Q;IA3JMC,I;IAmBAC,Y;IA7BAC,I;IA0DNC,I;IAgJMC,M;;;IArCNL,uB;IA3JMC,mB;IAmBAC,2B;IA7BAC,mB;IA0DNC,mB;IAgJMC,qB;;;;;;IArCNL,6B;IAqCMK,2B","ignoreList":[]}

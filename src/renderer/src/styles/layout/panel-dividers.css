@@ -1,0 +1,235 @@
+/* 浮岛分隔条、展开折叠胶囊、二维缩放角柄与尺寸拖拽期间的过渡冻结规则。 */
+
+/* 拖动侧栏或输入区高度时冻结过渡并屏蔽子视图悬停重绘，保持高刷跟手缩放。 */
+.app-shell[data-panel-resizing='true'],
+.app-shell[data-panel-resizing='true'] .sidebar-island,
+.app-shell[data-panel-resizing='true'] .navigation-island,
+.app-shell[data-panel-resizing='true'] .info-island,
+.app-shell[data-panel-resizing='true'] .composer-card,
+.app-shell[data-panel-resizing='true'] .composer-card::before {
+  transition: none !important;
+}
+
+.app-shell[data-panel-resizing='true'],
+.app-shell[data-panel-resizing='true'] * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.app-shell[data-panel-resizing='true'] .navigation-island,
+.app-shell[data-panel-resizing='true'] .main-island,
+.app-shell[data-panel-resizing='true'] .info-island {
+  pointer-events: none;
+}
+
+/* 输入区顶部分隔条位于主浮岛内部，拖动期间需维持指针接收能力。 */
+.app-shell[data-panel-resizing='true'] .panel-divider--composer {
+  pointer-events: auto;
+}
+
+/* 面板间隙内仅保留居中胶囊把手，避免悬停或拖动时拉出整条粗竖线。 */
+.panel-divider {
+  position: absolute;
+  z-index: 8;
+  top: var(--workspace-top);
+  bottom: var(--window-edge);
+  width: var(--window-gap);
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.panel-divider--navigation {
+  left: calc(var(--window-edge) + var(--sidebar-width));
+}
+
+.panel-divider--information {
+  right: calc(var(--window-edge) + var(--information-width));
+}
+
+.panel-divider--composer {
+  inset: -5px 0 auto;
+  width: auto;
+  height: 5px;
+  cursor: row-resize;
+}
+
+.panel-resize-corner {
+  position: absolute;
+  z-index: 10;
+  right: calc(var(--window-edge) + var(--information-width) + var(--window-gap) / 2 - 12px);
+  bottom: calc(
+    var(--window-edge) + 1px + var(--composer-bottom-inset) + var(--composer-block-size) +
+      var(--composer-readings-extra) + 2.5px - 12px
+  );
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  opacity: 0;
+  touch-action: none;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease,
+    background-color 120ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.panel-resize-corner::before,
+.panel-resize-corner::after {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 1px;
+  transform: rotate(-45deg);
+  background: currentColor;
+  content: '';
+}
+
+.panel-resize-corner::after {
+  right: 8px;
+  bottom: 8px;
+}
+
+.panel-resize-corner:hover,
+.panel-resize-corner:focus-visible,
+.panel-resize-corner.is-resizing {
+  color: var(--text);
+  background: var(--surface-hover);
+  opacity: 1;
+}
+
+.app-shell[data-information-collapsed='true'] .panel-resize-corner {
+  display: none;
+}
+
+.app-shell[data-information-collapsed='true'] .panel-divider--information {
+  /* 右栏收起后将分隔热区收束到中部展开胶囊，把其余右外缘画布归还给原生窗口拖动。 */
+  top: 50%;
+  bottom: auto;
+  height: 88px;
+  transform: translateY(-50%);
+  right: calc((var(--window-edge) - var(--window-gap)) / 2);
+  cursor: default;
+}
+
+.app-shell[data-navigation-collapsed='true'] .panel-divider--navigation,
+.app-shell[data-information-collapsed='true'] .panel-divider--information {
+  cursor: default;
+}
+
+.app-shell[data-navigation-collapsed='true'] .panel-divider--navigation .panel-divider__capsule,
+.app-shell[data-information-collapsed='true'] .panel-divider--information .panel-divider__capsule {
+  pointer-events: auto;
+}
+
+.app-shell[data-information-collapsed='true'] .panel-divider--information .panel-divider__capsule {
+  /* 右栏收起时展开胶囊右缘紧贴窗口内侧 2px，防止 22px 胶囊探出窗口边缘被裁切。 */
+  left: auto;
+  right: 2px;
+  transform: translateY(-50%);
+}
+
+.panel-divider__capsule {
+  --capsule-scale-x: 0.18;
+  --capsule-scale-y: 0.68;
+  --capsule-icon-opacity: 0;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 48px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 150ms ease 90ms,
+    color 150ms ease;
+}
+
+.panel-divider__capsule::before {
+  position: absolute;
+  /* 保留 22×48 命中热区以兼顾点按容错与验收尺寸，视觉上收窄为 16×34 轻薄浮条。 */
+  inset: 7px 3px;
+  border: 1px solid var(--capsule-border, light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.14)));
+  border-radius: inherit;
+  background-color: light-dark(#f9f9fb, #313135);
+  box-shadow: light-dark(0 2px 8px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.26));
+  transform: scale(var(--capsule-scale-x), var(--capsule-scale-y));
+  transition:
+    transform var(--capsule-duration, 240ms) var(--capsule-ease, cubic-bezier(0.4, 0, 0.7, 1)),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+  content: '';
+  pointer-events: none;
+}
+
+.panel-divider__capsule > svg {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  opacity: var(--capsule-icon-opacity);
+  transition: opacity 120ms ease;
+}
+
+.panel-divider:hover .panel-divider__capsule,
+.panel-divider:focus-visible .panel-divider__capsule,
+.panel-divider:focus-within .panel-divider__capsule,
+.panel-divider__capsule:hover,
+.panel-divider.is-resizing .panel-divider__capsule,
+.app-shell[data-panel-capsules-persistent='true'] .panel-divider__capsule {
+  --capsule-scale-x: 1;
+  --capsule-scale-y: 1;
+  --capsule-icon-opacity: 1;
+  --capsule-duration: 320ms;
+  --capsule-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color: var(--text);
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+
+.panel-divider__capsule:hover::before,
+.panel-divider__capsule:focus-visible::before {
+  --capsule-border: light-dark(rgb(0 0 0 / 0.18), rgb(255 255 255 / 0.24));
+  background-color: light-dark(#ffffff, #3a3a3f);
+}
+
+.panel-divider.is-resizing .panel-divider__capsule,
+.panel-divider__capsule:active {
+  --capsule-scale-x: 1.04;
+  --capsule-scale-y: 0.96;
+  --capsule-border: color-mix(in srgb, var(--accent) 56%, var(--line-strong));
+  color: var(--accent);
+}
+
+.panel-divider.is-resizing .panel-divider__capsule::before,
+.panel-divider__capsule:active::before {
+  background-color: light-dark(
+    color-mix(in srgb, var(--accent) 8%, #ffffff),
+    color-mix(in srgb, var(--accent) 14%, #222227)
+  );
+  box-shadow: light-dark(0 1px 4px rgb(0 0 0 / 0.08), 0 1px 6px rgb(0 0 0 / 0.32));
+}
+
+.panel-divider:focus-visible {
+  outline: none;
+}
+
+.panel-divider__capsule:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 82%, white);
+  outline-offset: 2px;
+}

@@ -1,0 +1,88 @@
+/**
+ * Canonical Session-log feedback for finalized assistant messages.
+ * @module @deepseek-ai/dsh-message-feedback
+ */
+import { Context, Service } from '@deepseek-ai/cordis';
+import s from '@deepseek-ai/schemastery';
+import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import type { MessageFeedbackDeleteRequest, MessageFeedbackDeleteResult, MessageFeedbackListRequest, MessageFeedbackListResult, MessageFeedbackPutRequest, MessageFeedbackPutResult } from './types.ts';
+export type * from './types.ts';
+/** Required deployment policy for optional notes. */
+export interface Config {
+    /** Maximum UTF-8 byte length accepted for one note. */
+    readonly maxNoteBytes: number;
+}
+declare module '@deepseek-ai/cordis' {
+    interface Context {
+        messageFeedback: MessageFeedbackService;
+    }
+}
+/**
+ * Canonical message-feedback service. Every operation resolves the wire
+ * `sessionId` to a live Session before touching the log. It does so itself
+ * rather than through Typert's `session` lookup, because that lookup is
+ * Agent-bound and refuses a subagent child by design, while feedback needs only
+ * the Session behind the id: a live child's log is readable and ratable like
+ * any other. Mutations append to the live log; `list` reads the final state of
+ * the Session's feedback projection.
+ */
+export declare class MessageFeedbackService extends TypertRemoteService {
+    static inject: string[];
+    /** Loader validation for the required note-size policy. */
+    static Config: s<Config>;
+    private readonly maxNoteBytes;
+    private readonly operationTails;
+    private feedbackProjection;
+    private mutationAdmissionOpen;
+    /**
+     * @param ctx - Host context carrying Session persistence and live owners.
+     * @param config - Required note-size policy.
+     */
+    constructor(ctx: Context, config: Config);
+    protected [Service.init](): Promise<void>;
+    /**
+     * Read current feedback from the resolved live Session's projection state.
+     * @param request - Session to read, by wire id.
+     * @returns immutable current items in log order.
+     */
+    list(request: MessageFeedbackListRequest): Promise<MessageFeedbackListResult>;
+    /**
+     * Create or replace feedback after checking its current version.
+     * Matching no-ops retain the version and append no event.
+     * @param request - Session, desired value, and observed item version.
+     * @returns the durable item or an explicit business failure.
+     */
+    put(request: MessageFeedbackPutRequest): Promise<MessageFeedbackPutResult>;
+    /**
+     * Delete one item after checking its version; absence succeeds without an event.
+     * @param request - Session, message, and observed item version.
+     * @returns the stable absent postcondition or an explicit failure.
+     */
+    delete(request: MessageFeedbackDeleteRequest): Promise<MessageFeedbackDeleteResult>;
+    /**
+     * Resolve one wire Session id to the live Session that owns its log.
+     *
+     * An attached Session answers directly, which is what makes a running or
+     * parked subagent child's log readable and ratable: only ordinary stored
+     * Sessions need the Session controller's Agent resume. A child whose Agent is
+     * gone stays unresolvable and rejects with the controller's own failure.
+     * @param sessionId - ordinary Session or subagent child identity.
+     * @returns the live Session owning the log.
+     */
+    private liveSession;
+    /** Read the final projection state of a live Session. */
+    private stateOf;
+    /**
+     * Run one material mutation against the resolved live Session: append through
+     * the Session and await its durability flush listeners.
+     * @param live - live Session receiving the mutation.
+     * @param operation - projection-state comparison and append work.
+     * @returns the operation result.
+     */
+    private applyToLiveSession;
+    private resolveNote;
+    private versionConflict;
+    /** Serialize complete operations and drain their handles before disposal. */
+    private enqueue;
+}
+export default MessageFeedbackService;

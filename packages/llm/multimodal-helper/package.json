@@ -1,0 +1,34 @@
+{
+  "name": "@mydsh/multimodal-helper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MyDSH 内置多模态辅助路由：纯文本模型识图补盲（原生视觉模型零侵入硬隔离）与生图/参考图修图",
+  "main": "lib/index.js",
+  "types": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./src/types.ts",
+      "default": "./lib/types.js"
+    }
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "license": "GPL-3.0-or-later",
+  "dependencies": {
+    "@deepseek-ai/cordis": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:*",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-attachment": "workspace:*",
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-credentials": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*"
+  }
+}

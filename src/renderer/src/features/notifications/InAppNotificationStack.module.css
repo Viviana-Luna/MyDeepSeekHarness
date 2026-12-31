@@ -1,0 +1,315 @@
+/**
+ * 应用内液态玻璃通知栈样式：与 `my-liquid-glass-ui` 的 `GlassToaster` 协同工作。
+ * - 重置未引入 Tailwind Preflight 时的 `<ol>` 默认列表缩进与序号；
+ * - 显式投影 `--glass-tint` 并恢复被宿主 `base.css` 泛化 `button { background: transparent }` 覆盖的胶囊底色；
+ * - 提供无障碍透明/对比度/强制色彩/减少动态完整降级。
+ */
+.toaster {
+  -webkit-app-region: no-drag;
+}
+
+.toasterLight {
+  --glass-tint: #ffffff;
+}
+
+.toasterDark {
+  --glass-tint: #000000;
+}
+
+.toaster :global(ol[data-slot='toast-list']) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.toaster :global([data-glass-toast]) {
+  -webkit-app-region: no-drag;
+}
+
+/* 恢复被宿主未分层 button 重置清空的角落悬浮关闭圆钮底色与明暗文字。 */
+.toaster :global([data-glass-toast] > button[data-slot='toast-close']) {
+  background-color: #ffffff;
+  color: #525252;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.12),
+    0 2px 6px rgb(0 0 0 / 0.14);
+}
+
+.toaster :global([data-glass-toast] > button[data-slot='toast-close']:hover) {
+  color: #171717;
+}
+
+.toasterDark :global([data-glass-toast] > button[data-slot='toast-close']),
+.toaster :global([data-glass-toast][data-glass-tone='dark'] > button[data-slot='toast-close']) {
+  background-color: #262626;
+  color: #d4d4d4;
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 0.2),
+    0 2px 6px rgb(0 0 0 / 0.34);
+}
+
+.toasterDark :global([data-glass-toast] > button[data-slot='toast-close']:hover),
+.toaster
+  :global([data-glass-toast][data-glass-tone='dark'] > button[data-slot='toast-close']:hover) {
+  color: #ffffff;
+}
+
+/* 恢复标准 GlassToastAction 在宿主未分层按钮样式下的柔和胶囊填充。 */
+.toaster :global([data-glass-toast] button[data-slot='toast-action']) {
+  background-color: color-mix(in srgb, currentColor 11%, transparent);
+}
+
+.toaster :global([data-glass-toast] button[data-slot='toast-action']:hover) {
+  background-color: color-mix(in srgb, currentColor 17%, transparent);
+}
+
+/* 无 WebGL2 或首帧绘制前为「收起 / 清空」玻璃头按钮提供干净磨砂底色，避免被全局 button 规则掏空。 */
+.toaster :global([data-toast-head] button[data-glass-host]:not([data-glass-ready])) {
+  border: 1px solid rgb(0 0 0 / 0.1);
+  background-color: rgb(255 255 255 / 0.78);
+  color: #171717;
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+}
+
+.toasterDark :global([data-toast-head] button[data-glass-host]:not([data-glass-ready])) {
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background-color: rgb(24 25 32 / 0.78);
+  color: #ffffff;
+}
+
+.toast {
+  font-family: var(--font-ui);
+}
+
+.approvalToast {
+  font-family: var(--font-ui);
+}
+
+.toneIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+
+.toneIconTop {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.toneIcon[data-tone='approval'] {
+  color: var(--warning);
+}
+
+.toneIcon[data-tone='error'] {
+  color: var(--negative);
+}
+
+.toneIcon[data-tone='complete'] {
+  color: var(--positive);
+}
+
+.approvalContent {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.copyBlock {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  padding: 1px 0;
+  cursor: pointer;
+}
+
+.titleRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.title {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spaceTag {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  opacity: 0.78;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body {
+  margin: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.72;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.actionBtn {
+  display: inline-flex;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 11px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease,
+    transform 120ms ease;
+}
+
+.actionBtn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, currentColor 17%, transparent);
+}
+
+.actionBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.actionBtn:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.sideActionBtn {
+  height: 28px;
+  padding: 0 12px;
+}
+
+.allowBtn {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: color-mix(in srgb, var(--accent) 82%, currentColor);
+}
+
+.allowBtn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.rejectBtn {
+  background-color: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+
+.rejectBtn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--negative) 22%, transparent);
+}
+
+.standardCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.standardTitle {
+  font-size: 13px;
+}
+
+.standardDescription {
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actionBtn {
+    transition: none;
+  }
+
+  .actionBtn:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .toaster :global([data-glass-toast] > canvas),
+  .toaster :global([data-toast-head] button[data-glass-host] > canvas) {
+    display: none !important;
+  }
+
+  .toaster :global([data-glass-toast]),
+  .toaster :global([data-glass-toast][data-glass-ready]) {
+    border: 1px solid var(--line-strong) !important;
+    background-color: var(--surface) !important;
+    color: var(--text) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .toaster :global([data-toast-head] button[data-glass-host]),
+  .toaster :global([data-toast-head] button[data-glass-host][data-glass-ready]) {
+    border: 1px solid var(--line-strong) !important;
+    background-color: var(--surface) !important;
+    color: var(--text) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .toaster :global([data-glass-toast] > canvas),
+  .toaster :global([data-toast-head] button[data-glass-host] > canvas) {
+    display: none !important;
+  }
+
+  .toaster :global([data-glass-toast]),
+  .toaster :global([data-glass-toast][data-glass-ready]),
+  .toaster :global([data-toast-head] button[data-glass-host]),
+  .toaster :global([data-toast-head] button[data-glass-host][data-glass-ready]) {
+    border: 1px solid CanvasText !important;
+    background: Canvas !important;
+    color: CanvasText !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .actionBtn {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+}

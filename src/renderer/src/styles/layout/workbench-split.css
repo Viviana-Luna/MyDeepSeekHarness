@@ -1,0 +1,181 @@
+/* 工作台分屏容器、双窗格聚焦描边、1640px 自动让位、分屏分隔胶囊与拖放落位预览。 */
+
+.workbench-surface {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--window-gap);
+  overflow: hidden;
+}
+
+.workbench-surface[hidden],
+.work-tab-panel[hidden] {
+  display: none;
+}
+
+.workbench-surface[data-workbench-split] {
+  gap: 0;
+}
+
+.work-tab-panel {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  grid-row: 1;
+  overflow: hidden;
+}
+
+.workbench-surface[data-workbench-split] .work-tab-panel[data-focused] {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* 1640px 以下进入分屏或拖拽分屏期间临时隐去右栏，释放双窗格宽度且不改写用户偏好。 */
+@media (max-width: 1640px) {
+  .app-shell[data-workspace-split],
+  body[data-workbench-dragging] .app-shell {
+    --information-reveal: 0;
+  }
+
+  .app-shell[data-workspace-split] > .info-island,
+  .app-shell[data-workspace-split] > .panel-divider--information,
+  .app-shell[data-workspace-split] > .panel-resize-corner,
+  body[data-workbench-dragging] .app-shell > .info-island,
+  body[data-workbench-dragging] .app-shell > .panel-divider--information,
+  body[data-workbench-dragging] .app-shell > .panel-resize-corner {
+    display: none;
+  }
+}
+
+.workbench-surface:not([data-workbench-split]) > .work-tab-panel {
+  border: 0;
+  border-radius: max(0px, calc(var(--island-radius) - 1px));
+  width: 100%;
+  transform-origin: top left;
+}
+
+.workspace-island[hidden] {
+  display: none;
+}
+
+.view-tabs__indicator[hidden] {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .workbench-surface[data-workbench-split] .work-tab-panel[data-focused] {
+    border-color: Highlight;
+  }
+}
+
+.workbench-divider {
+  position: relative;
+  grid-column: 2;
+  grid-row: 1;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  z-index: 8;
+  -webkit-app-region: no-drag;
+}
+
+.workbench-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 36px;
+  border: 1px solid var(--mode-lens-border);
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+  opacity: 0.7;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.workbench-divider:is(:hover, :focus-visible, :focus-within)::after,
+body[data-workbench-resizing] .workbench-divider::after,
+.app-shell[data-panel-capsules-persistent='true'] .workbench-divider::after {
+  opacity: 0;
+}
+
+.workbench-divider:hover .workbench-divider__capsule,
+.workbench-divider:focus-visible .workbench-divider__capsule,
+.workbench-divider:focus-within .workbench-divider__capsule,
+.workbench-divider__capsule:hover,
+body[data-workbench-resizing] .workbench-divider__capsule,
+.app-shell[data-panel-capsules-persistent='true'] .workbench-divider__capsule {
+  --capsule-scale-x: 1;
+  --capsule-scale-y: 1;
+  --capsule-icon-opacity: 1;
+  --capsule-duration: 280ms;
+  --capsule-ease: var(--panel-motion-ease);
+  color: var(--text);
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+
+.workbench-divider__capsule:hover::before,
+.workbench-divider__capsule:focus-visible::before {
+  --capsule-border: light-dark(rgb(0 0 0 / 0.18), rgb(255 255 255 / 0.22));
+  background-color: light-dark(#ffffff, #2a2a30);
+}
+
+body[data-workbench-resizing] .workbench-divider__capsule,
+.workbench-divider__capsule:active {
+  --capsule-scale-x: 1.04;
+  --capsule-scale-y: 0.96;
+  --capsule-border: color-mix(in srgb, var(--accent) 56%, var(--line-strong));
+  color: var(--accent);
+}
+
+body[data-workbench-resizing] .workbench-divider__capsule::before,
+.workbench-divider__capsule:active::before {
+  background-color: light-dark(
+    color-mix(in srgb, var(--accent) 8%, #ffffff),
+    color-mix(in srgb, var(--accent) 14%, #222227)
+  );
+  box-shadow: light-dark(0 1px 4px rgb(0 0 0 / 0.08), 0 1px 6px rgb(0 0 0 / 0.32));
+}
+
+body[data-workbench-dragging]
+  .workbench-surface:not([data-workbench-split])
+  > .work-tab-panel:not([hidden]) {
+  transition:
+    width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.workbench-surface:not([data-workbench-split])[data-drop-side] > .work-tab-panel:not([hidden]) {
+  width: calc((100% - var(--window-gap)) / 2);
+  border-radius: var(--island-radius);
+}
+
+.workbench-surface:not([data-workbench-split])[data-drop-side='left']
+  > .work-tab-panel:not([hidden]) {
+  transform: translateX(calc(100% + var(--window-gap)));
+}
+
+@media (forced-colors: active) {
+  .workbench-divider::after {
+    border-color: ButtonText;
+    background: ButtonText;
+    box-shadow: none;
+    opacity: 1;
+  }
+
+  .workbench-divider:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-workbench-dragging] .workbench-surface > .work-tab-panel {
+    transition: none !important;
+  }
+}

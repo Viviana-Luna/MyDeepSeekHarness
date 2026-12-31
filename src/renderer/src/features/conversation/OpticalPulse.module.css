@@ -1,0 +1,211 @@
+/* 玻璃光学呼吸微珠：参考自然光场弥散与清透透镜折射，温和低饱和、纯合成属性驱动。 */
+.pulse {
+  --optical-glow: light-dark(
+    color-mix(in srgb, var(--accent) 56%, #7da4ff),
+    color-mix(in srgb, var(--accent) 44%, #dce8ff)
+  );
+  --optical-core-center: light-dark(
+    color-mix(in srgb, var(--accent) 42%, #ffffff),
+    color-mix(in srgb, var(--accent) 18%, #f8fbff)
+  );
+  --optical-core-edge: light-dark(
+    color-mix(in srgb, var(--accent) 76%, #4c6ef5),
+    color-mix(in srgb, var(--accent) 54%, #c6d8ff)
+  );
+  --optical-lens-fill: light-dark(
+    radial-gradient(
+      circle at 34% 28%,
+      rgb(255 255 255 / 0.86) 0%,
+      color-mix(in srgb, var(--accent) 16%, rgb(245 248 255 / 0.42)) 58%,
+      color-mix(in srgb, var(--accent) 22%, transparent) 100%
+    ),
+    radial-gradient(
+      circle at 34% 28%,
+      rgb(255 255 255 / 0.34) 0%,
+      color-mix(in srgb, var(--accent) 18%, rgb(225 235 255 / 0.12)) 58%,
+      transparent 100%
+    )
+  );
+  --optical-lens-border: light-dark(
+    color-mix(in srgb, var(--accent) 28%, rgb(255 255 255 / 0.85)),
+    color-mix(in srgb, var(--accent) 30%, rgb(255 255 255 / 0.32))
+  );
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  contain: layout style;
+}
+
+.pulse[data-tone='warning'] {
+  --optical-glow: light-dark(
+    color-mix(in srgb, var(--warning) 62%, #f6c478),
+    color-mix(in srgb, var(--warning) 52%, #ffe7c2)
+  );
+  --optical-core-center: light-dark(
+    color-mix(in srgb, var(--warning) 36%, #ffffff),
+    color-mix(in srgb, var(--warning) 20%, #fff7eb)
+  );
+  --optical-core-edge: light-dark(
+    color-mix(in srgb, var(--warning) 80%, #c97f1d),
+    color-mix(in srgb, var(--warning) 62%, #ffd9a1)
+  );
+  --optical-lens-border: light-dark(
+    color-mix(in srgb, var(--warning) 34%, rgb(255 255 255 / 0.82)),
+    color-mix(in srgb, var(--warning) 34%, rgb(255 255 255 / 0.28))
+  );
+}
+
+.halo,
+.lens,
+.core {
+  grid-area: 1 / 1;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+/* 外围弥散光晕：在边界内自然衰减归零，避免硬边切割感。 */
+.halo {
+  width: 14px;
+  height: 14px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--optical-glow) 52%, transparent) 0%,
+    color-mix(in srgb, var(--optical-glow) 22%, transparent) 46%,
+    transparent 74%
+  );
+  will-change: transform, opacity;
+  animation: optical-halo-breathe 3.4s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+
+/* 中层玻璃透镜环：轻薄高光边缘模拟微缩磨砂水滴的光学折射。 */
+.lens {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--optical-lens-border);
+  background: var(--optical-lens-fill);
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.42);
+  will-change: transform, opacity;
+  animation: optical-lens-breathe 3.4s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+
+/* 中心聚光核：微错相缓慢呼吸，形成由内而外的柔和光场层次。 */
+.core {
+  width: 4.5px;
+  height: 4.5px;
+  background: radial-gradient(
+    circle at 38% 34%,
+    var(--optical-core-center) 0%,
+    var(--optical-core-edge) 74%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  animation: optical-core-breathe 3.4s cubic-bezier(0.42, 0, 0.58, 1) 240ms infinite;
+}
+
+@keyframes optical-halo-breathe {
+  0%,
+  100% {
+    opacity: 0.34;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes optical-lens-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes optical-core-breathe {
+  0%,
+  100% {
+    opacity: 0.68;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .halo,
+  .lens,
+  .core {
+    animation: none;
+    transform: none;
+  }
+  .halo {
+    opacity: 0.45;
+  }
+  .lens {
+    opacity: 0.9;
+  }
+  .core {
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .halo {
+    display: none;
+  }
+  .lens {
+    background: var(--surface);
+    border-color: var(--optical-core-edge);
+    box-shadow: none;
+  }
+  .core {
+    background: var(--optical-core-edge);
+  }
+}
+
+@media (prefers-contrast: more) {
+  .halo {
+    display: none;
+  }
+  .lens {
+    border-color: var(--text);
+    background: transparent;
+    box-shadow: none;
+  }
+  .core {
+    background: var(--accent);
+  }
+  .pulse[data-tone='warning'] .core {
+    background: var(--warning);
+  }
+}
+
+@media (forced-colors: active) {
+  .halo,
+  .lens,
+  .core {
+    animation: none;
+    transform: none;
+    box-shadow: none;
+  }
+  .halo {
+    display: none;
+  }
+  .lens {
+    border-color: currentColor;
+    background: Canvas;
+  }
+  .core {
+    background: currentColor;
+  }
+}

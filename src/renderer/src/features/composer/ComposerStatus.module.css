@@ -1,0 +1,462 @@
+/* 输入卡片下方的一行会话读数：单行不换行，宽度跟随卡片，面板向上展开。
+   行高必须与 --composer-readings-size 恒等：右下角把手与卡片高度上限都按它计算。 */
+
+.readings {
+  /* 读数行自身是查询容器：宽度跟随 dock，文字降级按这一实际宽度触发。 */
+  container: composer-readings / inline-size;
+  display: flex;
+  height: var(--composer-readings-size, 24px);
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.pill {
+  display: inline-flex;
+  min-width: 0;
+  height: 22px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border: 1px solid light-dark(rgb(0 0 0 / 0.055), rgb(255 255 255 / 0.08));
+  border-radius: 999px;
+  background: light-dark(rgb(250 250 252 / 0.78), rgb(42 42 44 / 0.8));
+  box-shadow: none;
+  color: inherit;
+  cursor: default;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.pill > svg {
+  flex: none;
+  stroke-width: 1.5;
+}
+
+button.pill {
+  cursor: pointer;
+}
+
+button.pill:hover,
+button.pill[aria-expanded='true'] {
+  background: var(--canvas-pill-bg-hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+button.pill[aria-expanded='true'] {
+  color: var(--text);
+}
+
+button.pill:focus-visible {
+  border-color: var(--line-strong);
+  outline: 2px solid color-mix(in srgb, var(--accent) 62%, transparent);
+  outline-offset: -2px;
+}
+
+.pillLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ring {
+  flex: none;
+}
+
+/* 读数面板：采用统一液态玻璃弹层令牌，向上展开时贴住工具行。 */
+.panel {
+  z-index: 120;
+  display: flex;
+  width: min(300px, calc(100vw - 24px));
+  max-height: min(420px, calc(100vh - 32px));
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden auto;
+  padding: 12px;
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
+  color: var(--text);
+  font-size: var(--text-control);
+  overscroll-behavior: contain;
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.panelHead > strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.panelHead > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.panelHead > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panelRefreshButton {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.panelRefreshButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.panelRefreshButton:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.panelRefreshButton:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 72%, white);
+  outline-offset: -1px;
+}
+
+.panelRefreshSpin {
+  animation: readings-spin 0.9s linear infinite;
+}
+
+@keyframes readings-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.panelRule {
+  height: 1px;
+  background: var(--line);
+}
+
+.panelSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.panelSection + .panelSection {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.panelTitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.panelNote {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+}
+
+.panelRows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.panelRows > dt {
+  color: var(--muted);
+}
+.panelRows > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.contextBar {
+  display: flex;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-hover);
+}
+
+.contextBar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+/* 读数行放不下文字时先收起读数文字，只留图标与可点开的面板；
+   再窄时由 ChatComposer 按 dock 宽度整条卸载（阈值见 chat-mainpanel 的 READINGS_DOCK_MIN_WIDTH）。 */
+@container composer-readings (max-width: 280px) {
+  .pillLabel {
+    display: none;
+  }
+  .pill {
+    padding: 0 5px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .panel {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 18px 56px rgb(0 0 0 / 0.34);
+  }
+}
+
+@media (forced-colors: active) {
+  .pill,
+  .panel {
+    border-color: CanvasText;
+  }
+  .panel {
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .contextBar {
+    border: 1px solid CanvasText;
+  }
+}
+
+.contextRow {
+  display: contents;
+}
+.contextRow > dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+.contextRow > dd {
+  margin: 0;
+  text-align: right;
+}
+.contextSwatch {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 1px;
+}
+.contextSwatch[data-kind='system'] {
+  background: #14b8a6;
+}
+.contextSwatch[data-kind='tools'] {
+  background: #3b82f6;
+}
+.contextSwatch[data-kind='messages'] {
+  background: #8b5cf6;
+}
+.contextSwatch[data-kind='used'] {
+  background: var(--accent);
+}
+.contextSwatch[data-kind='free'] {
+  background: color-mix(in srgb, var(--muted) 32%, transparent);
+}
+
+.quotaGroups {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quotaGroup {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quotaGroup + .quotaGroup {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.quotaGroupHead {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.quotaGroupTitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quotaCurrentBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: var(--weight-medium);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.quotaBucketList {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.quotaBucket {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quotaBucketHead {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-meta);
+}
+
+.quotaBucketLabel {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quotaBucketValue {
+  flex: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.quotaBucket[data-quota-tone='warning'] .quotaBucketValue {
+  color: var(--warning);
+}
+
+.quotaBucket[data-quota-tone='danger'] .quotaBucketValue {
+  color: var(--negative);
+}
+
+.quotaBucket[data-quota-tone='disabled'] .quotaBucketValue {
+  color: var(--faint);
+  font-weight: var(--weight-regular);
+}
+
+.quotaTrack {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.quotaFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.quotaBucket[data-quota-tone='warning'] .quotaFill {
+  background: var(--warning);
+}
+
+.quotaBucket[data-quota-tone='danger'] .quotaFill {
+  background: var(--negative);
+}
+
+.quotaBucket[data-quota-tone='disabled'] .quotaFill {
+  background: var(--faint);
+}
+
+.quotaReset {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill,
+  .panelRefreshButton,
+  .quotaFill {
+    transition: none;
+  }
+  .panelRefreshSpin {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .quotaCurrentBadge,
+  .quotaTrack {
+    border: 1px solid CanvasText;
+  }
+  .quotaFill {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+@container composer-readings (max-width: 460px) {
+  .secondaryReading {
+    display: none;
+  }
+}

@@ -1,0 +1,230 @@
+/* 输入区正文编辑框、整窗拖放遮罩以及待发送图片缩略图、会话文件附件与消息内附件卡片。 */
+
+.composer-card textarea {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  max-height: 180px;
+  flex: 1 1 auto;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+.composer-card textarea::placeholder {
+  color: color-mix(in srgb, var(--text) 52%, var(--muted));
+}
+
+.composer-drop-target {
+  position: fixed;
+  z-index: 80;
+  display: grid;
+  pointer-events: none;
+  inset: 10px;
+  place-items: center;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 82%, transparent);
+  border-radius: var(--radius-window);
+  background: color-mix(
+    in srgb,
+    var(--canvas-bg) 42%,
+    color-mix(in srgb, var(--accent) 12%, transparent)
+  );
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: var(--accent);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .composer-drop-target {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+.composer-card.is-dragging-files {
+  outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline-offset: -2px;
+}
+
+.composer-attachments {
+  display: flex;
+  min-width: 0;
+  flex: none;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 2px;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.composer-attachments li {
+  position: relative;
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.composer-attachment-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.composer-attachment-preview:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: 1px;
+}
+
+.composer-attachments img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  outline: 1px solid light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  outline-offset: -1px;
+}
+
+.composer-attachments li > button:not(.composer-attachment-preview) {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  cursor: pointer;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.composer-attachments li:hover > button:not(.composer-attachment-preview),
+.composer-attachments li:focus-within > button:not(.composer-attachment-preview) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.composer-attachments li > button:not(.composer-attachment-preview):hover {
+  background: var(--surface-hover);
+}
+
+.composer-attachments li > button:not(.composer-attachment-preview):focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .composer-attachments li > button:not(.composer-attachment-preview) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-attachments li > button:not(.composer-attachment-preview) {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .composer-attachments img {
+    outline-color: CanvasText;
+  }
+
+  .composer-attachments li > button:not(.composer-attachment-preview) {
+    border-color: ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+}
+
+.composer-file-attachments {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  overflow: auto;
+  max-height: 96px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.composer-file-attachments > li {
+  display: flex;
+  flex: none;
+  max-width: 290px;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+
+.composer-file-attachments > li > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.composer-file-attachments strong,
+.composer-file-attachments small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-file-attachments small {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.composer-file-attachments [data-upload-status='error'] {
+  border-color: var(--negative);
+}
+
+.composer-file-attachments button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--muted);
+  background: transparent;
+}
+
+.message-file-attachment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.message-file-attachment small {
+  color: var(--muted);
+  white-space: nowrap;
+}

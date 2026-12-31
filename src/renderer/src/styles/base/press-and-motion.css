@@ -1,0 +1,62 @@
+/* renderer 全局弹性按压触感、按压微光反馈与系统减少动态无障碍降级。 */
+
+/* 弹性按压期间固定中心原点并屏蔽外部 transform 过渡，防止跟手缩放出现拖影。 */
+[data-press='hover'],
+[data-press='active'] {
+  z-index: 2;
+  transform-origin: center;
+  will-change: transform;
+  transition-property: background-color, border-color, color, box-shadow, opacity !important;
+}
+
+[data-press='active'] {
+  user-select: none;
+  touch-action: none;
+  -webkit-user-drag: none;
+}
+
+[data-press-tint='idle'] {
+  transition:
+    opacity 250ms ease-in-out,
+    filter 250ms ease-in-out !important;
+}
+
+[data-press-tint='active'] {
+  transition:
+    opacity 60ms ease-out,
+    filter 60ms ease-out !important;
+  filter: contrast(0.67) brightness(1.2);
+}
+
+:root[data-color-scheme='light'] [data-press-tint='active'] {
+  opacity: 0.75;
+  filter: none;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-color-scheme='dark']) [data-press-tint='active'] {
+    opacity: 0.75;
+    filter: none;
+  }
+}
+
+/* 系统启用减少动态时全局关闭全部动画、过渡和平滑滚动。 */
+@media (prefers-reduced-motion: reduce) {
+  [data-press='hover'],
+  [data-press='active'] {
+    will-change: auto;
+    transform: none !important;
+  }
+
+  [data-press-tint] {
+    filter: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

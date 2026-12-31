@@ -1,0 +1,15 @@
+/* renderer 全局样式总入口：按设计令牌 → 基础规范 → 浮岛布局 → 按钮体系 → 工作台组件 → 视图工具的既定层叠顺序装配。 */
+@import './styles/tokens.css';
+@import './styles/base.css';
+@import './styles/base/menu-motion.css';
+@import './styles/base/controls-and-chrome.css';
+@import './styles/base/press-and-motion.css';
+@import './styles/layout/canvas-layer.css';
+@import './styles/layout.css';
+@import './styles/layout/composer-dock.css';
+@import './styles/layout/responsive.css';
+@import './styles/layout/platform-win32.css';
+@import './styles/layout/workbench-split.css';
+@import './styles/buttons.css';
+@import './styles/components.css';
+@import './styles/view-tools.css';

@@ -1,0 +1,154 @@
+/**
+ * Persisted projection cache (`ctx.sessionProjectionCache`): durable
+ * checkpoints of every persisted Session state, one record per session on
+ * the `session_projcache` domain (`per-record` layout — the shipped json
+ * backend stores one document per session under its root). Reads and writes
+ * share ONE coherent state: the domain's in-memory tables serve every read
+ * synchronously, and each write lands on the domain's write chain (durability
+ * first, then memory), so a read can never observe a disk write the memory
+ * has not applied, or a memory value the disk does not hold. The cache is a
+ * fold shortcut, never an authority: a row
+ * is possibly stale (its `seq` says how stale) but never wrong, so every
+ * write path is fail-soft (a lost write costs a longer tail replay on the
+ * next cold read) and a `ver` mismatch discards the row instead of migrating
+ * it. The `sessionData` provider reads the rows back through the service's two
+ * identity-checked reads: {@link SessionProjectionCache.checkpointRowsFor} for
+ * the data view it opens and {@link SessionProjectionCache.checkpointRowsForHeader}
+ * for zero-I/O snapshots. Design rationale: the session-projection decision
+ * (.agents/notes/implemented/architecture/2026-07-27-session-projection-and-command-log.md).
+ * @module @deepseek-ai/dsh-session-projection-cache
+ */
+import { Context, Service } from '@deepseek-ai/cordis';
+import z from '@deepseek-ai/schemastery';
+import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session';
+import type { ReadonlySessionData, SessionStoredStateRows } from '@deepseek-ai/dsh-session-data';
+/**
+ * The rows of one checkpoint, `key → {ver, seq, val}`: a write's rows before
+ * JSON validation, and a stored record's rows as the reads serve them to the
+ * `sessionData` State Map.
+ */
+export type CheckpointRows = SessionStoredStateRows;
+export { checkpointIdentity, checkpointRecord, projectionCacheDomainSpec } from './spec.ts';
+export type { CheckpointIdentity, CheckpointRecord } from './spec.ts';
+declare module '@deepseek-ai/cordis' {
+    interface Context {
+        sessionProjectionCache: SessionProjectionCache;
+    }
+}
+/**
+ * Plugin config. Both throttle triggers are deployment choices with no
+ * universally correct value, so the composition states them explicitly
+ * (cordis.yml); the three mandatory write points (session creation,
+ * `turn/end`, and session disposal) are policy, not tunables, and always
+ * fire.
+ */
+export interface Config {
+    /** Committed events per session that force a durable checkpoint write between mandatory points. */
+    writeEveryEvents: number;
+    /** Longest time (milliseconds) a dirty checkpoint may stay unwritten between mandatory points. */
+    writeIntervalMs: number;
+}
+export declare const Config: z<Config>;
+/** Options of {@link SessionProjectionCache.checkpointRowsForHeader}. */
+export interface CachedSnapshotOptions {
+    /**
+     * `true` accepts a record written under the header's Session format version
+     * or a lower one; `false` or omitted requires the header's format version. A
+     * record written under a higher format version is never served. A caller
+     * that passes `true` names the keys whose meaning it trusts across the
+     * format edge, since an omitted selection serves every row of the record
+     * for the State Map to decode.
+     * @default false
+     */
+    readonly acceptLowerFormatVersion?: boolean;
+}
+/**
+ * The persisted projection cache service. Opens the `session_projcache`
+ * domain at init, checkpoints live sessions on a throttled write-behind
+ * (count/interval triggers from {@link Config}) plus three mandatory points —
+ * session creation, `turn/end`, and session disposal (the live-to-cold
+ * moment) — and serves the stored rows of a session id to the `sessionData`
+ * provider. Every durable write is fail-soft:
+ * failures log a warning and the cache self-heals on the next write.
+ */
+export declare class SessionProjectionCache extends Service {
+    config: Config;
+    private readonly deletedSessionIds;
+    /** 删除后禁止在途冷读或最终刷盘重新写回缓存。 */
+    deleteSession(id: SessionId): Promise<void>;
+    static inject: string[];
+    static Config: z<Config>;
+    private table?;
+    private readonly dirty;
+    constructor(ctx: Context, config: Config);
+    /** Open the domain and install the write-behind listeners. */
+    protected [Service.init](): Promise<void>;
+    /**
+     * The stored record for one session, accepted only when its bound log
+     * identity matches `expected`. A session id names a slot, not a lifecycle:
+     * a recreated id or a persistence store swapped under a surviving cache
+     * must not let an old record seed state folded from an unrelated log.
+     * Synchronous from the domain's in-memory state — the same state every
+     * write mutated, so a read can never go around the write chain to the
+     * medium.
+     * @param id - the session whose record is read.
+     * @param expected - the log identity the caller holds (live or stored header).
+     * @returns the identity-matching record, or `undefined` (absent or unrelated).
+     */
+    private recordFor;
+    /**
+     * The stored rows that may seed the fold of `data`: the record of its
+     * session id, accepted only when its bound identity carries the data's
+     * lifecycle at the current Session format and its exact inherited cut
+     * ({@link recordFor}). Synchronous from the domain's in-memory state.
+     * @param data - the opened data whose header and inherited cut witness the identity.
+     * @returns the record's rows, or `undefined` when no record exists or its identity differs.
+     */
+    checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined;
+    /**
+     * The stored rows a header alone can claim, for a read that opens no log:
+     * the record of `header.id`, accepted only when its bound identity carries
+     * the header's lifecycle (`formatVersion`, `createdAt`, `cwd`, `isSeeded`)
+     * at the header's Session format version, or at a lower one with
+     * `acceptLowerFormatVersion: true`; a higher one is never served. The
+     * inherited cut is not checked: within one
+     * format generation it is fixed at fork time, so it distinguishes no
+     * lifecycle the other fields do not, and a served row never seeds a fold.
+     * The rows are not decoded here: the `sessionData` State Map checks each
+     * row's version and schema against the registered definitions.
+     * Synchronous from the domain's in-memory state, as {@link checkpointRowsFor}.
+     * @param header - the Session's header, the only identity witness.
+     * @param options - whether a record written under a lower Session format version is accepted too.
+     * @returns the record's rows, or `undefined` when no record exists or its identity differs.
+     */
+    checkpointRowsForHeader(header: SessionHeader, options?: CachedSnapshotOptions): CheckpointRows | undefined;
+    /**
+     * Durably checkpoint one live session NOW (all mandatory points call
+     * this; tests and carriers may too). The state cut is read from
+     * `sessionData` at this boundary: one row per key with a `stateVersion`,
+     * released generations with a cell for this Session included, each `val` a
+     * detached structured clone of the live state (plain JSON by the unit
+     * contract). A key stopped by a failed transition keeps its row at the seq
+     * it stopped at: the accepted prefix is exact up to there, so the zero-I/O
+     * read serves it; a read open that seeds from it and meets the same failure
+     * drops the seeded cell and refolds the key from `init`. Then the session's record is
+     * replaced on the domain's write chain. NOT fail-soft — callers on the
+     * fail-soft paths contain it.
+     * @param session - the live session to checkpoint.
+     * @returns resolution after durability and event emission.
+     */
+    write(session: Session): Promise<void>;
+    private installWritePath;
+    /**
+     * One fail-soft durable checkpoint. Every caller has work by construction:
+     * the throttle triggers only fire dirty (markClean clears the timer with
+     * the counter) and the mandatory points write unconditionally.
+     */
+    private flushSoft;
+    /** Reset one session's dirty bookkeeping (its checkpoint is being written). */
+    private markClean;
+    /** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
+    private put;
+    private requireTable;
+}
+export default SessionProjectionCache;

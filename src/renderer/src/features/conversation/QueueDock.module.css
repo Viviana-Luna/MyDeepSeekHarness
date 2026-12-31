@@ -1,0 +1,380 @@
+.dock {
+  width: min(100%, var(--conversation-width, 800px));
+  margin: 14px auto 0;
+  container-type: inline-size;
+}
+:global(.composer-dock) .dock {
+  width: 100%;
+  margin: 0 0 6px;
+}
+
+.panel {
+  overflow: hidden;
+  border: 1px solid light-dark(rgb(0 0 0 / 0.065), rgb(255 255 255 / 0.09));
+  border-radius: 14px;
+  background: light-dark(rgb(252 252 253 / 0.94), rgb(42 42 44 / 0.94));
+  box-shadow: light-dark(0 2px 10px rgb(0 0 0 / 0.045), 0 4px 14px rgb(0 0 0 / 0.22));
+}
+
+/* 输入区上方待发队列与待办/执行计划共用液态玻璃材质，保持停靠区光学连续性。 */
+:global(.composer-dock) .panel {
+  border-color: var(--glass-popup-border);
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+/* 当上方同时存在待办或执行计划卡时，合并为等宽双层联合玻璃停靠卡，避免“宽-窄-宽”断层。 */
+:global(.composer-dock:has(> .todo-card)) .dock .panel {
+  border-radius: 0 0 14px 14px;
+  border-top-color: color-mix(in srgb, var(--line) 62%, transparent);
+  box-shadow:
+    0 0 0 0.5px light-dark(rgb(15 23 42 / 0.1), transparent),
+    0 14px 36px light-dark(rgb(15 23 42 / 0.13), rgb(0 0 0 / 0.38)),
+    0 3px 10px light-dark(rgb(15 23 42 / 0.05), rgb(0 0 0 / 0.2));
+}
+
+.header {
+  appearance: none;
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.header:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.header:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.header:focus-visible,
+.action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.lead {
+  display: grid;
+  width: 16px;
+  height: 20px;
+  flex: 0 0 16px;
+  place-items: center;
+  color: var(--muted);
+}
+.count {
+  flex: none;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+.badge {
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  place-items: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: light-dark(var(--accent), color-mix(in srgb, var(--accent) 76%, white));
+  font: var(--weight-semibold) 10.5px/1 var(--font-mono);
+}
+.summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: var(--text-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chevron {
+  display: grid;
+  margin-left: auto;
+  place-items: center;
+  color: var(--faint);
+}
+
+.list {
+  max-height: 210px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) max-content;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  transition: background-color 120ms ease;
+}
+
+.reorderable {
+  cursor: grab;
+}
+
+.reorderable:active {
+  cursor: grabbing;
+}
+
+.dragging {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.dragging > * {
+  opacity: 0.56;
+}
+
+.dropBefore::before,
+.dropAfter::after {
+  position: absolute;
+  inset-inline: 10px;
+  z-index: 2;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
+  content: '';
+}
+
+.dropBefore::before {
+  top: 0;
+}
+
+.dropAfter::after {
+  bottom: 0;
+}
+
+.grip {
+  appearance: none;
+  display: grid;
+  width: 16px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: grab;
+  place-items: center;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.item:is(:hover, :focus-within) .grip {
+  color: var(--muted);
+}
+
+.grip:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.grip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.item:hover {
+  background: var(--surface-hover);
+}
+
+.header + .list {
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+
+.item + .item {
+  border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+}
+.item p {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-control);
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.steering p {
+  color: var(--muted);
+}
+.steering .lead {
+  color: var(--accent);
+}
+.actions,
+.editorActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.actions {
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+.item:is(:hover, :focus-within) .actions {
+  opacity: 1;
+}
+.actions .action,
+.editorActions .action {
+  appearance: none;
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  place-items: center;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.actions .action:hover:not(:disabled),
+.editorActions .action:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.actions .remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--negative) 10%, transparent);
+  color: var(--negative);
+}
+.actions .steer:hover:not(:disabled),
+.editorActions .save:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.actions .action:disabled,
+.editorActions .action:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.editor {
+  display: flex;
+  grid-column: 2 / 4;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.editor input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-control);
+}
+.editor input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.overflowNotice {
+  margin: 0;
+  padding: 6px 12px 9px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+@container (width < 420px) {
+  .item {
+    column-gap: 6px;
+    padding-left: 9px;
+  }
+  .actions {
+    opacity: 1;
+  }
+  .item p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .header,
+  .item,
+  .actions,
+  .actions .action,
+  .editorActions .action,
+  .grip {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :global(.composer-dock) .panel,
+  :global(.composer-dock:has(> .todo-card)) .dock .panel {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .panel,
+  :global(.composer-dock) .panel,
+  :global(.composer-dock:has(> .todo-card)) .dock .panel,
+  .editor input,
+  .item + .item {
+    border-color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .actions {
+    opacity: 1;
+  }
+  .actions .action,
+  .editorActions .action {
+    border: 1px solid ButtonText;
+    color: ButtonText;
+  }
+  .action:focus-visible,
+  .header:focus-visible,
+  .grip:focus-visible {
+    outline-color: Highlight;
+  }
+  .dropBefore::before,
+  .dropAfter::after {
+    background: Highlight;
+  }
+}

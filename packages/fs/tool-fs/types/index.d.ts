@@ -1,0 +1,41 @@
+/**
+ * Model-facing read, read_image, write, edit, and apply_patch tools over `ctx.fs`. This package owns schemas, validation,
+ * read windows, formatting, and observation events, never a concrete provider. An optional
+ * event policy supplies mutation guards; without one the tools use unconditional provider calls.
+ * A call bound to a non-local execution host uses that host's files through the optional
+ * `ctx.execHosts` service instead of `ctx.fs` (`ExecHostFiles` from `@deepseek-ai/dsh-fs-exec-host`).
+ * @module @deepseek-ai/dsh-tool-fs
+ */
+import type { Context } from '@deepseek-ai/cordis';
+import z from '@deepseek-ai/schemastery';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+/** Cordis plugin name used by loader diagnostics. */
+export declare const name = "tool-fs";
+/** Services required by the filesystem tool suite. */
+export declare const inject: string[];
+/** Plugin config (all optional — `Config` supplies the defaults). */
+export interface Config {
+    /** Register `read` and its guidance. Defaults to true. */
+    read?: boolean;
+    /** Register `read_image` while an attachment store is mounted. Defaults to true. */
+    readImage?: boolean;
+    /** Register `write` and its guidance. Defaults to true. */
+    write?: boolean;
+    /** Register `edit` and its guidance. Defaults to true. */
+    edit?: boolean;
+    /** Register `apply_patch` and its guidance. Defaults to the resolved `edit` value. */
+    applyPatch?: boolean;
+    /** Default and maximum number of lines returned by one `read` call. */
+    readLimit?: number;
+    /** Maximum characters returned for a single line before truncation. */
+    readMaxLineLength?: number;
+    /** Maximum bytes returned for the selected lines of one `read` call. */
+    readMaxBytes?: number;
+    /** Files at or above this size stream instead of loading whole into memory. */
+    readStreamMinSize?: number;
+}
+export declare const Config: z<Config>;
+/** Register the selected filesystem tools; `read_image` additionally requires a mounted attachment store. */
+export declare function apply(ctx: Context, config: Config): void;
+/** MyDSH 的预设适配只变换模型接口，文件操作仍使用同一权限、观察与原子写入实现。 */
+export declare function createFileToolDefinitions(ctx: Context, config?: Config): ReadonlyMap<string, ToolDefinition>;

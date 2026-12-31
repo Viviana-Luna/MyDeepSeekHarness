@@ -1,0 +1,39 @@
+/**
+ * Model-facing full-file write. It obtains an optional intent from the single policy slot, calls
+ * `writeText` on the files of the call's execution host without a stat, then records the resulting
+ * version; no policy means an unconditional atomic create-or-overwrite.
+ * @module @deepseek-ai/dsh-tool-fs/src/write
+ */
+import type { Context } from '@deepseek-ai/cordis';
+import { type ToolDefinition } from '@deepseek-ai/dsh-tools';
+import type { FsWriteOutcome } from '@deepseek-ai/dsh-fs';
+import type { CallFileSelection } from './exec-host.ts';
+import type { FsSandboxController } from './sandbox.ts';
+/**
+ * Validate value constraints the schema DSL can't express: only a non-blank
+ * `file_path` — an empty `content` is legitimate (it writes an empty file).
+ * @param args - the schema-validated raw tool arguments.
+ * @returns the camelCased input; `content` passes through untouched.
+ */
+export declare function parseWriteArgs(args: {
+    file_path: string;
+    content: string;
+}): {
+    filePath: string;
+    content: string;
+};
+/**
+ * Format a write outcome as one model-facing text block body.
+ * @param displayPath - the backend-resolved path rendered in the envelope's `<path>` element.
+ * @param outcome - the write outcome; its `operation` selects the Created/Updated wording.
+ * @returns the model-facing confirmation envelope (no file content is echoed back).
+ */
+export declare function formatWriteOutput(displayPath: string, outcome: Pick<FsWriteOutcome, 'operation'>): string;
+/**
+ * Register the `write` tool and its system-prompt guidance with the same lifetime.
+ * @param ctx - the plugin context; registrations are effects scoped to it, and execution uses the files of each call's execution host.
+ * @param sandbox - the shared sandbox-escalation API (advertisement, mode stamping, denial mapping).
+ * @param withEdit - whether this plugin also registers `edit`, which the guidance then recommends for targeted changes.
+ * @param selection - the plugin's selection of each call's files.
+ */
+export declare function applyWriteTool(ctx: Context, sandbox: FsSandboxController, withEdit: boolean, selection: CallFileSelection, register?: (definition: ToolDefinition) => void): void;

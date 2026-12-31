@@ -1,0 +1,52 @@
+/* 底层画布平面：铺满窗口底层，负责默认柔光渐变、可切换抽象肌理遮罩与自定义上传壁纸。 */
+
+.background-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--canvas-layer-bg, var(--canvas-bg));
+  background-image: var(--canvas-preset-gradient);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  opacity: 1;
+  transition:
+    background-color 180ms ease,
+    opacity 180ms ease;
+}
+
+.background-layer::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  content: '';
+  background-color: var(--canvas-pattern-color);
+  background-image: var(--canvas-pattern-fill, none);
+  background-position: center;
+  background-size: cover;
+  opacity: var(--canvas-pattern-opacity, 1);
+  -webkit-mask-image: var(--canvas-pattern-image);
+  mask-image: var(--canvas-pattern-image);
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-size: var(--canvas-pattern-size, 360px 360px);
+  mask-size: var(--canvas-pattern-size, 360px 360px);
+  -webkit-mask-position: center top;
+  mask-position: center top;
+  transition:
+    background-color 180ms ease,
+    opacity 180ms ease;
+}
+
+:root[data-canvas-preset='clean'] .background-layer::after,
+:root[data-custom-canvas='true'] .background-layer::after {
+  display: none;
+}
+
+:root[data-custom-canvas='true'] .background-layer {
+  background-image:
+    linear-gradient(var(--canvas-custom-scrim), var(--canvas-custom-scrim)), var(--canvas-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}

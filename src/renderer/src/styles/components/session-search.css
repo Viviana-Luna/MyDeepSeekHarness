@@ -1,0 +1,210 @@
+/* 全局会话搜索浮层：顶部滑入遮罩、检索输入框、匹配结果列表与空态提示。 */
+
+.session-search-backdrop {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: start center;
+  padding: 76px 16px 24px;
+  background: rgb(0 0 0 / 0.34);
+  animation: session-search-backdrop-in 180ms ease-out;
+  -webkit-app-region: no-drag;
+}
+
+.session-search-dialog {
+  display: flex;
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 100px));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 96%, var(--surface-raised));
+  box-shadow:
+    inset 0 1px var(--island-rim),
+    0 24px 72px rgb(0 0 0 / 0.36);
+  animation: session-search-slide-in 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes session-search-backdrop-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes session-search-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-100% - 76px));
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.session-search-dialog > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 16px 12px;
+}
+
+.session-search-dialog h2 {
+  margin: 2px 0 3px;
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+.session-search-dialog header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.session-search-close {
+  display: grid;
+  width: var(--height-icon);
+  height: var(--height-icon);
+  flex: none;
+  place-items: center;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+}
+
+.session-search-close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.session-search-input {
+  display: flex;
+  min-height: 42px;
+  margin: 0 16px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-raised) 80%, transparent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.12);
+  color: var(--muted);
+}
+
+.session-search-input:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.session-search-input input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.session-search-input input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.session-search-count {
+  display: flex;
+  min-height: 18px;
+  margin: 10px 17px 6px;
+  align-items: center;
+  gap: 6px;
+  color: var(--faint);
+  font-size: var(--text-meta);
+}
+
+.session-search-results {
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.session-search-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+
+.session-search-result:hover {
+  background: var(--surface-hover);
+}
+
+.session-search-result.is-active {
+  border-color: var(--mode-lens-border);
+  background: var(--surface-raised);
+  box-shadow: var(--mode-lens-shadow);
+}
+
+.session-search-result > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.session-search-result strong,
+.session-search-result small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-search-result strong {
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+
+.session-search-result__snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.session-search-result time {
+  color: var(--faint);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.session-search-notice {
+  margin: 0;
+  padding: 8px 18px 12px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  text-align: center;
+}
+
+.session-search-empty {
+  padding: 18px;
+  color: var(--muted);
+  text-align: center;
+}

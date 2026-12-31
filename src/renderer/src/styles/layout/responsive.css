@@ -1,0 +1,71 @@
+/* 窄窗口响应式断点：1268px 起收起右侧信息栏释放主区宽度，780px 起收起左导航栏保留模式轨。 */
+
+@media (max-width: 1268px) {
+  .app-shell {
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    column-gap: var(--window-gap);
+  }
+
+  .panel-divider--information,
+  .panel-resize-corner {
+    display: none;
+  }
+
+  .main-island,
+  .app-shell[data-information-collapsed='true'] .main-island {
+    grid-column: 2;
+    margin-left: 0;
+  }
+
+  .info-island,
+  .app-shell[data-information-collapsed='true'] .info-island {
+    display: none;
+  }
+}
+
+@media (max-width: 780px) {
+  .app-shell {
+    --navigation-reveal: 0;
+  }
+
+  :root[data-platform='darwin']:not([data-window-fullscreen='true']) .sidebar-island {
+    grid-row: 2;
+  }
+
+  :root[data-platform='darwin']:not([data-window-fullscreen='true']) .session-chrome {
+    grid-column: 1 / -1;
+    padding-left: 0;
+  }
+
+  .navigation-island,
+  .sidebar-island .project-selector {
+    display: none;
+  }
+
+  .sidebar-island > .project-focus {
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 0 4px;
+    border-bottom: 0;
+  }
+
+  .sidebar-island > .project-focus > .session-search-trigger {
+    margin-left: 0;
+  }
+
+  :root[data-platform='darwin']:not([data-window-fullscreen='true'])
+    .sidebar-island
+    > .project-focus {
+    padding-left: 0;
+  }
+
+  .panel-divider--navigation {
+    cursor: default;
+    pointer-events: none;
+  }
+
+  .panel-divider--navigation .panel-divider__capsule {
+    pointer-events: auto;
+  }
+}

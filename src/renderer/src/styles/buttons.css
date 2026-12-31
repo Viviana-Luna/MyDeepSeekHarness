@@ -1,0 +1,164 @@
+/* 全平台统一按钮体系入口：定义立体嵌压光学令牌、按钮基础排版与无障碍降级，并引入各按钮变体映射。 */
+@import './buttons/variants.css';
+
+:root {
+  /* 与浮岛外壳同源的浮雕光向，声明在 :root 以便 Portal 弹层与设置弹窗直接继承。 */
+  --relief-light: light-dark(rgb(255 255 255 / 0.68), rgb(226 234 248 / 0.065));
+  --relief-dark: light-dark(rgb(15 23 42 / 0.12), rgb(0 0 0 / 0.34));
+  --relief-raised: inset 0 1px 0 var(--relief-light), 0 2px 6px var(--relief-dark);
+  --relief-recessed: inset 0 1px 2px var(--relief-dark), inset 0 -1px 0 var(--relief-light);
+
+  /* 全平台按钮圆角与嵌压阴影（与输入区发送/停止键同源）。 */
+  --mydsh-btn-radius: 10px;
+  --mydsh-btn-radius-sm: 8px;
+  --mydsh-btn-radius-lg: 11px;
+  --mydsh-btn-shadow: var(--relief-recessed);
+  --mydsh-btn-shadow-active:
+    inset 1px 2px 5px var(--relief-dark),
+    inset -1px -1px 0 color-mix(in srgb, var(--relief-light) 72%, transparent);
+
+  /* 默认与次级按钮表面色板。 */
+  --mydsh-btn-face: light-dark(
+    color-mix(in srgb, var(--surface-raised) 82%, var(--surface)),
+    color-mix(in srgb, var(--surface-raised) 74%, var(--canvas-bg))
+  );
+  --mydsh-btn-face-hover: light-dark(
+    color-mix(in srgb, var(--surface-hover) 88%, var(--surface)),
+    color-mix(in srgb, var(--surface-hover) 84%, var(--surface-raised))
+  );
+  --mydsh-btn-face-active: light-dark(
+    color-mix(in srgb, var(--surface-selected) 52%, var(--surface-raised)),
+    color-mix(in srgb, var(--surface) 78%, var(--canvas-bg))
+  );
+  --mydsh-btn-border: light-dark(
+    color-mix(in srgb, var(--line-strong) 56%, var(--line)),
+    color-mix(in srgb, var(--line-strong) 60%, transparent)
+  );
+  --mydsh-btn-border-hover: var(--line-strong);
+  --mydsh-btn-border-active: var(--line-strong);
+  --mydsh-btn-text: var(--text);
+
+  /* 主按钮令牌（与发送按钮共享强调色面）。 */
+  --mydsh-btn-primary-face: var(--accent);
+  --mydsh-btn-primary-face-hover: color-mix(in srgb, var(--accent) 88%, white);
+  --mydsh-btn-primary-face-active: color-mix(in srgb, var(--accent) 86%, black);
+  --mydsh-btn-primary-border: color-mix(in srgb, var(--accent) 70%, var(--mode-track-border));
+  --mydsh-btn-primary-border-hover: color-mix(in srgb, var(--accent) 82%, white);
+  --mydsh-btn-primary-text: var(--accent-contrast);
+
+  /* 危险描边按钮令牌。 */
+  --mydsh-btn-danger-face: light-dark(
+    color-mix(in srgb, var(--negative) 10%, var(--surface)),
+    color-mix(in srgb, var(--negative) 14%, var(--surface-raised))
+  );
+  --mydsh-btn-danger-face-hover: light-dark(
+    color-mix(in srgb, var(--negative) 17%, var(--surface)),
+    color-mix(in srgb, var(--negative) 22%, var(--surface-raised))
+  );
+  --mydsh-btn-danger-face-active: light-dark(
+    color-mix(in srgb, var(--negative) 23%, var(--surface)),
+    color-mix(in srgb, var(--negative) 28%, var(--surface))
+  );
+  --mydsh-btn-danger-border: light-dark(
+    color-mix(in srgb, var(--negative) 34%, var(--line)),
+    color-mix(in srgb, var(--negative) 42%, var(--line))
+  );
+  --mydsh-btn-danger-border-hover: color-mix(in srgb, var(--negative) 58%, var(--line));
+  --mydsh-btn-danger-text: light-dark(
+    color-mix(in srgb, var(--negative) 88%, #7a1018),
+    color-mix(in srgb, var(--negative) 92%, white)
+  );
+
+  /* 危险实心确认按钮令牌。 */
+  --mydsh-btn-danger-solid-face: light-dark(
+    color-mix(in srgb, var(--negative) 88%, #c92a36),
+    color-mix(in srgb, var(--negative) 82%, #b91c28)
+  );
+  --mydsh-btn-danger-solid-face-hover: light-dark(
+    color-mix(in srgb, var(--negative) 94%, #d63542),
+    color-mix(in srgb, var(--negative) 92%, #d93846)
+  );
+  --mydsh-btn-danger-solid-face-active: color-mix(in srgb, var(--negative) 76%, black);
+  --mydsh-btn-danger-solid-border: color-mix(in srgb, var(--negative) 72%, rgb(0 0 0 / 0.2));
+  --mydsh-btn-danger-solid-text: #ffffff;
+
+  /* 禁用态降阶令牌。 */
+  --mydsh-btn-disabled-face: light-dark(
+    color-mix(in srgb, var(--surface-raised) 56%, transparent),
+    color-mix(in srgb, var(--surface-raised) 44%, transparent)
+  );
+  --mydsh-btn-disabled-border: color-mix(in srgb, var(--line) 74%, transparent);
+  --mydsh-btn-disabled-text: var(--faint);
+}
+
+body .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: var(--weight-medium);
+  line-height: 1.25;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+body .ant-btn > .ant-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+body .ant-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 82%, white);
+  outline-offset: 2px;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --mydsh-btn-shadow: none;
+    --mydsh-btn-shadow-active: none;
+    --mydsh-btn-border: var(--line-strong);
+    --mydsh-btn-primary-border: var(--text);
+    --mydsh-btn-danger-border: var(--negative);
+    --mydsh-btn-danger-solid-border: var(--text);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body .ant-btn {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --relief-recessed: none;
+    --mydsh-btn-shadow: none;
+    --mydsh-btn-shadow-active: none;
+  }
+
+  body .ant-btn:not(.ant-btn-variant-text):not(.ant-btn-variant-link) {
+    border-color: ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    box-shadow: none;
+  }
+
+  body .ant-btn:is(.ant-btn-color-primary, .ant-btn-color-dangerous).ant-btn-variant-solid {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+
+  body .ant-btn:is(:disabled, .ant-btn-disabled) {
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
+  }
+}

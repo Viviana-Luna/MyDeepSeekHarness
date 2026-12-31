@@ -1,0 +1,76 @@
+/* 侧栏顶部项目焦点栏：项目切换触发按钮、箭头旋转过渡与右侧搜索入口对齐。 */
+
+.project-focus {
+  border-bottom: 1px solid var(--glass-sidebar-divider, var(--line));
+}
+
+.project-selector {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.project-selector:is(:hover, [aria-expanded='true']) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.project-selector:active {
+  background: var(--surface-active);
+}
+
+.project-selector > svg {
+  flex: none;
+}
+
+.project-selector > svg:last-child {
+  transition: rotate var(--menu-enter) var(--menu-ease);
+}
+
+.project-selector[aria-expanded='true'] > svg:last-child {
+  rotate: 180deg;
+}
+
+/* 项目选择器与搜索入口共用 28px 高度与中心线，中间空隙保留给 .project-focus 拖拽窗口。 */
+.project-focus > .session-search-trigger {
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+}
+
+.project-focus > button:focus-visible {
+  outline-offset: -2px;
+}
+
+.project-selector__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-session-count {
+  flex: none;
+  color: var(--muted);
+  font: var(--weight-medium) var(--text-caption)/1 var(--font-mono);
+  white-space: nowrap;
+}

@@ -1,0 +1,181 @@
+/* 右侧信息浮岛头部图标标签轨、溢出菜单与对话内文件引用菜单。 */
+
+.info-island h2 {
+  margin: 2px 0 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
+}
+
+.right-island-header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  -webkit-app-region: drag;
+}
+
+.right-island-tabs {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  flex: 0 1 auto;
+  gap: 2px;
+  overflow: clip;
+  padding: 2px;
+  border: 1px solid var(--mode-track-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--mode-track) 82%, transparent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.14);
+  -webkit-app-region: drag;
+}
+
+.right-island-tabs button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  color: var(--muted);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.right-island-tabs button[data-overflow] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.right-island-tabs button:hover:not(:disabled),
+.right-island-action:hover:not(:disabled),
+.right-island-more:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.right-island-tabs button[aria-selected='true'] {
+  border-color: var(--mode-lens-border);
+  background: var(--mode-lens);
+  box-shadow: var(--mode-lens-shadow);
+  color: var(--accent);
+}
+
+.right-island-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+}
+
+.right-island-action,
+.right-island-more {
+  display: grid;
+  width: 28px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 7px;
+  color: var(--muted);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.right-island-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.36;
+}
+
+.right-island-action:focus-visible,
+.right-island-more:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 76%, white);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .right-island-tabs button,
+  .right-island-action,
+  .right-island-more {
+    transition: none;
+  }
+}
+
+.right-island-overflow-menu {
+  position: fixed;
+  z-index: 170;
+  display: grid;
+  min-width: 150px;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.22);
+}
+
+.right-island-overflow-menu button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--text);
+  text-align: left;
+  font-size: var(--text-control);
+}
+
+.right-island-overflow-menu button:hover,
+.right-island-overflow-menu button:focus-visible {
+  background: var(--surface-hover);
+}
+
+.file-reference-menu {
+  position: fixed;
+  z-index: 170;
+  display: grid;
+  min-width: 190px;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 16px 44px rgb(0 0 0 / 0.28);
+}
+
+.file-reference-menu > button {
+  min-height: 34px;
+  padding: 6px 9px;
+  cursor: pointer;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-control);
+  text-align: left;
+}
+
+.file-reference-menu > button:hover,
+.file-reference-menu > button:focus-visible {
+  background: var(--surface-hover);
+}
+
+@media (forced-colors: active) {
+  .right-island-tabs button[aria-selected='true'] {
+    outline: 1px solid Highlight;
+    outline-offset: -3px;
+  }
+}

@@ -1,0 +1,101 @@
+/**
+ * Local filesystem skill provider.
+ *
+ * This package is one implementation of the `ctx.skills` provider registry. It
+ * discovers directory-bundle and flat Markdown skills from project, custom, and
+ * user roots, parses YAML frontmatter, and loads bodies through `ctx.fs` when a
+ * filesystem service is present. A lookup that names a non-local execution host
+ * reads the project roots in that execution host through the optional
+ * `ctx.execHosts` service; the other roots stay on the local host, unless the
+ * optional `ctx.toolExecHosts` service reports that the model cannot switch
+ * hosts: that execution host is then the agent's only machine, and its home
+ * roots replace every root of the local host.
+ *
+ * @module @deepseek-ai/dsh-skill-filesystem
+ */
+import type { Context } from '@deepseek-ai/cordis';
+import type Schema from '@deepseek-ai/schemastery';
+import { type SkillCandidate, type SkillDefinition, type SkillLookupOptions, type SkillProvider, type SkillProviderControl, type SkillProviderObservation } from '@deepseek-ai/dsh-skill';
+export declare const name = "skill-filesystem";
+export declare const inject: string[];
+/** Local filesystem skill provider configuration. */
+export interface Config {
+    /** Unique provider name. Defaults to `filesystem`. */
+    providerName?: string;
+    /** Whether project and user roots are included around custom roots. */
+    includeDefaultRoots?: boolean;
+    /** DeepSeek Harness config root. Defaults to `$DSH_HOME` or `~/.dsh`. */
+    dshHome?: string;
+    /** Shared agent config root. Defaults to `$DSH_AGENTS_HOME` or `~/.agents`. */
+    agentsHome?: string;
+    /** Additional skill roots scanned after project roots and before user roots. */
+    customSkillDirs?: string[];
+    /** Whether host-local skill roots are watched for catalog changes. */
+    watch?: boolean;
+    /** Whether Chokidar uses polling instead of native filesystem events. */
+    watchUsePolling?: boolean;
+    /** Milliseconds a changed skill entry must remain stable before it is observed. */
+    watchStabilityThresholdMs?: number;
+    /** Milliseconds between Chokidar stability or polling probes. */
+    watchPollIntervalMs?: number;
+    /** Maximum distinct project roots whose skill directories remain watched. */
+    watchMaxProjects?: number;
+    /** Whether watched symbolic links follow their target files. */
+    watchFollowSymlinks?: boolean;
+    /** Bundled skill root; defaults to `$DSH_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
+    bundledSkillDir?: string;
+}
+export declare const Config: Schema<Config>;
+/** Register the local filesystem skill provider on `ctx.skills`. */
+export declare function apply(ctx: Context, config?: Config): void;
+/** Provider that maps local project/user skill roots into `ctx.skills`. */
+export declare class FileSystemSkillProvider implements SkillProvider {
+    private readonly ctx;
+    readonly name: string;
+    private readonly includeDefaultRoots;
+    private readonly dshHome;
+    private readonly agentsHome;
+    private readonly customSkillDirs;
+    private readonly watchManager;
+    private readonly bundledSkillDir;
+    private readonly localFiles;
+    private disposal;
+    private execHostFiles;
+    constructor(ctx: Context, control: SkillProviderControl, config?: Config);
+    /**
+     * Discover local skill summaries for a cwd-sensitive workspace.
+     * @param options - lookup options; `cwd` selects the project roots to scan, in `host` when it names one.
+     * @returns candidates from readable roots with stable ranks. Failed roots are
+     *   logged and omitted; root or watcher failures make the observation incomplete.
+     *   Roots in a non-local execution host are not watched, and an execution host without a
+     *   loaded `execHosts` service fails its roots. While the model cannot switch hosts, `host` is the
+     *   agent's only machine: its home roots replace the custom, user, and bundled roots of the local host.
+     */
+    list(options: SkillLookupOptions): Promise<SkillCandidate[] | SkillProviderObservation>;
+    /**
+     * Load a complete local skill body from the candidate's file locator.
+     * @param candidate - the winning candidate returned by this provider.
+     * @param options - lookup options whose signal cancels filesystem reads.
+     * @returns the full local skill, or `undefined` if the file disappeared.
+     */
+    get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined>;
+    /**
+     * Invalidate this provider synchronously after a first-party filesystem mutation.
+     * @param path - host display path observed after a model-facing write or edit.
+     */
+    observeHostMutation(path: string): void;
+    /**
+     * Close every host watcher and contain late filesystem callbacks.
+     * @returns a shared promise that settles when every watcher reaches quiescence.
+     */
+    dispose(): Promise<void>;
+    /**
+     * Operations that read one root or file: the host filesystem directly for trusted host roots, else `ctx.fs` or,
+     * in a non-local execution host, that execution host's files.
+     */
+    private files;
+    private hostDiscoveryHost;
+    private discoverExecHostRoots;
+    private logSkippedExecHostFallbackRoots;
+    private roots;
+}

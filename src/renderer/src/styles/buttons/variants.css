@@ -1,0 +1,170 @@
+/* 全平台按钮变体样式映射：统一覆写 Ant Design `.ant-btn` 与 `.mydsh-btn` 各状态表面令牌。 */
+
+/* 通过 body 前缀略高于 Ant Design 运行时注入的 :where(...) 变体权重，避免滥用 !important。 */
+body .ant-btn.ant-btn-color-default.ant-btn-variant-outlined:not(.ant-btn-background-ghost),
+body .mydsh-btn.mydsh-btn--default {
+  --ant-btn-bg-color: var(--mydsh-btn-face);
+  --ant-btn-bg-color-container: var(--mydsh-btn-face);
+  --ant-btn-bg-color-hover: var(--mydsh-btn-face-hover);
+  --ant-btn-bg-color-active: var(--mydsh-btn-face-active);
+  --ant-btn-bg-color-disabled: var(--mydsh-btn-disabled-face);
+  --ant-btn-border-color: var(--mydsh-btn-border);
+  --ant-btn-border-color-hover: var(--mydsh-btn-border-hover);
+  --ant-btn-border-color-active: var(--mydsh-btn-border-active);
+  --ant-btn-text-color: var(--mydsh-btn-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-text);
+  --ant-btn-shadow: var(--mydsh-btn-shadow);
+  box-shadow: var(--mydsh-btn-shadow);
+}
+
+body .ant-btn.ant-btn-color-default.ant-btn-variant-dashed:not(.ant-btn-background-ghost) {
+  --ant-btn-bg-color: color-mix(in srgb, var(--mydsh-btn-face) 68%, transparent);
+  --ant-btn-bg-color-container: color-mix(in srgb, var(--mydsh-btn-face) 68%, transparent);
+  --ant-btn-bg-color-hover: var(--mydsh-btn-face-hover);
+  --ant-btn-bg-color-active: var(--mydsh-btn-face-active);
+  --ant-btn-border-color: var(--mydsh-btn-border);
+  --ant-btn-border-color-hover: var(--mydsh-btn-border-hover);
+  --ant-btn-border-color-active: var(--mydsh-btn-border-active);
+  --ant-btn-text-color: var(--mydsh-btn-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-text);
+  --ant-btn-shadow: var(--mydsh-btn-shadow);
+  box-shadow: var(--mydsh-btn-shadow);
+}
+
+body .ant-btn.ant-btn-color-primary.ant-btn-variant-solid:not(.ant-btn-background-ghost),
+body .mydsh-btn.mydsh-btn--primary {
+  --ant-btn-bg-color: var(--mydsh-btn-primary-face);
+  --ant-btn-solid-bg-color: var(--mydsh-btn-primary-face);
+  --ant-btn-bg-color-hover: var(--mydsh-btn-primary-face-hover);
+  --ant-btn-solid-bg-color-hover: var(--mydsh-btn-primary-face-hover);
+  --ant-btn-bg-color-active: var(--mydsh-btn-primary-face-active);
+  --ant-btn-solid-bg-color-active: var(--mydsh-btn-primary-face-active);
+  --ant-btn-border-color: var(--mydsh-btn-primary-border);
+  --ant-btn-border-color-hover: var(--mydsh-btn-primary-border-hover);
+  --ant-btn-border-color-active: var(--mydsh-btn-primary-border);
+  --ant-btn-text-color: var(--mydsh-btn-primary-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-primary-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-primary-text);
+  --ant-btn-shadow: var(--mydsh-btn-shadow);
+  box-shadow: var(--mydsh-btn-shadow);
+}
+
+body .ant-btn.ant-btn-color-dangerous.ant-btn-variant-outlined:not(.ant-btn-background-ghost),
+body .mydsh-btn.mydsh-btn--danger {
+  --ant-btn-bg-color: var(--mydsh-btn-danger-face);
+  --ant-btn-bg-color-container: var(--mydsh-btn-danger-face);
+  --ant-btn-bg-color-hover: var(--mydsh-btn-danger-face-hover);
+  --ant-btn-bg-color-active: var(--mydsh-btn-danger-face-active);
+  --ant-btn-border-color: var(--mydsh-btn-danger-border);
+  --ant-btn-border-color-hover: var(--mydsh-btn-danger-border-hover);
+  --ant-btn-border-color-active: var(--mydsh-btn-danger-border-hover);
+  --ant-btn-text-color: var(--mydsh-btn-danger-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-danger-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-danger-text);
+  --ant-btn-shadow: var(--mydsh-btn-shadow);
+  box-shadow: var(--mydsh-btn-shadow);
+}
+
+body .ant-btn.ant-btn-color-dangerous.ant-btn-variant-solid:not(.ant-btn-background-ghost),
+body .mydsh-btn.mydsh-btn--danger-solid {
+  --ant-btn-bg-color: var(--mydsh-btn-danger-solid-face);
+  --ant-btn-solid-bg-color: var(--mydsh-btn-danger-solid-face);
+  --ant-btn-bg-color-hover: var(--mydsh-btn-danger-solid-face-hover);
+  --ant-btn-solid-bg-color-hover: var(--mydsh-btn-danger-solid-face-hover);
+  --ant-btn-bg-color-active: var(--mydsh-btn-danger-solid-face-active);
+  --ant-btn-solid-bg-color-active: var(--mydsh-btn-danger-solid-face-active);
+  --ant-btn-border-color: var(--mydsh-btn-danger-solid-border);
+  --ant-btn-border-color-hover: var(--mydsh-btn-danger-solid-border);
+  --ant-btn-border-color-active: var(--mydsh-btn-danger-solid-border);
+  --ant-btn-text-color: var(--mydsh-btn-danger-solid-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-danger-solid-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-danger-solid-text);
+  --ant-btn-shadow: var(--mydsh-btn-shadow);
+  box-shadow: var(--mydsh-btn-shadow);
+}
+
+body
+  .ant-btn:not(.ant-btn-variant-text):not(.ant-btn-variant-link):not(.ant-btn-background-ghost):not(
+    :disabled
+  ):not(.ant-btn-disabled):active {
+  box-shadow: var(--mydsh-btn-shadow-active);
+}
+
+body .ant-btn.ant-btn-background-ghost,
+body .ant-btn.ant-btn-color-default.ant-btn-background-ghost.ant-btn-variant-outlined,
+body .ant-btn.ant-btn-color-default.ant-btn-background-ghost.ant-btn-variant-dashed,
+body .ant-btn.ant-btn-background-ghost.ant-btn-variant-outlined,
+body .ant-btn.ant-btn-background-ghost.ant-btn-variant-dashed,
+body .ant-btn.mydsh-btn.mydsh-btn--ghost.ant-btn-background-ghost,
+body .mydsh-btn.mydsh-btn--ghost {
+  --ant-btn-bg-color: transparent;
+  --ant-btn-bg-color-container: transparent;
+  --ant-btn-bg-color-hover: color-mix(in srgb, var(--surface-hover) 68%, transparent);
+  --ant-btn-bg-color-active: color-mix(in srgb, var(--surface-selected) 68%, transparent);
+  --ant-btn-border-color: var(--mydsh-btn-border);
+  --ant-btn-border-color-hover: var(--mydsh-btn-border-hover);
+  --ant-btn-border-color-active: var(--mydsh-btn-border-hover);
+  --ant-btn-text-color: var(--mydsh-btn-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-text);
+  --ant-btn-shadow: none;
+  box-shadow: none;
+}
+
+body .ant-btn.ant-btn-color-default.ant-btn-variant-text,
+body .mydsh-btn.mydsh-btn--text {
+  --ant-btn-bg-color: transparent;
+  --ant-btn-bg-color-hover: color-mix(in srgb, var(--surface-hover) 72%, transparent);
+  --ant-btn-bg-color-active: color-mix(in srgb, var(--surface-selected) 72%, transparent);
+  --ant-btn-border-color: transparent;
+  --ant-btn-border-color-hover: transparent;
+  --ant-btn-border-color-active: transparent;
+  --ant-btn-text-color: var(--muted);
+  --ant-btn-text-color-hover: var(--text);
+  --ant-btn-text-color-active: var(--text);
+  box-shadow: none;
+}
+
+body .ant-btn.ant-btn-color-dangerous.ant-btn-variant-text {
+  --ant-btn-bg-color: transparent;
+  --ant-btn-bg-color-hover: color-mix(in srgb, var(--negative) 12%, transparent);
+  --ant-btn-bg-color-active: color-mix(in srgb, var(--negative) 18%, transparent);
+  --ant-btn-border-color: transparent;
+  --ant-btn-border-color-hover: transparent;
+  --ant-btn-border-color-active: transparent;
+  --ant-btn-text-color: var(--mydsh-btn-danger-text);
+  --ant-btn-text-color-hover: var(--mydsh-btn-danger-text);
+  --ant-btn-text-color-active: var(--mydsh-btn-danger-text);
+  box-shadow: none;
+}
+
+body .ant-btn.ant-btn-variant-link {
+  --ant-btn-border-color: transparent;
+  --ant-btn-border-color-hover: transparent;
+  --ant-btn-border-color-active: transparent;
+  box-shadow: none;
+}
+
+body .mydsh-btn.mydsh-btn--pill,
+body .ant-btn.ant-btn-round {
+  border-radius: 999px;
+}
+
+body
+  .ant-btn:is(:disabled, .ant-btn-disabled):not(.ant-btn-variant-text):not(.ant-btn-variant-link) {
+  border-color: var(--mydsh-btn-disabled-border);
+  background: var(--mydsh-btn-disabled-face);
+  color: var(--mydsh-btn-disabled-text);
+  box-shadow: none;
+  opacity: 0.62;
+}
+
+body .ant-btn:is(:disabled, .ant-btn-disabled):is(.ant-btn-variant-text, .ant-btn-variant-link) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--faint);
+  box-shadow: none;
+  opacity: 0.48;
+}

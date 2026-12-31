@@ -1,0 +1,628 @@
+/* 浮岛外壳核心布局入口：定义可插值面板进度变量、主视口网格、macOS 顶行贴顶协同、窗口拖拽与全屏禁用、单层液态玻璃表面层级、水平收起动效及无障碍降级。 */
+@import './layout/island-slots.css';
+@import './layout/panel-dividers.css';
+
+/* ==================== 面板显隐可插值属性 ==================== */
+
+@property --navigation-reveal {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --information-reveal {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
+@property --session-chrome-reveal {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
+/* ==================== 浮岛外壳主网格与高度几何 ==================== */
+
+.app-shell {
+  --navigation-reveal: 1;
+  --information-reveal: 1;
+  --session-chrome-reveal: 1;
+  --panel-motion-duration: var(--motion-smooth-duration, 280ms);
+  --chrome-motion-duration: var(--motion-snappy-duration, 240ms);
+  --panel-motion-ease: var(--motion-ease-apple, cubic-bezier(0.2, 0.9, 0.2, 1));
+  /* 减少透明与高对比度降级态共用的中性实色与浮雕光向。 */
+  --island-face: light-dark(#fafafc, #28282a);
+  --sidebar-face: light-dark(#f7f7f9, #262628);
+  --island-outline: light-dark(rgb(0 0 0 / 0.065), rgb(255 255 255 / 0.08));
+  --relief-light: light-dark(rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.035));
+  --relief-dark: light-dark(rgb(0 0 0 / 0.065), rgb(0 0 0 / 0.28));
+  --relief-raised: inset 0 1px 0 var(--relief-light), 0 2px 8px var(--relief-dark);
+  --relief-recessed: inset 0 1px 2px var(--relief-dark), inset 0 -1px 0 var(--relief-light);
+  --island-shadow-offset: min(3px, calc(var(--window-gap) / 4));
+  --island-shadow-blur: calc(var(--island-shadow-offset) * 3);
+  --sidebar-rail-width: var(--mode-rail-width);
+  --navigation-width: calc(
+    var(--navigation-drag-width, var(--navigation-expanded-width)) * var(--navigation-reveal)
+  );
+  --sidebar-width: calc(var(--sidebar-rail-width) + var(--navigation-width) + 2px);
+  --information-width-limit: calc(
+    100vw - var(--window-edge) * 2 - var(--sidebar-width) - 420px - var(--window-gap)
+  );
+  --information-width: calc(
+    min(
+        var(--information-drag-width, var(--information-expanded-width)),
+        var(--information-width-limit)
+      ) *
+      var(--information-reveal)
+  );
+  --workspace-row: 2;
+  --workspace-top: calc(var(--window-edge) + var(--session-chrome-height) + var(--window-gap));
+  --composer-readings-gap: 2px;
+  --composer-readings-size: 24px;
+  --composer-readings-extra: 0px;
+  --composer-todos-extra: 0px;
+  --composer-workspace-extra: 0px;
+  --composer-bottom-inset: var(--composer-inset);
+  --composer-block-size: clamp(
+    104px,
+    var(--composer-drag-height, var(--composer-height)),
+    calc(
+      100vh - var(--window-controls-height, 0px) - var(--window-edge) * 2 - var(--composer-inset) -
+        var(--composer-bottom-inset) - 222px - var(--composer-readings-extra) -
+        var(--composer-todos-extra) - var(--composer-workspace-extra)
+    )
+  );
+  /* 外壳固定于视口，防止根链意外程序化滚动把四周留白顶出屏幕。 */
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(420px, 1fr) calc(
+      var(--information-width) + var(--window-gap) * var(--information-reveal)
+    );
+  grid-template-rows: var(--session-chrome-height) minmax(0, 1fr);
+  row-gap: var(--window-gap);
+  padding: var(--window-edge);
+  transition:
+    --navigation-reveal var(--panel-motion-duration) var(--panel-motion-ease),
+    --information-reveal var(--panel-motion-duration) var(--panel-motion-ease),
+    --session-chrome-reveal var(--chrome-motion-duration) var(--panel-motion-ease);
+}
+
+/* 首屏水合完成前禁用面板显隐过渡，避免启动期触发全视口网格重排与观察器风暴。 */
+.app-shell:not([data-layout-ready='true']) {
+  transition: none;
+}
+
+.app-shell[data-session-tabs-visible='false'] {
+  --session-chrome-reveal: 0;
+}
+
+.app-shell[data-navigation-collapsed='true'] {
+  --navigation-reveal: 0;
+}
+
+.app-shell[data-navigation-collapsed='true'] .sidebar-island {
+  grid-row: 2;
+  grid-template-rows: 0 minmax(0, 1fr);
+}
+
+.app-shell[data-navigation-collapsed='true'] .mode-rail {
+  border-right-color: transparent;
+}
+
+.app-shell[data-navigation-collapsed='true'] .project-focus {
+  display: none;
+}
+
+.app-shell[data-information-collapsed='true'] {
+  --information-reveal: 0;
+}
+
+/* 仅在挂载审批/提问卡的单个输入区容器内放宽高度上限，不波及后台会话或分屏同伴。 */
+.composer-dock[data-pending-interaction='true'] {
+  --composer-block-size: max(
+    180px,
+    min(
+      420px,
+      calc(
+        100vh - var(--window-controls-height, 0px) - var(--window-edge) * 2 -
+          var(--composer-inset) - var(--composer-bottom-inset) - 222px -
+          var(--composer-readings-extra) - var(--composer-todos-extra) -
+          var(--composer-workspace-extra)
+      )
+    )
+  );
+}
+
+/* ==================== macOS 顶行贴顶协同 ==================== */
+
+/* macOS 侧栏展开或全屏下，非直出画布模式无标签胶囊时让主浮岛、右栏与分隔条贴齐首行。 */
+@media (min-width: 781px) {
+  :root[data-platform='darwin']
+    .app-shell[data-framed-top-flush='true']:not([data-navigation-collapsed='true']) {
+    --workspace-row: 1 / -1;
+    --workspace-top: var(--window-edge);
+  }
+
+  :root[data-platform='darwin']
+    .app-shell[data-framed-top-flush='true']:not([data-navigation-collapsed='true'])
+    > .session-chrome {
+    display: none;
+  }
+}
+
+:root[data-platform='darwin'][data-window-fullscreen='true']
+  .app-shell[data-framed-top-flush='true'] {
+  --workspace-row: 1 / -1;
+  --workspace-top: var(--window-edge);
+}
+
+:root[data-platform='darwin'][data-window-fullscreen='true']
+  .app-shell[data-framed-top-flush='true']
+  > .session-chrome {
+  display: none;
+}
+
+:root[data-platform='darwin'][data-window-fullscreen='true']
+  .app-shell[data-framed-top-flush='true'][data-navigation-collapsed='true']
+  .sidebar-island {
+  grid-row: 1 / -1;
+}
+
+/* macOS 单标签隐藏顶栏时右上角无系统三键胶囊，右侧浮岛贴顶并将顶栏拖拽区收束至中栏。 */
+:root[data-platform='darwin'] .app-shell[data-session-tabs-visible='false'] > .info-island {
+  grid-row: 1 / -1;
+}
+
+:root[data-platform='darwin']
+  .app-shell[data-session-tabs-visible='false']:not([data-information-collapsed='true'])
+  > .panel-divider--information {
+  top: var(--window-edge);
+}
+
+@media (min-width: 1269px) {
+  :root[data-platform='darwin']
+    .app-shell[data-session-tabs-visible='false']:not([data-information-collapsed='true']):not(
+      [data-workspace-split]
+    )
+    > .session-chrome {
+    grid-column: 2 / 3;
+  }
+
+  :root[data-platform='darwin']
+    .app-shell[data-session-tabs-visible='false'][data-navigation-collapsed='true']:not(
+      [data-information-collapsed='true']
+    ):not([data-workspace-split])
+    > .session-chrome {
+    grid-column: 1 / 3;
+  }
+}
+
+/* ==================== 原生窗口拖拽热区与全屏禁用 ==================== */
+
+.window-drag-region {
+  position: absolute;
+  inset: 0;
+  -webkit-app-region: drag;
+}
+
+/* 全屏期间统一关闭拖拽热区，防止无框窗口误拖离屏幕原点或与系统最大化冲突。 */
+:root[data-window-fullscreen='true'] .window-drag-region,
+:root[data-window-fullscreen='true'] .session-chrome,
+:root[data-window-fullscreen='true'] .session-tabs-slot,
+:root[data-window-fullscreen='true'] .session-tabs-frame,
+:root[data-window-fullscreen='true'] .session-tabs,
+:root[data-window-fullscreen='true'] .sidebar-island > .project-focus,
+:root[data-window-fullscreen='true'] .mode-rail,
+:root[data-window-fullscreen='true'] .workspace-toolbar-content,
+:root[data-window-fullscreen='true'] .project-section-heading,
+:root[data-window-fullscreen='true'] .right-island-header,
+:root[data-window-fullscreen='true'] .right-island-tabs,
+:root[data-window-fullscreen='true'] .file-breadcrumb,
+:root[data-window-fullscreen='true'] .diff-path-bar,
+:root[data-window-fullscreen='true'] .browser-toolbar,
+:root[data-window-fullscreen='true'] .connections-heading,
+:root[data-window-fullscreen='true'] .database-home__header,
+:root[data-window-fullscreen='true'] .plugin-manager--standalone .plugin-manager__header,
+:root[data-window-fullscreen='true'] [data-plan-preview-header='true'] {
+  -webkit-app-region: no-drag;
+}
+
+/* ==================== 单层液态玻璃表面层级 ==================== */
+
+/* 浮岛基座统一承载单层液态玻璃折射，斜向微光放进 ::before 置于正文下方。 */
+.island {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--glass-island-border);
+  border-radius: var(--island-radius);
+  background-color: transparent;
+  background-image: var(--glass-island-bg);
+  backdrop-filter: var(--glass-island-backdrop);
+  -webkit-backdrop-filter: var(--glass-island-backdrop);
+  box-shadow: var(--glass-island-shadow);
+  -webkit-app-region: no-drag;
+}
+
+.island::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-island-sheen);
+  pointer-events: none;
+  content: '';
+}
+
+.island > .workspace-island-toolbar,
+.island > .workspace-island-content,
+.island > .workspace-view {
+  position: relative;
+  z-index: 1;
+}
+
+/* 左侧边栏使用 .island.sidebar-island 压过通用浮岛令牌，维持单层折射不叠加二次模糊。 */
+.island.sidebar-island {
+  position: relative;
+  isolation: isolate;
+  z-index: 6;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: grid;
+  grid-template-columns: var(--sidebar-rail-width) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  border-color: var(--glass-sidebar-border);
+  background-color: transparent;
+  background-image: var(--glass-sidebar-bg);
+  backdrop-filter: var(--glass-sidebar-backdrop);
+  -webkit-backdrop-filter: var(--glass-sidebar-backdrop);
+  box-shadow: var(--glass-sidebar-shadow);
+}
+
+.island.sidebar-island::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-sidebar-sheen);
+  pointer-events: none;
+  content: '';
+}
+
+/* 模式轨以沉降槽区隔功能区，严禁叠加第二层 backdrop-filter。 */
+.mode-rail {
+  position: relative;
+  z-index: 1;
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  padding: 10px 4px 10px;
+  border-right: 1px solid var(--glass-sidebar-divider);
+  background: var(--glass-sidebar-rail-bg);
+  box-shadow: var(--glass-sidebar-rail-inset);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  -webkit-app-region: drag;
+}
+
+/* 对话直出画布主区与分屏外框卸除玻璃底面，避免与内部消息卡或双子窗格形成双层模糊。 */
+.island.main-island[data-canvas-direct='true'] {
+  z-index: 1;
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.island.main-island[data-canvas-direct='true']::before {
+  display: none;
+}
+
+.workspace-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  /* 保持透明以透出父浮岛单层玻璃，减少透明与强制色彩模式统一回退实色。 */
+  background-color: transparent;
+}
+
+/* 底部输入卡片将折射与斜向高光放进 ::before 独立底面，保留 overflow: visible 供发送键弹性拉伸。 */
+.composer-card {
+  position: relative;
+  isolation: isolate;
+  container: composer / inline-size;
+  display: flex;
+  flex: 0 0 var(--composer-block-size);
+  min-height: 0;
+  flex-direction: column;
+  overflow: visible;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--glass-composer-border);
+  border-radius: 18px;
+  background: transparent;
+  box-shadow: var(--glass-composer-shadow);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.composer-card::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 17px;
+  background: var(--glass-composer-sheen), var(--glass-composer-bg);
+  backdrop-filter: var(--glass-composer-backdrop);
+  -webkit-backdrop-filter: var(--glass-composer-backdrop);
+  pointer-events: none;
+  content: '';
+  transition: background 180ms ease;
+}
+
+.composer-card:hover:not(:focus-within) {
+  border-color: var(--glass-composer-border-hover);
+}
+
+.composer-card[data-plan-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--glass-composer-border));
+  box-shadow:
+    var(--glass-composer-shadow),
+    0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--glass-composer-border-hover));
+  box-shadow: var(--glass-composer-shadow-focus);
+}
+
+.composer-card:focus-within::before {
+  background: var(--glass-composer-sheen), var(--glass-composer-bg-focus);
+}
+
+/* ==================== 侧栏水平收起过渡 ==================== */
+
+.app-shell[data-navigation-collapsed='true'] .navigation-island,
+.app-shell[data-information-collapsed='true'] .info-island {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform var(--panel-motion-duration) var(--panel-motion-ease),
+    opacity var(--motion-quick-duration, 160ms) ease,
+    visibility 0s var(--panel-motion-duration);
+}
+
+/* 侧栏沿自身水平收起轴平滑位移，避免 3D 翻仰破坏空间直觉或增加合成开销。 */
+.app-shell[data-navigation-collapsed='true'] .navigation-island {
+  transform: translateX(-14px);
+}
+
+.app-shell[data-information-collapsed='true'] .info-island {
+  transform: translateX(14px);
+}
+
+/* ==================== 无障碍降级（减少透明 / 减少动态 / 强制色彩 / 高对比度） ==================== */
+
+@media (prefers-reduced-transparency: reduce) {
+  .island::before,
+  .island.sidebar-island::before,
+  .composer-card::before {
+    display: none !important;
+  }
+
+  .island,
+  .island.sidebar-island,
+  .navigation-island,
+  .workspace-view,
+  .composer-card {
+    border-color: var(--island-outline);
+    background-color: var(--island-face) !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow:
+      inset 0 1px 0 var(--relief-light),
+      0 1px 2px light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.24)) !important;
+  }
+
+  .island.main-island[data-canvas-direct='true'],
+  .main-island[data-canvas-direct='true'] .workspace-view,
+  .island.workbench-surface[data-workbench-split] {
+    border-color: transparent !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .island.sidebar-island,
+  .navigation-island,
+  .session-navigation {
+    background-color: var(--sidebar-face) !important;
+    background-image: none !important;
+    box-shadow:
+      inset 0 1px 0 var(--relief-light),
+      0 1px 2px light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.24)) !important;
+  }
+
+  .sidebar-island > .project-focus {
+    background: transparent !important;
+  }
+
+  .mode-rail {
+    background: light-dark(#f1f1f4, #222224) !important;
+    box-shadow: none !important;
+  }
+
+  .composer-card {
+    border-color: var(--line-strong) !important;
+    background: var(--surface-raised) !important;
+  }
+
+  .composer-card[data-plan-active='true'] {
+    border-color: color-mix(in srgb, var(--accent) 56%, var(--line-strong)) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent) !important;
+  }
+
+  .composer-card:focus-within {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent) !important;
+  }
+
+  .background-layer {
+    background-color: var(--canvas-layer-bg, var(--canvas-bg)) !important;
+    background-image: none !important;
+    opacity: 1 !important;
+  }
+
+  .background-layer::after {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-island,
+  .mode-rail,
+  .composer-card,
+  .composer-card::before {
+    transition: none;
+  }
+
+  .panel-divider__capsule::before {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .island::before,
+  .island.sidebar-island::before,
+  .composer-card::before {
+    display: none;
+  }
+
+  .background-layer {
+    background: Canvas !important;
+    opacity: 1 !important;
+  }
+
+  .background-layer::after {
+    display: none !important;
+  }
+
+  .session-row.is-active {
+    border-color: Highlight;
+  }
+
+  .island,
+  .island.sidebar-island,
+  .mode-rail,
+  .composer-card,
+  .project-selector,
+  .session-search-trigger,
+  .session-search-dialog,
+  .git-card button {
+    border: 1px solid CanvasText;
+  }
+
+  .island,
+  .island.sidebar-island,
+  .mode-rail,
+  .navigation-island,
+  .session-navigation,
+  .workspace-view,
+  .composer-card {
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .island.main-island[data-canvas-direct='true'] {
+    overflow: hidden;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+
+  .composer-card:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .panel-divider__capsule::before {
+    border-color: ButtonText;
+    background: ButtonFace !important;
+    backdrop-filter: none;
+    box-shadow: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .app-shell {
+    --island-outline: var(--line-strong);
+    --glass-composer-border-hover: var(--line-strong);
+    --relief-raised: none;
+    --relief-recessed: none;
+  }
+
+  .island::before,
+  .island.sidebar-island::before,
+  .composer-card::before {
+    display: none;
+  }
+
+  .island,
+  .island.sidebar-island,
+  .composer-card {
+    border-color: var(--line-strong);
+    background: var(--island-face);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .island.main-island[data-canvas-direct='true'],
+  .island.workbench-surface[data-workbench-split] {
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .island.sidebar-island {
+    border-color: var(--line-strong);
+    background: var(--sidebar-face);
+  }
+
+  .mode-rail {
+    background: light-dark(#f1f1f4, #222224);
+    box-shadow: none;
+  }
+
+  .composer-card {
+    border-color: var(--line-strong);
+    background: var(--surface-raised);
+  }
+
+  .composer-card:focus-within {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}
+
+/* 分屏外框保持透明且不叠加第二层模糊，置于无障碍降级块之后以与既有层叠顺序一致。 */
+.island.workbench-surface[data-workbench-split] {
+  border: 0;
+  background-color: transparent;
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.island.workbench-surface[data-workbench-split]::before {
+  display: none;
+}

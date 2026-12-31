@@ -1,0 +1,363 @@
+/* 项目菜单、原生项目操作对话框以及全站 Ant Design 液态玻璃弹窗/下拉菜单覆写。 */
+
+/* ==================== 项目上下文与切换菜单 ==================== */
+
+.project-menu,
+.project-focus-menu {
+  position: fixed;
+  z-index: 170;
+  display: grid;
+  width: min(270px, calc(100vw - 16px));
+  padding: 5px;
+  overflow: auto;
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background: var(--glass-popup-bg);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+  box-shadow: var(--glass-popup-shadow);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .project-menu,
+  .project-focus-menu {
+    border-color: var(--line-strong);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: 0 16px 44px rgb(0 0 0 / 0.28);
+  }
+}
+
+@media (forced-colors: active) {
+  .project-menu,
+  .project-focus-menu {
+    border-color: CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+
+.project-menu > button,
+.project-focus-menu > button {
+  display: grid;
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.project-menu > button {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.project-menu > button:hover:not(:disabled),
+.project-menu > button:focus-visible,
+.project-focus-menu > button:hover,
+.project-focus-menu > button:focus-visible {
+  background: var(--surface-hover);
+}
+
+.project-menu > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.project-menu > hr,
+.project-focus-menu > hr {
+  width: calc(100% - 10px);
+  height: 1px;
+  margin: 4px 5px;
+  border: 0;
+  background: var(--line);
+}
+
+.project-menu > .project-menu__danger {
+  color: var(--negative);
+}
+
+.project-focus-menu > button {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+
+.project-focus-menu__mark {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.project-focus-menu > button > span:last-child {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.project-focus-menu strong,
+.project-focus-menu small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-focus-menu strong {
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+}
+
+.project-focus-menu small {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.project-focus-menu__empty {
+  margin: 4px 10px;
+  color: var(--faint);
+  font-size: var(--text-caption);
+}
+
+.project-focus-menu__create .project-focus-menu__mark {
+  color: var(--muted);
+}
+
+/* ==================== 原生项目操作对话框 ==================== */
+
+.project-action-dialog {
+  width: min(470px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.project-action-dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+  backdrop-filter: blur(5px);
+}
+
+.project-action-dialog__frame {
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 0.38);
+}
+
+.project-action-dialog__frame > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 17px 18px 13px;
+  border-bottom: 1px solid var(--line);
+}
+
+.project-action-dialog__frame h2 {
+  margin: 2px 0 0;
+  font-size: var(--text-title);
+}
+
+.project-action-dialog__content {
+  display: grid;
+  gap: 13px;
+  padding: 17px 18px;
+}
+
+.project-action-dialog__content > strong {
+  font-size: var(--text-body);
+}
+
+.project-action-dialog__content p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1.55;
+}
+
+.project-action-dialog__content label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.project-action-dialog__content input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.project-action-dialog__content input:focus {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
+}
+
+.project-action-dialog__content input:read-only {
+  color: var(--muted);
+}
+
+.project-action-dialog__frame > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.project-action-dialog__frame > footer button {
+  display: inline-flex;
+  min-width: 72px;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 12px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.project-action-dialog__frame > footer button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.project-action-dialog__frame > footer button:disabled {
+  cursor: not-allowed;
+  opacity: 0.46;
+}
+
+.project-action-dialog__frame > footer .project-action-dialog__primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.project-action-dialog__frame > footer .project-action-dialog__danger {
+  border-color: color-mix(in srgb, var(--negative) 32%, var(--line));
+  color: var(--negative);
+}
+
+/* ==================== Ant Design 液态玻璃弹窗与下拉菜单 ==================== */
+
+/* 全站关键弹窗与下拉菜单统一收口到 --glass-popup-* 液态玻璃令牌，避免部分工具页退化为不透明深底菜单。 */
+.ant-modal .mydsh-glass-dialog.ant-modal-container {
+  border: 1px solid var(--glass-popup-border);
+  border-radius: var(--radius-dialog);
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  color: var(--text);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+.ant-modal .mydsh-glass-dialog .ant-modal-header,
+.ant-modal .mydsh-glass-dialog .ant-modal-footer {
+  background: transparent;
+}
+
+.ant-modal-root .mydsh-glass-mask.ant-modal-mask {
+  background: rgb(6 8 12 / 0.48);
+}
+
+.ant-dropdown .ant-dropdown-menu,
+.ant-dropdown-menu-submenu .ant-dropdown-menu {
+  padding: 5px;
+  border: 1px solid var(--glass-popup-border);
+  border-radius: 14px;
+  background-color: var(--glass-popup-tint);
+  background-image: var(--glass-popup-bg);
+  color: var(--text);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: var(--glass-popup-backdrop);
+  -webkit-backdrop-filter: var(--glass-popup-backdrop);
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item,
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-submenu-title {
+  min-height: 30px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  font-size: var(--text-control);
+  transition: background-color 110ms ease;
+}
+
+.ant-dropdown
+  .ant-dropdown-menu
+  .ant-dropdown-menu-item:hover:not(.ant-dropdown-menu-item-disabled),
+.ant-dropdown
+  .ant-dropdown-menu
+  .ant-dropdown-menu-submenu-title:hover:not(.ant-dropdown-menu-submenu-disabled) {
+  background: var(--surface-hover);
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-danger {
+  color: var(--negative);
+}
+
+.ant-dropdown
+  .ant-dropdown-menu
+  .ant-dropdown-menu-item-danger:hover:not(.ant-dropdown-menu-item-disabled) {
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-divider {
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .ant-modal .mydsh-glass-dialog.ant-modal-container {
+    border-color: var(--line-strong);
+    background-color: var(--surface);
+    background-image: none;
+    box-shadow:
+      inset 0 1px var(--island-rim),
+      var(--island-shadow),
+      0 18px 48px rgb(0 0 0 / 0.22);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .ant-modal-root .mydsh-glass-mask.ant-modal-mask {
+    background: rgb(6 8 12 / 0.68);
+    backdrop-filter: none;
+  }
+
+  .ant-dropdown .ant-dropdown-menu,
+  .ant-dropdown-menu-submenu .ant-dropdown-menu {
+    border-color: var(--line-strong);
+    background-color: var(--surface);
+    background-image: none;
+    box-shadow: 0 14px 36px rgb(0 0 0 / 0.26);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .ant-modal .mydsh-glass-dialog.ant-modal-container,
+  .ant-dropdown .ant-dropdown-menu,
+  .ant-dropdown-menu-submenu .ant-dropdown-menu {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}

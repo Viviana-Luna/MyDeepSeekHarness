@@ -1,0 +1,164 @@
+/* 对话内联图片与媒体画廊样式：零额外 backdrop-filter，固定占位防虚拟列表跳动，支持悬停快捷操作与无障碍降级。 */
+
+.gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.gallery:first-child {
+  margin-top: 0;
+}
+
+.card {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  border-radius: 10px;
+  border: 1px solid light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.11));
+  background: light-dark(rgb(255 255 255 / 0.56), rgb(24 25 31 / 0.52));
+  overflow: hidden;
+}
+
+.trigger {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: -2px;
+}
+
+.image {
+  display: block;
+  max-width: min(100%, 420px);
+  max-height: 360px;
+  object-fit: contain;
+}
+
+.galleryGrid .image {
+  max-width: 240px;
+  max-height: 220px;
+  object-fit: cover;
+}
+
+.actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(20 22 28 / 0.84);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.card:hover .actions,
+.card:focus-within .actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.actionBtn {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #f3f4f6;
+  cursor: pointer;
+}
+
+.actionBtn:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+
+.actionBtn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 82%, white);
+  outline-offset: 1px;
+}
+
+.skeleton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 220px;
+  height: 148px;
+  border-radius: 10px;
+  border: 1px solid light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1));
+  background: light-dark(rgb(0 0 0 / 0.04), rgb(255 255 255 / 0.05));
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.retryBtn {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.retryBtn:hover {
+  background: var(--surface-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actions {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .card {
+    border-color: var(--line-strong);
+    background: var(--surface);
+  }
+  .actions {
+    background: #1c1d22;
+  }
+}
+
+@media (forced-colors: active) {
+  .card,
+  .actions,
+  .skeleton,
+  .fallback {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .actionBtn {
+    color: CanvasText;
+  }
+}

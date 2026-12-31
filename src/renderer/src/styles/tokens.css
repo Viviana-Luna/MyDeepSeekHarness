@@ -1,0 +1,754 @@
+/* renderer 设计令牌总表：声明动效节拍、排版与控件尺度、液态玻璃光学表面、语法高亮及明暗主题色板。
+   本文件保持单文件自包含（不使用 @import），供工作台与隔离测试环境直接加载。 */
+:root {
+  color-scheme: dark light;
+  --scrollbar-size: 9px;
+  /* 对齐 Apple HIG Fluid Interfaces / SwiftUI .snappy 与 .smooth 节拍：快启稳停、不过度拖尾。 */
+  --motion-quick-duration: 160ms;
+  --motion-snappy-duration: 240ms;
+  --motion-smooth-duration: 280ms;
+  --motion-ease-apple: cubic-bezier(0.2, 0.9, 0.2, 1);
+  --motion-ease-exit: cubic-bezier(0.32, 0, 0.67, 0);
+  --menu-enter: 170ms;
+  --menu-exit: 120ms;
+  --menu-ease: var(--motion-ease-apple);
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  --font-mono:
+    ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, 'PingFang SC', 'Microsoft YaHei UI',
+    monospace;
+  --text-caption: 11px;
+  --text-meta: 12px;
+  --text-control: 12px;
+  --text-body: 12px;
+  --text-title: 13px;
+  --text-brand: 14px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --height-icon: 28px;
+  --height-tab: 32px;
+  --height-input: 34px;
+  --height-primary: 36px;
+  --height-project-card: 52px;
+  --height-session-row: 48px;
+  --height-send: 30px;
+  --radius-control: 8px;
+  --radius-card: 10px;
+  --radius-dialog: 20px;
+  --accent: #5e7cff;
+  --accent-contrast: #ffffff;
+  --canvas-alpha: 0.68;
+  --scrim-alpha: 0.84;
+  --canvas-bg: #212122;
+  --surface: #28282a;
+  --surface-raised: #303033;
+  --surface-hover: rgb(255 255 255 / 0.065);
+  --surface-active: rgb(255 255 255 / 0.11);
+  --surface-selected: #38383c;
+  --text: #e8e8ec;
+  --muted: #a2a2ab;
+  --faint: #787882;
+  --line: rgb(255 255 255 / 0.085);
+  --line-strong: rgb(255 255 255 / 0.145);
+  --island-rim: rgb(255 255 255 / 0.065);
+  --island-shadow: 0 10px 28px rgb(0 0 0 / 0.34);
+  --mode-track: rgb(0 0 0 / 0.24);
+  --mode-track-border: rgb(255 255 255 / 0.08);
+  --mode-track-shadow: inset 0 1px 2px rgb(0 0 0 / 0.28);
+  --mode-lens: linear-gradient(180deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.05));
+  --mode-lens-border: rgb(255 255 255 / 0.13);
+  --mode-lens-shadow: 0 2px 6px rgb(0 0 0 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.11);
+  /* 浮动操作胶囊与右侧会话工具列共用的光学轻玻璃表面令牌，保持纯中性材质与克制高光。 */
+  --floating-glass-bg: linear-gradient(180deg, rgb(46 46 49 / 0.92), rgb(39 39 42 / 0.95));
+  --floating-glass-border: rgb(255 255 255 / 0.1);
+  --floating-glass-shadow:
+    0 8px 22px rgb(0 0 0 / 0.28), 0 1px 4px rgb(0 0 0 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.07);
+  --floating-glass-sheen: rgb(255 255 255 / 0.07);
+  /* 左侧边栏与底部输入卡片的液态玻璃光学材质令牌：单层折射、高光切边与柔和浮起落影。 */
+  --glass-sidebar-bg: linear-gradient(
+    168deg,
+    rgb(38 40 48 / 0.56) 0%,
+    rgb(26 27 34 / 0.6) 52%,
+    rgb(20 21 27 / 0.64) 100%
+  );
+  --glass-sidebar-backdrop: blur(28px) saturate(185%) brightness(1.06);
+  --glass-sidebar-border: rgb(255 255 255 / 0.16);
+  --glass-sidebar-sheen: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 0.12) 0%,
+    rgb(255 255 255 / 0.035) 22%,
+    transparent 50%,
+    rgb(255 255 255 / 0.04) 100%
+  );
+  --glass-sidebar-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22), inset 1px 0 0 rgb(255 255 255 / 0.09),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.32),
+    0 2px 8px rgb(0 0 0 / 0.18);
+  --glass-sidebar-header-bg: rgb(255 255 255 / 0.035);
+  --glass-sidebar-rail-bg: rgb(10 11 16 / 0.22);
+  --glass-sidebar-divider: rgb(255 255 255 / 0.1);
+  --glass-sidebar-rail-inset: inset -1px 0 0 rgb(255 255 255 / 0.045);
+  /* 非对话模式主内容浮岛与右侧信息浮岛的液态玻璃令牌：略高底色稳度以保障表格、卡片与代码概览可读性。 */
+  --glass-island-bg: linear-gradient(
+    166deg,
+    rgb(36 38 46 / 0.62) 0%,
+    rgb(25 26 33 / 0.66) 52%,
+    rgb(20 21 27 / 0.7) 100%
+  );
+  --glass-island-backdrop: blur(28px) saturate(180%) brightness(1.05);
+  --glass-island-border: rgb(255 255 255 / 0.15);
+  --glass-island-sheen: linear-gradient(
+    152deg,
+    rgb(255 255 255 / 0.095) 0%,
+    rgb(255 255 255 / 0.025) 20%,
+    transparent 48%,
+    rgb(255 255 255 / 0.035) 100%
+  );
+  --glass-island-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2), inset 1px 0 0 rgb(255 255 255 / 0.075),
+    inset 0 -1px 0 rgb(255 255 255 / 0.05), 0 12px 32px rgb(0 0 0 / 0.3),
+    0 2px 8px rgb(0 0 0 / 0.18);
+  --glass-composer-bg: linear-gradient(
+    172deg,
+    rgb(44 46 56 / 0.56) 0%,
+    rgb(30 31 39 / 0.62) 54%,
+    rgb(24 25 32 / 0.68) 100%
+  );
+  --glass-composer-bg-focus: linear-gradient(
+    172deg,
+    rgb(48 50 62 / 0.64) 0%,
+    rgb(33 34 43 / 0.68) 54%,
+    rgb(27 28 36 / 0.74) 100%
+  );
+  --glass-composer-backdrop: blur(26px) saturate(190%) brightness(1.06);
+  --glass-composer-border: rgb(255 255 255 / 0.18);
+  --glass-composer-border-hover: rgb(255 255 255 / 0.26);
+  --glass-composer-sheen: linear-gradient(
+    142deg,
+    rgb(255 255 255 / 0.15) 0%,
+    rgb(255 255 255 / 0.045) 26%,
+    transparent 56%,
+    rgb(255 255 255 / 0.055) 100%
+  );
+  --glass-composer-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.26), inset 0 0 0 0.5px rgb(255 255 255 / 0.1),
+    inset 0 -1px 0 rgb(255 255 255 / 0.08), 0 12px 32px rgb(0 0 0 / 0.34),
+    0 2px 8px rgb(0 0 0 / 0.2);
+  --glass-composer-shadow-focus:
+    inset 0 1px 0 rgb(255 255 255 / 0.34), inset 0 0 0 0.5px rgb(255 255 255 / 0.14),
+    inset 0 -1px 0 rgb(255 255 255 / 0.1), 0 14px 36px rgb(0 0 0 / 0.4),
+    0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+  /* 顶部工作标签栏与锚点弹层共用的液态玻璃光学令牌：与侧栏和输入胶囊保持一致的通透度与高光切边。 */
+  --glass-tabbar-bg: linear-gradient(
+    172deg,
+    rgb(44 46 56 / 0.52) 0%,
+    rgb(30 31 39 / 0.58) 54%,
+    rgb(24 25 32 / 0.64) 100%
+  );
+  --glass-tabbar-backdrop: blur(24px) saturate(185%) brightness(1.06);
+  --glass-tabbar-border: rgb(255 255 255 / 0.16);
+  --glass-tabbar-sheen: linear-gradient(
+    148deg,
+    rgb(255 255 255 / 0.14) 0%,
+    rgb(255 255 255 / 0.04) 26%,
+    transparent 56%,
+    rgb(255 255 255 / 0.05) 100%
+  );
+  --glass-tabbar-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.24), inset 0 0 0 0.5px rgb(255 255 255 / 0.09),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 8px 22px rgb(0 0 0 / 0.28),
+    0 2px 6px rgb(0 0 0 / 0.16);
+  --glass-popup-tint: rgb(24 25 32 / 0.14);
+  --glass-popup-bg: linear-gradient(
+    170deg,
+    rgb(42 44 54 / 0.72) 0%,
+    rgb(28 29 37 / 0.76) 54%,
+    rgb(22 23 30 / 0.8) 100%
+  );
+  --glass-popup-backdrop: blur(26px) saturate(185%) brightness(1.05);
+  --glass-popup-border: rgb(255 255 255 / 0.17);
+  --glass-popup-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 0 0 0.5px rgb(255 255 255 / 0.08),
+    0 18px 48px rgb(0 0 0 / 0.44), 0 4px 14px rgb(0 0 0 / 0.24);
+  /* 独立设计的聊天消息卡片与画布悬浮胶囊令牌（原生与 ACP 对话共用液态玻璃表面）。 */
+  --assistant-card-bg: linear-gradient(
+    168deg,
+    rgb(42 44 54 / 0.56) 0%,
+    rgb(28 29 37 / 0.62) 54%,
+    rgb(22 23 30 / 0.68) 100%
+  );
+  --assistant-card-sheen: linear-gradient(
+    146deg,
+    rgb(255 255 255 / 0.13) 0%,
+    rgb(255 255 255 / 0.035) 24%,
+    transparent 54%,
+    rgb(255 255 255 / 0.045) 100%
+  );
+  --assistant-card-backdrop: blur(18px) saturate(175%) brightness(1.05);
+  --assistant-card-solid: #2a2a2a;
+  --assistant-card-border: rgb(255 255 255 / 0.16);
+  --assistant-card-highlight: rgb(255 255 255 / 0.22);
+  --assistant-card-shadow:
+    inset 0 1px 0 var(--assistant-card-highlight), inset 0 0 0 0.5px rgb(255 255 255 / 0.08),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06), 0 10px 28px rgb(0 0 0 / 0.3),
+    0 2px 8px rgb(0 0 0 / 0.18);
+  --assistant-inner-surface: rgb(14 15 21 / 0.44);
+  --assistant-inner-border: rgb(255 255 255 / 0.1);
+  --user-bubble-bg: linear-gradient(
+    166deg,
+    color-mix(in srgb, var(--accent) 26%, rgb(54 57 70 / 0.88)) 0%,
+    color-mix(in srgb, var(--accent) 18%, rgb(38 40 50 / 0.9)) 100%
+  );
+  --user-bubble-border: color-mix(in srgb, var(--accent) 34%, rgb(255 255 255 / 0.16));
+  --user-bubble-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 0.5px rgb(255 255 255 / 0.08),
+    0 6px 18px rgb(0 0 0 / 0.24), 0 1px 3px rgb(0 0 0 / 0.16);
+  --canvas-pill-bg: linear-gradient(
+    168deg,
+    rgb(48 50 61 / 0.8) 0%,
+    rgb(33 35 44 / 0.84) 56%,
+    rgb(27 29 37 / 0.88) 100%
+  );
+  --canvas-pill-bg-hover: linear-gradient(
+    168deg,
+    rgb(58 61 74 / 0.88) 0%,
+    rgb(41 43 54 / 0.9) 56%,
+    rgb(34 36 46 / 0.92) 100%
+  );
+  --canvas-pill-active-bg: linear-gradient(
+    168deg,
+    rgb(46 49 60 / 0.86) 0%,
+    rgb(31 33 42 / 0.9) 56%,
+    rgb(25 27 35 / 0.93) 100%
+  );
+  --canvas-pill-border: rgb(255 255 255 / 0.14);
+  --canvas-pill-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18), inset 0 0 0 0.5px rgb(255 255 255 / 0.06),
+    0 4px 12px rgb(0 0 0 / 0.22);
+  --canvas-pattern-image: none;
+  --canvas-pattern-size: 360px 360px;
+  --canvas-preset-gradient: var(
+    --canvas-preset-gradient-dark,
+    linear-gradient(155deg, #10131a 0%, #131722 52%, #101219 100%)
+  );
+  --canvas-pattern-color: var(--canvas-pattern-color-dark, #6dc4ff);
+  --canvas-pattern-fill: var(--canvas-pattern-fill-dark, none);
+  --canvas-pattern-opacity: var(--canvas-pattern-opacity-dark, 0.24);
+  --canvas-custom-scrim: rgb(20 20 22 / 0.28);
+  --positive: #37c66a;
+  --negative: #ff5d68;
+  --warning: #e5a64f;
+  --file-icon-source: #7dc4e4;
+  --file-icon-test: #9fcb7b;
+  --file-icon-docs: #87b6ea;
+  --file-icon-config: #c7a0e8;
+  --file-icon-assets: #e6b36d;
+  --file-icon-build: #a3a8b4;
+  --file-icon-archive: #d19a73;
+  --file-icon-sensitive: #f08a84;
+  --file-icon-data: #77c4b5;
+  --file-icon-language: #85b9f2;
+  --editor-font-family:
+    ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Monaco, Consolas, 'PingFang SC',
+    'Microsoft YaHei UI', monospace;
+  --editor-font-size: 13px;
+  --editor-line-height: 1.55;
+  --editor-font-ligatures: none;
+  /* 与 DSH 代码显示一致，使用内置排版，不提供独立的用户设置。 */
+  --code-editor-font-size: 14px;
+  --code-editor-line-height: 22px;
+  --code-editor-font-ligatures: normal;
+  --editor-background: #232325;
+  --editor-gutter-background: #232325;
+  --editor-gutter-border: #343438;
+  --editor-text: #d7dae0;
+  --editor-comment: #8b93a1;
+  --editor-keyword: #d18bb7;
+  --editor-string: #a8c77b;
+  --editor-literal: #d6a067;
+  --editor-type: #78b7d5;
+  --editor-function: #91b7e3;
+  --editor-constant: #c9a7e8;
+  --editor-tag: #e28b7d;
+  --editor-operator: #c0c5ce;
+  --editor-invalid: #ff6b74;
+  --editor-line-number: #737b88;
+  --editor-active-line-number: #eef0f4;
+  --editor-active-line: rgb(255 255 255 / 0.04);
+  --editor-selection: rgb(49 93 140 / 0.6);
+  --editor-cursor: #f4f6fa;
+  --editor-accent: #7ea2ff;
+  --editor-bracket-background: rgb(120 183 213 / 0.2);
+  --editor-bracket-border: #78b7d5;
+  --window-edge: 8px;
+  --session-chrome-height: 32px;
+  --window-gap: var(--window-edge);
+  --mode-rail-width: 50px;
+  --island-radius: max(0px, calc(var(--window-outer-radius, 26px) - var(--window-edge)));
+  --navigation-expanded-width: 260px;
+  --information-expanded-width: 260px;
+  --composer-height: 112px;
+  --composer-inset: 16px;
+  --canvas-image: none;
+  --sidebar-image: none;
+  --content-image: none;
+  font-family: var(--font-ui);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-color-scheme='dark']) {
+    --canvas-bg: #eaecf0;
+    --surface: #f9f9fb;
+    --surface-raised: #f0f1f4;
+    --surface-hover: rgb(28 32 40 / 0.045);
+    --surface-active: rgb(28 32 40 / 0.08);
+    --surface-selected: #e7e9ef;
+    --text: #31343b;
+    --muted: #6c7079;
+    --faint: #9397a1;
+    --line: rgb(28 32 40 / 0.068);
+    --line-strong: rgb(28 32 40 / 0.12);
+    --island-rim: rgb(255 255 255 / 0.88);
+    --island-shadow: 0 6px 20px rgb(28 32 40 / 0.06);
+    --mode-track: rgb(28 32 40 / 0.045);
+    --mode-track-border: rgb(28 32 40 / 0.06);
+    --mode-track-shadow: inset 0 1px 2px rgb(28 32 40 / 0.045);
+    --mode-lens: linear-gradient(180deg, #fcfcfd, #f5f6f8);
+    --mode-lens-border: rgb(28 32 40 / 0.075);
+    --mode-lens-shadow: 0 1px 3px rgb(28 32 40 / 0.06), inset 0 1px 0 #fff;
+    --floating-glass-bg: linear-gradient(180deg, rgb(252 252 253 / 0.9), rgb(245 246 249 / 0.86));
+    --floating-glass-border: rgb(28 32 40 / 0.075);
+    --floating-glass-shadow:
+      0 6px 18px rgb(28 32 40 / 0.06), 0 1px 2px rgb(28 32 40 / 0.035),
+      inset 0 1px 0 rgb(255 255 255 / 0.9);
+    --floating-glass-sheen: rgb(255 255 255 / 0.88);
+    --glass-sidebar-bg: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.68) 0%,
+      rgb(247 249 253 / 0.62) 52%,
+      rgb(240 244 250 / 0.68) 100%
+    );
+    --glass-sidebar-backdrop: blur(28px) saturate(175%) brightness(1.04);
+    --glass-sidebar-border: rgb(255 255 255 / 0.76);
+    --glass-sidebar-sheen: linear-gradient(
+      155deg,
+      rgb(255 255 255 / 0.56) 0%,
+      rgb(255 255 255 / 0.16) 24%,
+      transparent 52%,
+      rgb(255 255 255 / 0.24) 100%
+    );
+    --glass-sidebar-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.94), inset 1px 0 0 rgb(255 255 255 / 0.62),
+      inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+      0 10px 28px rgb(15 23 42 / 0.09), 0 2px 6px rgb(15 23 42 / 0.04);
+    --glass-sidebar-header-bg: rgb(255 255 255 / 0.26);
+    --glass-sidebar-rail-bg: rgb(24 28 38 / 0.05);
+    --glass-sidebar-divider: rgb(15 23 42 / 0.085);
+    --glass-sidebar-rail-inset: inset -1px 0 0 rgb(255 255 255 / 0.55);
+    --glass-island-bg: linear-gradient(
+      166deg,
+      rgb(255 255 255 / 0.72) 0%,
+      rgb(248 250 253 / 0.66) 52%,
+      rgb(242 245 251 / 0.72) 100%
+    );
+    --glass-island-backdrop: blur(28px) saturate(172%) brightness(1.03);
+    --glass-island-border: rgb(255 255 255 / 0.76);
+    --glass-island-sheen: linear-gradient(
+      152deg,
+      rgb(255 255 255 / 0.5) 0%,
+      rgb(255 255 255 / 0.14) 22%,
+      transparent 50%,
+      rgb(255 255 255 / 0.2) 100%
+    );
+    --glass-island-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.94), inset 1px 0 0 rgb(255 255 255 / 0.58),
+      inset 0 -1px 0 rgb(15 23 42 / 0.055), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+      0 10px 28px rgb(15 23 42 / 0.09), 0 2px 6px rgb(15 23 42 / 0.04);
+    --glass-composer-bg: linear-gradient(
+      172deg,
+      rgb(255 255 255 / 0.72) 0%,
+      rgb(248 250 254 / 0.64) 54%,
+      rgb(242 245 251 / 0.7) 100%
+    );
+    --glass-composer-bg-focus: linear-gradient(
+      172deg,
+      rgb(255 255 255 / 0.82) 0%,
+      rgb(251 252 255 / 0.74) 54%,
+      rgb(246 248 253 / 0.78) 100%
+    );
+    --glass-composer-backdrop: blur(26px) saturate(180%) brightness(1.04);
+    --glass-composer-border: rgb(255 255 255 / 0.8);
+    --glass-composer-border-hover: rgb(255 255 255 / 0.94);
+    --glass-composer-sheen: linear-gradient(
+      142deg,
+      rgb(255 255 255 / 0.64) 0%,
+      rgb(255 255 255 / 0.18) 28%,
+      transparent 58%,
+      rgb(255 255 255 / 0.28) 100%
+    );
+    --glass-composer-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.96), inset 0 0 0 0.5px rgb(255 255 255 / 0.65),
+      inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+      0 10px 28px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.045);
+    --glass-composer-shadow-focus:
+      inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 0.5px rgb(255 255 255 / 0.76),
+      inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 12px 32px rgb(15 23 42 / 0.12),
+      0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+    --glass-tabbar-bg: linear-gradient(
+      172deg,
+      rgb(255 255 255 / 0.68) 0%,
+      rgb(248 250 254 / 0.6) 54%,
+      rgb(241 245 251 / 0.66) 100%
+    );
+    --glass-tabbar-backdrop: blur(24px) saturate(175%) brightness(1.04);
+    --glass-tabbar-border: rgb(255 255 255 / 0.78);
+    --glass-tabbar-sheen: linear-gradient(
+      148deg,
+      rgb(255 255 255 / 0.62) 0%,
+      rgb(255 255 255 / 0.18) 28%,
+      transparent 58%,
+      rgb(255 255 255 / 0.26) 100%
+    );
+    --glass-tabbar-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.94), inset 0 0 0 0.5px rgb(255 255 255 / 0.6),
+      inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+      0 8px 22px rgb(15 23 42 / 0.08), 0 2px 6px rgb(15 23 42 / 0.04);
+    --glass-popup-tint: rgb(248 250 254 / 0.18);
+    --glass-popup-bg: linear-gradient(
+      170deg,
+      rgb(255 255 255 / 0.8) 0%,
+      rgb(248 250 254 / 0.74) 54%,
+      rgb(242 245 251 / 0.78) 100%
+    );
+    --glass-popup-backdrop: blur(26px) saturate(175%) brightness(1.03);
+    --glass-popup-border: rgb(255 255 255 / 0.8);
+    --glass-popup-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.94), inset 0 0 0 0.5px rgb(255 255 255 / 0.6),
+      0 0 0 0.5px rgb(15 23 42 / 0.1), 0 18px 46px rgb(15 23 42 / 0.14),
+      0 4px 12px rgb(15 23 42 / 0.06);
+    --assistant-card-bg: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.72) 0%,
+      rgb(248 250 254 / 0.64) 54%,
+      rgb(242 245 251 / 0.7) 100%
+    );
+    --assistant-card-sheen: linear-gradient(
+      146deg,
+      rgb(255 255 255 / 0.62) 0%,
+      rgb(255 255 255 / 0.18) 26%,
+      transparent 56%,
+      rgb(255 255 255 / 0.26) 100%
+    );
+    --assistant-card-backdrop: blur(18px) saturate(170%) brightness(1.03);
+    --assistant-card-solid: #fcfcfd;
+    --assistant-card-border: rgb(255 255 255 / 0.78);
+    --assistant-card-highlight: rgb(255 255 255 / 0.94);
+    --assistant-card-shadow:
+      inset 0 1px 0 var(--assistant-card-highlight), inset 0 0 0 0.5px rgb(255 255 255 / 0.6),
+      inset 0 -1px 0 rgb(15 23 42 / 0.055), 0 0 0 0.5px rgb(15 23 42 / 0.085),
+      0 8px 24px rgb(15 23 42 / 0.085), 0 2px 6px rgb(15 23 42 / 0.04);
+    --assistant-inner-surface: rgb(238 242 249 / 0.58);
+    --assistant-inner-border: rgb(15 23 42 / 0.08);
+    --user-bubble-bg: linear-gradient(
+      166deg,
+      color-mix(in srgb, var(--accent) 11%, rgb(255 255 255 / 0.92)) 0%,
+      color-mix(in srgb, var(--accent) 15%, rgb(246 248 253 / 0.88)) 100%
+    );
+    --user-bubble-border: color-mix(in srgb, var(--accent) 24%, rgb(255 255 255 / 0.84));
+    --user-bubble-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      0 0 0 0.5px color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.08)),
+      0 4px 16px rgb(15 23 42 / 0.07), 0 1px 2px rgb(15 23 42 / 0.04);
+    --canvas-pill-bg: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.84) 0%,
+      rgb(248 250 254 / 0.8) 56%,
+      rgb(242 245 251 / 0.84) 100%
+    );
+    --canvas-pill-bg-hover: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.92) 0%,
+      rgb(250 251 255 / 0.9) 56%,
+      rgb(245 247 252 / 0.92) 100%
+    );
+    --canvas-pill-active-bg: linear-gradient(
+      168deg,
+      rgb(255 255 255 / 0.9) 0%,
+      rgb(249 250 254 / 0.88) 56%,
+      rgb(244 246 252 / 0.9) 100%
+    );
+    --canvas-pill-border: rgb(255 255 255 / 0.82);
+    --canvas-pill-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.96), 0 0 0 0.5px rgb(15 23 42 / 0.085),
+      0 4px 12px rgb(15 23 42 / 0.065);
+    --canvas-preset-gradient: var(
+      --canvas-preset-gradient-light,
+      linear-gradient(145deg, #e7eef6 0%, #eef0f6 52%, #e6f0ef 100%)
+    );
+    --canvas-pattern-color: var(--canvas-pattern-color-light, #3a6085);
+    --canvas-pattern-fill: var(--canvas-pattern-fill-light, none);
+    --canvas-pattern-opacity: var(--canvas-pattern-opacity-light, 0.16);
+    --canvas-custom-scrim: rgb(246 247 249 / 0.16);
+    --file-icon-source: #19789b;
+    --file-icon-test: #4d7e2b;
+    --file-icon-docs: #316ea9;
+    --file-icon-config: #7c4ca0;
+    --file-icon-assets: #9a5c13;
+    --file-icon-build: #606673;
+    --file-icon-archive: #8a4d22;
+    --file-icon-sensitive: #b43f3f;
+    --file-icon-data: #187a68;
+    --file-icon-language: #2867a8;
+    --editor-background: #f8f9fb;
+    --editor-gutter-background: #f8f9fb;
+    --editor-gutter-border: #dde0e7;
+    --editor-text: #31343b;
+    --editor-comment: #667085;
+    --editor-keyword: #8a3f75;
+    --editor-string: #456b2f;
+    --editor-literal: #8e5915;
+    --editor-type: #176484;
+    --editor-function: #315e96;
+    --editor-constant: #6c4a98;
+    --editor-tag: #a14336;
+    --editor-operator: #4e5664;
+    --editor-invalid: #b42318;
+    --editor-line-number: #737b88;
+    --editor-active-line-number: #24262b;
+    --editor-active-line: rgb(32 48 74 / 0.04);
+    --editor-selection: rgb(184 214 242 / 0.6);
+    --editor-cursor: #181a1f;
+    --editor-accent: #315e96;
+    --editor-bracket-background: rgb(23 100 132 / 0.14);
+    --editor-bracket-border: #176484;
+  }
+}
+
+:root[data-color-scheme='light'] {
+  --canvas-bg: #eaecf0;
+  --surface: #f9f9fb;
+  --surface-raised: #f0f1f4;
+  --surface-hover: rgb(28 32 40 / 0.045);
+  --surface-active: rgb(28 32 40 / 0.08);
+  --surface-selected: #e7e9ef;
+  --text: #31343b;
+  --muted: #6c7079;
+  --faint: #9397a1;
+  --line: rgb(28 32 40 / 0.068);
+  --line-strong: rgb(28 32 40 / 0.12);
+  --island-rim: rgb(255 255 255 / 0.88);
+  --island-shadow: 0 6px 20px rgb(28 32 40 / 0.06);
+  --mode-track: rgb(28 32 40 / 0.045);
+  --mode-track-border: rgb(28 32 40 / 0.06);
+  --mode-track-shadow: inset 0 1px 2px rgb(28 32 40 / 0.045);
+  --mode-lens: linear-gradient(180deg, #fcfcfd, #f5f6f8);
+  --mode-lens-border: rgb(28 32 40 / 0.075);
+  --mode-lens-shadow: 0 1px 3px rgb(28 32 40 / 0.06), inset 0 1px 0 #fff;
+  --floating-glass-bg: linear-gradient(180deg, rgb(252 252 253 / 0.9), rgb(245 246 249 / 0.86));
+  --floating-glass-border: rgb(28 32 40 / 0.075);
+  --floating-glass-shadow:
+    0 6px 18px rgb(28 32 40 / 0.06), 0 1px 2px rgb(28 32 40 / 0.035),
+    inset 0 1px 0 rgb(255 255 255 / 0.9);
+  --floating-glass-sheen: rgb(255 255 255 / 0.88);
+  --glass-sidebar-bg: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.68) 0%,
+    rgb(247 249 253 / 0.62) 52%,
+    rgb(240 244 250 / 0.68) 100%
+  );
+  --glass-sidebar-backdrop: blur(28px) saturate(175%) brightness(1.04);
+  --glass-sidebar-border: rgb(255 255 255 / 0.76);
+  --glass-sidebar-sheen: linear-gradient(
+    155deg,
+    rgb(255 255 255 / 0.56) 0%,
+    rgb(255 255 255 / 0.16) 24%,
+    transparent 52%,
+    rgb(255 255 255 / 0.24) 100%
+  );
+  --glass-sidebar-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.94), inset 1px 0 0 rgb(255 255 255 / 0.62),
+    inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+    0 10px 28px rgb(15 23 42 / 0.09), 0 2px 6px rgb(15 23 42 / 0.04);
+  --glass-sidebar-header-bg: rgb(255 255 255 / 0.26);
+  --glass-sidebar-rail-bg: rgb(24 28 38 / 0.05);
+  --glass-sidebar-divider: rgb(15 23 42 / 0.085);
+  --glass-sidebar-rail-inset: inset -1px 0 0 rgb(255 255 255 / 0.55);
+  --glass-island-bg: linear-gradient(
+    166deg,
+    rgb(255 255 255 / 0.72) 0%,
+    rgb(248 250 253 / 0.66) 52%,
+    rgb(242 245 251 / 0.72) 100%
+  );
+  --glass-island-backdrop: blur(28px) saturate(172%) brightness(1.03);
+  --glass-island-border: rgb(255 255 255 / 0.76);
+  --glass-island-sheen: linear-gradient(
+    152deg,
+    rgb(255 255 255 / 0.5) 0%,
+    rgb(255 255 255 / 0.14) 22%,
+    transparent 50%,
+    rgb(255 255 255 / 0.2) 100%
+  );
+  --glass-island-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.94), inset 1px 0 0 rgb(255 255 255 / 0.58),
+    inset 0 -1px 0 rgb(15 23 42 / 0.055), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+    0 10px 28px rgb(15 23 42 / 0.09), 0 2px 6px rgb(15 23 42 / 0.04);
+  --glass-composer-bg: linear-gradient(
+    172deg,
+    rgb(255 255 255 / 0.72) 0%,
+    rgb(248 250 254 / 0.64) 54%,
+    rgb(242 245 251 / 0.7) 100%
+  );
+  --glass-composer-bg-focus: linear-gradient(
+    172deg,
+    rgb(255 255 255 / 0.82) 0%,
+    rgb(251 252 255 / 0.74) 54%,
+    rgb(246 248 253 / 0.78) 100%
+  );
+  --glass-composer-backdrop: blur(26px) saturate(180%) brightness(1.04);
+  --glass-composer-border: rgb(255 255 255 / 0.8);
+  --glass-composer-border-hover: rgb(255 255 255 / 0.94);
+  --glass-composer-sheen: linear-gradient(
+    142deg,
+    rgb(255 255 255 / 0.64) 0%,
+    rgb(255 255 255 / 0.18) 28%,
+    transparent 58%,
+    rgb(255 255 255 / 0.28) 100%
+  );
+  --glass-composer-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.96), inset 0 0 0 0.5px rgb(255 255 255 / 0.65),
+    inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+    0 10px 28px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.045);
+  --glass-composer-shadow-focus:
+    inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 0.5px rgb(255 255 255 / 0.76),
+    inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 12px 32px rgb(15 23 42 / 0.12),
+    0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+  --glass-tabbar-bg: linear-gradient(
+    172deg,
+    rgb(255 255 255 / 0.68) 0%,
+    rgb(248 250 254 / 0.6) 54%,
+    rgb(241 245 251 / 0.66) 100%
+  );
+  --glass-tabbar-backdrop: blur(24px) saturate(175%) brightness(1.04);
+  --glass-tabbar-border: rgb(255 255 255 / 0.78);
+  --glass-tabbar-sheen: linear-gradient(
+    148deg,
+    rgb(255 255 255 / 0.62) 0%,
+    rgb(255 255 255 / 0.18) 28%,
+    transparent 58%,
+    rgb(255 255 255 / 0.26) 100%
+  );
+  --glass-tabbar-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.94), inset 0 0 0 0.5px rgb(255 255 255 / 0.6),
+    inset 0 -1px 0 rgb(15 23 42 / 0.06), 0 0 0 0.5px rgb(15 23 42 / 0.09),
+    0 8px 22px rgb(15 23 42 / 0.08), 0 2px 6px rgb(15 23 42 / 0.04);
+  --glass-popup-tint: rgb(248 250 254 / 0.18);
+  --glass-popup-bg: linear-gradient(
+    170deg,
+    rgb(255 255 255 / 0.8) 0%,
+    rgb(248 250 254 / 0.74) 54%,
+    rgb(242 245 251 / 0.78) 100%
+  );
+  --glass-popup-backdrop: blur(26px) saturate(175%) brightness(1.03);
+  --glass-popup-border: rgb(255 255 255 / 0.8);
+  --glass-popup-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.94), inset 0 0 0 0.5px rgb(255 255 255 / 0.6),
+    0 0 0 0.5px rgb(15 23 42 / 0.1), 0 18px 46px rgb(15 23 42 / 0.14),
+    0 4px 12px rgb(15 23 42 / 0.06);
+  --assistant-card-bg: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.72) 0%,
+    rgb(248 250 254 / 0.64) 54%,
+    rgb(242 245 251 / 0.7) 100%
+  );
+  --assistant-card-sheen: linear-gradient(
+    146deg,
+    rgb(255 255 255 / 0.62) 0%,
+    rgb(255 255 255 / 0.18) 26%,
+    transparent 56%,
+    rgb(255 255 255 / 0.26) 100%
+  );
+  --assistant-card-backdrop: blur(18px) saturate(170%) brightness(1.03);
+  --assistant-card-solid: #fcfcfd;
+  --assistant-card-border: rgb(255 255 255 / 0.78);
+  --assistant-card-highlight: rgb(255 255 255 / 0.94);
+  --assistant-card-shadow:
+    inset 0 1px 0 var(--assistant-card-highlight), inset 0 0 0 0.5px rgb(255 255 255 / 0.6),
+    inset 0 -1px 0 rgb(15 23 42 / 0.055), 0 0 0 0.5px rgb(15 23 42 / 0.085),
+    0 8px 24px rgb(15 23 42 / 0.085), 0 2px 6px rgb(15 23 42 / 0.04);
+  --assistant-inner-surface: rgb(238 242 249 / 0.58);
+  --assistant-inner-border: rgb(15 23 42 / 0.08);
+  --user-bubble-bg: linear-gradient(
+    166deg,
+    color-mix(in srgb, var(--accent) 11%, rgb(255 255 255 / 0.92)) 0%,
+    color-mix(in srgb, var(--accent) 15%, rgb(246 248 253 / 0.88)) 100%
+  );
+  --user-bubble-border: color-mix(in srgb, var(--accent) 24%, rgb(255 255 255 / 0.84));
+  --user-bubble-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    0 0 0 0.5px color-mix(in srgb, var(--accent) 18%, rgb(15 23 42 / 0.08)),
+    0 4px 16px rgb(15 23 42 / 0.07), 0 1px 2px rgb(15 23 42 / 0.04);
+  --canvas-pill-bg: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.84) 0%,
+    rgb(248 250 254 / 0.8) 56%,
+    rgb(242 245 251 / 0.84) 100%
+  );
+  --canvas-pill-bg-hover: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.92) 0%,
+    rgb(250 251 255 / 0.9) 56%,
+    rgb(245 247 252 / 0.92) 100%
+  );
+  --canvas-pill-active-bg: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.9) 0%,
+    rgb(249 250 254 / 0.88) 56%,
+    rgb(244 246 252 / 0.9) 100%
+  );
+  --canvas-pill-border: rgb(255 255 255 / 0.82);
+  --canvas-pill-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.96), 0 0 0 0.5px rgb(15 23 42 / 0.085),
+    0 4px 12px rgb(15 23 42 / 0.065);
+  --canvas-preset-gradient: var(
+    --canvas-preset-gradient-light,
+    linear-gradient(145deg, #e7eef6 0%, #eef0f6 52%, #e6f0ef 100%)
+  );
+  --canvas-pattern-color: var(--canvas-pattern-color-light, #3a6085);
+  --canvas-pattern-fill: var(--canvas-pattern-fill-light, none);
+  --canvas-pattern-opacity: var(--canvas-pattern-opacity-light, 0.16);
+  --canvas-custom-scrim: rgb(246 247 249 / 0.16);
+  --file-icon-source: #19789b;
+  --file-icon-test: #4d7e2b;
+  --file-icon-docs: #316ea9;
+  --file-icon-config: #7c4ca0;
+  --file-icon-assets: #9a5c13;
+  --file-icon-build: #606673;
+  --file-icon-archive: #8a4d22;
+  --file-icon-sensitive: #b43f3f;
+  --file-icon-data: #187a68;
+  --file-icon-language: #2867a8;
+  --editor-background: #f8f9fb;
+  --editor-gutter-background: #f8f9fb;
+  --editor-gutter-border: #dde0e7;
+  --editor-text: #31343b;
+  --editor-comment: #667085;
+  --editor-keyword: #8a3f75;
+  --editor-string: #456b2f;
+  --editor-literal: #8e5915;
+  --editor-type: #176484;
+  --editor-function: #315e96;
+  --editor-constant: #6c4a98;
+  --editor-tag: #a14336;
+  --editor-operator: #4e5664;
+  --editor-invalid: #b42318;
+  --editor-line-number: #737b88;
+  --editor-active-line-number: #24262b;
+  --editor-active-line: rgb(32 48 74 / 0.04);
+  --editor-selection: rgb(184 214 242 / 0.6);
+  --editor-cursor: #181a1f;
+  --editor-accent: #315e96;
+  --editor-bracket-background: rgb(23 100 132 / 0.14);
+  --editor-bracket-border: #176484;
+}
