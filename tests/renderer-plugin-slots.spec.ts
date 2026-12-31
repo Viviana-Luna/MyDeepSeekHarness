@@ -115,6 +115,7 @@ describe('界面插件插槽生命周期', () => {
         'files',
         'github',
         'plugins',
+        'subagent-watch',
         'terminal',
         'trajectory',
       ])
@@ -162,6 +163,7 @@ describe('界面插件插槽生命周期', () => {
         'files',
         'github',
         'plugins',
+        'subagent-watch',
         'terminal',
       ])
       expect(sortedWinnerIds(runtime, 'islands')).toEqual([

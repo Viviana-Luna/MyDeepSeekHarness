@@ -30,6 +30,7 @@ vi.mock('../src/renderer/src/features/acp/AcpProvider.tsx', () => ({
     return hoisted.acpValue
   },
   useOptionalAcp: () => hoisted.acpValue,
+  useOptionalAcpSession: () => undefined,
 }))
 
 vi.mock('../src/renderer/src/hooks/useWorkspace.ts', () => ({
