@@ -450,7 +450,7 @@ async function spawnOwnedDescendantTerminal(ctx, pwsh) {
 
 /**
  * Cordis 插件入口：按序验收 Windows 随包工具链、编码模式、ACL 沙箱、凭据权限、Job 与终端清理。
- * 注意：签名必须保持 `export async function apply(ctx)` 以供 `verify-core-runtime.mjs` 包装调用。
+ * 顶层导出的异步 `apply(ctx)` 入口由 `verify-core-runtime.mjs` 包装后执行。
  * @param {any} ctx 已注入核心服务的 Cordis 上下文。
  */
 export async function apply(ctx) {

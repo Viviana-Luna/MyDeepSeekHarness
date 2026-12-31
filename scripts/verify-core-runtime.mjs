@@ -123,8 +123,12 @@ async function createSmokePlugin(home, core) {
     join(directory, 'verify-queued-cancellation.mjs'),
     await readFile(new URL('./verify-queued-cancellation.mjs', import.meta.url), 'utf8'),
   )
+  const applyExportPattern = /^export async function apply\(ctx\)/mu
+  if (!applyExportPattern.test(nativeBody)) {
+    throw new Error('验收插件源码缺少顶层 `export async function apply(ctx)` 入口声明')
+  }
   const wrappedEntry =
-    nativeBody.replace('export async function apply(ctx)', 'async function applyNative(ctx)') +
+    nativeBody.replace(applyExportPattern, 'async function applyNative(ctx)') +
     `
 import { verifyQueuedCancellation } from './verify-queued-cancellation.mjs'
 export async function apply(ctx) {
