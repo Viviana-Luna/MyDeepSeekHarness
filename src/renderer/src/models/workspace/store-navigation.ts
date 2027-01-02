@@ -128,7 +128,7 @@ export function touchProjectActivity(
   runtime.commit({ projectActivityTimestamps: next })
 }
 
-/** 记住某个空间最近停留的对话视图形态（ACP / 对话 / 轨迹），供切回时无感恢复。 */
+/** 记住某个空间最近停留的对话视图形态（ACP / 原生对话），供切回时无感恢复。 */
 export function rememberSpaceChatMode(
   state: WorkspaceMutableState,
   options?: {
@@ -146,7 +146,7 @@ export function rememberSpaceChatMode(
     state.lastSpaceChatModes.set(spaceId, 'acp')
     return
   }
-  if ((mode === state.sessionHomeModeId || mode === 'trajectory') && hasNativeSession) {
+  if (mode === state.sessionHomeModeId && hasNativeSession) {
     state.lastSpaceChatModes.set(spaceId, mode)
   }
 }
@@ -418,8 +418,7 @@ export function enterWorkMode(runtime: WorkspaceStoreRuntime, startNewSession = 
     return
   }
 
-  const targetHomeMode =
-    !startNewSession && rememberedMode === 'trajectory' ? 'trajectory' : state.sessionHomeModeId
+  const targetHomeMode = state.sessionHomeModeId
   state.lastChatView = targetHomeMode
   transitionSpaceSelection(runtime, {
     targetHomeMode,
@@ -518,8 +517,7 @@ export function selectProject(
   if (selectedProjectId !== null) state.lastCodeProjectId = selectedProjectId
   const preferredSessionId =
     selectedProjectId === null ? null : (state.lastProjectSessionIds.get(selectedProjectId) ?? null)
-  const targetHomeMode =
-    !startNewSession && rememberedMode === 'trajectory' ? 'trajectory' : state.sessionHomeModeId
+  const targetHomeMode = state.sessionHomeModeId
   state.lastChatView = targetHomeMode
   transitionSpaceSelection(runtime, {
     targetHomeMode,

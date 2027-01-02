@@ -284,53 +284,81 @@ async function switchAndCloseOtherWorkspaceGroup(state: LocalVerifyState): Promi
 }
 
 async function verifyPeerTrajectoryIsolation(state: LocalVerifyState): Promise<void> {
-  state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
-    type: 'session/snapshot',
-    sessionId: state.otherSessionTab,
-    lastSeq: 0,
-    hasMore: false,
-    events: [
-      {
-        type: 'user/message',
-        seq: 0,
-        time: Date.now(),
-        data: {
-          content: [{ type: 'text', text: '标签隔离轨迹切换验收' }],
-          source: { kind: 'user' },
-        },
-      },
-    ],
-  })
-  const trajectoryToggleReady = await pollRenderer<boolean>(state.bridge.win, {
-    probe: `document.querySelector('.conversation-view-tabs [data-view="trajectory"]') !== null`,
+  const trajectoryTabKey = `trajectory:${String(state.otherSessionTab)}`
+  const openedTrajectory = (await state.bridge.win.webContents.executeJavaScript(`(async () => {
+    const sessionId = ${JSON.stringify(state.otherSessionTab)}
+    const trigger =
+      document.querySelector('.project-session-list .session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']') ??
+      document.querySelector('.pinned-session-group .session-row-shell[data-session-id=' + JSON.stringify(sessionId) + ']') ??
+      document.querySelector('.session-tab[data-session-tab=' + JSON.stringify(sessionId) + ']')?.closest('.session-tab-shell')
+    if (!(trigger instanceof HTMLElement)) return false
+    const rect = trigger.getBoundingClientRect()
+    trigger.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: Math.round(rect.left + rect.width / 2),
+      clientY: Math.round(rect.top + rect.height / 2),
+    }))
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+        node => node.textContent?.trim() === '查看轨迹',
+      )
+      if (item instanceof HTMLElement) {
+        item.click()
+        return true
+      }
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    return false
+  })()`)) as boolean
+  if (!openedTrajectory) {
+    throw new Error('无法通过右键菜单打开同项目验收会话的独立轨迹新标签页')
+  }
+  const trajectoryTabReady = await pollRenderer<boolean>(state.bridge.win, {
+    probe: `document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(trajectoryTabKey))} + ']') !== null && document.querySelector('.work-tab-panel:not([hidden]) #trajectory-view') !== null && document.querySelector('.work-tab-panel:not([hidden]) .composer-dock') === null`,
     condition: 'state === true',
     timeoutMs: 3_000,
   })
-  if (!trajectoryToggleReady.ok) {
-    throw new Error('同项目验收会话注入消息后未显示轨迹切换按钮')
+  if (!trajectoryTabReady.ok) {
+    throw new Error('点击「查看轨迹」后未打开独立轨迹新标签页')
   }
   try {
-    await clickTrustedElement(state.bridge.win, '.conversation-view-tabs [data-view="trajectory"]')
     await clickTrustedElement(state.bridge.win, state.originalSelector)
     state.conversationRestored = (await state.bridge.win.webContents.executeJavaScript(
-      `document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page' && document.querySelector('.main-island .composer-card') !== null`,
+      `document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page' && document.querySelector('.work-tab-panel:not([hidden]) .composer-card') !== null`,
     )) as boolean
+    // 先关闭临时轨迹标签并等双标签液态透镜复位，再切回同项目第二个会话，避免关标签重排干扰紧随其后的透镜滑动采样。
+    await state.bridge.win.webContents.executeJavaScript(`(() => {
+      const tab = document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(trajectoryTabKey))} + ']')
+      tab?.closest('.session-tab-shell')?.querySelector('.session-tab-close')?.click()
+    })()`)
+    await pollRenderer<boolean>(state.bridge.win, {
+      probe: `(() => {
+        if (document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(trajectoryTabKey))} + ']') !== null) return false
+        const lens = document.querySelector('.session-tab-lens')
+        const active = document.querySelector('.session-tab-shell[data-selected="true"]')
+        if (!(lens instanceof HTMLElement) || !(active instanceof HTMLElement)) return false
+        return lens.dataset.moving === undefined
+          && Math.abs(lens.getBoundingClientRect().left - active.getBoundingClientRect().left) <= 1
+          && Math.abs(lens.getBoundingClientRect().width - active.offsetWidth) <= 1
+      })()`,
+      condition: 'state === true',
+      timeoutMs: 2_500,
+    })
     await clickTrustedElement(state.bridge.win, state.otherSelector)
     state.otherSessionRightRestored = (await state.bridge.win.webContents
       .executeJavaScript(`document.querySelector('[data-view="conversation"]')?.getAttribute('aria-current') === 'page'
         && document.querySelector('.right-island-tabs [aria-selected="true"]')?.getAttribute('aria-label') === '脚本'
         && document.querySelector('.info-island.file-info-island [data-project-tasks]') !== null`)) as boolean
-    await clickTrustedElement(
-      state.bridge.win,
-      '.conversation-view-tabs [data-view="conversation"]',
-    )
   } finally {
-    state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
-      type: 'session/snapshot',
-      sessionId: state.otherSessionTab,
-      lastSeq: 0,
-      hasMore: false,
-      events: [],
+    await state.bridge.win.webContents.executeJavaScript(`(() => {
+      const tab = document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(trajectoryTabKey))} + ']')
+      tab?.closest('.session-tab-shell')?.querySelector('.session-tab-close')?.click()
+    })()`)
+    await pollRenderer<boolean>(state.bridge.win, {
+      probe: `document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(trajectoryTabKey))} + ']') === null`,
+      condition: 'state === true',
+      timeoutMs: 2_000,
     })
   }
 }

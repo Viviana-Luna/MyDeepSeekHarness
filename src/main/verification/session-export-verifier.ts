@@ -111,33 +111,87 @@ async function verifyPendingSelection(
   }
 }
 
+async function openTrajectoryTabViaContextMenu(
+  win: BrowserWindow,
+  sessionId: string,
+): Promise<void> {
+  const rowReady = await pollRenderer<boolean>(win, {
+    probe: `Boolean(
+      document.querySelector('.project-session-list .session-row-shell[data-session-id=' + ${JSON.stringify(JSON.stringify(sessionId))} + ']') ??
+      document.querySelector('.pinned-session-group .session-row-shell[data-session-id=' + ${JSON.stringify(JSON.stringify(sessionId))} + ']') ??
+      document.querySelector('.session-tab[data-session-tab=' + ${JSON.stringify(JSON.stringify(sessionId))} + ']'),
+    )`,
+    condition: 'state === true',
+    timeoutMs: 3_000,
+  })
+  if (!rowReady.ok) {
+    throw new Error('改名物化后的会话未出现在会话列表或工作标签中')
+  }
+  const clicked = (await win.webContents.executeJavaScript(`(async () => {
+    const id = ${JSON.stringify(sessionId)}
+    const target =
+      document.querySelector('.project-session-list .session-row-shell[data-session-id=' + JSON.stringify(id) + ']') ??
+      document.querySelector('.pinned-session-group .session-row-shell[data-session-id=' + JSON.stringify(id) + ']') ??
+      document.querySelector('.session-tab[data-session-tab=' + JSON.stringify(id) + ']')?.closest('.session-tab-shell')
+    if (!(target instanceof HTMLElement)) return false
+    const rect = target.getBoundingClientRect()
+    target.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: Math.round(rect.left + rect.width / 2),
+      clientY: Math.round(rect.top + rect.height / 2),
+    }))
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+        node => node.textContent?.trim() === '查看轨迹',
+      )
+      if (item instanceof HTMLElement) {
+        item.click()
+        return true
+      }
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    return false
+  })()`)) as boolean
+  if (!clicked) {
+    throw new Error('右键菜单中未找到「查看轨迹」入口')
+  }
+}
+
+async function closeTrajectoryTabBySessionId(win: BrowserWindow, sessionId: string): Promise<void> {
+  const tabKey = `trajectory:${sessionId}`
+  await win.webContents.executeJavaScript(`(() => {
+    const tab = document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(tabKey))} + ']')
+    tab?.closest('.session-tab-shell')?.querySelector('.session-tab-close')?.click()
+  })()`)
+  await pollRenderer<boolean>(win, {
+    probe: `document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(tabKey))} + ']') === null`,
+    condition: 'state === true',
+    timeoutMs: 2_000,
+  })
+}
+
 async function verifyEmptyTrajectoryAndSeedRecords(
   win: BrowserWindow,
   sessionId: string,
   emit: (frame: DesktopSessionFrame) => void,
 ): Promise<void> {
-  const toggleReady = await pollRenderer<boolean>(win, {
-    probe: `document.querySelector('.conversation-view-tabs [data-view="trajectory"]') !== null`,
-    condition: 'state === true',
-    timeoutMs: 2_000,
-  })
-  if (!toggleReady.ok) {
-    throw new Error('改名物化后的会话未显示轨迹切换按钮')
-  }
-  await clickTrustedElement(win, '.conversation-view-tabs [data-view="trajectory"]')
+  await openTrajectoryTabViaContextMenu(win, sessionId)
   const emptyTrajectoryClean = await pollRenderer<boolean>(win, {
     probe: `Boolean(
-      document.querySelector('#trajectory-view') &&
+      document.querySelector('.work-tab-panel:not([hidden]) #trajectory-view') &&
+      document.querySelector('[data-work-tab="trajectory"]') &&
+      document.querySelector('.work-tab-panel:not([hidden]) .composer-dock') === null &&
       document.querySelector('[aria-label="导出日志"]') === null &&
       document.querySelector('[aria-label="搜索轨迹"]') === null &&
       document.querySelector('[aria-label="轨迹概览"]') === null &&
       document.querySelector('[aria-label="收起输入框"]') === null,
     )`,
     condition: 'state === true',
-    timeoutMs: 2_000,
+    timeoutMs: 2_500,
   })
   if (!emptyTrajectoryClean.ok) {
-    throw new Error('空轨迹会话仍渲染了无效的控制按钮或工具栏')
+    throw new Error('空轨迹新标签页仍渲染了无效的控制按钮、工具栏或底部输入框')
   }
   const now = Date.now()
   emit({
@@ -296,11 +350,13 @@ export async function verifySessionLogExport(
     installation: InstalledRuntime
     sessionId: string
     emit: (frame: DesktopSessionFrame) => void
+    markNonBlank?: () => void
     cancelPending: () => void
   },
 ): Promise<void> {
   const dataRoot = join(options.installation.mydshHome, 'data')
   await materializeSessionLogForExport(win, dataRoot, options.sessionId)
+  options.markNonBlank?.()
   const directory = await mkdtemp(join(tmpdir(), 'mydsh-export-verify-'))
   const destination = join(directory, 'MyDSH-会话日志.zip')
   const originalDialog = dialog.showSaveDialog
@@ -352,7 +408,7 @@ export async function verifySessionLogExport(
     dialog.showSaveDialog = originalDialog
     await rm(directory, { recursive: true, force: true })
     if (!win.isDestroyed()) {
-      await clickTrustedElement(win, '.conversation-view-tabs [data-view="conversation"]')
+      await closeTrajectoryTabBySessionId(win, options.sessionId)
       options.emit({
         type: 'session/snapshot',
         sessionId: options.sessionId,

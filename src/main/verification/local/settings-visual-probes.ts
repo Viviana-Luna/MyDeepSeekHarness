@@ -537,8 +537,8 @@ export const RIGHT_ISLAND_KEYBOARD_TABS_PROBE = `(async () => {
   const buttons = [...document.querySelectorAll('.right-island-tabs [role="tab"]:not([data-overflow])')]
   const allTabs = [...document.querySelectorAll('.right-island-tabs [role="tab"]')]
   const hiddenTabs = allTabs.filter(button => button.hasAttribute('data-overflow'))
-  if (allTabs.length !== 3 || buttons.length === 0 || buttons.length + hiddenTabs.length !== allTabs.length
-    || !['session-info', 'file-outline-tasks', 'git-history'].every(id => allTabs.some(button => button.dataset.tabId === id))
+  if (allTabs.length !== 4 || buttons.length === 0 || buttons.length + hiddenTabs.length !== allTabs.length
+    || !['session-info', 'subagents', 'file-outline-tasks', 'git-history'].every(id => allTabs.some(button => button.dataset.tabId === id))
     || (hiddenTabs.length > 0 && !document.querySelector('.right-island-more'))
     || buttons.some(button => button.textContent.trim() !== ''
     || !button.getAttribute('aria-label') || !button.querySelector('svg'))

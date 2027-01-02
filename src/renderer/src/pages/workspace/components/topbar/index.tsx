@@ -28,6 +28,7 @@ import type { WorkTabGroup } from '../../../../features/workspace-tabs/work-tab-
 import { useOptionalSourceControlTabs } from '../../../../features/source-control/SourceControlProvider.tsx'
 import { useOptionalAcpLiveSessionsMeta } from '../../../../features/acp/AcpProvider.tsx'
 import { useOptionalSessionHandoff } from '../../../../features/session-handoff/SessionHandoffProvider.tsx'
+import { useOptionalTrajectoryTabs } from '../../../../features/trajectory/TrajectoryTabsProvider.tsx'
 import {
   MacTrafficLightCapsule,
   WindowControlsCapsule,
@@ -249,6 +250,7 @@ function showTopbarTabContextMenu(options: {
   readonly sessions: ReturnType<typeof useWorkspaceSnapshot>['sessions']
   readonly acpLiveSessions: ReturnType<typeof useOptionalAcpLiveSessionsMeta>
   readonly sessionHandoff: ReturnType<typeof useOptionalSessionHandoff>
+  readonly trajectoryTabs: ReturnType<typeof useOptionalTrajectoryTabs>
   readonly openContextMenu: ReturnType<typeof useContextMenu>['openContextMenu']
   readonly canSplit: boolean
   readonly onSplit: (side: 'left' | 'right') => void
@@ -265,6 +267,7 @@ function showTopbarTabContextMenu(options: {
     sessions,
     acpLiveSessions,
     sessionHandoff,
+    trajectoryTabs,
     openContextMenu,
     canSplit,
     onSplit,
@@ -309,6 +312,12 @@ function showTopbarTabContextMenu(options: {
       canSplitLeft: canSplit,
       canSplitRight: canSplit,
       acpLiveSessions,
+      onOpenTrajectory:
+        trajectoryTabs !== null
+          ? (sessionId, projectId) => {
+              trajectoryTabs.openTrajectoryTab(sessionId, { projectId })
+            }
+          : undefined,
       onContinueInNewSession,
       onSplit,
       onMerge,
@@ -456,6 +465,7 @@ export function Topbar({ visible, onHoldVisibleChange }: TopbarProps) {
   const source = useOptionalSourceControlTabs()
   const acpLiveSessions = useOptionalAcpLiveSessionsMeta()
   const sessionHandoff = useOptionalSessionHandoff()
+  const trajectoryTabs = useOptionalTrajectoryTabs()
   const { openContextMenu, contextMenuNode } = useContextMenu()
 
   const visual = useTopbarVisualTabs({ snapshot, store, terminalTabs })
@@ -546,6 +556,7 @@ export function Topbar({ visible, onHoldVisibleChange }: TopbarProps) {
                 sessions: snapshot.sessions,
                 acpLiveSessions,
                 sessionHandoff,
+                trajectoryTabs,
                 openContextMenu,
                 canSplit: dragSplit.splitPartner(tab.id) !== undefined,
                 onSplit: side => dragSplit.splitTab(tab.id, side),

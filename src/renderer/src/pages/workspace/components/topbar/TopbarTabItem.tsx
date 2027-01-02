@@ -8,6 +8,7 @@ import {
   Columns2,
   FileCode2,
   Globe,
+  ListTree,
   MessageSquare,
   Pin,
   TerminalSquare,
@@ -33,6 +34,7 @@ export interface TopbarTabItemProps {
 
 function renderTabKindIcon(tab: WorkTab) {
   if (tab.running) return <SessionRunningIndicator size={13} />
+  if (tab.kind === 'trajectory') return <ListTree size={13} aria-hidden="true" />
   if (tab.kind === 'acp' || tab.kind === 'subagent-watch')
     return <Bot size={13} aria-hidden="true" />
   if (tab.kind === 'browser') return <Globe size={13} aria-hidden="true" />
@@ -47,6 +49,7 @@ function renderTabKindIcon(tab: WorkTab) {
 
 function resolveTabCloseTitle(tab: WorkTab): string {
   if (tab.kind === 'session') return '关闭标签，保留会话'
+  if (tab.kind === 'trajectory') return '关闭轨迹标签，保留会话'
   if (tab.kind === 'acp') return '关闭 ACP 标签，保留会话'
   if (tab.kind === 'command-watch') return '关闭观察标签（不影响后台任务）'
   if (tab.kind === 'subagent-watch') return '关闭子代理观察标签（不影响后台子代理）'

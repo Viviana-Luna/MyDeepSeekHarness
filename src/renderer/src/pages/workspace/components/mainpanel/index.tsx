@@ -23,13 +23,7 @@ import { useWorkTabs } from '../../../../features/workspace-tabs/useWorkTabs.ts'
 import { WorkTabPanels } from '../../../../features/workspace-tabs/WorkTabPanels.tsx'
 import { RightIslandTabs } from '../rightpanel/index.tsx'
 
-const RESOURCE_HOST_ISLAND_IDS = new Set([
-  'conversation',
-  'trajectory',
-  'files',
-  'changes',
-  'browser',
-])
+const RESOURCE_HOST_ISLAND_IDS = new Set(['conversation', 'files', 'changes', 'browser'])
 const EXCLUDED_RIGHT_ISLAND_IDS = new Set(['conversation', 'terminal', 'browser'])
 
 interface MainPanelSnapshot {

@@ -4,16 +4,7 @@
  * 并向 `WorkspaceTabsProvider` 发布 `subagentWatchGroup` 参与顶栏混排与左右分屏；
  * 关闭观察标签仅释放前端视图，绝不中断后台子代理任务。
  */
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import {
   useWorkspaceTabs,
@@ -21,23 +12,22 @@ import {
 } from '../workspace-tabs/WorkspaceTabsProvider.tsx'
 import { resolveAdjacentItemAfterClose } from '../workspace-tabs/tab-order.ts'
 import type { UnifiedSubagentSummary } from './subagent-extractor.ts'
+import {
+  SessionSubagentsContext,
+  SubagentWatchContext,
+  type OpenSubagentWatchRequest,
+  type SubagentWatchContextValue,
+} from './subagent-watch-context.ts'
 import { SubagentWatchView, type SubagentWatchTab } from './SubagentWatchView.tsx'
+import { useActiveSessionSubagents } from './useSessionSubagents.ts'
 
-/** 打开子代理观察标签页的输入请求。 */
-export interface OpenSubagentWatchRequest {
-  readonly summary: UnifiedSubagentSummary
-  readonly besideCurrent?: boolean | undefined
-}
+export {
+  useOptionalSessionSubagents,
+  useOptionalSubagentWatch,
+  type OpenSubagentWatchRequest,
+  type SubagentWatchContextValue,
+} from './subagent-watch-context.ts'
 
-/** 子代理观察上下文暴露的只读快照与动作。 */
-export interface SubagentWatchContextValue {
-  readonly watchTabs: readonly SubagentWatchTab[]
-  readonly activeWatchId: string | null
-  openSubagentTab(request: OpenSubagentWatchRequest): string
-  closeSubagentTab(id: string): void
-}
-
-const SubagentWatchContext = createContext<SubagentWatchContextValue | null>(null)
 const MAX_SUBAGENT_WATCH_TABS = 12
 
 function summarizeTabTitle(title: string): string {
@@ -60,9 +50,11 @@ function toWatchTab(
     endedAt = existing?.endedAt
   }
   const outputText = summary.outputText !== undefined ? summary.outputText : existing?.outputText
+  const mode = summary.mode ?? existing?.mode
   return {
     id: summary.id,
     source: summary.source,
+    ...(mode ? { mode } : {}),
     projectId,
     ...((summary.projectCwd ?? existing?.projectCwd)
       ? { projectCwd: summary.projectCwd ?? existing?.projectCwd }
@@ -103,6 +95,7 @@ function toWatchTab(
 
 interface SubagentWatchTabPatch {
   readonly status?: SubagentWatchTab['status'] | undefined
+  readonly mode?: SubagentWatchTab['mode'] | undefined
   readonly endedAt?: number | undefined
   readonly modelLabel?: string | undefined
   readonly title?: string | undefined
@@ -121,11 +114,13 @@ function applyTabPatch(
       continue
     }
     const nextStatus = patch.status ?? tab.status
-    const nextEndedAt = patch.endedAt
+    const nextMode = patch.mode ?? tab.mode
+    const nextEndedAt = 'endedAt' in patch ? patch.endedAt : tab.endedAt
     const nextModelLabel = patch.modelLabel ?? tab.modelLabel
     const nextTitle = patch.title ?? tab.title
     if (
       tab.status === nextStatus &&
+      tab.mode === nextMode &&
       tab.endedAt === nextEndedAt &&
       tab.modelLabel === nextModelLabel &&
       tab.title === nextTitle
@@ -137,6 +132,7 @@ function applyTabPatch(
     next.push({
       ...tab,
       status: nextStatus,
+      ...(nextMode ? { mode: nextMode } : {}),
       ...(nextEndedAt === undefined ? {} : { endedAt: nextEndedAt }),
       modelLabel: nextModelLabel,
       title: nextTitle,
@@ -247,6 +243,12 @@ export function SubagentWatchProvider({ children }: { readonly children: ReactNo
     [publishSubagentWatchGroup],
   )
 
+  const activeWatchTab = useMemo(
+    () => watchTabs.find(item => item.id === activeWatchId) ?? null,
+    [activeWatchId, watchTabs],
+  )
+  const sessionSubagents = useActiveSessionSubagents(activeWatchTab)
+
   const value = useMemo<SubagentWatchContextValue>(
     () => ({
       watchTabs,
@@ -257,10 +259,11 @@ export function SubagentWatchProvider({ children }: { readonly children: ReactNo
     [activeWatchId, closeSubagentTab, openSubagentTab, watchTabs],
   )
 
-  return <SubagentWatchContext.Provider value={value}>{children}</SubagentWatchContext.Provider>
-}
-
-/** 在可能脱离工作台 Provider 的测试或独立场景中安全获取子代理观察上下文。 */
-export function useOptionalSubagentWatch(): SubagentWatchContextValue | null {
-  return useContext(SubagentWatchContext)
+  return (
+    <SubagentWatchContext.Provider value={value}>
+      <SessionSubagentsContext.Provider value={sessionSubagents}>
+        {children}
+      </SessionSubagentsContext.Provider>
+    </SubagentWatchContext.Provider>
+  )
 }

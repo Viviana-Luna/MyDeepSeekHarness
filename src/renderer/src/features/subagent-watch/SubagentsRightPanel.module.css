@@ -1,0 +1,512 @@
+/* 右侧浮岛「子代理」面板样式：遵守单层模糊预算，列表项使用半透光学表面与细描边，兼容深浅主题与无障碍降级。 */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+  color: var(--text);
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+
+.heading {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.headingTitle {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.countBadge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border: 1px solid light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.1));
+  border-radius: 999px;
+  background: light-dark(rgb(15 23 42 / 0.045), rgb(255 255 255 / 0.06));
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.countBadge[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: light-dark(
+    color-mix(in srgb, var(--accent) 92%, var(--text)),
+    color-mix(in srgb, var(--accent) 78%, white)
+  );
+}
+
+.refreshButton {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.refreshButton:hover:not(:disabled),
+.refreshButton:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.refreshButton:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.refreshButton:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  outline-offset: 1px;
+}
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 1px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.groupTitle {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.01em;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 8px 10px;
+  border: 1px solid light-dark(rgb(15 23 42 / 0.07), rgb(255 255 255 / 0.08));
+  border-radius: 10px;
+  background: light-dark(rgb(15 23 42 / 0.03), rgb(255 255 255 / 0.04));
+  box-shadow: inset 0 1px 0 light-dark(rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.05));
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.row[data-active='true'] {
+  border-color: color-mix(
+    in srgb,
+    var(--accent) 30%,
+    light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.1))
+  );
+  background: color-mix(
+    in srgb,
+    var(--accent) 7%,
+    light-dark(rgb(255 255 255 / 0.42), rgb(255 255 255 / 0.055))
+  );
+}
+
+.row:hover,
+.row:focus-within {
+  border-color: light-dark(rgb(15 23 42 / 0.14), rgb(255 255 255 / 0.17));
+  background: light-dark(rgb(15 23 42 / 0.055), rgb(255 255 255 / 0.075));
+}
+
+.row[data-active='true']:hover,
+.row[data-active='true']:focus-within {
+  border-color: color-mix(
+    in srgb,
+    var(--accent) 48%,
+    light-dark(rgb(15 23 42 / 0.12), rgb(255 255 255 / 0.14))
+  );
+  background: color-mix(
+    in srgb,
+    var(--accent) 11%,
+    light-dark(rgb(255 255 255 / 0.54), rgb(255 255 255 / 0.085))
+  );
+}
+
+.rowMain {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.openButton {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 1px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.openButton:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.statusDot[data-status='running'] {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  animation: subagent-right-pulse 2s ease-in-out infinite;
+}
+
+.statusDot[data-status='completed'] {
+  background: var(--positive);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--positive) 16%, transparent);
+}
+
+.statusDot[data-status='failed'],
+.statusDot[data-status='killed'] {
+  background: var(--negative);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--negative) 16%, transparent);
+}
+
+@keyframes subagent-right-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4.5px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+}
+
+.rowText {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.titleLine {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.elapsed {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.statusText {
+  font-weight: var(--weight-medium);
+}
+
+.statusText[data-status='running'] {
+  color: light-dark(
+    color-mix(in srgb, var(--accent) 92%, var(--text)),
+    color-mix(in srgb, var(--accent) 78%, white)
+  );
+}
+
+.statusText[data-status='completed'] {
+  color: var(--positive);
+}
+
+.statusText[data-status='failed'],
+.statusText[data-status='killed'] {
+  color: var(--negative);
+}
+
+.metaSep {
+  color: var(--faint);
+  opacity: 0.7;
+}
+
+.modelTag {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.modelTagText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity {
+  margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.openHint {
+  margin-top: 2px;
+  flex: none;
+  color: var(--faint);
+  opacity: 0.45;
+  transition:
+    opacity 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.openButton:is(:hover, :focus-visible) .openHint {
+  color: var(--text);
+  opacity: 0.9;
+  transform: translateX(1px);
+}
+
+.stopButton {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border: 1px solid light-dark(rgb(15 23 42 / 0.08), rgb(255 255 255 / 0.1));
+  border-radius: 6px;
+  background: light-dark(rgb(15 23 42 / 0.03), rgb(255 255 255 / 0.04));
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.stopButton:hover,
+.stopButton:focus-visible,
+.stopButton[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--negative) 48%, transparent);
+  background: color-mix(in srgb, var(--negative) 14%, transparent);
+  color: var(--negative);
+}
+
+.confirmRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--negative) 28%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--negative) 9%, transparent);
+  color: var(--negative);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+}
+
+.confirmButtons {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.confirmCancel,
+.confirmDanger {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.confirmCancel {
+  background: light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.06));
+  color: var(--muted);
+}
+
+.confirmDanger {
+  border-color: color-mix(in srgb, var(--negative) 52%, transparent);
+  background: color-mix(in srgb, var(--negative) 16%, transparent);
+  color: var(--negative);
+}
+
+.empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.emptyIcon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: light-dark(rgb(15 23 42 / 0.03), rgb(255 255 255 / 0.04));
+  color: var(--faint);
+}
+
+.empty strong {
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+
+.empty p {
+  margin: 0;
+  max-width: 220px;
+  color: var(--faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.footerHint {
+  flex: none;
+  padding: 4px 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .openHint,
+  .stopButton,
+  .refreshButton {
+    transition: none;
+  }
+  .openButton:is(:hover, :focus-visible) .openHint {
+    transform: none;
+  }
+  .statusDot[data-status='running'] {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .row {
+    border-color: var(--line);
+    background: var(--surface);
+    box-shadow: none;
+  }
+  .row[data-active='true'] {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  }
+}
+
+@media (forced-colors: active) {
+  .countBadge,
+  .row,
+  .stopButton,
+  .confirmRow,
+  .confirmCancel,
+  .confirmDanger,
+  .emptyIcon {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+  .statusDot {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+  }
+}

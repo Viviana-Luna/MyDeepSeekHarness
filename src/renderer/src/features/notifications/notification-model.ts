@@ -352,10 +352,7 @@ export function isViewingNotificationTarget(input: {
 }): boolean {
   if (!input.windowFocused) return false
   if (input.targetKind === 'session') {
-    return (
-      (input.activeView === 'conversation' || input.activeView === 'trajectory') &&
-      input.selectedSessionId === input.targetSessionId
-    )
+    return input.activeView === 'conversation' && input.selectedSessionId === input.targetSessionId
   }
   return input.activeView === 'acp' && input.activeAcpSessionId === input.targetSessionId
 }

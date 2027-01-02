@@ -122,9 +122,9 @@ async function verifyEmptySessionPresetCapsules(state: LocalVerifyState): Promis
   })
   await openRightVerificationPanel(state.bridge.win, 'git-history')
   state.noSidebarPresetButton = (await state.bridge.win.webContents.executeJavaScript(
-    `document.querySelector('.conversation-tools [aria-label="会话预设"]') === null`,
+    `document.querySelector('.conversation-tools') === null`,
   )) as boolean
-  if (!state.noSidebarPresetButton) throw new Error('右侧会话工具列不应再渲染会话预设按钮')
+  if (!state.noSidebarPresetButton) throw new Error('对话主区不应再渲染右侧悬浮会话工具列')
   state.sessionPresetReady = true
   /* oxlint-disable no-await-in-loop -- 依次切换空会话预设再恢复标准预设。 */
   for (const label of ['极简模式', 'ChatGPT', '标准模式']) {

@@ -52,8 +52,10 @@ function StepIcon({ kind }: { readonly kind: OrchestratedSubagentStep['kind'] })
   return <Bot size={13} aria-hidden="true" />
 }
 
-/** 渲染子代理观察标签页顶部的状态、模型、引擎、工作区、耗时与操作按钮头栏。 */
+/** 渲染子代理观察标签页顶部的紧凑单行状态、标题、模型、耗时与操作栏。 */
 export function SubagentWatchHeader(props: {
+  readonly title: string
+  readonly identityId: string | undefined
   readonly status: SubagentDisplayStatus
   readonly isRunning: boolean
   readonly modelLabel: string
@@ -69,6 +71,8 @@ export function SubagentWatchHeader(props: {
   readonly onRequestStop: () => void
 }) {
   const {
+    title,
+    identityId,
     status,
     isRunning,
     modelLabel,
@@ -86,6 +90,12 @@ export function SubagentWatchHeader(props: {
   return (
     <header className={styles.header}>
       <div className={styles.metaGroup}>
+        <strong
+          className={styles.headerTitle}
+          title={identityId ? `${title} · ${identityId}` : title}
+        >
+          {title}
+        </strong>
         <span className={styles.statusBadge} data-status={status}>
           {isRunning ? (
             <LoaderCircle className="spin" size={12} aria-hidden="true" />

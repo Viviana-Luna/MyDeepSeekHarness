@@ -76,8 +76,6 @@ export function buildPluginLifecycleProbe(extensionSourcePath: string): string {
 
 const INITIAL_CONTROLS_AND_TRAJECTORY_SNIPPET = `
       let composer = document.querySelector('#composer')
-      // 对话与轨迹切换位于聊天浮岛内；左侧模式栏同样有 data-view="conversation"，必须限定范围。
-      const trajectory = document.querySelector('.conversation-view-tabs [data-view="trajectory"]')
       const projectSelector = document.querySelector('button[aria-label="切换项目"]')
       if (!(composer instanceof HTMLTextAreaElement)) {
         document.querySelector('[data-view="conversation"]')?.click()
@@ -88,11 +86,9 @@ const INITIAL_CONTROLS_AND_TRAJECTORY_SNIPPET = `
         }
       }
       if (!(composer instanceof HTMLTextAreaElement)
-        || !(trajectory instanceof HTMLButtonElement)
         || !(projectSelector instanceof HTMLButtonElement)) {
         return { verifyError: '核心控件未就绪：'
           + JSON.stringify({ composer: composer?.constructor.name ?? null,
-            trajectory: trajectory?.constructor.name ?? null,
             projectSelector: projectSelector?.constructor.name ?? null,
             view: document.querySelector('[data-view][aria-current="page"]')?.getAttribute('data-view') ?? null,
             body: document.body.textContent?.slice(0, 240) ?? '' }) }
@@ -128,15 +124,43 @@ const INITIAL_CONTROLS_AND_TRAJECTORY_SNIPPET = `
       const grownHeight = composer.getBoundingClientRect().height
       valueSetter?.call(composer, '')
       composer.dispatchEvent(new Event('input', { bubbles: true }))
-      trajectory.click()
-      const trajectoryVisible = await wait(() => document.querySelector('#trajectory-view') instanceof HTMLElement) !== null
-      // 轨迹在聊天浮岛内切换，不再自动收放两侧栏（见 docs/renderer.md）。
-      const trajectoryShell = document.querySelector('.app-shell')
-      const trajectoryKeepsPanels = trajectoryShell instanceof HTMLElement
-        && trajectoryShell.dataset.navigationCollapsed !== 'true'
-        && trajectoryShell.dataset.informationCollapsed !== 'true'
-      document.querySelector('.conversation-view-tabs [data-view="conversation"]')?.click()
-      await wait(() => document.querySelector('#conversation-view') instanceof HTMLElement)
+      const conversationToolsRemoved = document.querySelector('.conversation-tools') === null
+      const trajectoryRow = document.querySelector('.project-session-list .session-row-shell, .pinned-session-group .session-row-shell')
+      let trajectoryVisible = false
+      let trajectoryKeepsPanels = false
+      if (trajectoryRow instanceof HTMLElement) {
+        const rect = trajectoryRow.getBoundingClientRect()
+        trajectoryRow.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: Math.round(rect.left + rect.width / 2),
+          clientY: Math.round(rect.top + rect.height / 2),
+        }))
+        const openTrajectoryItem = await wait(() =>
+          [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent?.trim() === '查看轨迹') ?? null,
+        )
+        if (openTrajectoryItem instanceof HTMLElement) {
+          openTrajectoryItem.click()
+          trajectoryVisible = await wait(() =>
+            document.querySelector('.work-tab-panel:not([hidden]) #trajectory-view') instanceof HTMLElement
+            && document.querySelector('[data-work-tab="trajectory"]') instanceof HTMLElement
+            && document.querySelector('.work-tab-panel:not([hidden]) .composer-dock') === null,
+          ) !== null
+          const trajectoryShell = document.querySelector('.app-shell')
+          trajectoryKeepsPanels = trajectoryShell instanceof HTMLElement
+            && trajectoryShell.dataset.navigationCollapsed !== 'true'
+            && trajectoryShell.dataset.informationCollapsed !== 'true'
+          const closeTrajectoryBtn = document
+            .querySelector('[data-work-tab="trajectory"]')
+            ?.closest('.session-tab-shell')
+            ?.querySelector('.session-tab-close')
+          if (closeTrajectoryBtn instanceof HTMLElement) closeTrajectoryBtn.click()
+          await wait(() =>
+            document.querySelector('.work-tab-panel:not([hidden]) #conversation-view') instanceof HTMLElement
+            && document.querySelector('[data-work-tab="trajectory"]') === null,
+          )
+        }
+      }
       // 切换视图会正常取消旧动画；等它们完成或取消后，继续检查实际布局。
       await Promise.allSettled(document.querySelector('.app-shell').getAnimations({ subtree: true })
         .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished))
@@ -360,7 +384,6 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && searchTrigger.getBoundingClientRect().height >= 27
         && searchTrigger.getBoundingClientRect().height <= 29
       const sessionCostRemoved = costCard === null
-      const expectedToolsRightOffset = restoredShell.dataset.sessionTabsVisible === 'true' ? 9 : 13
       const directCanvasScrollView = mainIsland instanceof HTMLElement
         && mainIsland.dataset.canvasDirect === 'true'
         && mainIsland.querySelector('[data-conversation-frame="true"][data-composer-overlay="true"] > div > .workspace-view') !== null
@@ -369,11 +392,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
         && mainIsland.querySelector('.task-header') === null
         && mainIsland.querySelector('.workspace-view') instanceof HTMLElement
         && mainIsland.querySelector('.conversation-header') === null
-        && mainIsland.querySelector('.conversation-tools') instanceof HTMLElement
-        && near(
-          mainIsland.querySelector('.conversation-tools').getBoundingClientRect().right,
-          mainRect.right - expectedToolsRightOffset,
-        )
+        && mainIsland.querySelector('.conversation-tools') === null
         && near(mainIsland.querySelector('.workspace-view').getBoundingClientRect().top, expectedWorkspaceViewTop)
       return {
         title: document.title,
@@ -401,6 +420,7 @@ const ISLAND_GEOMETRY_AND_DENSITY_SNIPPET = `
           }),
         trajectoryVisible,
         trajectoryFocusReady,
+        conversationToolsRemoved,
         initialHeight,
         grownHeight,
         composerCapped: grownHeight <= 180,

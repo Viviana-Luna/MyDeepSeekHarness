@@ -320,6 +320,7 @@ export interface WorkspaceMutableState {
 
   // 按会话隔离的缓存与状态映射。
   readonly sessionHistories: Map<string, SessionHistoryCacheEntry>
+  readonly observedSessionCounts: Map<string, number>
   readonly fileSources: Map<string, File>
   readonly pagingSessions: Set<string>
   readonly historyErrors: Map<string, string>

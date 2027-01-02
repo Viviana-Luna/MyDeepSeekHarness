@@ -50,8 +50,16 @@ interface RuntimeLiveAgentLike {
   readonly session: {
     readonly header: RuntimeHeaderLike
     readonly events?: readonly RuntimeEventLike[]
+    snapshotEvents?(): readonly RuntimeEventLike[]
+    readEvents?(): Promise<readonly RuntimeEventLike[]>
+    ownEvents?(): readonly RuntimeEventLike[]
   }
-  cancel(): void
+  cancel(cause?: { readonly kind: 'user' | 'parent' | 'disposed' }): void
+}
+
+interface RuntimeSubagentsServiceLike {
+  namesOf?(agent: RuntimeLiveAgentLike): { readonly self?: string; readonly parent?: string }
+  interrupt?(targetSessionId: SessionId, authority: { readonly kind: 'user' }): void
 }
 
 interface RuntimeAgentsServiceLike {
@@ -76,6 +84,7 @@ interface RuntimeSessionPersistenceLike {
     id: SessionId,
     access: 'read',
   ): Promise<{
+    readonly header?: RuntimeHeaderLike
     read(): Promise<{
       readonly header?: RuntimeHeaderLike
       readonly events: readonly RuntimeEventLike[]
@@ -195,6 +204,9 @@ function applyChildEventToFoldState(state: MutableChildFoldState, event: Runtime
   if (event.type === 'subagent/descriptor' && data) {
     state.label = readString(data, 'label') ?? state.label
     state.name = readString(data, 'name') ?? state.name
+    state.provider = state.provider ?? readString(data, 'agentProvider')
+    state.model = state.model ?? readString(data, 'agentModel')
+    state.reasoningEffort = state.reasoningEffort ?? readString(data, 'agentReasoningEffort')
     const rawMode = readString(data, 'mode')
     if (rawMode === 'one-shot' || rawMode === 'continuable' || rawMode === 'external') {
       state.mode = rawMode
@@ -202,6 +214,7 @@ function applyChildEventToFoldState(state: MutableChildFoldState, event: Runtime
     return
   }
   if (
+    event.type === 'model/selection' ||
     event.type === 'model/select' ||
     event.type === 'model/request' ||
     event.type === 'session/model'
@@ -310,6 +323,34 @@ function foldChildSessionEvents(
   }
 }
 
+async function readLiveSessionEvents(
+  session: RuntimeLiveAgentLike['session'],
+): Promise<readonly RuntimeEventLike[]> {
+  // 真实 DSH Session 通过 readEvents / snapshotEvents 暴露日志，而非 .events 字段。
+  if (typeof session.readEvents === 'function') {
+    try {
+      return await session.readEvents()
+    } catch {
+      // 回退到同步内存快照，避免读取持久化前缀失败时丢失当前活跃事件。
+    }
+  }
+  if (typeof session.snapshotEvents === 'function') {
+    try {
+      return session.snapshotEvents()
+    } catch {
+      // 忽略异常继续尝试兜底。
+    }
+  }
+  if (typeof session.ownEvents === 'function') {
+    try {
+      return session.ownEvents()
+    } catch {
+      // 忽略异常继续尝试兜底。
+    }
+  }
+  return Array.isArray(session.events) ? session.events : []
+}
+
 async function loadChildEvents(
   ctx: Context,
   childId: string,
@@ -318,14 +359,23 @@ async function loadChildEvents(
   readonly header: RuntimeHeaderLike | null
   readonly events: readonly RuntimeEventLike[]
 }> {
-  if (liveAgent !== undefined) {
-    return {
-      header: liveAgent.session.header,
-      events: liveAgent.session.events ?? [],
-    }
-  }
   const branded = SessionId(childId)
   const query = ctx.get('sessionQuery' as never) as RuntimeSessionQueryLike | undefined
+  if (liveAgent !== undefined) {
+    const liveEvents = await readLiveSessionEvents(liveAgent.session)
+    if (liveEvents.length > 0 || !query || typeof query.readSession !== 'function') {
+      return {
+        header: liveAgent.session.header,
+        events: liveEvents,
+      }
+    }
+    try {
+      const read = await query.readSession(branded)
+      return { header: liveAgent.session.header ?? read.session, events: read.events }
+    } catch {
+      return { header: liveAgent.session.header, events: liveEvents }
+    }
+  }
   if (query && typeof query.readSession === 'function') {
     try {
       const read = await query.readSession(branded)
@@ -341,7 +391,7 @@ async function loadChildEvents(
       const handle = await persistence.open(branded, 'read')
       try {
         const read = await handle.read()
-        return { header: read.header ?? null, events: read.events }
+        return { header: handle.header ?? read.header ?? null, events: read.events }
       } finally {
         await handle.close().catch(() => undefined)
       }
@@ -358,6 +408,23 @@ async function loadChildEvents(
     }
   }
   return { header: null, events: [] }
+}
+
+function resolveRuntimeMemberName(
+  ctx: Context,
+  childId: string,
+  liveAgent?: RuntimeLiveAgentLike,
+): string | undefined {
+  if (!liveAgent) return undefined
+  const subagents = ctx.get('subagents' as never) as RuntimeSubagentsServiceLike | undefined
+  if (!subagents || typeof subagents.namesOf !== 'function') return undefined
+  try {
+    const selfName = subagents.namesOf(liveAgent)?.self?.trim()
+    if (!selfName || selfName === 'lead' || selfName === childId) return undefined
+    return selfName
+  } catch {
+    return undefined
+  }
 }
 
 function buildSummary(input: {
@@ -451,12 +518,13 @@ export async function listNativeSubagentsForParent(
     const loaded = await loadChildEvents(ctx, childId, liveAgent)
     const header = loaded.header ?? fallbackHeader
     const folded = foldChildSessionEvents(header, loaded.events, liveAgent)
+    const runtimeName = folded.name ?? resolveRuntimeMemberName(ctx, childId, liveAgent)
     summaries.push(
       buildSummary({
         childId,
         parentSessionId,
         header,
-        folded,
+        folded: runtimeName ? { ...folded, name: runtimeName } : folded,
         hasChildren: (parentCounts.get(childId) ?? 0) > 0,
         liveAgent,
       }),
@@ -489,11 +557,12 @@ export async function readNativeSubagentDetail(
     throw new Error('该子代理会话不属于当前父会话，拒绝读取')
   }
   const folded = foldChildSessionEvents(loaded.header, loaded.events, liveAgent)
+  const runtimeName = folded.name ?? resolveRuntimeMemberName(ctx, childSessionId, liveAgent)
   const summary = buildSummary({
     childId: childSessionId,
     parentSessionId,
     header: loaded.header,
-    folded,
+    folded: runtimeName ? { ...folded, name: runtimeName } : folded,
     hasChildren: false,
     liveAgent,
   })
@@ -525,6 +594,11 @@ export function interruptNativeSubagent(
   if (!matchesParentSession(actualParent, parentSessionId)) {
     throw new Error('该子代理会话不属于当前父会话，拒绝中止')
   }
-  liveAgent.cancel()
+  const subagents = ctx.get('subagents' as never) as RuntimeSubagentsServiceLike | undefined
+  if (subagents && typeof subagents.interrupt === 'function') {
+    subagents.interrupt(SessionId(childSessionId), { kind: 'user' })
+    return true
+  }
+  liveAgent.cancel({ kind: 'user' })
   return true
 }

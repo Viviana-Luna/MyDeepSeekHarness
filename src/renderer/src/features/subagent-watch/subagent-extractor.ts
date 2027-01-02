@@ -33,6 +33,7 @@ export interface ParsedSubagentToolMeta {
 export interface UnifiedSubagentSummary {
   readonly id: string
   readonly source: SubagentSourceKind
+  readonly mode?: 'one-shot' | 'continuable' | 'external' | undefined
   readonly title: string
   readonly agentType?: string | undefined
   readonly modelLabel: string
@@ -258,6 +259,7 @@ export function nativeSummaryToUnified(
   return {
     id: `native:${item.childSessionId}`,
     source: 'native-child',
+    mode: item.mode,
     title: item.name && item.name !== item.label ? `${item.label} (${item.name})` : item.label,
     ...(item.agentPreset ? { agentType: item.agentPreset, presetId: item.agentPreset } : {}),
     modelLabel: item.modelLabel,

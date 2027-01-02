@@ -42,11 +42,28 @@ import {
 
 const CHUNK_UPDATED_AT_THROTTLE_MS = 2_000
 
+function releaseObservedSession(state: WorkspaceMutableState, sessionId: string): void {
+  const remaining = (state.observedSessionCounts.get(sessionId) ?? 1) - 1
+  if (remaining > 0) {
+    state.observedSessionCounts.set(sessionId, remaining)
+    return
+  }
+  state.observedSessionCounts.delete(sessionId)
+  const snapshot = state.snapshot
+  if (snapshot.selectedSessionId !== sessionId && !snapshot.openedSessionIds.includes(sessionId)) {
+    state.sessionHistories.delete(sessionId)
+    state.scopedSnapshots.delete(sessionId)
+    state.historyErrors.delete(sessionId)
+  }
+}
+
 /**
  * 为分屏中的非焦点会话订阅公开 `session/follow` 流，单会话流重置时仅重建自身订阅。
  * 调用方负责在组件卸载或分屏关闭时调用返回的清理函数。
  */
 export function observeSession(runtime: WorkspaceStoreRuntime, sessionId: string): () => void {
+  const { state } = runtime
+  state.observedSessionCounts.set(sessionId, (state.observedSessionCounts.get(sessionId) ?? 0) + 1)
   let alive = true
   let generation = 0
   let dispose: (() => void) | undefined
@@ -95,9 +112,11 @@ export function observeSession(runtime: WorkspaceStoreRuntime, sessionId: string
 
   open()
   return () => {
+    if (!alive) return
     alive = false
     generation += 1
     dispose?.()
+    releaseObservedSession(state, sessionId)
   }
 }
 
@@ -177,7 +196,10 @@ function handleSessionSnapshotFrame(
     frame.events,
   )
   if (frame.sessionId !== snapshot.selectedSessionId) {
-    if (snapshot.openedSessionIds.includes(frame.sessionId)) {
+    if (
+      snapshot.openedSessionIds.includes(frame.sessionId) ||
+      state.observedSessionCounts.has(frame.sessionId)
+    ) {
       const history = mergeHistoryTail(state.sessionHistories.get(frame.sessionId)?.history, {
         events: frame.events,
         hasMore: frame.hasMore,

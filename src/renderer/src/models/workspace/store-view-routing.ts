@@ -92,7 +92,7 @@ export function closeSessionTab(
   const closedSpaceId = resolveSessionSpaceId(snapshot, closedSession)
   const openedSessionIds = snapshot.openedSessionIds.filter(id => id !== sessionId)
 
-  const inConversationSurface = ['conversation', 'trajectory', state.sessionHomeModeId].includes(
+  const inConversationSurface = ['conversation', state.sessionHomeModeId].includes(
     snapshot.activeView,
   )
   if (snapshot.selectedSessionId !== sessionId || (!closeFocused && !inConversationSurface)) {

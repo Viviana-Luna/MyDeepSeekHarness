@@ -313,6 +313,7 @@ export const RIGHT_ISLAND_TABS_CLEAN_PROBE = `(async () => {
     if (menu && !menu.querySelector('small') && menu.querySelectorAll('[aria-selected="true"]').length === 1
       && menu.querySelector('[data-tab-id="conversation"]') === null
       && menu.querySelector('[data-island-id="session-info"]')?.getAttribute('aria-selected') === 'true'
+      && menu.querySelector('[data-island-id="subagents"]') !== null
       && menu.querySelector('[data-island-id="git-history"]') !== null
       && !menu.querySelector('[data-tab-id="plan-preview"]')
       && overview !== null

@@ -339,6 +339,7 @@ export function createInitialMutableState(storage: PanelLayoutStorage): Workspac
     sessionsRefresh: undefined,
     sessionsRefreshRequested: false,
     sessionHistories: new Map(),
+    observedSessionCounts: new Map(),
     fileSources: new Map(),
     pagingSessions: new Set(),
     historyErrors: new Map(),

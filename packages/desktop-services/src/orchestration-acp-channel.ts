@@ -19,10 +19,12 @@ interface RuntimeAgentLike {
   readonly session: {
     readonly header: { readonly id: unknown; readonly cwd?: string | undefined }
     readonly events?: readonly { readonly type?: string; readonly data?: unknown }[]
+    snapshotEvents?(): readonly { readonly type?: string; readonly data?: unknown }[]
+    ownEvents?(): readonly { readonly type?: string; readonly data?: unknown }[]
   }
   send(input: string): void
   followup(input: string): void
-  cancel(): void
+  cancel(cause?: { readonly kind: 'user' | 'parent' | 'disposed' }): void
   whenIdle(): Promise<void>
 }
 
@@ -113,15 +115,42 @@ function buildChildAgentOptions(
   }
 }
 
+function readAgentSessionEvents(
+  agent: RuntimeAgentLike,
+): readonly { readonly type?: string; readonly data?: unknown }[] {
+  if (typeof agent.session.snapshotEvents === 'function') {
+    try {
+      return agent.session.snapshotEvents()
+    } catch {
+      // 回退到其他读取途径。
+    }
+  }
+  if (typeof agent.session.ownEvents === 'function') {
+    try {
+      return agent.session.ownEvents()
+    } catch {
+      // 回退到静态数组。
+    }
+  }
+  return agent.session.events ?? []
+}
+
 function collectAssistantText(agent: RuntimeAgentLike): string {
   const chunks: string[] = []
-  for (const event of agent.session.events ?? []) {
-    if (event.type !== 'message') continue
-    const data = event.data as { role?: string; content?: unknown } | undefined
-    if (data?.role !== 'assistant') continue
-    if (typeof data.content === 'string') chunks.push(data.content)
-    else if (Array.isArray(data.content)) {
-      for (const block of data.content as Array<{ type?: string; text?: string }>) {
+  for (const event of readAgentSessionEvents(agent)) {
+    const data = event.data as
+      { role?: string; content?: unknown; message?: { content?: unknown } } | undefined
+    let content: unknown
+    if (event.type === 'assistant/message') {
+      content = data?.message?.content ?? data?.content
+    } else if (event.type === 'message' && data?.role === 'assistant') {
+      content = data.content
+    } else {
+      continue
+    }
+    if (typeof content === 'string') chunks.push(content)
+    else if (Array.isArray(content)) {
+      for (const block of content as Array<{ type?: string; text?: string }>) {
         if (block?.type === 'text' && typeof block.text === 'string') chunks.push(block.text)
       }
     }
@@ -217,10 +246,10 @@ function driveNativeChildExecution(input: {
   const { entry, prompt, liveChildren } = input
   const { handle: agentHandle, runHandle } = entry
   return (async () => {
-    let seenEventIndex = agentHandle.agent.session.events?.length ?? 0
+    let seenEventIndex = readAgentSessionEvents(agentHandle.agent).length
     const pollTimer = setInterval(() => {
-      const events = agentHandle.agent.session.events
-      if (events && events.length > seenEventIndex) {
+      const events = readAgentSessionEvents(agentHandle.agent)
+      if (events.length > seenEventIndex) {
         seenEventIndex = forwardNativeChildEvents(events, seenEventIndex, runHandle)
       }
     }, 350)
@@ -229,8 +258,8 @@ function driveNativeChildExecution(input: {
       runHandle.appendStep({ kind: 'status', title: '开始执行原生子代理轮次…' })
       agentHandle.agent.send(prompt)
       await agentHandle.agent.whenIdle()
-      const events = agentHandle.agent.session.events
-      if (events && events.length > seenEventIndex) {
+      const events = readAgentSessionEvents(agentHandle.agent)
+      if (events.length > seenEventIndex) {
         seenEventIndex = forwardNativeChildEvents(events, seenEventIndex, runHandle)
       }
       const output = collectAssistantText(agentHandle.agent) || entry.outputBuffer

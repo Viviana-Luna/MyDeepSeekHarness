@@ -576,8 +576,7 @@ export function PanelDividers() {
   const snapshot = useWorkspaceSnapshot()
   const modes = useModes()
   const nativePendingInteraction =
-    (snapshot.activeView === 'conversation' || snapshot.activeView === 'trajectory') &&
-    snapshot.pendingInteractions.length > 0
+    snapshot.activeView === 'conversation' && snapshot.pendingInteractions.length > 0
   const composerResizable =
     modes.some(mode => mode.id === snapshot.activeView && mode.showComposer) &&
     !nativePendingInteraction

@@ -4,7 +4,7 @@
  * 运行在 renderer；仅消费核心投影数据，不推算账单也不持有跨会话状态。
  */
 import { Database, Gauge, LoaderCircle } from 'lucide-react'
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import {
   formatHubDuration,
   formatHubExactTokens,
@@ -24,13 +24,6 @@ import { StackedMeter } from '../../shared/ui/StackedMeter.tsx'
 import { isActiveJobStatus } from '../../../../shared/command-jobs.ts'
 import { BackgroundJobsPill } from '../command-watch/BackgroundJobsPill.tsx'
 import { useOptionalCommandWatch } from '../command-watch/CommandWatchProvider.tsx'
-import { useOptionalOrchestration } from '../orchestration/OrchestrationProvider.tsx'
-import {
-  mergeNativeAndOrchestratedSubagents,
-  SubagentJobsPill,
-  useNativeSubagentSummaries,
-} from '../subagent-watch/SubagentJobsPill.tsx'
-import { useOptionalSubagentWatch } from '../subagent-watch/SubagentWatchProvider.tsx'
 import { ContextRing, ReadingPill } from './ComposerReadingsPrimitives.tsx'
 import styles from './ComposerStatus.module.css'
 
@@ -246,22 +239,6 @@ export function ComposerStatus({
   onRestoreFocus,
 }: ComposerStatusProps) {
   const commandWatch = useOptionalCommandWatch()
-  const subagentWatch = useOptionalSubagentWatch()
-  const orchestration = useOptionalOrchestration()
-  const [subagentPanelOpen, setSubagentPanelOpen] = useState(false)
-  const nativeSubagents = useNativeSubagentSummaries(
-    subagentWatch !== null ? sessionId : null,
-    running,
-    subagentPanelOpen,
-  )
-  const orchestratedRuns = useMemo(
-    () => (sessionId && orchestration ? orchestration.runsForParent(sessionId) : []),
-    [orchestration, sessionId],
-  )
-  const subagentItems = useMemo(
-    () => mergeNativeAndOrchestratedSubagents(nativeSubagents.items, orchestratedRuns),
-    [nativeSubagents.items, orchestratedRuns],
-  )
   const [opened, setOpened] = useState<OpenedPanelState | null>(null)
   const [lastOpenedKind, setLastOpenedKind] = useState<ReadingPanelKind | null>(null)
 
@@ -293,10 +270,8 @@ export function ComposerStatus({
       isActiveJobStatus(job.status) &&
       (!sessionId || job.owner === undefined || job.owner === sessionId),
   )
-  const hasSubagents =
-    subagentWatch !== null && subagentItems.some(item => item.status === 'running')
 
-  if (!hasUsage && !statsVisible && !hasContext && !running && !hasJobs && !hasSubagents) {
+  if (!hasUsage && !statsVisible && !hasContext && !running && !hasJobs) {
     return null
   }
 
@@ -358,14 +333,6 @@ export function ComposerStatus({
         {formatContextPillText(context)}
       </ReadingPill>
       <BackgroundJobsPill sessionId={sessionId} onRestoreFocus={onRestoreFocus} />
-      {hasSubagents && (
-        <SubagentJobsPill
-          items={subagentItems}
-          onRefreshNative={nativeSubagents.refresh}
-          onOpenChange={setSubagentPanelOpen}
-          onRestoreFocus={onRestoreFocus}
-        />
-      )}
       <PluginActions name="composer.readings" />
       <AnchoredPanel
         key={panelKey}

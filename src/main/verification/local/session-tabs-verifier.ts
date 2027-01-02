@@ -17,7 +17,6 @@ import {
 import { verifyTabEdgeMotion } from '../interaction-polish-verifier.ts'
 import { seedComposerReadings } from '../session-projection-fixture.ts'
 import { verifyTabOverflow } from '../tab-overflow-verifier.ts'
-import { pollRenderer } from '../verification-wait.ts'
 import { verifyWindowControls } from '../window-verifier.ts'
 import {
   ACCESSIBLE_TAB_MATERIAL_PROBE,
@@ -179,65 +178,14 @@ export async function verifySessionTabResponsiveSizes(state: LocalVerifyState): 
 }
 
 async function verifyReducedMotionViewToggle(state: LocalVerifyState): Promise<boolean> {
-  let seeded = false
-  let originalView = (await state.bridge.win.webContents.executeJavaScript(
-    `document.querySelector('.conversation-view-tabs [aria-selected="true"]')?.dataset.view ?? null`,
-  )) as string | null
-  if (originalView === null && state.originalSessionTab !== null) {
-    seeded = true
-    state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
-      type: 'session/snapshot',
-      sessionId: state.originalSessionTab,
-      lastSeq: 0,
-      hasMore: false,
-      events: [
-        {
-          type: 'user/message',
-          seq: 0,
-          time: Date.now(),
-          data: {
-            content: [{ type: 'text', text: '减少动态轨迹切换验收' }],
-            source: { kind: 'user' },
-          },
-        },
-      ],
-    })
-    const toggleReady = await pollRenderer<string | null>(state.bridge.win, {
-      probe: `document.querySelector('.conversation-view-tabs [aria-selected="true"]')?.dataset.view ?? null`,
-      condition: 'state !== null',
-      timeoutMs: 3_000,
-    })
-    originalView = toggleReady.value
-  }
-  if (originalView === null) throw new Error('减少动态验收未找到对话/轨迹切换按钮')
-  try {
-    await clickTrustedElement(
-      state.bridge.win,
-      originalView === 'trajectory'
-        ? '.conversation-view-tabs [data-view="conversation"]'
-        : '.conversation-view-tabs [data-view="trajectory"]',
-    )
-    const noRunningAnimations = (await state.bridge.win.webContents.executeJavaScript(`(() => {
-      const targets = document.querySelectorAll('.app-shell, .session-chrome, .view-tabs__indicator, .main-island > :not([hidden])')
-      return [...targets].every(element => element.getAnimations().every(animation => animation.playState !== 'running'))
-        && getComputedStyle(document.querySelector('.app-shell')).transitionDuration === '0s'
-    })()`)) as boolean
-    await clickTrustedElement(
-      state.bridge.win,
-      `.conversation-view-tabs [data-view="${originalView}"]`,
-    )
-    return noRunningAnimations
-  } finally {
-    if (seeded && state.originalSessionTab !== null) {
-      state.bridge.win.webContents.send(state.bridge.hostChannels.sessionFrame, {
-        type: 'session/snapshot',
-        sessionId: state.originalSessionTab,
-        lastSeq: 0,
-        hasMore: false,
-        events: [],
-      })
-    }
-  }
+  await clickTrustedElement(state.bridge.win, state.otherSelector)
+  const noRunningAnimations = (await state.bridge.win.webContents.executeJavaScript(`(() => {
+    const targets = document.querySelectorAll('.app-shell, .session-chrome, .view-tabs__indicator, .main-island > :not([hidden])')
+    return [...targets].every(element => element.getAnimations().every(animation => animation.playState !== 'running'))
+      && getComputedStyle(document.querySelector('.app-shell')).transitionDuration === '0s'
+  })()`)) as boolean
+  await clickTrustedElement(state.bridge.win, state.originalSelector)
+  return noRunningAnimations
 }
 
 /** 验证减少动态效果、减少透明度、高对比度与强制色彩下的标签无障碍降级。 */

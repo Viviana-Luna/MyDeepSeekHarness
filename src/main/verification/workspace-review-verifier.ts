@@ -113,34 +113,11 @@ const TRAJECTORY_LAYOUT_PROBE = `(() => {
   const rows = [...table.querySelectorAll('[data-record-id]')]
   const tableBox = table.getBoundingClientRect()
   const inspectorBox = inspector.getBoundingClientRect()
-  const tools = document.querySelector('.work-tab-panel:not([hidden]) .conversation-tools')
-  const rail = tools?.getBoundingClientRect()
   const tabs = inspector.querySelector('[role="tablist"]')
   const tabPanel = inspector.querySelector('[role="tabpanel"]')
-  const sideTools = Boolean(
-    rail &&
-      rail.width === 28 &&
-      inspectorBox.right <= rail.left &&
-      [...(tools?.querySelectorAll('button') ?? [])].every(
-        btn => btn.getBoundingClientRect().height === 28,
-      ),
-  )
   return {
     dense: rows.length > 10 && rows.every(row => Math.abs(row.getBoundingClientRect().height - 30) < 1),
-    sideTools,
-    ...(sideTools
-      ? {}
-      : {
-          sideToolsDetails: {
-            rail: rail?.toJSON() ?? null,
-            inspectorRight: inspectorBox.right,
-            buttons: [...(tools?.querySelectorAll('button') ?? [])].map(btn => ({
-              label: btn.getAttribute('aria-label'),
-              press: btn.dataset.press ?? null,
-              height: btn.getBoundingClientRect().height,
-            })),
-          },
-        }),
+    noSideTools: !document.querySelector('.conversation-tools'),
     noHeader: !document.querySelector('.conversation-header'),
     virtual: rows.length < 100 && Number(table.getAttribute('aria-rowcount')) > 220,
     separated:
@@ -148,7 +125,7 @@ const TRAJECTORY_LAYOUT_PROBE = `(() => {
       inspectorBox.right <= innerWidth &&
       inspectorBox.bottom <= innerHeight,
     noInlineJson: !table.querySelector('pre, .cm-editor, details'),
-    composer: Boolean(document.querySelector('.main-island .composer-dock')?.checkVisibility()),
+    noComposer: !document.querySelector('.work-tab-panel:not([hidden]) .composer-dock'),
     wrapped: [...inspector.querySelectorAll('.cm-scroller')].every(
       node => node.scrollWidth <= node.clientWidth + 1,
     ),
@@ -160,6 +137,76 @@ const TRAJECTORY_LAYOUT_PROBE = `(() => {
     overflow: document.documentElement.scrollWidth === innerWidth,
   }
 })()`
+
+async function openTrajectoryWorkTab(win: BrowserWindow, sessionId: string): Promise<void> {
+  const rowReady = await pollRenderer<boolean>(win, {
+    probe: `Boolean(
+      document.querySelector('.project-session-list .session-row-shell[data-session-id=' + ${JSON.stringify(JSON.stringify(sessionId))} + ']') ??
+      document.querySelector('.pinned-session-group .session-row-shell[data-session-id=' + ${JSON.stringify(JSON.stringify(sessionId))} + ']') ??
+      document.querySelector('.session-tab[data-session-tab=' + ${JSON.stringify(JSON.stringify(sessionId))} + ']'),
+    )`,
+    condition: 'state === true',
+    timeoutMs: 3_000,
+  })
+  if (!rowReady.ok) {
+    throw new Error('工作区审查验收未找到目标原生会话行或工作标签')
+  }
+  const opened = (await win.webContents.executeJavaScript(`(async () => {
+    const id = ${JSON.stringify(sessionId)}
+    const target =
+      document.querySelector('.project-session-list .session-row-shell[data-session-id=' + JSON.stringify(id) + ']') ??
+      document.querySelector('.pinned-session-group .session-row-shell[data-session-id=' + JSON.stringify(id) + ']') ??
+      document.querySelector('.session-tab[data-session-tab=' + JSON.stringify(id) + ']')?.closest('.session-tab-shell')
+    if (!(target instanceof HTMLElement)) return { ok: false, reason: 'missing-target' }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const rect = target.getBoundingClientRect()
+    target.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: Math.round(rect.left + rect.width / 2),
+      clientY: Math.round(rect.top + rect.height / 2),
+    }))
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const items = [...document.querySelectorAll('[role="menuitem"]')]
+      const item = items.find(node => node.textContent?.trim() === '查看轨迹')
+      if (item instanceof HTMLElement) {
+        item.click()
+        return { ok: true }
+      }
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    return {
+      ok: false,
+      reason: 'missing-menu-item',
+      targetClass: target.className,
+      menuItems: [...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim()),
+    }
+  })()`)) as { ok: boolean; reason?: string; targetClass?: string; menuItems?: string[] }
+  if (!opened.ok) {
+    throw new Error(`工作区审查验收无法经右键菜单打开轨迹新标签页：${JSON.stringify(opened)}`)
+  }
+  const mounted = await pollRenderer<boolean>(win, {
+    probe: `document.querySelector('.work-tab-panel:not([hidden]) #trajectory-view') !== null && document.querySelector('[data-work-tab="trajectory"]') !== null`,
+    condition: 'state === true',
+    timeoutMs: 3_000,
+  })
+  if (!mounted.ok) {
+    throw new Error('点击「查看轨迹」后未在顶栏打开独立轨迹标签页')
+  }
+}
+
+async function closeTrajectoryWorkTab(win: BrowserWindow, sessionId: string): Promise<void> {
+  const tabKey = `trajectory:${sessionId}`
+  await win.webContents.executeJavaScript(`(() => {
+    const tab = document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(tabKey))} + ']')
+    tab?.closest('.session-tab-shell')?.querySelector('.session-tab-close')?.click()
+  })()`)
+  await pollRenderer<boolean>(win, {
+    probe: `document.querySelector('[data-session-tab=' + ${JSON.stringify(JSON.stringify(tabKey))} + ']') === null`,
+    condition: 'state === true',
+    timeoutMs: 2_000,
+  })
+}
 
 async function verifyTrajectorySample(
   win: BrowserWindow,
@@ -178,15 +225,9 @@ async function verifyTrajectorySample(
   await win.webContents.executeJavaScript(
     `document.querySelector('[aria-label="轨迹记录表"] [data-kind="tool"]:last-child')?.click()`,
   )
-  // 切换轨迹视图时按下了右侧工具按钮，等待弹性按压属性回退后再核对精确 28px 高度。
-  await pollRenderer<boolean>(win, {
-    probe: `!document.querySelector('.work-tab-panel:not([hidden]) .conversation-tools button[data-press]')`,
-    condition: 'state === true',
-    timeoutMs: 2_500,
-  })
   const polled = await pollRenderer<Record<string, unknown>>(win, {
     probe: TRAJECTORY_LAYOUT_PROBE,
-    condition: `Object.entries(state).filter(([key]) => key !== 'sideToolsDetails').every(([, value]) => value === true)`,
+    condition: `Object.values(state).every(value => value === true)`,
     timeoutMs: 3_000,
   })
   console.log('desktop-shell-verify-local: trajectory-review', sample, polled.value)
@@ -496,15 +537,15 @@ export async function verifyWorkspaceReview(
 ): Promise<void> {
   const [win, sessionId, emit, appearance, capture, openRight] = args
   const events = buildTrajectoryFixtureEvents()
+  await openTrajectoryWorkTab(win, sessionId)
   emit({ type: 'session/snapshot', sessionId, events, lastSeq: events.length - 1, hasMore: false })
-  await clickTrustedElement(win, '.conversation-view-tabs [data-view="trajectory"]')
   /* oxlint-disable no-await-in-loop -- 同一窗口按尺寸与明暗主题串行校验轨迹表。 */
   for (const sample of TRAJECTORY_SAMPLES) {
     await verifyTrajectorySample(win, sample, appearance, capture)
   }
   /* oxlint-enable no-await-in-loop */
   await verifyTrajectoryHighContrast(win, capture)
-  await clickTrustedElement(win, '.conversation-view-tabs [data-view="conversation"]')
+  await closeTrajectoryWorkTab(win, sessionId)
   emit({ type: 'session/snapshot', sessionId, events: [], lastSeq: 0, hasMore: false })
   win.setSize(1440, 900)
   await waitForViewportSettled(win)

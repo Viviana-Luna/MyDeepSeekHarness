@@ -33,6 +33,7 @@
 }
 
 .right-island-tabs button {
+  position: relative;
   display: grid;
   width: 32px;
   height: 32px;
@@ -70,6 +71,29 @@
   background: var(--mode-lens);
   box-shadow: var(--mode-lens-shadow);
   color: var(--accent);
+}
+
+.right-island-tab-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+  pointer-events: none;
+  animation: right-island-tab-dot-pulse 2s ease-in-out infinite;
+}
+
+@keyframes right-island-tab-dot-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
 }
 
 .right-island-actions {
@@ -113,6 +137,9 @@
   .right-island-action,
   .right-island-more {
     transition: none;
+  }
+  .right-island-tab-dot {
+    animation: none;
   }
 }
 
@@ -177,5 +204,11 @@
   .right-island-tabs button[aria-selected='true'] {
     outline: 1px solid Highlight;
     outline-offset: -3px;
+  }
+  .right-island-tab-dot {
+    border: 1px solid CanvasText;
+    background: Highlight;
+    box-shadow: none;
+    forced-color-adjust: none;
   }
 }

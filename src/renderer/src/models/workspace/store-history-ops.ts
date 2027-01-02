@@ -173,7 +173,8 @@ export async function loadOlderHistory(
     })
     if (
       hostGeneration !== state.hostGeneration ||
-      !state.snapshot.openedSessionIds.includes(sessionId) ||
+      (!state.snapshot.openedSessionIds.includes(sessionId) &&
+        !state.observedSessionCounts.has(sessionId)) ||
       (wasFocused && generation !== state.historyGeneration)
     ) {
       return false

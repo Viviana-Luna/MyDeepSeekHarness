@@ -1,0 +1,14 @@
+/* 多 Agent 编排设置页样式：白名单勾选列表与说明文字排版。 */
+
+.settingsHint {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.checkboxList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}

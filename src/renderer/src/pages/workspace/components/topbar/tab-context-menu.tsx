@@ -3,7 +3,17 @@
  * 预览文件固定，以及关闭当前/其他/右侧/当前项目全部标签操作。
  * 运行在 renderer；纯函数模块，无状态与副作用。
  */
-import { ArrowUpRight, Columns2, Copy, PanelLeft, PanelRight, Pin, X, XCircle } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Columns2,
+  Copy,
+  ListTree,
+  PanelLeft,
+  PanelRight,
+  Pin,
+  X,
+  XCircle,
+} from 'lucide-react'
 import { writeClipboard } from '../../../../features/conversation/clipboard.ts'
 import type { AcpLiveSessionMeta } from '../../../../features/acp/acp-session-store.ts'
 import type { WorkTab } from '../../../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
@@ -21,6 +31,10 @@ function resolveTabCopyableId(
 ): { readonly label: string; readonly value: string } | null {
   if (tab.kind === 'session') {
     return { label: '复制 Session ID', value: tab.id }
+  }
+  if (tab.kind === 'trajectory') {
+    const sessionId = tab.id.startsWith('trajectory:') ? tab.id.slice('trajectory:'.length) : tab.id
+    return { label: '复制 Session ID', value: sessionId }
   }
   if (tab.kind === 'acp') {
     const liveId = tab.id.startsWith('acp:') ? tab.id.slice(4) : tab.id
@@ -40,6 +54,7 @@ function resolveTabCopyableId(
 function buildTabSecondaryItems(options: {
   readonly tab: WorkTab
   readonly acpLiveSessions: readonly AcpLiveSessionMeta[]
+  readonly onOpenTrajectory?: ((sessionId: string, projectId: string) => void) | undefined
   readonly onContinueInNewSession?:
     | ((source: {
         readonly refId: string
@@ -50,7 +65,7 @@ function buildTabSecondaryItems(options: {
       }) => void)
     | undefined
 }): ContextMenuEntry[] {
-  const { tab, acpLiveSessions, onContinueInNewSession } = options
+  const { tab, acpLiveSessions, onOpenTrajectory, onContinueInNewSession } = options
   const copyInfo = resolveTabCopyableId(tab, acpLiveSessions)
   const hasSecondary = Boolean(copyInfo) || Boolean(tab.preview && tab.pin)
   if (!hasSecondary) return []
@@ -63,6 +78,15 @@ function buildTabSecondaryItems(options: {
       label: '固定标签',
       icon: <Pin size={14} aria-hidden="true" />,
       onSelect: () => pinTab(),
+    })
+  }
+  if (tab.kind === 'session' && onOpenTrajectory !== undefined) {
+    items.push({
+      kind: 'item',
+      id: 'tab-open-trajectory',
+      label: '查看轨迹',
+      icon: <ListTree size={14} aria-hidden="true" />,
+      onSelect: () => onOpenTrajectory(tab.id, tab.projectId),
     })
   }
   if (copyInfo !== null) {
@@ -115,6 +139,7 @@ export function buildTopbarTabContextMenuItems(options: {
   readonly canSplitLeft: boolean
   readonly canSplitRight: boolean
   readonly acpLiveSessions: readonly AcpLiveSessionMeta[]
+  readonly onOpenTrajectory?: ((sessionId: string, projectId: string) => void) | undefined
   readonly onContinueInNewSession?:
     | ((source: {
         readonly refId: string
@@ -139,6 +164,7 @@ export function buildTopbarTabContextMenuItems(options: {
     canSplitLeft,
     canSplitRight,
     acpLiveSessions,
+    onOpenTrajectory,
     onContinueInNewSession,
     onSplit,
     onMerge,
@@ -172,7 +198,7 @@ export function buildTopbarTabContextMenuItems(options: {
       disabled: !paired,
       onSelect: onMerge,
     },
-    ...buildTabSecondaryItems({ tab, acpLiveSessions, onContinueInNewSession }),
+    ...buildTabSecondaryItems({ tab, acpLiveSessions, onOpenTrajectory, onContinueInNewSession }),
   ]
 
   items.push({ kind: 'separator', id: 'tab-sep-close' })

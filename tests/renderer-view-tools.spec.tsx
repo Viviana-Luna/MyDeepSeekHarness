@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 /**
- * 紧凑视图工具与 Diff 底栏单元测试（运行在 Vitest jsdom 环境）：
- * 校验 `ConversationTools` 纵向键盘导航与可访问性，以及 `SourceControlView` 的底栏布局、
- * 行内/并排切换、来源提示、跨分块行号配对与样式表层叠优先级。
+ * Diff 底栏与样式层叠单元测试（运行在 Vitest jsdom 环境）：
+ * 校验 `SourceControlView` 的底栏布局、行内/并排切换、来源提示、跨分块行号配对与样式表层叠优先级。
  * 注入到 `document.head` 的测试样式标签在 `finally` 中移除，全局桩在 `afterEach` 中还原。
  */
 import { readFileSync } from 'node:fs'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ConversationTools } from '../src/renderer/src/features/conversation/ConversationTools.tsx'
 import { SourceControlView } from '../src/renderer/src/features/source-control/SourceControlView.tsx'
 import type { GitDiff } from '../src/renderer/src/features/source-control/source-control-types.ts'
 
@@ -61,31 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('紧凑视图工具与 Diff 底栏', () => {
-  it('会话视图采用纵向 tablist 键盘切换并移动焦点，不渲染冗余的会话预设按钮', () => {
-    const onViewChange = vi.fn()
-    const view = render(<ConversationTools view="conversation" onViewChange={onViewChange} />)
-
-    expect(screen.getByRole('tablist', { name: '会话视图' }).getAttribute('aria-orientation')).toBe(
-      'vertical',
-    )
-    expect(screen.queryByRole('button', { name: '会话预设' })).toBeNull()
-
-    const conversationTab = screen.getByRole('tab', { name: '对话' })
-    const trajectoryTab = screen.getByRole('tab', { name: '轨迹' })
-
-    fireEvent.keyDown(conversationTab, { key: 'ArrowDown' })
-    expect(onViewChange).toHaveBeenLastCalledWith('trajectory')
-    expect(document.activeElement).toBe(trajectoryTab)
-
-    view.rerender(<ConversationTools view="trajectory" onViewChange={onViewChange} />)
-    expect(trajectoryTab.getAttribute('aria-selected')).toBe('true')
-
-    fireEvent.keyDown(trajectoryTab, { key: 'Home' })
-    expect(onViewChange).toHaveBeenLastCalledWith('conversation')
-    expect(document.activeElement).toBe(conversationTab)
-  })
-
+describe('Diff 底栏与样式层叠', () => {
   it('Diff 底栏位于滚动容器之后，支持行内与并排切换、保留截断警告并在二进制文件时隐藏操作条', () => {
     const diff = buildTextDiff({ truncated: true })
     const view = render(<SourceControlView document={diff} />)

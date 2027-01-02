@@ -46,8 +46,7 @@ function useComposerSessionContext(snapshot: WorkspaceSnapshot) {
   const isSplitSession = sessionId !== undefined && workTabs?.split?.includes(sessionId) === true
   const composerFocused = isSplitSession
     ? workTabs?.focusedTabId === sessionId
-    : latest.selectedSessionId === (sessionId ?? null) &&
-      ['conversation', 'trajectory'].includes(latest.activeView)
+    : latest.selectedSessionId === (sessionId ?? null) && latest.activeView === 'conversation'
 
   const hubValues = useMemo(
     () => session?.projections?.values ?? {},

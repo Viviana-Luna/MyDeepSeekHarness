@@ -32,9 +32,9 @@ const MAX_OPENED_PLAN_REVIEWS = 128
 const MAX_PLAN_PREVIEW_TEXT_LENGTH = 256 * 1024
 const MAX_RIGHT_ISLAND_ID_LENGTH = 200
 
-/** 判断指定视图是否属于对话类主视图（原生对话、轨迹或 ACP）。 */
+/** 判断指定视图是否属于对话类主视图（原生对话或 ACP）。 */
 export function isChatView(state: WorkspaceMutableState, view: WorkspaceView): boolean {
-  return view === state.sessionHomeModeId || view === 'trajectory' || view === 'acp'
+  return view === state.sessionHomeModeId || view === 'acp'
 }
 
 /** 判断指定模式是否支持同步更新左侧导航视图。 */

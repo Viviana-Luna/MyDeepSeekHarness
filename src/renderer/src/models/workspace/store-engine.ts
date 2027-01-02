@@ -114,7 +114,7 @@ function pruneClosedSessionCaches(
   openedSet: ReadonlySet<string>,
 ): void {
   for (const id of state.sessionHistories.keys()) {
-    if (openedSet.has(id)) continue
+    if (openedSet.has(id) || state.observedSessionCounts.has(id)) continue
     state.sessionHistories.delete(id)
     state.sessionViews.delete(id)
     state.sessionModelsRequests.delete(id)
@@ -123,7 +123,7 @@ function pruneClosedSessionCaches(
     state.conversationScrollPositions.delete(id)
   }
   for (const id of state.sessionViews.keys()) {
-    if (openedSet.has(id)) continue
+    if (openedSet.has(id) || state.observedSessionCounts.has(id)) continue
     state.sessionViews.delete(id)
     state.sessionModelsRequests.delete(id)
     clearPendingEffortState(state, id)
@@ -367,7 +367,7 @@ export function buildScopedSessionSnapshot(
     ...root,
     selectedSessionId: sessionId,
     selectedProjectId,
-    activeView: prior?.activeView === 'trajectory' ? 'trajectory' : 'conversation',
+    activeView: 'conversation',
     history: history?.history ?? null,
     liveEvents: history?.liveEvents ?? [],
     historyHasMore: history?.historyHasMore ?? false,

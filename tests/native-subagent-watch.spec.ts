@@ -169,9 +169,95 @@ describe('原生子代理观测与中断服务', () => {
     )
     expect(cancel).not.toHaveBeenCalled()
 
-    // 合法父会话可正常中断运行中子代理
+    // 合法父会话可正常中断运行中子代理，并携带标准用户取消原因
     expect(interruptNativeSubagent(ctx, 'parent-1', 'child-live')).toBe(true)
-    expect(cancel).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' })
+  })
+
+  it('活体会话仅暴露真实 DSH Session 的 readEvents / snapshotEvents 方法时能完整读取事件、解析 model/selection 并走 subagents.interrupt', async () => {
+    const subagentInterrupt = vi.fn()
+    const liveEvents = [
+      {
+        seq: 0,
+        time: 10_000,
+        type: 'subagent/descriptor',
+        data: { version: 3, mode: 'continuable', provider: 'spawn', label: '分析认证边界' },
+      },
+      {
+        seq: 1,
+        time: 10_100,
+        type: 'model/selection',
+        data: { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'max' },
+      },
+      {
+        seq: 2,
+        time: 10_200,
+        type: 'user/message',
+        data: { content: [{ type: 'text', text: '检查 OAuth 回调校验逻辑' }] },
+      },
+      {
+        seq: 3,
+        time: 10_400,
+        type: 'tool/call',
+        data: { callId: 'tc-1', name: 'read_file', arguments: '{"path":"src/auth.ts"}' },
+      },
+      {
+        seq: 4,
+        time: 10_800,
+        type: 'assistant/message',
+        data: { message: { content: [{ type: 'text', text: '正在核对状态参数与签名校验。' }] } },
+      },
+    ]
+    const liveAgent = {
+      id: 'child-real-session',
+      status: 'running',
+      session: {
+        header: {
+          id: 'child-real-session',
+          parentSession: 'parent-real',
+          origin: 'subagent',
+          agentPreset: 'standard',
+          cwd: '/repo',
+          createdAt: 10_000,
+        },
+        // 真实 DSH Session 不含 .events 属性，仅提供 readEvents / snapshotEvents。
+        readEvents: vi.fn(async () => liveEvents),
+        snapshotEvents: vi.fn(() => liveEvents),
+      },
+      cancel: vi.fn(),
+    }
+    const services: Record<string, unknown> = {
+      agents: {
+        list: () => [liveAgent],
+        get: (id: unknown) => (String(id) === 'child-real-session' ? liveAgent : undefined),
+      },
+      subagents: {
+        namesOf: () => ({ self: 'auth-reviewer', parent: 'lead' }),
+        interrupt: subagentInterrupt,
+      },
+    }
+    const ctx = { get: (name: string) => services[name] } as unknown as Context
+
+    const listed = await listNativeSubagentsForParent(ctx, 'parent-real')
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({
+      childSessionId: 'child-real-session',
+      label: '分析认证边界',
+      name: 'auth-reviewer',
+      mode: 'continuable',
+      modelLabel: 'opencode-go/deepseek-v4.1-flash · max',
+      status: 'running',
+      toolCallCount: 1,
+      latestActivity: '正在核对状态参数与签名校验。',
+    })
+
+    const detail = await readNativeSubagentDetail(ctx, 'parent-real', 'child-real-session')
+    expect(detail?.summary.mode).toBe('continuable')
+    expect(JSON.parse(detail?.eventsJson ?? '[]')).toHaveLength(5)
+
+    expect(interruptNativeSubagent(ctx, 'parent-real', 'child-real-session')).toBe(true)
+    expect(subagentInterrupt).toHaveBeenCalledWith('child-real-session', { kind: 'user' })
+    expect(liveAgent.cancel).not.toHaveBeenCalled()
   })
 })
 

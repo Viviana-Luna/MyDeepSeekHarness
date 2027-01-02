@@ -15,7 +15,6 @@ import { useOptionalProjectWorkspace } from '../project-workspace/ProjectWorkspa
 import { AcpComposer } from './AcpComposer.tsx'
 import { AcpMessageList } from './AcpMessageList.tsx'
 import { findActiveDockPlan } from './acp-plan-utils.ts'
-import { SubagentRunCards } from '../orchestration/SubagentRunCards.tsx'
 import { resolveAcpSessionModelName } from '../subagent-watch/subagent-extractor.ts'
 import { useAcpSession, useOptionalAcp } from './AcpProvider.tsx'
 import './acp.css'
@@ -152,7 +151,6 @@ export const AcpSessionPane = memo(function AcpSessionPane({
         overlayComposer
       >
         {content}
-        <SubagentRunCards parentSessionId={sessionId} />
         <AcpComposer
           sessionId={sessionId}
           summary={summary}

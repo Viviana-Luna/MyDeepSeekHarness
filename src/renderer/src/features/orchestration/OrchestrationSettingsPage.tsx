@@ -20,7 +20,7 @@ import {
   SettingsSwitch,
 } from '../settings/SettingsPrimitives.tsx'
 import { useOptionalOrchestration } from './OrchestrationProvider.tsx'
-import styles from './SubagentRunCards.module.css'
+import styles from './OrchestrationSettingsPage.module.css'
 
 const ALLOWLIST_MODE_OPTIONS = [
   { value: 'all', label: '全部已启用 Profile' },

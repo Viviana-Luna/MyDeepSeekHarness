@@ -239,7 +239,7 @@
   min-height: 0;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
-  margin: 0 14px 8px;
+  margin: 0 14px 14px;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 13px;

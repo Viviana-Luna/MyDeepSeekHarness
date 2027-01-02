@@ -75,8 +75,8 @@ export function createLocalVerifyState(bridge: HostVerificationBridge): LocalVer
 }
 
 /**
- * 采集初始工作台三浮岛几何与对话/轨迹切换指标：
- * 若当前处于空对话（右上角切换胶囊按规则隐藏），先记录空态隐藏结论，再注入一条临时消息激活轨迹切换探针并在结束后还原空态。
+ * 采集初始工作台三浮岛几何与右键轨迹新标签页指标：
+ * 确认旧版右上角悬浮「对话 / 轨迹」切换胶囊已移除，并通过工作台探针采集三浮岛与独立轨迹标签页行为。
  */
 export async function sampleInitialWorkbenchGeometry(
   state: LocalVerifyState,
@@ -87,70 +87,39 @@ export async function sampleInitialWorkbenchGeometry(
     condition: 'state === true',
     timeoutMs: 3_000,
   })
-  const preflight = (await win.webContents.executeJavaScript(`(() => ({
-    sessionId: document.querySelector('.composer-card')?.dataset.sessionId ?? null,
-    toolsPresent: document.querySelector('.conversation-tools') !== null,
-  }))()`)) as { sessionId: string | null; toolsPresent: boolean }
-  const seededForProbe = !preflight.toolsPresent && preflight.sessionId !== null
-  if (seededForProbe) {
-    win.webContents.send(state.bridge.hostChannels.sessionFrame, {
-      type: 'session/snapshot',
-      sessionId: preflight.sessionId,
-      lastSeq: 0,
-      hasMore: false,
-      events: [
-        {
-          type: 'user/message',
-          seq: 0,
-          time: Date.now(),
-          data: {
-            content: [{ type: 'text', text: '验收初始化轨迹切换' }],
-            source: { kind: 'user' },
-          },
-        },
-      ],
+  // 首次隔离启动时默认仅有一条未产生轮次的空白会话（左侧列表按规则隐藏 blank 会话）；
+  // 若列表尚无可见原生会话行，先通过真实 host/session-status 帧将该会话切为非空白态，
+  // 以便验收左侧会话列表右键「查看轨迹」打开纯查看轨迹新标签页。
+  const blankInitialSessionId = (await win.webContents.executeJavaScript(`(() => {
+    const existing = document.querySelector('.project-session-list .session-row-shell, .pinned-session-group .session-row-shell')
+    if (existing instanceof HTMLElement) return null
+    return document.querySelector('.composer-card')?.dataset.sessionId ?? null
+  })()`)) as string | null
+  if (blankInitialSessionId !== null) {
+    win.webContents.send(state.bridge.hostChannels.hostFrame, {
+      type: 'host/session-status',
+      sessionId: blankInitialSessionId,
+      running: true,
     })
-    const appeared = await pollRenderer<boolean>(win, {
-      probe: `document.querySelector('.conversation-view-tabs [data-view="trajectory"]') !== null`,
+    win.webContents.send(state.bridge.hostChannels.hostFrame, {
+      type: 'host/session-status',
+      sessionId: blankInitialSessionId,
+      running: false,
+    })
+    await pollRenderer<boolean>(win, {
+      probe: `document.querySelector('.project-session-list .session-row-shell, .pinned-session-group .session-row-shell') !== null`,
       condition: 'state === true',
       timeoutMs: 3_000,
     })
-    if (!appeared.ok) {
-      throw new Error('空对话注入消息后未自动显示右上角对话/轨迹切换胶囊')
-    }
   }
-  let result: Record<string, unknown> | null = null
-  let restoredHidden = true
-  try {
-    const initial = (await win.webContents.executeJavaScript(
-      buildInitialWorkbenchProbe(TOP_CHROME_CENTER_Y),
-    )) as null | Record<string, unknown>
-    if (initial === null) throw new Error('自有 renderer 缺少核心工作台控件')
-    result = {
-      ...initial,
-      emptyConversationToolsHidden: !preflight.toolsPresent,
-    }
-  } finally {
-    if (seededForProbe && preflight.sessionId !== null) {
-      win.webContents.send(state.bridge.hostChannels.sessionFrame, {
-        type: 'session/snapshot',
-        sessionId: preflight.sessionId,
-        lastSeq: 0,
-        hasMore: false,
-        events: [],
-      })
-      const restored = await pollRenderer<boolean>(win, {
-        probe: `document.querySelector('.conversation-tools') === null`,
-        condition: 'state === true',
-        timeoutMs: 3_000,
-      })
-      restoredHidden = restored.ok
-    }
+  const initial = (await win.webContents.executeJavaScript(
+    buildInitialWorkbenchProbe(TOP_CHROME_CENTER_Y),
+  )) as null | Record<string, unknown>
+  if (initial === null) throw new Error('自有 renderer 缺少核心工作台控件')
+  return {
+    ...initial,
+    emptyConversationToolsHidden: initial.conversationToolsRemoved === true,
   }
-  if (!restoredHidden) {
-    throw new Error('清空临时消息后右上角对话/轨迹切换胶囊未重新隐藏')
-  }
-  return result!
 }
 
 /** 当跳过 smoke 单独执行后续套件时，按需采集一次初始浮岛与侧栏几何基线。 */

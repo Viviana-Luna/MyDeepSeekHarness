@@ -1,15 +1,11 @@
 /**
- * 内置会话界面插件：注册对话与轨迹主浮岛、计划全文临时浮岛，以及右侧浮岛「会话概览」常驻标签。
+ * 内置会话界面插件：注册对话主浮岛、计划全文临时浮岛、会话轨迹工作模式，以及右侧浮岛「会话概览」常驻标签。
  * 运行在 renderer；插件注册副作用随前端 Cordis 生命周期自动回收。
  */
-import { useWorkspaceTabs } from '../../features/workspace-tabs/WorkspaceTabsProvider.tsx'
 import type { Context, Plugin } from '@deepseek-ai/cordis'
 import { Info, ListTree, MessageSquare } from 'lucide-react'
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
-import {
-  normalizeSessionEvents,
-  projectConversation,
-} from '../../../../shared/session-projection.ts'
+import { useDeferredValue, useEffect, useMemo } from 'react'
+import { normalizeSessionEvents } from '../../../../shared/session-projection.ts'
 import { permissionPresetLabel } from '../../domain/session-controls.ts'
 import { sessionTitle } from '../../domain/session.ts'
 import {
@@ -25,11 +21,8 @@ import {
   type AcpContextValue,
 } from '../../features/acp/AcpProvider.tsx'
 import { ConversationFrame } from '../../features/conversation/ConversationFrame.tsx'
-import { ConversationTools } from '../../features/conversation/ConversationTools.tsx'
 import { PlanPreview } from '../../features/plan/PlanPreview.tsx'
 import { useOptionalSourceControl } from '../../features/source-control/SourceControlProvider.tsx'
-import { projectTrace } from '../../features/trajectory/trajectory-model.ts'
-import { TrajectoryView } from '../../features/trajectory/TrajectoryView.tsx'
 import { useCompactInformation } from '../../hooks/useCompactInformation.ts'
 import { useWorkspaceSnapshot, useWorkspaceStore } from '../../hooks/useWorkspace.ts'
 import { ChatLeftPanel } from '../../pages/workspace/components/leftpanel/chat-leftpanel/index.tsx'
@@ -44,9 +37,7 @@ import {
 } from '../../pages/workspace/components/rightpanel/chat-rightpanel/index.tsx'
 import type { IslandPresentationProps } from '../registry.ts'
 
-const DeferredTrajectoryView = memo(TrajectoryView)
-
-/** 对话和轨迹共享同一份日志投影，导航更新优先于 Markdown 和历史解析。 */
+/** 聚合当前会话日志与实时事件，导航更新优先于 Markdown 和历史解析。 */
 function useSessionContent() {
   const snapshot = useWorkspaceSnapshot()
   const content = useDeferredValue(snapshot)
@@ -62,7 +53,7 @@ function useSessionContent() {
   }
 }
 
-/** 对话与轨迹主浮岛组件，承载聊天正文、轨迹时间轴与底部输入区。 */
+/** 对话主浮岛组件，承载聊天正文、窄屏计划审阅与底部输入区。 */
 export function ConversationMain({ placement, visibility }: IslandPresentationProps) {
   const store = useWorkspaceStore()
   const compact = useCompactInformation()
@@ -76,43 +67,7 @@ export function ConversationMain({ placement, visibility }: IslandPresentationPr
     )
       return store.observeSession(snapshot.selectedSessionId)
   }, [store, visibility, snapshot.selectedSessionId, focusedSessionId])
-  const workTabs = useWorkspaceTabs()
-  const grouped =
-    snapshot.selectedSessionId !== null && workTabs?.split?.includes(snapshot.selectedSessionId)
-  const [view, setView] = useState<'conversation' | 'trajectory'>(() =>
-    snapshot.activeView === 'trajectory' ? 'trajectory' : 'conversation',
-  )
-  const [trajectoryComposerCollapsed, setTrajectoryComposerCollapsed] = useState(false)
-  const exportLog = useCallback(
-    () => store.exportSelectedSessionLog(snapshot.selectedSessionId),
-    [store, snapshot.selectedSessionId],
-  )
-  const session = content.sessions.find(item => item.sessionId === content.selectedSessionId)
-  const liveSession = snapshot.sessions.find(item => item.sessionId === snapshot.selectedSessionId)
-  const sessionRunning =
-    session?.running === true ||
-    liveSession?.running === true ||
-    (session !== undefined && snapshot.awaitingResponseSessionIds.includes(session.sessionId)) ||
-    (session !== undefined &&
-      snapshot.selectedSessionId === session.sessionId &&
-      snapshot.sendingMessage)
-  const hasTraceRecords = useMemo(
-    () =>
-      session !== undefined &&
-      projectTrace(history, sessionRunning).some(turn => turn.records.length > 0),
-    [history, session, sessionRunning],
-  )
-  const queuedCount = snapshot.sessionQueue?.items?.length ?? 0
-  const hasConversationActivity = useMemo(() => {
-    if (session === undefined) return false
-    if (sessionRunning || session.blank !== true || queuedCount > 0 || hasTraceRecords) {
-      return true
-    }
-    return projectConversation(history, { running: false }).length > 0
-  }, [hasTraceRecords, history, queuedCount, session, sessionRunning])
-  // 空对话尚无可见消息与轨迹记录时隐藏右上角对话/轨迹切换胶囊，发出消息或已有轨迹后自动显现。
-  const showConversationTools = view === 'trajectory' || hasConversationActivity
-  const hasTrajectoryRecords = view === 'trajectory' && hasTraceRecords
+
   const showingCompactPlan =
     compact &&
     snapshot.activeRightIslandId === 'plan-preview' &&
@@ -120,56 +75,26 @@ export function ConversationMain({ placement, visibility }: IslandPresentationPr
     !snapshot.informationCollapsed
 
   // 保持 ChatMainPanel 挂载以配合 useDeferredValue 平滑过渡，避免缓存会话切换时先卸载再闪屏重挂。
-  let mainBody = <ChatMainPanel snapshot={content} liveSnapshot={snapshot} history={history} />
-  if (view === 'trajectory') {
-    mainBody = (
-      <DeferredTrajectoryView
-        key={session?.sessionId ?? 'no-session'}
-        history={history}
-        loading={content.loadingHistory}
-        running={session?.running ?? false}
-        hasMore={content.historyHasMore}
-        loadingOlder={content.loadingOlderHistory}
-        onLoadOlder={() => store.loadOlderHistory(snapshot.selectedSessionId)}
-        canExport={session !== undefined && snapshot.hostStatus?.kind === 'ready'}
-        onExport={exportLog}
-        {...(content.historyError === null ? {} : { error: content.historyError })}
-      />
-    )
-  } else if (showingCompactPlan) {
-    mainBody = <PlanPreview compact />
-  }
+  const mainBody = showingCompactPlan ? (
+    <PlanPreview compact />
+  ) : (
+    <ChatMainPanel snapshot={content} liveSnapshot={snapshot} history={history} />
+  )
 
   return (
     <ConversationFrame
-      width={view === 'conversation' && placement === 'main' ? snapshot.conversationWidth : null}
+      width={placement === 'main' ? snapshot.conversationWidth : null}
       onWidthChange={
-        view === 'conversation' && placement === 'main'
+        placement === 'main'
           ? width => {
               store.setConversationWidth(width)
             }
           : undefined
       }
-      overlayComposer={view === 'conversation'}
+      overlayComposer
     >
-      {showConversationTools && (
-        <ConversationTools
-          view={view}
-          onViewChange={id => {
-            setView(id)
-            if (!grouped) {
-              store.setView(id)
-            }
-          }}
-        />
-      )}
       {mainBody}
-      <ChatComposer
-        visible={visibility === 'foreground'}
-        collapsible={hasTrajectoryRecords}
-        collapsed={hasTrajectoryRecords && trajectoryComposerCollapsed}
-        onCollapsedChange={setTrajectoryComposerCollapsed}
-      />
+      <ChatComposer visible={visibility === 'foreground'} />
     </ConversationFrame>
   )
 }
@@ -392,15 +317,6 @@ export const sessionUi: Plugin = {
       order: 0,
     })
     ctx.mydshSlots.registerIsland({
-      id: 'trajectory',
-      label: '轨迹',
-      icon: ListTree,
-      component: ConversationMain,
-      placements: ['main'],
-      scope: 'session',
-      order: 1,
-    })
-    ctx.mydshSlots.registerIsland({
       id: 'session-info',
       label: '会话概览',
       icon: Info,
@@ -425,10 +341,10 @@ export const sessionUi: Plugin = {
       id: 'trajectory',
       label: '轨迹',
       icon: ListTree,
-      mainIslandId: 'trajectory',
+      mainIslandId: 'conversation',
       left: ChatLeftPanel,
       defaultRightIslandId: 'session-info',
-      showComposer: true,
+      showComposer: false,
       order: 1,
     })
   },

@@ -56,6 +56,7 @@ import { ConnectionsProvider } from '../../features/connections/ConnectionsProvi
 import { AcpProvider } from '../../features/acp/AcpProvider.tsx'
 import { CommandWatchProvider } from '../../features/command-watch/CommandWatchProvider.tsx'
 import { SubagentWatchProvider } from '../../features/subagent-watch/SubagentWatchProvider.tsx'
+import { TrajectoryTabsProvider } from '../../features/trajectory/TrajectoryTabsProvider.tsx'
 import { DesktopNotificationsProvider } from '../../features/notifications/DesktopNotificationsProvider.tsx'
 import { SessionHandoffProvider } from '../../features/session-handoff/SessionHandoffProvider.tsx'
 import { OrchestrationProvider } from '../../features/orchestration/OrchestrationProvider.tsx'
@@ -397,8 +398,11 @@ function DesktopWorkspace() {
     displayedSplit === undefined &&
     (activeWorkTab !== undefined
       ? activeWorkTab.kind === 'acp' ||
-        (activeWorkTab.kind === 'session' && snapshot.activeView !== 'trajectory')
-      : snapshot.activeView === 'conversation' || snapshot.activeView === 'acp')
+        activeWorkTab.kind === 'session' ||
+        activeWorkTab.kind === 'subagent-watch'
+      : snapshot.activeView === 'conversation' ||
+        snapshot.activeView === 'acp' ||
+        snapshot.activeView === 'subagent-watch')
   const framedTopFlush = !sessionTabsVisible && !isCanvasDirectView
   useEffect(() => {
     if (holdSessionTabsVisible && activeGroupTabs.length === 0) {
@@ -486,20 +490,22 @@ export default function WorkspacePage() {
                           <DesktopNotificationsProvider>
                             <CommandWatchProvider>
                               <SubagentWatchProvider>
-                                <PluginWorkspaceProvider>
-                                  <AppContextMenuProvider>
-                                    <WindowStateSync />
-                                    <BrowserAutomationTabSync />
-                                    <DesktopWorkspace />
-                                    <PluginLoader />
-                                    <SettingsDialog />
-                                    <WindowCloseConfirmModal />
-                                    <UpdateBanner />
-                                    <ProjectFolderDropZone />
-                                    <ProjectFileDialogs />
-                                    <UnsavedChangesDialog />
-                                  </AppContextMenuProvider>
-                                </PluginWorkspaceProvider>
+                                <TrajectoryTabsProvider>
+                                  <PluginWorkspaceProvider>
+                                    <AppContextMenuProvider>
+                                      <WindowStateSync />
+                                      <BrowserAutomationTabSync />
+                                      <DesktopWorkspace />
+                                      <PluginLoader />
+                                      <SettingsDialog />
+                                      <WindowCloseConfirmModal />
+                                      <UpdateBanner />
+                                      <ProjectFolderDropZone />
+                                      <ProjectFileDialogs />
+                                      <UnsavedChangesDialog />
+                                    </AppContextMenuProvider>
+                                  </PluginWorkspaceProvider>
+                                </TrajectoryTabsProvider>
                               </SubagentWatchProvider>
                             </CommandWatchProvider>
                           </DesktopNotificationsProvider>

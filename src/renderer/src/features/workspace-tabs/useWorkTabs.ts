@@ -150,9 +150,7 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
         projectId: ownerProjectId,
         title: sessionTitle(session),
         description: sessionTitle(session),
-        active:
-          id === snapshot.selectedSessionId &&
-          ['conversation', 'trajectory'].includes(snapshot.activeView),
+        active: id === snapshot.selectedSessionId && snapshot.activeView === 'conversation',
         running: session.running,
         unread: unreadSet.has(id),
         select: () => {
@@ -299,6 +297,32 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
         },
         close: () => watch.close(tab.id),
       })
+  const trajectory = terminalTabs?.trajectoryGroup
+  if (trajectory)
+    for (const tab of trajectory.tabs)
+      resources.push({
+        id: `trajectory:${tab.sessionId}`,
+        kind: 'trajectory',
+        projectId: tab.projectId,
+        title: tab.title,
+        description: tab.description,
+        active:
+          snapshot.activeView === 'trajectory' && trajectory.activeSessionId === tab.sessionId,
+        running: tab.running,
+        closeLabel: `关闭${tab.title}`,
+        select: () => {
+          const activate = () => {
+            trajectory.select(tab.sessionId)
+            store.setView('trajectory')
+          }
+          if (workspace !== null && tab.projectId !== 'unassigned') {
+            workspace.navigateProjectTab(tab.projectId, activate)
+          } else {
+            activate()
+          }
+        },
+        close: () => trajectory.close(tab.sessionId),
+      })
   const subagentWatch = terminalTabs?.subagentWatchGroup
   if (subagentWatch)
     for (const tab of subagentWatch.tabs)
@@ -390,6 +414,9 @@ function useResolvedWorkTabs(workspace: ReturnType<typeof useOptionalProjectWork
           if (tab.kind === 'command-watch') watch?.select(tab.id.slice('watch:'.length))
           if (tab.kind === 'subagent-watch') {
             subagentWatch?.select(tab.id.slice('subagent:'.length))
+          }
+          if (tab.kind === 'trajectory') {
+            trajectory?.select(tab.id.slice('trajectory:'.length))
           }
         } else {
           navigate()

@@ -24,6 +24,7 @@ export interface TabDragPreviewPortalProps {
 
 const TAB_KIND_LABELS: Readonly<Record<WorkTab['kind'], string>> = {
   session: '聊天',
+  trajectory: '轨迹',
   terminal: '终端',
   'command-watch': '命令观察',
   'subagent-watch': '子代理观察',

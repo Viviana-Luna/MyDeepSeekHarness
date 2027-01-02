@@ -132,7 +132,7 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       store.setSessionDraft(activeSessionId, next)
       requestAnimationFrame(() => {
         const input = document.querySelector<HTMLTextAreaElement>(
-          '.composer-card:not([data-acp-composer]) textarea',
+          '.composer-card:not([data-acp-composer]):not([data-subagent-composer]) textarea',
         )
         if (input) {
           input.focus()
@@ -149,7 +149,7 @@ export const ChatMainPanel = memo(function ChatMainPanel({
       if (!added) return
       requestAnimationFrame(() => {
         const input = document.querySelector<HTMLTextAreaElement>(
-          '.composer-card:not([data-acp-composer]) textarea',
+          '.composer-card:not([data-acp-composer]):not([data-subagent-composer]) textarea',
         )
         input?.focus()
       })

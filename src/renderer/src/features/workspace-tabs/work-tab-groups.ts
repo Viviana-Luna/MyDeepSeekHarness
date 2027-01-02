@@ -53,16 +53,16 @@ export function resolveWorkTabGroups(
   return { groups, activeGroup, groupTabs, sshTabs }
 }
 
-const CHAT_VIEW_IDS = new Set(['conversation', 'acp', 'trajectory'])
+const CHAT_VIEW_IDS = new Set(['conversation', 'acp'])
 
 /**
  * 判断顶部工作标签栏是否需要展开：
  * - 无标签时收起顶栏；存在多个标签时始终展开；
  * - 仅有 1 个标签时：
- *   - 聊天（`session`）或 `acp` 标签仅在聊天类视图（`conversation` / `acp` / `trajectory`）本身自动收起，
+ *   - 聊天（`session`）或 `acp` 标签仅在聊天类视图（`conversation` / `acp`）本身自动收起，
  *     切到变更、文件、GitHub、SSH、数据库、插件等其他模式时保持显示，方便一键跳回聊天；
  *   - 文件或 Git 差异单标签仅在各自对应视图（`files` / `changes`）自动收起，切到其他模式时同样显示；
- *   - 终端、浏览器、SSH、命令观察等视图单标签始终展开，便于切换与关闭返回欢迎页。
+ *   - 轨迹、终端、浏览器、SSH、命令观察、子代理观察等视图单标签始终展开，便于切换与关闭返回欢迎页。
  */
 export function shouldShowSessionTabs(
   _navigationCollapsed: boolean,

@@ -40,6 +40,7 @@ describe('work-tab-groups 顶栏显隐规则', () => {
       ['file', 'file:p1:README.md', false],
       ['diff', 'diff:p1:working:README.md', false],
       ['acp', 'acp:1', false],
+      ['trajectory', 'trajectory:c1', true],
       ['terminal', 'terminal:a:1', true],
       ['browser', 'browser:b1', true],
     ]
@@ -74,11 +75,12 @@ describe('work-tab-groups 顶栏显隐规则', () => {
         projects,
         'p1',
       )
-      for (const chatView of ['conversation', 'acp', 'trajectory']) {
+      for (const chatView of ['conversation', 'acp']) {
         expect(shouldShowSessionTabs(false, chatGroup.groupTabs, chatView)).toBe(false)
         expect(shouldShowSessionTabs(true, chatGroup.groupTabs, chatView)).toBe(false)
       }
       for (const otherView of [
+        'trajectory',
         'changes',
         'files',
         'github',

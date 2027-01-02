@@ -129,6 +129,7 @@ export function disposeStore(runtime: WorkspaceStoreRuntime): void {
   state.lastSpaceChatModes.clear()
   state.lastProjectSessionIds.clear()
   state.sessionHistories.clear()
+  state.observedSessionCounts.clear()
   state.fileSources.clear()
   state.pagingSessions.clear()
   state.historyErrors.clear()

@@ -13,11 +13,13 @@ import { useWorkTabs } from './useWorkTabs.ts'
 
 const APPLE_PANEL_EASE = 'cubic-bezier(0.2, 0.9, 0.2, 1)'
 const EPHEMERAL_TAB_KINDS = new Set<WorkTab['kind']>([
+  'trajectory',
   'browser',
   'terminal',
   'command-watch',
   'subagent-watch',
 ])
+const CANVAS_DIRECT_TAB_KINDS = new Set<WorkTab['kind']>(['acp', 'session', 'subagent-watch'])
 
 interface PreviousTabNavigation {
   readonly navigation: string
@@ -264,7 +266,7 @@ export function WorkTabPanels() {
       before.rawId !== null &&
       snapshot.selectedSessionId === before.rawId &&
       (snapshot.openedSessionIds ?? []).includes(before.rawId) &&
-      ['conversation', 'trajectory'].includes(snapshot.activeView) &&
+      snapshot.activeView === 'conversation' &&
       (snapshot.sessions ?? []).some(session => session.sessionId === before.rawId)
     const removedRaw =
       before.rawId !== null && !revertedBlankSession && !tabs.some(tab => tab.id === before.rawId)
@@ -519,6 +521,8 @@ export function WorkTabPanels() {
       return state?.acpGroup?.render(tab.id.slice('acp:'.length), visible, tab.active)
     if (tab.kind === 'command-watch')
       return state?.commandWatchGroup?.render(tab.id.slice('watch:'.length), visible)
+    if (tab.kind === 'trajectory')
+      return state?.trajectoryGroup?.render(tab.id.slice('trajectory:'.length), visible)
     if (tab.kind === 'subagent-watch')
       return state?.subagentWatchGroup?.render(tab.id.slice('subagent:'.length), visible)
     for (const group of state?.terminalGroups ?? []) {
@@ -531,10 +535,7 @@ export function WorkTabPanels() {
   }
   const activeTab = tabs.find(tab => tab.id === activeId)
   const isCanvasDirect =
-    !splitVisible &&
-    activeTab !== undefined &&
-    (activeTab.kind === 'acp' ||
-      (activeTab.kind === 'session' && snapshot.activeView !== 'trajectory'))
+    !splitVisible && activeTab !== undefined && CANVAS_DIRECT_TAB_KINDS.has(activeTab.kind)
   const available =
     [
       'conversation',

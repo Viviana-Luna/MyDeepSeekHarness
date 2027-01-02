@@ -24,127 +24,31 @@ import {
   swapSplitGroupMember,
   upsertBrowserTabEntry,
 } from './workspace-tabs-helpers.ts'
+import type {
+  AcpTabGroup,
+  BrowserTab,
+  CommandWatchTabGroup,
+  SshTabGroup,
+  SubagentWatchTabGroup,
+  TerminalCommandRequest,
+  TerminalTabGroup,
+  TrajectoryTabGroup,
+  WorkSplitGroup,
+} from './workspace-tabs-types.ts'
 
-/** 单个项目终端标签页的导航与运行状态描述。 */
-export interface TerminalTabContribution {
-  readonly key: string
-  readonly number: number
-  readonly title: string
-  readonly status: 'starting' | 'running' | 'exited' | 'error'
-  readonly description: string
-}
-
-/** 单个项目工作区暴露给顶栏与主区的终端标签组。 */
-export interface TerminalTabGroup {
-  readonly projectAccessId: string
-  readonly activeKey: string
-  readonly tabs: readonly TerminalTabContribution[]
-  select(key: string): void
-  close(key: string): void
-  create?(): void
-  render?(key: string, visible: boolean): ReactNode
-}
-
-/** 窗口级 SSH 标签的导航与呈现，由连接工作区负责建立和关闭通道。 */
-export interface SshTabGroup {
-  readonly activeId: string | null
-  readonly busy: boolean
-  readonly tabs: readonly { id: string; title: string; description: string }[]
-  select(id: string | null): void
-  close(id: string): void
-  render(id: string, visible: boolean, focused: boolean): ReactNode
-}
-
-/** 项目归属的 ACP 会话标签导航与呈现，由 AcpProvider 管理外部 ACP 进程与事件订阅。 */
-export interface AcpTabGroup {
-  readonly activeId: string | null
-  readonly busy: boolean
-  readonly tabs: readonly {
-    readonly id: string
-    readonly projectId: string
-    readonly title: string
-    readonly description: string
-    readonly running: boolean
-    readonly unread: boolean
-  }[]
-  select(id: string | null): void
-  close(id: string): void
-  create?(): void
-  render(id: string, visible: boolean, focused: boolean): ReactNode
-}
-
-/** 只读命令观察标签组的导航与呈现，由 CommandWatchProvider 管理，关闭标签绝不终止后台任务。 */
-export interface CommandWatchTabGroup {
-  readonly activeId: string | null
-  readonly tabs: readonly {
-    readonly id: string
-    readonly projectId: string
-    readonly title: string
-    readonly description: string
-    readonly running: boolean
-  }[]
-  select(id: string | null): void
-  close(id: string): void
-  render(id: string, visible: boolean): ReactNode
-}
-
-/** 子代理实时观察标签组的导航与呈现，由 SubagentWatchProvider 管理，关闭标签绝不中断子代理。 */
-export type SubagentWatchTabGroup = CommandWatchTabGroup
-
-/** 一次性在项目交互终端中重跑命令的请求。 */
-export interface TerminalCommandRequest {
-  readonly key: number
-  readonly projectAccessId: string
-  readonly projectName: string
-  readonly command: string
-}
-
-/** 双标签左右分屏组状态：保存左右成员标识与左侧占比。 */
-export interface WorkSplitGroup {
-  readonly tabs: readonly [string, string]
-  readonly ratio: number
-}
-
-/** 工作台内置浏览器标签描述：普通网页仅含标题，本地项目预览额外绑定项目访问标识与路径。 */
-export interface BrowserTab {
-  id: string
-  projectId: string
-  title: string
-  previewTarget?: {
-    readonly projectAccessId: string
-    readonly relativePath: string
-  }
-}
-
-/** 顶栏与工作区面板共用的统一工作标签契约。 */
-export interface WorkTab {
-  id: string
-  kind:
-    | 'session'
-    | 'file'
-    | 'terminal'
-    | 'ssh'
-    | 'browser'
-    | 'diff'
-    | 'acp'
-    | 'command-watch'
-    | 'subagent-watch'
-  projectId: string
-  title: string
-  description: string
-  active: boolean
-  rawActive?: boolean
-  navigate?(): void
-  running?: boolean
-  unread?: boolean
-  preview?: boolean
-  dirty?: boolean
-  closeLabel?: string
-  closeDisabled?: boolean
-  select(): void
-  close(): void
-  pin?: () => void
-}
+export type {
+  AcpTabGroup,
+  BrowserTab,
+  CommandWatchTabGroup,
+  SshTabGroup,
+  SubagentWatchTabGroup,
+  TerminalCommandRequest,
+  TerminalTabContribution,
+  TerminalTabGroup,
+  TrajectoryTabGroup,
+  WorkSplitGroup,
+  WorkTab,
+} from './workspace-tabs-types.ts'
 
 interface BrowserFilePreviewTarget {
   readonly projectId: string
@@ -195,6 +99,8 @@ interface WorkspaceTabsState {
   publishCommandWatchGroup(group: CommandWatchTabGroup | null): void
   readonly subagentWatchGroup?: SubagentWatchTabGroup | null
   publishSubagentWatchGroup(group: SubagentWatchTabGroup | null): void
+  readonly trajectoryGroup?: TrajectoryTabGroup | null
+  publishTrajectoryGroup(group: TrajectoryTabGroup | null): void
   readonly terminalCommandRequest?: TerminalCommandRequest | null
   requestTerminalCommand(input: Omit<TerminalCommandRequest, 'key'>): void
   consumeTerminalCommand(key: number): void
@@ -556,6 +462,7 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
   const [subagentWatchGroup, publishSubagentWatchGroup] = useState<SubagentWatchTabGroup | null>(
     null,
   )
+  const [trajectoryGroup, publishTrajectoryGroup] = useState<TrajectoryTabGroup | null>(null)
 
   const splits = useSplitGroupsController()
   const browsers = useBrowserTabsController({
@@ -579,6 +486,8 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       publishCommandWatchGroup,
       subagentWatchGroup,
       publishSubagentWatchGroup,
+      trajectoryGroup,
+      publishTrajectoryGroup,
       terminalGroups: terminals.terminalGroups,
       activeTerminalProjectAccessId: terminals.activeTerminalProjectAccessId,
       selectTerminalProject: terminals.selectTerminalProject,
@@ -635,6 +544,7 @@ export function WorkspaceTabsProvider({ children }: { children: ReactNode }) {
       splits.swapSplit,
       sshGroup,
       subagentWatchGroup,
+      trajectoryGroup,
       tabOrder,
       terminals.activeTerminalProjectAccessId,
       terminals.consumeTerminalCommand,

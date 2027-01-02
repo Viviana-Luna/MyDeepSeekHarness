@@ -9,8 +9,6 @@ import {
   extractAcpTerminalTasks,
 } from '../command-watch/AcpCommandJobsPill.tsx'
 import { useOptionalCommandWatch } from '../command-watch/CommandWatchProvider.tsx'
-import { SubagentJobsPill, useAcpSubagentSummaries } from '../subagent-watch/SubagentJobsPill.tsx'
-import { useOptionalSubagentWatch } from '../subagent-watch/SubagentWatchProvider.tsx'
 import { QueueDock } from '../conversation/QueueDock.tsx'
 import { AcpComposerReadings } from './AcpComposerControls.tsx'
 import { AcpApprovalStack, AcpComposerDockAlerts } from './AcpComposerParts.tsx'
@@ -307,7 +305,6 @@ export function AcpComposerQuotaReadings({
   readonly onRestoreFocus: () => void
 }) {
   const commandWatch = useOptionalCommandWatch()
-  const subagentWatch = useOptionalSubagentWatch()
   const profileId = summary?.profileId ?? acp.selectedProfileId
   const currentModelName =
     availableModels.find(item => item.id === currentModelId)?.name ?? currentModelId
@@ -321,15 +318,10 @@ export function AcpComposerQuotaReadings({
     () => extractAcpTerminalTasks(timeline, summary?.cwd, liveAcpSession?.terminals),
     [liveAcpSession?.terminals, summary?.cwd, timeline],
   )
-  const subagentItems = useAcpSubagentSummaries(resolvedSessionId, summary, timeline)
-  const runningSubagents = useMemo(
-    () => subagentItems.filter(item => item.status === 'running'),
-    [subagentItems],
-  )
   const handleCancelTurn = useCallback(() => {
     if (resolvedSessionId !== null) void acp.cancelTurn(resolvedSessionId)
   }, [acp, resolvedSessionId])
-  const terminalPill =
+  const trailing =
     commandWatch !== null && resolvedSessionId !== null && terminalTasks.length > 0 ? (
       <AcpCommandJobsPill
         sessionId={resolvedSessionId}
@@ -339,23 +331,6 @@ export function AcpComposerQuotaReadings({
         onCancelTurn={handleCancelTurn}
         onRestoreFocus={onRestoreFocus}
       />
-    ) : null
-  const subagentPill =
-    subagentWatch !== null && resolvedSessionId !== null && runningSubagents.length > 0 ? (
-      <SubagentJobsPill
-        items={runningSubagents}
-        projectId={summary?.projectId}
-        canCancelTurn={summary?.status === 'running'}
-        onCancelTurn={handleCancelTurn}
-        onRestoreFocus={onRestoreFocus}
-      />
-    ) : null
-  const trailing =
-    terminalPill !== null || subagentPill !== null ? (
-      <>
-        {terminalPill}
-        {subagentPill}
-      </>
     ) : undefined
 
   return (

@@ -358,6 +358,19 @@ async function verifyMessageQueueDockLayouts(state: LocalVerifyState): Promise<v
   }
 }
 
+function markPresentationSessionNonBlank(state: LocalVerifyState): void {
+  state.bridge.win.webContents.send(state.bridge.hostChannels.hostFrame, {
+    type: 'host/session-status',
+    sessionId: state.presentationSession,
+    running: true,
+  })
+  state.bridge.win.webContents.send(state.bridge.hostChannels.hostFrame, {
+    type: 'host/session-status',
+    sessionId: state.presentationSession,
+    running: false,
+  })
+}
+
 async function verifyConversationPolishAndExports(state: LocalVerifyState): Promise<void> {
   const setScheme = (scheme: 'light' | 'dark'): void => {
     state.bridge.settingsController.publish(
@@ -411,9 +424,11 @@ async function verifyConversationPolishAndExports(state: LocalVerifyState): Prom
     installation: state.bridge.supervisor.installed,
     sessionId: state.presentationSession,
     emit: emitSessionFrame,
+    markNonBlank: () => markPresentationSessionNonBlank(state),
     cancelPending: () =>
       state.bridge.getSessionExportController()?.abort(new Error('验收取消会话日志导出')),
   })
+  markPresentationSessionNonBlank(state)
   await verifyWorkspaceReview(
     state.bridge.win,
     state.presentationSession,

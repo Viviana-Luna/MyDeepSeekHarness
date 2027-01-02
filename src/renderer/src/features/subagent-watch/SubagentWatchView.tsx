@@ -1,11 +1,10 @@
 /**
- * 子代理实时观察标签页视图：运行在 renderer。
- * 统一承接原生子代理会话（实时跟随完整思考、工具调用、Diff 与回复）、跨引擎编排子代理
- * （原生 ↔ ACP 实时模型与步骤时间线）与外部 ACP 引擎内部子代理（角色、继承/指定模型、
- * 任务指令与关联消息往来），提供清晰的状态、模型、耗时与二次确认中止能力。
+ * 子代理实时对话与观察标签页视图：运行在 renderer。
+ * 对原生子代理通过 `session/follow` 实时流渲染与主对话一致的思考、工具调用、Diff 与 Markdown 回复，
+ * 并在底部提供直接向可续聊子代理发送中途引导（steer）与续聊（queue）消息的输入区；
+ * 同时兼容跨引擎编排与外部 ACP 内部子代理的轨迹、关联交互与二次确认中止。
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { NativeSubagentDetailSnapshot } from '../../../../shared/multi-agent.ts'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cancelAcpTurn } from '../acp/acp-client.ts'
 import { useOptionalAcpSession } from '../acp/AcpProvider.tsx'
 import { formatJobElapsed } from '../command-watch/ansi-render.ts'
@@ -20,18 +19,21 @@ import {
   type SubagentDisplayStatus,
   type SubagentSourceKind,
 } from './subagent-extractor.ts'
+import { SubagentComposer } from './SubagentComposer.tsx'
 import {
   AcpInternalSubagentBody,
   OrchestratedSubagentBody,
   SubagentStopConfirmBar,
   SubagentWatchHeader,
 } from './SubagentWatchParts.tsx'
+import { useNativeSubagentStream } from './useNativeSubagentStream.ts'
 import styles from './SubagentWatchView.module.css'
 
 /** 单个子代理观察标签页的持久化元数据描述。 */
 export interface SubagentWatchTab {
   readonly id: string
   readonly source: SubagentSourceKind
+  readonly mode?: 'one-shot' | 'continuable' | 'external' | undefined
   readonly projectId: string
   readonly projectCwd?: string | undefined
   readonly title: string
@@ -61,6 +63,7 @@ interface SubagentWatchViewProps {
         id: string,
         patch: {
           readonly status?: SubagentDisplayStatus | undefined
+          readonly mode?: SubagentWatchTab['mode'] | undefined
           readonly endedAt?: number | undefined
           readonly modelLabel?: string | undefined
           readonly title?: string | undefined
@@ -69,59 +72,22 @@ interface SubagentWatchViewProps {
     | undefined
 }
 
-const NATIVE_POLL_INTERVAL_MS = 900
-
-function parseNativeEventsJson(eventsJson: string | undefined): readonly unknown[] {
-  if (!eventsJson) return []
-  try {
-    const parsed: unknown = JSON.parse(eventsJson)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
+function resolveEffectiveStatus(input: {
+  readonly streamRunning: boolean | null
+  readonly nativeStatus: SubagentDisplayStatus | undefined
+  readonly runStatus: SubagentDisplayStatus | undefined
+  readonly acpToolStatus: string | undefined
+  readonly tabStatus: SubagentDisplayStatus
+}): SubagentDisplayStatus {
+  const { streamRunning, nativeStatus, runStatus, acpToolStatus, tabStatus } = input
+  if (streamRunning === true) return 'running'
+  if (nativeStatus !== undefined) {
+    if (streamRunning === false && nativeStatus === 'running') return 'completed'
+    return nativeStatus
   }
-}
-
-function useNativeSubagentDetail(
-  parentSessionId: string | undefined,
-  childSessionId: string | undefined,
-  visible: boolean,
-) {
-  const [detail, setDetail] = useState<NativeSubagentDetailSnapshot | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const refresh = useCallback(async () => {
-    const api = window.dshDesktop?.orchestration
-    if (!parentSessionId || !childSessionId || typeof api?.readNativeSubagent !== 'function') {
-      return
-    }
-    setLoading(true)
-    try {
-      const next = await api.readNativeSubagent(parentSessionId, childSessionId)
-      setDetail(next)
-      setError(null)
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
-    } finally {
-      setLoading(false)
-    }
-  }, [childSessionId, parentSessionId])
-
-  useEffect(() => {
-    if (!visible || !parentSessionId || !childSessionId) return
-    void refresh()
-  }, [childSessionId, parentSessionId, refresh, visible])
-
-  const isRunning = detail === null || detail.summary.status === 'running'
-  useEffect(() => {
-    if (!visible || !parentSessionId || !childSessionId || !isRunning) return
-    const timer = window.setInterval(() => {
-      void refresh()
-    }, NATIVE_POLL_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [childSessionId, isRunning, parentSessionId, refresh, visible])
-
-  return { detail, loading, error, refresh }
+  if (runStatus !== undefined) return runStatus
+  if (acpToolStatus !== undefined) return normalizeAcpSubagentStatus(acpToolStatus)
+  return tabStatus
 }
 
 function useResolvedSubagentWatchState(
@@ -140,11 +106,11 @@ function useResolvedSubagentWatchState(
 
   const effectiveChildSessionId = tab.childSessionId ?? liveRun?.childSessionId
   const effectiveParentSessionId = tab.parentSessionId ?? liveRun?.parentSessionId
-  const nativeWatch = useNativeSubagentDetail(
-    effectiveParentSessionId,
-    effectiveChildSessionId,
-    visible && Boolean(effectiveChildSessionId && effectiveParentSessionId),
-  )
+  const nativeStream = useNativeSubagentStream({
+    parentSessionId: effectiveParentSessionId,
+    childSessionId: effectiveChildSessionId,
+    visible: visible && Boolean(effectiveChildSessionId && effectiveParentSessionId),
+  })
 
   const liveAcpTool = useMemo(() => {
     if (tab.source !== 'acp-tool' || !acpSession || !tab.toolCallId) return null
@@ -165,26 +131,30 @@ function useResolvedSubagentWatchState(
     })
   }, [acpSession?.summary, liveAcpTool])
 
-  const status: SubagentDisplayStatus =
-    nativeWatch.detail?.summary.status ??
-    liveRun?.status ??
-    (liveAcpTool ? normalizeAcpSubagentStatus(liveAcpTool.status) : tab.status)
+  const status = resolveEffectiveStatus({
+    streamRunning: nativeStream.streamRunning,
+    nativeStatus: nativeStream.detail?.summary.status,
+    runStatus: liveRun?.status,
+    acpToolStatus: liveAcpTool?.status,
+    tabStatus: tab.status,
+  })
+  const mode = nativeStream.detail?.summary.mode ?? tab.mode
   const modelLabel =
-    nativeWatch.detail?.summary.modelLabel ??
+    nativeStream.detail?.summary.modelLabel ??
     liveRun?.modelLabel ??
     liveAcpMeta?.modelLabel ??
     tab.modelLabel
   const title =
-    nativeWatch.detail?.summary.label ?? liveRun?.label ?? liveAcpMeta?.role ?? tab.title
+    nativeStream.detail?.summary.label ?? liveRun?.label ?? liveAcpMeta?.role ?? tab.title
   const startedAt =
-    nativeWatch.detail?.summary.startedAt ??
+    nativeStream.detail?.summary.startedAt ??
     liveRun?.startedAt ??
     liveAcpTool?.startedAt ??
     tab.startedAt
   const endedAt =
     status === 'running'
       ? undefined
-      : (nativeWatch.detail?.summary.endedAt ??
+      : (nativeStream.detail?.summary.endedAt ??
         liveRun?.endedAt ??
         liveAcpTool?.updatedAt ??
         tab.endedAt)
@@ -194,19 +164,22 @@ function useResolvedSubagentWatchState(
     if (!onSyncTab) return
     if (
       tab.status !== status ||
+      tab.mode !== mode ||
       tab.endedAt !== endedAt ||
       tab.modelLabel !== modelLabel ||
       tab.title !== title
     ) {
-      onSyncTab(tab.id, { status, endedAt, modelLabel, title })
+      onSyncTab(tab.id, { status, mode, endedAt, modelLabel, title })
     }
   }, [
     endedAt,
+    mode,
     modelLabel,
     onSyncTab,
     status,
     tab.endedAt,
     tab.id,
+    tab.mode,
     tab.modelLabel,
     tab.status,
     tab.title,
@@ -217,12 +190,13 @@ function useResolvedSubagentWatchState(
     orchestration,
     acpSession,
     liveRun,
-    nativeWatch,
+    nativeStream,
     liveAcpTool,
     liveAcpMeta,
     effectiveChildSessionId,
     effectiveParentSessionId,
     status,
+    mode,
     modelLabel,
     title,
     startedAt,
@@ -307,7 +281,83 @@ function useSubagentStopControl(input: {
   return { now, canStop, confirmingStop, setConfirmingStop, stopping, handleConfirmStop }
 }
 
-/** 渲染单个子代理实时观察标签页视图。 */
+function resolveReadonlyFooterText(
+  canSendMessage: boolean,
+  source: SubagentSourceKind,
+  mode: SubagentWatchTab['mode'],
+): string | null {
+  if (canSendMessage) return null
+  if (source === 'acp-tool') {
+    return '已实时呈现 ACP 子代理模型、指令、关联消息与输出；外部 ACP 内部子代理暂不支持直接注入消息。'
+  }
+  if (mode === 'one-shot') {
+    return '一次性子代理不支持继续发送消息 · 关闭标签不会中断正在运行的子代理。'
+  }
+  return '只读实时观察视图 · 关闭标签不会中断正在运行的子代理。'
+}
+
+function SubagentWatchMainBody(props: {
+  readonly tab: SubagentWatchTab
+  readonly resolved: ReturnType<typeof useResolvedSubagentWatchState>
+  readonly isRunning: boolean
+  readonly canSendMessage: boolean
+  readonly acpInteractions: ReturnType<typeof collectAcpSubagentInteractions>
+  readonly openFile: ((relativePath: string, line?: number) => void | Promise<void>) | undefined
+  readonly onQuoteMessage: (quoted: string) => void
+}): ReactNode {
+  const { tab, resolved, isRunning, canSendMessage, acpInteractions, openFile, onQuoteMessage } =
+    props
+  const { effectiveChildSessionId, nativeStream, liveAcpMeta, liveAcpTool, liveRun } = resolved
+  const showNativeConversation = Boolean(
+    effectiveChildSessionId &&
+    (tab.source === 'native-child' ||
+      nativeStream.detail !== null ||
+      nativeStream.history.length > 0),
+  )
+  if (showNativeConversation) {
+    return (
+      <div className={styles.nativeConversationWrap}>
+        <ConversationView
+          history={nativeStream.history}
+          sessionId={effectiveChildSessionId ?? null}
+          queue={nativeStream.queue}
+          optimisticMessages={nativeStream.optimisticMessages}
+          pendingSend={nativeStream.sending}
+          running={isRunning}
+          projectCwd={nativeStream.detail?.summary.cwd ?? tab.projectCwd}
+          {...(openFile ? { onOpenFile: openFile } : {})}
+          {...(canSendMessage ? { onQuoteMessage } : {})}
+          emptyState={
+            <div className={styles.emptyState}>子代理刚刚启动，正在等待首条思考与工具轨迹…</div>
+          }
+        />
+      </div>
+    )
+  }
+  if (tab.source === 'acp-tool') {
+    return (
+      <AcpInternalSubagentBody
+        prompt={liveAcpMeta?.prompt ?? tab.prompt}
+        outputText={liveAcpTool?.outputText ?? tab.outputText}
+        interactions={acpInteractions}
+        projectCwd={tab.projectCwd}
+        onOpenFile={openFile}
+      />
+    )
+  }
+  return (
+    <OrchestratedSubagentBody
+      prompt={liveRun?.prompt ?? tab.prompt}
+      steps={liveRun?.transcript ?? []}
+      outputText={liveRun?.fullOutput ?? tab.outputText}
+      diagnostic={liveRun?.diagnostic ?? nativeStream.error ?? undefined}
+      projectCwd={tab.projectCwd}
+      onOpenFile={openFile}
+    />
+  )
+}
+
+/** 渲染单个子代理实时对话与观察标签页视图。 */
 export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchViewProps) {
   const workspace = useOptionalProjectWorkspace()
   const resolved = useResolvedSubagentWatchState(tab, visible, onSyncTab)
@@ -315,12 +365,12 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
     orchestration,
     acpSession,
     liveRun,
-    nativeWatch,
-    liveAcpTool,
+    nativeStream,
     liveAcpMeta,
     effectiveChildSessionId,
     effectiveParentSessionId,
     status,
+    mode,
     modelLabel,
     title,
     startedAt,
@@ -328,6 +378,8 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
     conversationId,
   } = resolved
   const isRunning = status === 'running'
+  const [draft, setDraft] = useState('')
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   const { now, canStop, confirmingStop, setConfirmingStop, stopping, handleConfirmStop } =
     useSubagentStopControl({
       tab,
@@ -338,7 +390,7 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
       acpStatus: acpSession?.summary.status,
       effectiveChildSessionId,
       effectiveParentSessionId,
-      onRefreshNative: nativeWatch.refresh,
+      onRefreshNative: nativeStream.refresh,
     })
 
   const acpInteractions = useMemo(
@@ -348,57 +400,34 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
         : [],
     [acpSession?.timeline, conversationId, tab.source, tab.toolCallId],
   )
-
   const agentType =
-    nativeWatch.detail?.summary.agentPreset ??
+    nativeStream.detail?.summary.agentPreset ??
     liveRun?.presetId ??
     liveAcpMeta?.agentType ??
     tab.agentType
   const workspaceMode = liveAcpMeta?.workspaceMode ?? tab.workspaceMode
   const openFile = workspace ? workspace.openFile : undefined
-  const nativeHistory = useMemo(
-    () => parseNativeEventsJson(nativeWatch.detail?.eventsJson),
-    [nativeWatch.detail?.eventsJson],
+  const canSendMessage =
+    Boolean(effectiveChildSessionId && effectiveParentSessionId) &&
+    tab.source !== 'acp-tool' &&
+    mode !== 'one-shot' &&
+    mode !== 'external'
+
+  const handleQuoteMessage = useCallback(
+    (quoted: string) => {
+      if (!canSendMessage) return
+      setDraft(current => (current.trim() === '' ? quoted : `${current.trimEnd()}\n\n${quoted}`))
+      requestAnimationFrame(() => {
+        const input = composerRef.current
+        if (!input) return
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      })
+    },
+    [canSendMessage],
   )
-  const showNativeConversation = Boolean(effectiveChildSessionId && nativeWatch.detail !== null)
-  let mainContent: ReactNode
-  if (showNativeConversation && nativeWatch.detail !== null) {
-    mainContent = (
-      <div className={styles.nativeConversationWrap}>
-        <ConversationView
-          history={nativeHistory}
-          sessionId={effectiveChildSessionId ?? null}
-          running={isRunning}
-          projectCwd={nativeWatch.detail.summary.cwd ?? tab.projectCwd}
-          {...(openFile ? { onOpenFile: openFile } : {})}
-          emptyState={
-            <div className={styles.emptyState}>子代理刚刚启动，正在等待首条思考与工具轨迹…</div>
-          }
-        />
-      </div>
-    )
-  } else if (tab.source === 'acp-tool') {
-    mainContent = (
-      <AcpInternalSubagentBody
-        prompt={liveAcpMeta?.prompt ?? tab.prompt}
-        outputText={liveAcpTool?.outputText ?? tab.outputText}
-        interactions={acpInteractions}
-        projectCwd={tab.projectCwd}
-        onOpenFile={openFile}
-      />
-    )
-  } else {
-    mainContent = (
-      <OrchestratedSubagentBody
-        prompt={liveRun?.prompt ?? tab.prompt}
-        steps={liveRun?.transcript ?? []}
-        outputText={liveRun?.fullOutput ?? tab.outputText}
-        diagnostic={liveRun?.diagnostic ?? nativeWatch.error ?? undefined}
-        projectCwd={tab.projectCwd}
-        onOpenFile={openFile}
-      />
-    )
-  }
+
+  const readonlyFooterText = resolveReadonlyFooterText(canSendMessage, tab.source, mode)
 
   return (
     <section
@@ -407,6 +436,8 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
       data-subagent-watch-tab={tab.id}
     >
       <SubagentWatchHeader
+        title={title}
+        identityId={effectiveChildSessionId ?? conversationId}
         status={status}
         isRunning={isRunning}
         modelLabel={modelLabel}
@@ -414,21 +445,15 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
         agentType={agentType}
         workspaceMode={workspaceMode}
         elapsedText={formatJobElapsed(startedAt, endedAt, now)}
-        toolCount={nativeWatch.detail?.summary.toolCallCount}
+        toolCount={nativeStream.liveToolCount}
         showRefresh={Boolean(effectiveChildSessionId)}
-        refreshing={nativeWatch.loading}
+        refreshing={nativeStream.loading}
         canStop={canStop}
         onRefresh={() => {
-          void nativeWatch.refresh()
+          void nativeStream.refresh()
         }}
         onRequestStop={() => setConfirmingStop(true)}
       />
-      <div className={styles.identityBar}>
-        <strong className={styles.identityTitle}>{title}</strong>
-        {(effectiveChildSessionId || conversationId) && (
-          <span className={styles.identitySub}>{effectiveChildSessionId ?? conversationId}</span>
-        )}
-      </div>
       {confirmingStop && canStop && (
         <SubagentStopConfirmBar
           source={tab.source}
@@ -439,12 +464,31 @@ export function SubagentWatchView({ tab, visible, onSyncTab }: SubagentWatchView
           }}
         />
       )}
-      {mainContent}
-      <footer className={styles.footerNotice}>
-        {tab.source === 'acp-tool'
-          ? '已实时呈现 ACP 协议下发的子代理模型、任务指令、关联消息与输出；关闭本观察标签不影响子代理运行。'
-          : '只读实时观察视图 · 关闭标签不会中断正在运行的子代理。'}
-      </footer>
+      <SubagentWatchMainBody
+        tab={tab}
+        resolved={resolved}
+        isRunning={isRunning}
+        canSendMessage={canSendMessage}
+        acpInteractions={acpInteractions}
+        openFile={openFile}
+        onQuoteMessage={handleQuoteMessage}
+      />
+      {canSendMessage ? (
+        <SubagentComposer
+          draft={draft}
+          onDraftChange={setDraft}
+          textareaRef={composerRef}
+          isRunning={isRunning}
+          sending={nativeStream.sending}
+          canStop={canStop}
+          error={nativeStream.sendError}
+          onClearError={nativeStream.clearSendError}
+          onRequestStop={() => setConfirmingStop(true)}
+          onSend={nativeStream.sendMessage}
+        />
+      ) : (
+        readonlyFooterText && <footer className={styles.footerNotice}>{readonlyFooterText}</footer>
+      )}
     </section>
   )
 }

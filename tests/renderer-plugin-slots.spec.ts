@@ -132,8 +132,8 @@ describe('界面插件插槽生命周期', () => {
         'plan-preview',
         'plugins',
         'session-info',
+        'subagents',
         'terminal',
-        'trajectory',
       ])
       expect(sortedWinnerIds(runtime, 'settings')).toEqual([
         'appearance',
@@ -176,6 +176,7 @@ describe('界面插件插槽生命周期', () => {
         'git-history',
         'github',
         'plugins',
+        'subagents',
         'terminal',
       ])
       const filesIsland = runtime.slots.core

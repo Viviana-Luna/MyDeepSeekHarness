@@ -10,6 +10,7 @@ import {
   Copy,
   Ellipsis,
   GitFork,
+  ListTree,
   LoaderCircle,
   Pencil,
   Pin,
@@ -19,6 +20,7 @@ import { useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { sessionTitle, relativeTime, type SessionSummary } from '../../../../../domain/session.ts'
 import { writeClipboard } from '../../../../../features/conversation/clipboard.ts'
 import { useOptionalSessionHandoff } from '../../../../../features/session-handoff/SessionHandoffProvider.tsx'
+import { useOptionalTrajectoryTabs } from '../../../../../features/trajectory/TrajectoryTabsProvider.tsx'
 import { AnchoredMenu } from '../../../../../shared/ui/AnchoredMenu.tsx'
 import {
   resolveContextMenuPoint,
@@ -42,6 +44,7 @@ export interface SessionNavigationRowProps {
   readonly onSelectSession: (sessionId: string) => void
   readonly onTogglePinnedSession: (sessionId: string) => void
   readonly onArchiveSession: (sessionId: string) => void
+  readonly onOpenTrajectory?: ((sessionId: string) => void) | undefined
   readonly onRenameRequest: (sessionId: string) => void
   readonly onForkSession: (sessionId: string) => void
   readonly onDragSession?: (event: DragEvent<HTMLDivElement>, sessionId: string) => void
@@ -148,6 +151,7 @@ function SessionRowContextMenu({
   pinned,
   onDismiss,
   onTogglePinned,
+  onOpenTrajectory,
   onContinueInNewSession,
   onRename,
   onFork,
@@ -159,6 +163,7 @@ function SessionRowContextMenu({
   readonly pinned: boolean
   onDismiss(): void
   onTogglePinned(): void
+  onOpenTrajectory?: (() => void) | undefined
   onContinueInNewSession?: (() => void) | undefined
   onRename(): void
   onFork(): void
@@ -183,6 +188,19 @@ function SessionRowContextMenu({
         {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
         {pinned ? '取消置顶' : '置顶聊天'}
       </button>
+      {onOpenTrajectory !== undefined && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onOpenTrajectory()
+            onDismiss()
+          }}
+        >
+          <ListTree size={15} aria-hidden="true" />
+          查看轨迹
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
@@ -239,6 +257,7 @@ function buildSessionRowContextMenuItems(options: {
   readonly archiveCapability: SessionArchiveCapability
   readonly archiving: boolean
   readonly onTogglePinnedSession: (sessionId: string) => void
+  readonly onOpenTrajectory?: (() => void) | undefined
   readonly onContinueInNewSession?: (() => void) | undefined
   readonly onRenameRequest: (sessionId: string) => void
   readonly onForkSession: (sessionId: string) => void
@@ -250,6 +269,7 @@ function buildSessionRowContextMenuItems(options: {
     archiveCapability,
     archiving,
     onTogglePinnedSession,
+    onOpenTrajectory,
     onContinueInNewSession,
     onRenameRequest,
     onForkSession,
@@ -263,16 +283,25 @@ function buildSessionRowContextMenuItems(options: {
       icon: pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />,
       onSelect: () => onTogglePinnedSession(session.sessionId),
     },
-    {
-      kind: 'item',
-      id: 'session-copy-id',
-      label: '复制 Session ID',
-      icon: <Copy size={14} aria-hidden="true" />,
-      onSelect: async () => {
-        await writeClipboard(session.sessionId)
-      },
-    },
   ]
+  if (!session.blank && onOpenTrajectory !== undefined) {
+    items.push({
+      kind: 'item',
+      id: 'session-open-trajectory',
+      label: '查看轨迹',
+      icon: <ListTree size={14} aria-hidden="true" />,
+      onSelect: onOpenTrajectory,
+    })
+  }
+  items.push({
+    kind: 'item',
+    id: 'session-copy-id',
+    label: '复制 Session ID',
+    icon: <Copy size={14} aria-hidden="true" />,
+    onSelect: async () => {
+      await writeClipboard(session.sessionId)
+    },
+  })
   if (!session.blank && onContinueInNewSession !== undefined) {
     items.push({
       kind: 'item',
@@ -355,6 +384,39 @@ function createSessionDragHandlers(props: SessionNavigationRowProps) {
   }
 }
 
+function useSessionRowSecondaryActions(
+  session: SessionSummary,
+  projectId: string,
+  title: string,
+  onOpenTrajectoryProp: ((sessionId: string) => void) | undefined,
+) {
+  const handoff = useOptionalSessionHandoff()
+  const trajectoryTabs = useOptionalTrajectoryTabs()
+  const handleOpenTrajectory =
+    !session.blank && (onOpenTrajectoryProp !== undefined || trajectoryTabs !== null)
+      ? () => {
+          if (onOpenTrajectoryProp !== undefined) {
+            onOpenTrajectoryProp(session.sessionId)
+            return
+          }
+          trajectoryTabs?.openTrajectoryTab(session.sessionId, { projectId })
+        }
+      : undefined
+  const handleContinueInNewSession =
+    handoff !== null && !session.blank
+      ? () => {
+          handoff.openHandoff({
+            refId: session.sessionId,
+            kind: 'native',
+            title,
+            projectId,
+            cwd: session.cwd ?? null,
+          })
+        }
+      : undefined
+  return { handleOpenTrajectory, handleContinueInNewSession }
+}
+
 /** 渲染单条可点击、可置顶、可拖拽排序的聊天会话行。 */
 export function SessionNavigationRow(props: SessionNavigationRowProps) {
   const {
@@ -373,22 +435,15 @@ export function SessionNavigationRow(props: SessionNavigationRowProps) {
   const [titleOpen, setTitleOpen] = useState(false)
   const menuAnchor = useRef<HTMLButtonElement>(null)
   const { openContextMenu, contextMenuNode } = useContextMenu()
-  const handoff = useOptionalSessionHandoff()
   const title = sessionTitle(session)
   const placementClass = dropPlacement === undefined ? '' : ` is-drop-${dropPlacement}`
   const dragHandlers = createSessionDragHandlers(props)
-  const handleContinueInNewSession =
-    handoff !== null && !session.blank
-      ? () => {
-          handoff.openHandoff({
-            refId: session.sessionId,
-            kind: 'native',
-            title,
-            projectId,
-            cwd: session.cwd ?? null,
-          })
-        }
-      : undefined
+  const { handleOpenTrajectory, handleContinueInNewSession } = useSessionRowSecondaryActions(
+    session,
+    projectId,
+    title,
+    props.onOpenTrajectory,
+  )
 
   const handleRowContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -406,6 +461,7 @@ export function SessionNavigationRow(props: SessionNavigationRowProps) {
         archiveCapability,
         archiving,
         onTogglePinnedSession: props.onTogglePinnedSession,
+        onOpenTrajectory: handleOpenTrajectory,
         onContinueInNewSession: handleContinueInNewSession,
         onRenameRequest: props.onRenameRequest,
         onForkSession: props.onForkSession,
@@ -490,6 +546,7 @@ export function SessionNavigationRow(props: SessionNavigationRowProps) {
         pinned={pinned}
         onDismiss={() => setMenuOpen(false)}
         onTogglePinned={() => props.onTogglePinnedSession(session.sessionId)}
+        onOpenTrajectory={handleOpenTrajectory}
         onContinueInNewSession={handleContinueInNewSession}
         onRename={() => props.onRenameRequest(session.sessionId)}
         onFork={() => props.onForkSession(session.sessionId)}

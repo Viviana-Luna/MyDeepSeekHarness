@@ -1,12 +1,19 @@
-/* 子代理实时观察标签页样式：复用工作台浮岛视觉令牌，遵循单层模糊预算与完整无障碍降级。 */
+/* 子代理实时对话与观察标签页样式：与主对话共用视觉语言，遵循单层模糊预算与完整无障碍降级。 */
 
 .watchView {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   color: var(--text);
   background: transparent;
+  container-type: inline-size;
+  --conversation-width: min(
+    var(--conversation-preferred-width, clamp(660px, 64cqw, 860px)),
+    max(640px, calc(100cqw - 176px)),
+    calc(100cqw - 48px)
+  );
 }
 
 .header {
@@ -14,10 +21,23 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
+  gap: 6px 12px;
+  padding: 9px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-raised) 66%, transparent);
+  flex-shrink: 0;
+}
+
+:global(.main-island[data-canvas-direct='true']) .header {
+  width: min(calc(100% - 28px), var(--conversation-width));
+  margin: 4px auto 2px;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
+  border-radius: 14px;
   background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 20%, transparent);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
 }
 
 .metaGroup {
@@ -29,12 +49,23 @@
   flex: 1 1 auto;
 }
 
+.headerTitle {
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
 .statusBadge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -71,9 +102,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  max-width: 340px;
-  padding: 0 9px;
+  height: 22px;
+  max-width: 320px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
   background: color-mix(in srgb, var(--accent) 8%, var(--surface));
@@ -92,8 +123,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
-  max-width: 240px;
+  height: 22px;
+  max-width: 220px;
   padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -120,8 +151,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 9px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--surface) 78%, transparent);
@@ -155,11 +186,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--negative) 28%, var(--line));
   background: color-mix(in srgb, var(--negative) 8%, var(--surface));
   color: var(--text);
   font-size: var(--text-meta);
+  flex-shrink: 0;
 }
 
 .confirmActions {
@@ -168,35 +200,13 @@
   gap: 6px;
 }
 
-.identityBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 48%, transparent);
-}
-
-.identityTitle {
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
-}
-
-.identitySub {
-  font-size: var(--text-caption);
-  color: var(--muted);
-  font-family: var(--font-mono);
-}
-
 .nativeConversationWrap {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
 }
 
 .bodyScroll {
@@ -313,27 +323,36 @@
   font-size: var(--text-meta);
 }
 
+:global(.work-tab-panel.island) .header {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .footerNotice {
-  padding: 8px 14px;
+  padding: 8px 16px;
   border-top: 1px solid var(--line);
   font-size: var(--text-caption);
   color: var(--muted);
   background: color-mix(in srgb, var(--surface-raised) 56%, transparent);
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .header,
-  .identityBar,
+  :global(.main-island[data-canvas-direct='true']) .header,
   .sectionCard,
   .stepItem,
   .footerNotice {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     background: var(--surface);
+    box-shadow: none;
   }
 }
 
 @media (forced-colors: active) {
   .header,
-  .identityBar,
+  :global(.main-island[data-canvas-direct='true']) .header,
   .sectionCard,
   .stepItem,
   .statusBadge,
@@ -344,5 +363,8 @@
     border-color: CanvasText;
     background: Canvas;
     color: CanvasText;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }

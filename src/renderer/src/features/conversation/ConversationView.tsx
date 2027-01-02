@@ -60,7 +60,6 @@ import type {
 } from '../../../../shared/session-live.ts'
 import { EMPTY_DESKTOP_QUEUE_SNAPSHOT } from '../../../../shared/session-live.ts'
 import { QueueDock } from './QueueDock.tsx'
-import { SubagentRunCards } from '../orchestration/SubagentRunCards.tsx'
 import { SessionImage } from './SessionImage.tsx'
 import { PixelMatrix } from './PixelMatrix.tsx'
 import { OpticalPulse } from './OpticalPulse.tsx'
@@ -1833,7 +1832,6 @@ export function ConversationView({
             )}
           </ol>
         )}
-        <SubagentRunCards parentSessionId={sessionId} />
         <QueueDock
           queue={queue}
           running={running}
