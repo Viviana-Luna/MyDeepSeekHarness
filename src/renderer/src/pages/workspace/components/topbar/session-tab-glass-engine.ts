@@ -224,10 +224,11 @@ function scheduleDisplacementMapResize(
 
 function stepAnimationFrame(ctx: RuntimeContext, timestamp: number): void {
   const { nodes, state, reducedMedia } = ctx
+  // 闭式解析弹簧对较大步长同样无条件稳定；放宽到 50ms 避免无 GPU 或低帧率环境下动画被拉成慢动作。
   const dt =
     state.previousTimestamp === 0
       ? 1 / 60
-      : Math.min((timestamp - state.previousTimestamp) / 1000, 0.025)
+      : Math.min((timestamp - state.previousTimestamp) / 1000, 0.05)
   state.previousTimestamp = timestamp
   const stepped = stepTabLensMotion({
     state: {

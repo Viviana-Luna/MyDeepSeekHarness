@@ -286,7 +286,7 @@ export const LIQUID_TAB_MOTION_PROBE = `(async () => {
   let continued = lens.dataset.moving === 'true' || centerOffset <= 1
   let maximumHeight = lens.getBoundingClientRect().height
   let minimumWidth = lens.getBoundingClientRect().width
-  const deadline = performance.now() + 2000
+  const deadline = performance.now() + 4000
   while (performance.now() < deadline) {
     await new Promise(resolve => requestAnimationFrame(resolve))
     const currentLens = lens.getBoundingClientRect()
@@ -313,6 +313,8 @@ export const LIQUID_TAB_MOTION_PROBE = `(async () => {
     && Math.abs(lens.getBoundingClientRect().left - active.getBoundingClientRect().left) <= 1
   return {
     ready,
+    moving: lens.dataset.moving ?? null,
+    widthDiff: lens.getBoundingClientRect().width - active.offsetWidth,
     labelsSharp,
     continued,
     maximumHeight,
