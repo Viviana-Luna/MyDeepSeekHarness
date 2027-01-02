@@ -71,9 +71,9 @@ describe('设置中心主壳、外观与快捷键', () => {
     fireEvent.keyDown(humanistOption, { key: 'Escape', keyCode: 27 })
     await waitFor(() => {
       expect(fontSelect.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(fontSelect)
     })
     expect(screen.getByRole('dialog', { name: '设置' })).toBeTruthy()
-    expect(fontSelect).toBe(document.activeElement)
 
     fireEvent.keyDown(fontSelect, { key: 'ArrowDown', keyCode: 40 })
     fireEvent.click(await screen.findByRole('option', { name: '等宽字体' }))

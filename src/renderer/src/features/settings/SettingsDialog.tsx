@@ -133,6 +133,7 @@ function SettingsDialogFrame({
   sections,
   appearance,
   settings,
+  onUserInteract,
   onSelectSection,
   onClose,
 }: {
@@ -140,6 +141,7 @@ function SettingsDialogFrame({
   readonly sections: readonly SettingsContribution[]
   readonly appearance?: ReactNode
   readonly settings: SettingsCenterHandle
+  onUserInteract(): void
   onSelectSection(section: string): void
   onClose(): void
 }) {
@@ -153,7 +155,12 @@ function SettingsDialogFrame({
   const activeContent = renderActiveSectionContent({ section, sections, appearance, settings })
 
   return (
-    <div className="settings-dialog__frame">
+    <div
+      className="settings-dialog__frame"
+      onPointerDownCapture={onUserInteract}
+      onKeyDownCapture={onUserInteract}
+      onFocusCapture={onUserInteract}
+    >
       <SettingsDialogHeader
         hasDocument={state.document?.hasDocument === true}
         saving={state.saving}
@@ -209,6 +216,11 @@ export function SettingsDialog({ appearance }: SettingsDialogProps) {
   const [section, setSection] = useState('general')
   const settings = useSettingsCenter()
   const sections = usePluginSettings()
+  const userInteractedRef = useRef(false)
+
+  useEffect(() => {
+    if (snapshot.settingsOpen) userInteractedRef.current = false
+  }, [snapshot.settingsOpen])
 
   useEffect(() => {
     if (sections.length > 0 && !sections.some(item => item.id === section)) {
@@ -256,9 +268,9 @@ export function SettingsDialog({ appearance }: SettingsDialogProps) {
       destroyOnHidden
       onCancel={closeDialog}
       afterOpenChange={open => {
-        // 仅在弹窗刚打开且焦点仍停留在对话框容器上时落位到当前菜单项，避免抢走用户已点入表单的焦点。
+        // 仅在弹窗刚打开、用户尚未交互且焦点仍停留在对话框容器上时落位到当前菜单项，避免动画结束后抢走表单焦点。
         const dialog = document.querySelector('.settings-dialog[role="dialog"]')
-        if (open && dialog === document.activeElement) {
+        if (open && !userInteractedRef.current && dialog === document.activeElement) {
           dialog?.querySelector<HTMLElement>('[aria-current="page"]')?.focus()
         }
       }}
@@ -269,7 +281,13 @@ export function SettingsDialog({ appearance }: SettingsDialogProps) {
           sections={sections}
           appearance={appearance}
           settings={settings}
-          onSelectSection={setSection}
+          onUserInteract={() => {
+            userInteractedRef.current = true
+          }}
+          onSelectSection={nextSection => {
+            userInteractedRef.current = true
+            setSection(nextSection)
+          }}
           onClose={closeDialog}
         />
       )}
