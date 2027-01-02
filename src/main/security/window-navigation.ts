@@ -7,6 +7,7 @@
 
 import { watch, type FSWatcher } from 'node:fs'
 import { dirname } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { app, shell, type BrowserWindow } from 'electron'
 import { installHostPermissionHandlers } from './host-permissions.ts'
 
@@ -25,7 +26,6 @@ export function externalWebUrl(raw: string): string | undefined {
 /** 安装主窗口导航与权限守卫的输入依赖。 */
 export interface WindowNavigationOptions {
   readonly window: BrowserWindow
-  readonly targetUrl: URL
   readonly rendererPath: string
   readonly isVerifyMode: boolean
   readonly isQuitting: () => boolean
@@ -98,7 +98,7 @@ function createDevReloadWatcher(options: WindowNavigationOptions): {
 export function installWindowNavigationGuards(
   options: WindowNavigationOptions,
 ): WindowNavigationGuards {
-  const { window, targetUrl, isQuitting, isWorkspaceOpened, onDidNavigate, onFatalLoadFailure } =
+  const { window, rendererPath, isQuitting, isWorkspaceOpened, onDidNavigate, onFatalLoadFailure } =
     options
   const devWatcher = createDevReloadWatcher(options)
 
@@ -128,7 +128,7 @@ export function installWindowNavigationGuards(
   const disposeHostPermissions = installHostPermissionHandlers(
     window.webContents.session,
     window.webContents,
-    targetUrl,
+    pathToFileURL(rendererPath),
   )
 
   window.webContents.on('did-fail-load', (...args: [unknown, number, string, string, boolean]) => {

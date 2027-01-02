@@ -7,6 +7,7 @@ import { AlertTriangle, Check, Copy } from 'lucide-react'
 import { GlassForm } from 'my-liquid-glass-ui'
 import { useEffect, useRef, useState } from 'react'
 
+import { writeClipboard } from '../conversation/clipboard.ts'
 import type { AgentPresetEntry } from './settings-model.ts'
 import { CapabilityNotice, SettingsButton, SettingsInput } from './SettingsPrimitives.tsx'
 
@@ -82,17 +83,17 @@ function useTemporaryClipboardCopy(resetKey: unknown) {
 
   const copyText = async (content: string) => {
     setError(null)
-    try {
-      await navigator.clipboard.writeText(content)
-      setCopied(true)
-      clearTimer()
-      timeoutRef.current = setTimeout(() => {
-        setCopied(false)
-        timeoutRef.current = null
-      }, COPY_FEEDBACK_DURATION_MS)
-    } catch {
+    const ok = await writeClipboard(content)
+    if (!ok) {
       setError('无法写入剪贴板，请手动选中下方内容复制。')
+      return
     }
+    setCopied(true)
+    clearTimer()
+    timeoutRef.current = setTimeout(() => {
+      setCopied(false)
+      timeoutRef.current = null
+    }, COPY_FEEDBACK_DURATION_MS)
   }
 
   return { copied, error, copyText }

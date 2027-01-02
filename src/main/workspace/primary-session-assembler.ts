@@ -221,7 +221,6 @@ function installNavigationAndDesktopGuards(options: {
   })
   const navigationGuards = installWindowNavigationGuards({
     window: primary.win,
-    targetUrl: primary.targetUrl,
     rendererPath: primary.rendererPath,
     isVerifyMode: primary.verifyEnv.isVerifyMode,
     isQuitting: () => primary.state.quitting,

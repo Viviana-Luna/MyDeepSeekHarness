@@ -30,6 +30,30 @@ function hasExactOriginWithoutCredentials(
   }
 }
 
+function isSameLocalFilePage(rawUrl: string | undefined, expectedUrl: URL): boolean {
+  if (rawUrl === undefined) return false
+  try {
+    const parsed = new URL(rawUrl)
+    return (
+      parsed.protocol === 'file:' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.hostname === expectedUrl.hostname &&
+      parsed.pathname === expectedUrl.pathname
+    )
+  } catch {
+    return false
+  }
+}
+
+function isAllowedFileRequestingUrl(rawUrl: string | undefined, expectedUrl: URL): boolean {
+  if (rawUrl === undefined || rawUrl === '') return false
+  // Electron 在部分权限检查路径中仅透传 file 协议源标记（file:// 或 file:///），
+  // 此时由同一次判定内的 trustedWebContents、isMainFrame 与精确 currentPageUrl 共同收口。
+  if (rawUrl === 'file://' || rawUrl === 'file:///') return true
+  return isSameLocalFilePage(rawUrl, expectedUrl)
+}
+
 function readActivePageUrl(webContents: WebContents): string | undefined {
   if (webContents.isDestroyed()) return undefined
   try {
@@ -41,12 +65,20 @@ function readActivePageUrl(webContents: WebContents): string | undefined {
 
 /**
  * 依据最小权限白名单判定本次权限请求是否放行：
- * 必须同时满足剪贴板纯文本写入权限、来自受信任 WebContents 顶层 frame，且请求来源与当前页同源无凭据。
+ * 必须同时满足剪贴板纯文本写入权限、来自受信任 WebContents 顶层 frame，且请求来源与当前页同源无凭据
+ * （对本地 `file:` 渲染页按精确文件路径核对，拒绝其他本地文件或不透明源）。
  */
 export function isAllowedHostPermission(request: HostPermissionRequest, targetUrl: URL): boolean {
   if (request.permission !== PERMITTED_CLIPBOARD_PERMISSION) return false
   if (!request.trustedWebContents || !request.isMainFrame) return false
+  if (targetUrl.protocol === 'file:') {
+    return (
+      isSameLocalFilePage(request.currentPageUrl, targetUrl) &&
+      isAllowedFileRequestingUrl(request.requestingUrl, targetUrl)
+    )
+  }
   const expectedOrigin = targetUrl.origin
+  if (expectedOrigin === 'null') return false
   return (
     hasExactOriginWithoutCredentials(request.requestingUrl, expectedOrigin) &&
     hasExactOriginWithoutCredentials(request.currentPageUrl, expectedOrigin)
@@ -84,7 +116,7 @@ export function installHostPermissionHandlers(
       webContents,
       permission,
       details.isMainFrame,
-      details.requestingUrl ?? requestingOrigin,
+      details.requestingUrl || requestingOrigin,
     ),
   )
 

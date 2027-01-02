@@ -455,4 +455,74 @@ describe('ModelProviderEditor 升级体验：API Key 显隐/复制、请求头�
       expect(onClose).toHaveBeenCalledOnce()
     })
   })
+
+  it('异步剪贴板被拒时自动回退同步复制并清零临时节点；全部失败时给出中文错误提示', async () => {
+    const prevExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    const writeText = vi
+      .fn()
+      .mockRejectedValue(
+        new DOMException(
+          "Failed to execute 'writeText' on 'Clipboard': Write permission denied.",
+          'NotAllowedError',
+        ),
+      )
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const execCommand = vi.fn().mockReturnValue(true)
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: execCommand,
+    })
+    storeMock.callHost.mockImplementation(async (operation: string) => {
+      if (operation === 'readCredentialSecret') {
+        return { configured: true, value: 'sk-fallback-secret-key', source: 'file' }
+      }
+      return {}
+    })
+
+    try {
+      render(
+        <ModelProviderEditor
+          provider={PROVIDER}
+          namespace={NAMESPACE}
+          taken={['acme-gateway']}
+          credentials={CREDENTIALS}
+          readOnly={false}
+          removable
+          inheritedModels={[]}
+          onClose={vi.fn()}
+          onRequestRemove={vi.fn()}
+          reload={vi.fn().mockResolvedValue(undefined)}
+          setCredential={vi.fn().mockResolvedValue(true)}
+          unsetCredential={vi.fn().mockResolvedValue(true)}
+        />,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: '复制密钥' }))
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledWith('sk-fallback-secret-key')
+        expect(execCommand).toHaveBeenCalledWith('copy')
+        expect(screen.getByText('已复制')).toBeTruthy()
+      })
+      expect(document.querySelectorAll('textarea[readonly]').length).toBe(0)
+      expect(
+        Array.from(document.querySelectorAll('textarea')).some(node =>
+          node.value.includes('sk-fallback-secret-key'),
+        ),
+      ).toBe(false)
+
+      // 若异步剪贴板与回退复制均失败，应展示友好中文提示而非浏览器原始英文异常。
+      execCommand.mockReturnValue(false)
+      fireEvent.click(screen.getByRole('button', { name: '复制密钥' }))
+      expect(await screen.findByText('写入剪贴板失败，请先点击“显示”后手动复制。')).toBeTruthy()
+    } finally {
+      if (prevExecCommand === undefined) {
+        delete (document as { execCommand?: unknown }).execCommand
+      } else {
+        Object.defineProperty(document, 'execCommand', prevExecCommand)
+      }
+    }
+  })
 })

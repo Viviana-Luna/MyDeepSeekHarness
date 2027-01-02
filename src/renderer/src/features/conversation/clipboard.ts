@@ -34,6 +34,8 @@ function writeViaExecCommand(text: string): boolean {
   } catch {
     return false
   } finally {
+    // 立即清空临时节点文本，避免复制敏感密钥走回退路径时在离屏 DOM 中残留明文。
+    buffer.value = ''
     buffer.remove()
     if (previouslyFocused instanceof HTMLElement) {
       previouslyFocused.focus({ preventScroll: true })

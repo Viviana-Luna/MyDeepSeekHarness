@@ -8,6 +8,7 @@ import { Check, Copy, Eye, EyeOff, ExternalLink, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isRecord } from '../../../../shared/validation.ts'
 import { useWorkspaceStore } from '../../hooks/useWorkspace.ts'
+import { writeClipboard } from '../conversation/clipboard.ts'
 import { describeCredentialBadge } from './model-provider-meta.ts'
 import { SettingsButton, SettingsInput } from './SettingsPrimitives.tsx'
 import type { ModelProviderFormState } from './useModelProviderForm.ts'
@@ -36,10 +37,10 @@ async function fetchStoredSecret(
 }
 
 async function writeTextToClipboard(secret: string): Promise<void> {
-  if (typeof navigator === 'undefined' || typeof navigator.clipboard?.writeText !== 'function') {
-    throw new Error('当前环境暂不支持写入剪贴板，请先点击“显示”后手动复制。')
+  const copied = await writeClipboard(secret)
+  if (!copied) {
+    throw new Error('写入剪贴板失败，请先点击“显示”后手动复制。')
   }
-  await navigator.clipboard.writeText(secret)
 }
 
 function cleanActionError(caught: unknown, fallback: string): string {

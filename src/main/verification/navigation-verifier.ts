@@ -120,9 +120,24 @@ async function exerciseNavigationVectors(
   /* oxlint-enable no-await-in-loop */
 }
 
+async function assertClipboardPermissions(contents: WebContents): Promise<void> {
+  const result = (await contents.executeJavaScript(`(async () => {
+    if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
+      return { supported: false }
+    }
+    const write = await navigator.permissions.query({ name: 'clipboard-write' })
+    const read = await navigator.permissions.query({ name: 'clipboard-read' })
+    return { supported: true, write: write.state, read: read.state }
+  })()`)) as { readonly supported: boolean; readonly write?: string; readonly read?: string }
+  if (!result.supported) return
+  if (result.write !== 'granted' || result.read !== 'denied') {
+    throw new Error(`受信任本地页面剪贴板权限异常：${JSON.stringify(result)}`)
+  }
+}
+
 /**
  * 验证工作台历史已剥离启动页，且鼠标侧键、浏览快捷键与显式跳转均无法离开当前页面或破坏草稿与实时流。
- * @throws 历史条目不干净、页面发生跳转、草稿丢失或实时流被中止时抛出。
+ * @throws 历史条目不干净、页面发生跳转、草稿丢失、剪贴板权限异常或实时流被中止时抛出。
  */
 export async function verifyWorkspaceNavigation(
   win: BrowserWindow,
@@ -132,6 +147,7 @@ export async function verifyWorkspaceNavigation(
   const contents = win.webContents
   const rendererUrl = contents.getURL()
   assertSingleHistoryEntry(contents)
+  await assertClipboardPermissions(contents)
   const previousDraft = await seedComposerDraftProbe(contents, NAVIGATION_DRAFT)
   if (!contents.debugger.isAttached()) {
     contents.debugger.attach('1.3')

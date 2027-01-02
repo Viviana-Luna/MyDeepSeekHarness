@@ -7,6 +7,7 @@ import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, lineNumbers } from '@codemirror/view'
 import { Copy, WrapText, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { writeClipboard } from '../conversation/clipboard.ts'
 import { MessageMarkdown } from '../conversation/MessageMarkdown.tsx'
 import { loadCodeLanguage } from '../files/code-editor-language.ts'
 import { codeEditorTheme } from '../files/code-editor-theme.ts'
@@ -137,18 +138,9 @@ function TraceCodeViewer({
   }
 
   const handleCopy = () => {
-    if (!navigator.clipboard) {
-      setCopyState('failed')
-      return
-    }
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        if (mountedRef.current) setCopyState('copied')
-      })
-      .catch(() => {
-        if (mountedRef.current) setCopyState('failed')
-      })
+    void writeClipboard(text).then(ok => {
+      if (mountedRef.current) setCopyState(ok ? 'copied' : 'failed')
+    })
   }
 
   return (
